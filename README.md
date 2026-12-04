@@ -369,4 +369,4 @@ Add new query suites or tweak pass criteria in `tests/integration/queries.yaml`.
 
 ## License
 
-MIT
+MIT — see [LICENSE](LICENSE).
