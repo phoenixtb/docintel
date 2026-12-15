@@ -1,372 +1,198 @@
-# DocIntel - Enterprise Document Intelligence
+# DocIntel
 
-A production-grade document Q&A system demonstrating enterprise RAG patterns.
+A multi-tenant document question-answering system (RAG) that runs entirely on one machine: upload
+documents, ask questions, get answers with citations, with tenants isolated from each other and
+every model served locally.
 
-## Features
+It is the companion system for Part 2B of the series
+[AI: Through an Architect's Lens](https://pub.titasbiswas.com/series/ai-architects-lens/). It is a
+reference implementation for study, not a hardened product: read [Known limitations](#known-limitations)
+before exposing it to a network you do not control.
 
-- **Multi-tenant document Q&A** with role-based access control
-- **Hybrid search** (dense + sparse + reranking)
-- **Domain-aware routing** (HR, Technical, Contracts)
-- **Semantic caching** for performance
-- **Full observability** via Langfuse
-- **Local-first** - runs entirely on Docker, no API keys required
+## What it does
+
+- **Ingestion**: PDF, DOCX, DOC, TXT, CSV, MD, RTF and ODT. Layout-aware parsing and chunking
+  (Docling), embeddings into one Qdrant collection per tenant.
+- **Retrieval**: dense + sparse hybrid search, cross-encoder reranking, and a relevance gate that
+  makes the system say "I don't have that information" instead of answering from weak context.
+- **Answers**: streamed over SSE with source citations; a semantic cache for repeated questions.
+- **Tenancy**: Zitadel issues the tokens, the gateway turns them into a signed internal identity,
+  OPA authorises each route, PostgreSQL row-level security and per-tenant buckets and collections
+  hold the data apart.
+- **Local models**: generation, embeddings and reranking are served by an OpenAI-compatible
+  runtime on the host ([LMForge](https://github.com/phoenixtb/lmforge) by default; Ollama and vLLM are alternatives).
+  No cloud API key is needed.
+- **Observability**: Langfuse traces, Prometheus and Grafana, query analytics in ClickHouse.
 
 ## Architecture
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                         Clients                                  │
-│        Web UI (SvelteKit)  │  Mobile  │  CLI  │  3rd Party       │
-└─────────────────────────────────────────────────────────────────┘
-                              │ REST + SSE (streaming)
-                              ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                        API Gateway                               │
-│                     (Kotlin/Spring Boot)                         │
-└─────────────────────────────────────────────────────────────────┘
-                              │
-        ┌─────────────────────┼─────────────────────┐
-        ▼                     ▼                     ▼
-┌───────────────┐    ┌───────────────┐    ┌───────────────┐
-│   Document    │    │     RAG       │    │    Admin      │
-│   Service     │    │   Service     │    │   Service     │
-│ (Kotlin)      │    │ (Python)      │    │ (Kotlin)      │
-└───────────────┘    └───────────────┘    └───────────────┘
-        │                     │                     │
-        ▼                     ▼                     ▼
-┌─────────────────────────────────────────────────────────────────┐
-│  PostgreSQL  │  Qdrant  │  Redis  │ S3 store │ Ollama  │ Langfuse│
-└─────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart LR
+  UI[web-ui] -->|REST / SSE| GW[api-gateway]
+  IDP[Zitadel] -. JWT .-> GW
+  GW -->|allow?| OPA[OPA]
+  GW --> DOC[document-service]
+  GW --> RAG[rag-service]
+  GW --> ADM[admin-service]
+  GW --> DL[data-loader]
+  GW --> AN[analytics-service]
+  DOC <-->|Redis Streams| ING[ingestion-service]
+  DL -->|Redis Streams| DOC
+  DOC --> PG[(PostgreSQL)]
+  DOC --> OS[(S3 object store)]
+  ING --> OS
+  ING --> Q[(Qdrant)]
+  RAG --> Q
+  RAG -->|chat, rerank| LLM[LMForge on host]
+  ING -->|embed| LLM
+  AN --> CH[(ClickHouse)]
 ```
 
-**API-First Design:** The backend exposes REST + SSE endpoints that any client can consume (web, mobile, CLI, integrations).
+| Service | Stack | Owns |
+|---|---|---|
+| `api-gateway` | Kotlin, Spring Cloud Gateway | token validation, identity headers, OPA check, quotas, routing |
+| `document-service` | Kotlin, Spring Boot | document records, uploads, deletion |
+| `admin-service` | Kotlin, Spring Boot | tenants, users and roles, model settings |
+| `ingestion-service` | Python, FastAPI | parsing, chunking, embedding |
+| `rag-service` | Python, FastAPI, Haystack components | retrieval, reranking, generation, cache |
+| `data-loader` | Python, FastAPI | sample datasets |
+| `analytics-service-py` | Python, FastAPI | query and feedback analytics |
+| `web-ui` | SvelteKit | chat, documents, admin and insights screens |
 
-## Quick Start
+How the pieces fit, each flow step by step, and where to look when something fails:
+[docs/dev/MENTAL-MODEL.md](docs/dev/MENTAL-MODEL.md).
 
-### Prerequisites
+## Run it
 
-- **Docker Desktop** (with 8GB+ RAM allocated)
-- **Ollama** (native installation) - https://ollama.ai/download
-  - macOS: `brew install ollama` or download the app
-  - Linux: `curl -fsSL https://ollama.ai/install.sh | sh`
+### Requirements
 
-### 1. First-Time Setup (run once)
+| | |
+|---|---|
+| Machine | Apple Silicon Mac, or Linux with an NVIDIA GPU. 16 GB RAM is the floor; the containers use about 4–6 GB and the models share the rest |
+| Disk | about 5 GB for the three default models, plus the container images |
+| Tools | Docker with Compose (Docker Desktop or OrbStack; give the Docker VM 10 GB or more), [OpenTofu](https://opentofu.org), `jq`, `openssl`, `python3` |
+
+### First run
 
 ```bash
-cd docintel
-./scripts/setup.sh
+git clone https://github.com/phoenixtb/docintel.git && cd docintel
+./scripts/setup-lmforge.sh    # once: installs LMForge, creates .env with generated secrets, pulls the models
+./scripts/start.sh --build    # builds the images, starts everything, provisions Zitadel
 ```
 
-This will:
-1. Check that Ollama is installed and running
-2. Start infrastructure services (Qdrant, PostgreSQL, Redis, object store, Langfuse)
-3. Initialize Qdrant collections
-4. Pull required models (~8-10GB)
+The first build takes a while (the Python images install torch). When `start.sh` finishes it prints
+the URLs and the demo logins. Later starts are `./scripts/start.sh`; add `--build` after code changes.
 
-### 2. Start the Application
+`./scripts/docintel.sh` is a menu over the same scripts (setup, start, stop, logs, tests, backup).
+
+### Five-minute demo
+
+1. Open <http://localhost:3001> and sign in as `alphaadmin` / `Alphaadmin@123`.
+2. **Documents → Load Sample Datasets** (or upload a PDF of your own). Wait for the documents to
+   reach `COMPLETED`.
+3. **Chat**: ask *"What is the work from home policy?"*. The answer streams with its sources.
+4. Ask something the documents do not cover, such as *"How many days of annual leave am I
+   entitled to?"*. The system declines instead of inventing an answer.
+5. Sign out, sign in as `betauser` / `Betauser@123` and ask the first question again: tenant
+   `beta` has no documents, so nothing from `alpha` comes back.
+
+Demo accounts (created by `start.sh`, for local use only):
+
+| User | Password | Role | Tenant |
+|---|---|---|---|
+| `diadmin` | `Diadmin@123` | platform admin | platform |
+| `alphaadmin` | `Alphaadmin@123` | tenant admin | alpha |
+| `alphauser` | `Alphauser@123` | tenant user | alpha |
+| `betaadmin` | `Betaadmin@123` | tenant admin | beta |
+| `betauser` | `Betauser@123` | tenant user | beta |
+
+### URLs
+
+| What | URL |
+|---|---|
+| Web UI | <http://localhost:3001> |
+| API gateway (REST + SSE) | <http://localhost:8080> |
+| Zitadel console | <http://localhost:9095> |
+| Langfuse | <http://localhost:3000> (`admin@docintel.local` / `admin123`) |
+| Grafana / Prometheus | <http://localhost:3002> / <http://localhost:9091> |
+| Object store browser | <http://localhost:19001> (keys from `.env`) |
+| Qdrant dashboard | <http://localhost:6333/dashboard> (loopback only) |
+
+### Stop and clean up
 
 ```bash
-./scripts/start.sh           # Start with authentication (Zitadel)
-./scripts/start.sh --build   # Rebuild images before starting
-```
-
-Starts infrastructure, Zitadel, and all application services. Authentication is always required — it is the mechanism for tenant identification.
-
-### 3. Stop / Cleanup
-
-```bash
-./scripts/stop.sh              # Stop containers (preserves state, fast restart)
-./scripts/cleanup.sh           # Stop and remove containers
-./scripts/cleanup.sh --data    # Also wipe all named data volumes (DB, vectors, cache, etc.) — preserves Docker images and Ollama models
-./scripts/cleanup.sh --volumes # Same as --data
-./scripts/cleanup.sh --all     # Delete everything including Ollama models
-```
-
-### Credentials
-
-| Service | URL | User | Password |
-|---------|-----|------|----------|
-| Web UI | http://localhost:3001 | demo-admin | DocIntel@123 |
-| Zitadel Admin | http://localhost:9090 | akadmin | DocIntel@123 |
-| Langfuse | http://localhost:3000 | admin@docintel.local | admin123 |
-| Object store WebUI | http://localhost:19001 | `OBJECT_STORE_ACCESS_KEY` (.env) | `OBJECT_STORE_SECRET_KEY` (.env) |
-
-**Demo users** (password: `DocIntel@123`):
-- `demo-admin` / `demo-user` — tenant: default
-- `tenant-user` — tenant: demo
-
-## Developer Guide
-
-### After Code Changes
-
-Services with `build:` directives (web-ui, api-gateway, document-service, rag-service, admin-service) need a rebuild to pick up changes:
-
-```bash
-# Rebuild all services and restart
-./scripts/start.sh --build
-
-# Rebuild a single service (faster)
-docker compose build web-ui
-docker compose up -d web-ui
-```
-
-`stop.sh` / `start.sh` without `--build` reuses existing images — fast restarts, but won't reflect code changes.
-
-### Viewing Logs (Debug Mode)
-
-When queries get stuck or you need to debug:
-
-```bash
-# Interactive: pick service or "Debug" (rag + api-gateway)
-./scripts/docintel.sh   # → Logs
-
-# Or directly:
-./scripts/logs.sh debug           # Query path: rag-service + api-gateway
-./scripts/logs.sh rag-service     # RAG pipeline only
-docker compose logs -f rag-service
-```
-
-### Service Development Shortcuts
-
-```bash
-# View logs for a specific service
-docker compose logs -f web-ui
-docker compose logs -f rag-service
-
-# Rebuild and restart one service
-docker compose build <service> && docker compose up -d <service>
-
-# Shell into a running container
-docker exec -it docintel-rag-service-1 bash
-```
-
-### Zitadel (Identity Provider)
-
-OAuth2/OIDC configuration is fully automated via blueprint at `config/zitadel/blueprints/docintel-setup.yaml`. On `start.sh`, the blueprint auto-provisions:
-- OAuth2 provider (public client, PKCE)
-- DocIntel application
-- Tenant groups and demo users
-- Branding (logo, favicon, custom login page)
-
-To re-apply the blueprint manually:
-```bash
-docker exec docintel-zitadel-worker-1 ak apply_blueprint /blueprints/custom/docintel-setup.yaml
-```
-
-### GPU Usage (Mac M3 / Apple Silicon)
-
-- **LLM (Ollama)**: Runs natively on host and uses Metal by default. During a query, check Activity Monitor → Ollama; GPU should spike.
-- **Embeddings**: Run in the rag-service container (CPU). They don't use GPU.
-- If Ollama shows no GPU: ensure `ollama serve` is running natively (not in Docker). Run a query, then `ollama ps` to confirm the model is loaded.
-
-### Key Directories
-
-```
-config/
-├── zitadel/
-│   ├── blueprints/    # Zitadel provisioning YAML
-│   └── media/         # Login page logo + favicon
-├── defaults.env       # Model defaults — single source of truth (scripts + tests)
-├── opa/policies/      # OPA authorization policies
-├── postgres/          # DB init scripts
-└── qdrant/            # Collection init scripts
-
-scripts/
-├── setup.sh           # One-time: pull images + models
-├── start.sh           # Start all services (--build)
-├── stop.sh            # Stop containers (preserves state)
-├── cleanup.sh         # Remove containers (--data, --volumes, --all)
-├── logs.sh            # View logs (debug mode: rag + api-gateway)
-├── build.sh           # Interactive build selector
-├── docintel.sh        # Interactive CLI (setup, start, stop, logs, etc.)
-└── setup-zitadel.sh # Verify blueprint applied (called by start.sh)
+./scripts/stop.sh             # stop, keep data
+./scripts/cleanup.sh          # remove containers
+./scripts/cleanup.sh --data   # also delete volumes (database, vectors, objects)
+./scripts/cleanup.sh --all    # also delete the pulled models
 ```
 
 ## Configuration
 
-### Model Defaults — `config/defaults.env`
+- `config/defaults.env` holds the model names and sampling defaults. `.env` (created by setup,
+  never committed) overrides them and holds the generated secrets; `.env.example` documents every key.
+- Default models: `qwen3.5:4b:6bit` for generation, `qwen3-embed:0.6b:8bit` for embeddings,
+  `qwen3-reranker:0.6b:8bit` for reranking.
+- Tenant admins and platform admins can change the generation model and sampling profile from the
+  UI without a restart.
+- Other runtimes: `./scripts/docintel.sh setup ollama` or `setup vllm`.
 
-All model names are defined once in `config/defaults.env` and referenced everywhere else:
-
-```bash
-DEFAULT_LLM_MODEL=qwen3.5:4b      # Chat generation / streaming
-DEFAULT_FALLBACK_MODEL=phi3:mini   # Fallback if preferred model unavailable
-DEFAULT_EMBED_MODEL=nomic-embed-text  # Dense vector embeddings
-```
-
-- **Scripts** (`setup.sh`, `start.sh`, `cleanup.sh`) source this file automatically.
-- **Tests** (`tests/conftest.py`, `test_components.py`) parse it at import time.
-- **RAG service** reads `OLLAMA_LLM_MODEL` from Docker Compose (which defaults to `DEFAULT_LLM_MODEL`).
-
-To change the default model globally, edit `config/defaults.env` and restart the stack.
-
-### Dynamic Model Selection (per-tenant)
-
-`tenant_admin` and `platform_admin` can change the active LLM from the UI without restarting. The resolution order at query time is:
-
-| Priority | Source | Who controls |
-|----------|--------|-------------|
-| 1 (highest) | `platform_settings.llm_model` (PostgreSQL) | `platform_admin` |
-| 2 | `tenants.settings->>'llm_model'` (PostgreSQL) | `tenant_admin` |
-| 3 (fallback) | `OLLAMA_LLM_MODEL` env var | `config/defaults.env` |
-
-**Tenant admin:** Settings → Model tab → select from available Ollama models → confirm cache invalidation warning.
-
-**Platform admin:** Admin → Model tab → global override or "Tenant Choice" → confirm cache invalidation for all tenants.
-
-When "Tenant Choice" is active (platform model = null), each tenant uses its own preference. When the platform admin reverts from a specific model back to "Tenant Choice", all tenant caches are cleared and each tenant falls back to its own stored preference (or the env default if none is set).
-
-The resolved model is cached in-process for 60 seconds per tenant to avoid a database round-trip on every query.
-
-### Environment Variables
-
-Copy `.env.example` to `.env` and adjust as needed:
+## Tests and evaluation
 
 ```bash
-cp .env.example .env
+./scripts/test.sh all                   # unit and integration tests of every service (needs Docker, no running stack)
+
+cd tests/integration
+uv run --frozen python run_tests.py     # product harness against the running stack, through the gateway
 ```
 
-Key variables:
+The harness seeds three public datasets (HR policies, Hugging Face documentation, CUAD commercial
+contracts) into a throwaway tenant, asks 29 questions of which some must be answered and some must
+be declined, checks sources, keywords and abstention, and removes the tenant's documents again.
+Questions and thresholds live in [`tests/integration/queries.yaml`](tests/integration/queries.yaml).
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `OLLAMA_LLM_MODEL` | `qwen3.5:4b` | Default LLM (overridden by DB at runtime) |
-| `OLLAMA_EMBED_MODEL` | `nomic-embed-text` | Embedding model |
-| `OLLAMA_BASE_URL` | `http://host.docker.internal:11434` | Ollama host |
-## Project Structure
+CI runs the build, tests, linters, OPA policy tests and script tests of every module on each pull
+request.
 
-```
-docintel/
-├── docker-compose.yml          # All services orchestrated
-├── .env.example                # Environment template
-├── services/
-│   ├── api-gateway/            # Kotlin/Spring Boot - API routing
-│   ├── document-service/       # Kotlin/Spring Boot - Doc management
-│   ├── rag-service/            # Python/FastAPI/Haystack - RAG pipeline
-│   ├── admin-service/          # Kotlin/Spring Boot - Admin operations
-│   └── web-ui/                 # SvelteKit - Chat interface
-├── config/                     # Service configurations
-├── scripts/                    # Utility scripts
-├── notebooks/                  # Jupyter notebooks
-└── docs/                       # Documentation
-```
+## Known limitations
 
-## Technology Stack
+The system has been reviewed against production practice and not everything found is fixed. The
+maintained list is the "open decisions" in
+[MENTAL-MODEL §8](docs/dev/MENTAL-MODEL.md#8-decisions-index). The ones that matter most to
+someone deciding whether to reuse this code:
 
-| Component | Technology | License |
-|-----------|------------|---------|
-| Web UI | SvelteKit + oidc-client-ts | MIT / Apache 2.0 |
-| API Gateway | Kotlin / Spring Cloud Gateway | Apache 2.0 |
-| Identity Provider | Zitadel | MIT |
-| LLM | Qwen3.5-4B via Ollama (configurable per-tenant) | Apache 2.0 |
-| Embeddings | nomic-embed-text (served by LMForge/Ollama/vLLM) | Apache 2.0 |
-| Reranker | Infinity ONNX sidecar (cross-encoder/ms-marco-MiniLM-L-6-v2) | MIT |
-| RAG Framework | Haystack 2.x | Apache 2.0 |
-| Vector DB | Qdrant | Apache 2.0 |
-| Database | PostgreSQL 18 | PostgreSQL License |
-| Cache | Redis | BSD |
-| Object Storage | Any S3-compatible store; VersityGW locally ([ADR-0001](docs/adr/0001-object-storage-versitygw.md)) | Apache 2.0 |
-| Observability | Langfuse + ClickHouse | MIT |
-
-## Service URLs
-
-| Service | URL | Description |
-|---------|-----|-------------|
-| Web UI | http://localhost:3001 | Chat interface |
-| API Gateway | http://localhost:8080 | REST + SSE API |
-| Zitadel | http://localhost:9090 | Identity provider |
-| Langfuse | http://localhost:3000 | Observability UI |
-| Qdrant | http://localhost:6333 | Vector DB dashboard |
-| Object store (S3 API) | http://localhost:19000 | S3 endpoint for dev tooling |
-| Object store WebUI | http://localhost:19001 | Bucket / object browser |
-| PostgreSQL | localhost:5432 | Database |
-| Redis | localhost:6379 | Cache |
-
-## Hardware Requirements
-
-| Setup | RAM | Notes |
-|-------|-----|-------|
-| M1 MacBook Air 16GB | 16GB | Primary development target |
-| NVIDIA GPU | 16GB+ | Faster inference |
-| Minimum | 16GB | 4+ CPU cores |
+- **Internal trust is a shared secret.** Backends accept a request only with a token the gateway
+  (or another service) signed, but the token has no expiry, does not cover the role header, and
+  every service holds the same key. Treat the compose network as trusted
+  ([contract](docs/contracts/internal-auth.md)).
+- **The semantic cache is tenant-scoped, not user-scoped.** An answer built from restricted chunks
+  can be served from cache to another user of the same tenant with lower clearance.
+- **Browser tokens live in `localStorage`** and the UI sets no Content-Security-Policy.
+- **Pipeline delivery is not exactly-once.** Document status changes are not guarded transitions,
+  some events are published outside the database transaction, and the Kotlin stream consumers do
+  not retry failed messages.
+- **Tenant creation and deletion are not atomic** across Zitadel, PostgreSQL, Qdrant and the
+  object store; a failure midway needs manual cleanup.
+- **Data stores are unauthenticated inside the network.** Qdrant has no API key and is published on
+  loopback only; do not change `DATA_PLANE_BIND` on an untrusted network.
+- **Platform versions lag.** Spring Boot, Kotlin and a few libraries are a major behind
+  ([versions](docs/versions.md)).
+- **Evaluated on small local models.** Answer quality figures come from 4B-class models on one Mac
+  and one Linux GPU box; the labelled question set is small and has known labelling errors.
 
 ## Documentation
 
-- [Maintainer mental model](docs/dev/MENTAL-MODEL.md) — how the system fits together, flows, recipes, runbook
-- [Architecture decisions](docs/adr/) · [Contracts](docs/contracts/) · [Pinned versions](docs/versions.md)
-- [Project Specification](docs/part2b-project-spec.md)
-- [API Documentation](docs/api-docs.md)
-- [Architecture Guide](docs/architecture.md)
+| For | Read |
+|---|---|
+| Understanding and changing the system | [docs/dev/MENTAL-MODEL.md](docs/dev/MENTAL-MODEL.md) |
+| Why it is built this way | [docs/adr/](docs/adr/) |
+| Interfaces between services | [docs/contracts/](docs/contracts/), [docs/api/](docs/api/) |
+| Pinned versions | [docs/versions.md](docs/versions.md) |
 
-## Part of AI for Architects Series
-
-This project is Part 2B of the "AI for Architects" tutorial series:
-- Part 2A: Production RAG Concepts
-- **Part 2B: Enterprise Document Intelligence (this project)**
-
-## Demo Queries
-
-All 20 queries below are validated against the sample datasets (20/20 pass).
-Load sample data first: **Documents → Load Sample Data** (or `./scripts/seed-data.sh`).
-
-
-
-### HR Policies (`hr_policy`)
-
-| Query | Expected topics |
-|-------|----------------|
-| What is the work from home policy? | acknowledgement, periodic review |
-| How many days of annual leave am I entitled to? | entitlement, leave days |
-| What is the process for requesting parental leave? | parental leave, request procedure |
-| How is employee performance evaluated during the probation period? | evaluation, probation |
-| What are the consequences of not complying with the code of conduct? | disciplinary action |
-| What should I do if I experience workplace harassment? | reporting, policy |
-| How do I submit a complaint or grievance? | grievance procedure |
-
-### Technical (`technical`)
-
-| Query | Expected topics |
-|-------|----------------|
-| How do I troubleshoot a system that keeps crashing? | diagnostics, crash analysis |
-| What are the steps to recover data from a failed hard drive? | data recovery |
-| How do I configure network settings on a remote server? | network configuration |
-| What are best practices for securing a database? | access control, encryption |
-| How do I set up a VPN connection? | VPN, network tunneling |
-| What is the recommended way to back up critical data? | backup strategies, storage |
-
-### Contracts (`contracts`) — real CUAD commercial contracts
-
-| Query | Expected topics |
-|-------|----------------|
-| What are the termination clauses in these contracts? | notice period, termination conditions |
-| Who owns intellectual property developed under this agreement? | IP ownership, assignment |
-| What is the limitation of liability in this contract? | liability cap, damages exclusions |
-| Does this agreement include a non-compete or non-solicitation clause? | restraint of trade |
-| What are the indemnification obligations of each party? | indemnify, hold harmless |
-| What are the payment terms and conditions? | invoicing, due dates |
-| Under what circumstances can the contract be renewed or extended? | renewal, extension term |
-
-### Integration Tests
-
-A reusable test suite lives in `tests/integration/`:
-
-```bash
-cd tests/integration
-
-# Run all suites — direct rag-service (faster, no auth needed)
-python run_tests.py --url http://localhost:8000 --rag-path /query/stream
-
-# Or via api-gateway (tests the full stack)
-python run_tests.py
-
-# Run a single suite
-python run_tests.py --url http://localhost:8000 --rag-path /query/stream --suite "Technical"
-
-# Output: ttests/integration/reports/YYYYMMDD_HHMMSS.{json,md}
-```
-
-Add new query suites or tweak pass criteria in `tests/integration/queries.yaml`.
+Older documents under `docs/` (`architecture.md`, `TECHNICAL.md`, `services/`, the `part2*` specs)
+describe earlier designs and are kept for history; where they disagree with the mental model, the
+mental model and the code are right.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).
