@@ -471,6 +471,11 @@ Open decisions:
   settings, `/admin/model-profiles[/{id}]`, the all-tenants cache clear), where admin-service
   checks no role. Adding a service-side role and tenant check, or accepting OPA alone, is
   undecided. Per-route list: [contracts/admin-authorisation.md](../contracts/admin-authorisation.md).
+- **Write access for admin-service in Zitadel.** The one service account is read-only
+  (`IAM_OWNER_VIEWER`) and its token reaches api-gateway, admin-service, web-ui and
+  docintel-actions through `config/zitadel/generated.env`. Role changes therefore fail with 502
+  after passing every authorisation check. Undecided: a second, write-capable account whose token
+  only admin-service receives, and which Zitadel role is the narrowest that can write user grants.
 
 ## 9. Gotchas and runbook
 
@@ -606,7 +611,10 @@ Open decisions:
   - a new grant in a tenant org needs that org's `projectGrantId`
     (`POST /management/v1/granted_projects/_search`); the project owner org needs none;
   - a tenant org's project grant offers only `tenant_admin` and `tenant_user`, so a
-    `platform_admin` grant there is rejected by Zitadel (502 `IDENTITY_PROVIDER_ERROR`).
+    `platform_admin` grant there is rejected by Zitadel (502 `IDENTITY_PROVIDER_ERROR`);
+  - the provisioned service account (`admin_sa` in `terraform/modules/zitadel/users/main.tf`) is
+    an instance member with `IAM_OWNER_VIEWER` only, so Zitadel answers 403 to every grant write
+    and a permitted role change ends in 502 `IDENTITY_PROVIDER_ERROR` (see §8, open decisions).
 - **document-service tests and the JDBC URL.** `TenantDataSourceConfig.flyway()` strips
   `user`/`password` with a regex that also eats the `?` when other parameters follow them.
   `BaseIntegrationTest` appends credentials after the container's own parameters for this reason.
@@ -711,4 +719,19 @@ Runbook:
     admin-service's conversation purge was refused by rag-service.
   - Qdrant and data-loader host ports bind to loopback by default (`DATA_PLANE_BIND`).
   - Contract: [internal-auth](../contracts/internal-auth.md).
-
+- **PR #11 — admin authorisation (2026-12-16):**
+  - A tenant admin can no longer read or change another tenant: OPA compares the tenant in the
+    path with the caller's tenant for `/api/v1/tenants/{tenant}/...` and
+    `/api/v1/admin/cache/clear/{tenant}`, and admin-service repeats the check
+    (`TenantScopeInterceptor`). Clearing every tenant's cache needs `admin:rw`.
+  - Role assignment follows `RoleAssignmentPolicy`: only a platform admin grants or removes
+    `platform_admin`; a tenant admin manages `tenant_admin` and `tenant_user` in the own tenant.
+  - A role change that Zitadel does not complete answers 502 instead of 200. With the
+    provisioned read-only service account every permitted role change currently ends there
+    (§8, open decisions).
+  - New error codes: `TENANT_SCOPE_VIOLATION`, `ROLE_ASSIGNMENT_FORBIDDEN`, `UNKNOWN_ROLE`,
+    `MALFORMED_REQUEST`, `IDENTITY_PROVIDER_ERROR`, `TENANT_ORG_NOT_FOUND`,
+    `TENANT_USER_NOT_FOUND`.
+  - The gateway's OPA decision cache keeps the tenant path segment in its key.
+  - CI runs the OPA policy tests (`opa-policies`); the OPA image is pinned.
+  - Contract: [admin-authorisation](../contracts/admin-authorisation.md).

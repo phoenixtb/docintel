@@ -90,6 +90,10 @@ Any failed, timed-out or unconfigured Zitadel call in steps 2 or 4 is 502
 `IDENTITY_PROVIDER_ERROR`; it is never reported as success. A user of another organisation and a
 user that does not exist both answer 404 `TENANT_USER_NOT_FOUND` with the same message.
 
+Step 4 needs a Zitadel credential that may write user grants. The account the bundled Terraform
+provisions is read-only, so on a stock install a permitted change ends in 502
+`IDENTITY_PROVIDER_ERROR`; refusals (steps 1 and 3) and lookups (step 2) are unaffected.
+
 ## Error codes
 
 Envelope: `{"error": {"code", "message", "request_id"}}`.
