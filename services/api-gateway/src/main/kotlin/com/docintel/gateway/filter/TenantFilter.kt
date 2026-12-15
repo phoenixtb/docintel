@@ -22,20 +22,22 @@ import reactor.core.publisher.Mono
  *   X-User-Id         — from JWT "sub"
  *   X-User-Email      — from JWT "email"
  *   X-User-Name       — from JWT "name" / "preferred_username"
+ *   X-User-Role       — coarse role from docintel-actions custom claim "role" (see [CoarseRole])
  *   X-User-Roles      — comma-separated list from docintel-actions custom claim "roles"
  *   X-User-Clearance  — from docintel-actions custom claim "clearance"
  *
- * Backend services MUST NOT trust client-supplied X-* headers. Every identity header
- * above is removed from the incoming request before the gateway sets its own, so a
- * header the JWT has no claim for (e.g. X-User-Email on a machine token) is absent
- * downstream rather than client-controlled.
+ * Backend services MUST NOT trust client-supplied identity headers. Before the gateway sets
+ * its own, every inbound header whose name starts with X-User-, X-Tenant-, X-Org- or
+ * X-Internal- (case-insensitive) is removed, so a header the gateway does not set (e.g.
+ * X-User-Department, X-Org-Id, or X-User-Email on a machine token) is absent downstream
+ * rather than client-controlled.
  *
  * A validated JWT without a non-blank "tenant_id" claim is rejected with 403
  * TENANT_CLAIM_MISSING. Falling back to a shared tenant would put every such caller
  * (e.g. when the Zitadel claims action fails) into the same tenant's data.
  *
  * Without a security context (only the "dev" profile, which permits everything), the
- * request is routed as tenant "default" with no user identity.
+ * request is routed as tenant "default", role tenant_user, with no user identity.
  *
  * Execution order: RequestCorrelationFilter (HIGHEST_PRECEDENCE) → this (-100)
  *   → InternalAuthFilter (-99) → OpaAuthorizationFilter (-98)
@@ -50,19 +52,25 @@ class TenantFilter : GlobalFilter, Ordered {
         const val USER_ID_HEADER   = "X-User-Id"
         const val USER_EMAIL_HEADER = "X-User-Email"
         const val USER_NAME_HEADER  = "X-User-Name"
+        const val USER_ROLE_HEADER  = "X-User-Role"
         const val USER_ROLES_HEADER = "X-User-Roles"
         const val USER_CLEARANCE_HEADER = "X-User-Clearance"
         const val DEFAULT_TENANT   = "default"
         const val DEFAULT_CLEARANCE = "internal"
         const val TENANT_CLAIM_MISSING = "TENANT_CLAIM_MISSING"
-        private val IDENTITY_HEADERS = listOf(
-            TENANT_HEADER, USER_ID_HEADER, USER_EMAIL_HEADER,
-            USER_NAME_HEADER, USER_ROLES_HEADER, USER_CLEARANCE_HEADER,
-        )
         // Custom claim names injected by docintel-actions
         private const val JWT_TENANT_CLAIM    = "tenant_id"
+        private const val JWT_ROLE_CLAIM      = "role"
         private const val JWT_ROLES_CLAIM     = "roles"
         private const val JWT_CLEARANCE_CLAIM = "clearance"
+
+        // Lower-case prefixes of the header families only the gateway may set.
+        private val RESERVED_HEADER_PREFIXES = listOf("x-user-", "x-tenant-", "x-org-", "x-internal-")
+
+        private fun isReservedHeader(name: String): Boolean {
+            val lower = name.lowercase()
+            return RESERVED_HEADER_PREFIXES.any { lower.startsWith(it) }
+        }
     }
 
     override fun filter(exchange: ServerWebExchange, chain: GatewayFilterChain): Mono<Void> {
@@ -119,6 +127,7 @@ class TenantFilter : GlobalFilter, Ordered {
             userEmail = jwt.getClaimAsString("email") ?: "",
             userName  = jwt.getClaimAsString("name")
                 ?: jwt.getClaimAsString("preferred_username") ?: "",
+            userRole  = CoarseRole.fromClaim(jwt.claims[JWT_ROLE_CLAIM]),
             userRoles = roles,
             clearance = clearance,
         )
@@ -132,8 +141,9 @@ class TenantFilter : GlobalFilter, Ordered {
         val rolesHeader = claims.userRoles.joinToString(",")
 
         val mutatedRequest = exchange.request.mutate()
-            .headers { headers -> IDENTITY_HEADERS.forEach(headers::remove) }
+            .headers { headers -> headers.keys.filter { isReservedHeader(it) }.forEach { headers.remove(it) } }
             .header(TENANT_HEADER, claims.tenantId)
+            .header(USER_ROLE_HEADER, claims.userRole.headerValue)
             .header(USER_ROLES_HEADER, rolesHeader)
             .header(USER_CLEARANCE_HEADER, claims.clearance)
             .apply {
@@ -150,7 +160,7 @@ class TenantFilter : GlobalFilter, Ordered {
 
     // Request with no security context: "dev" profile only (see class doc).
     private val ANONYMOUS: Identity =
-        JwtClaimData(DEFAULT_TENANT, "", "", "", emptyList(), DEFAULT_CLEARANCE)
+        JwtClaimData(DEFAULT_TENANT, "", "", "", CoarseRole.TENANT_USER, emptyList(), DEFAULT_CLEARANCE)
 
     private sealed interface Identity
 
@@ -161,6 +171,7 @@ class TenantFilter : GlobalFilter, Ordered {
         val userId: String,
         val userEmail: String,
         val userName: String,
+        val userRole: CoarseRole,
         val userRoles: List<String>,
         val clearance: String,
     ) : Identity
