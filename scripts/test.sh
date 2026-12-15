@@ -137,7 +137,7 @@ print_summary() {
 }
 
 run_e2e() {
-    local check_url="http://localhost:8080/actuator/health"
+    local check_url="http://localhost:8080/health"
     echo -e "${YELLOW}${BOLD}⚠  E2E: requires full stack running + documents ingested.${NC}"
     if ! curl -sf --max-time 5 "$check_url" > /dev/null 2>&1; then
         echo -e "${RED}✗ API Gateway (port 8080) is not reachable.${NC} Run ./scripts/docintel.sh → Start, then retry."

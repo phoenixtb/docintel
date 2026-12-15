@@ -68,12 +68,13 @@ scrape_configs:
           service: data-loader
           layer: application
 
-  # Spring Boot — micrometer-registry-prometheus exposes JVM + HTTP metrics
-  # Endpoint enabled via: management.endpoints.web.exposure.include=prometheus,health
+  # Spring Boot — micrometer-registry-prometheus exposes JVM + HTTP metrics.
+  # The gateway serves actuator only on its management port (9080), which compose
+  # does not publish; its public port 8080 requires a JWT for everything but /health.
   - job_name: api-gateway
     metrics_path: /actuator/prometheus
     static_configs:
-      - targets: ["api-gateway:8080"]
+      - targets: ["api-gateway:9080"]
         labels:
           service: api-gateway
           layer: application
