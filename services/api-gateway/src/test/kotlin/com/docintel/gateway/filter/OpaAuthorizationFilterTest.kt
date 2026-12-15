@@ -7,6 +7,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.cloud.gateway.filter.GatewayFilterChain
 import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest
@@ -69,6 +70,17 @@ class OpaAuthorizationFilterTest {
     }
 
     @Test
+    fun `a cache-clear decision for one numeric tenant is not reused for another`() {
+        opaAnswers.addAll(listOf(true, false))
+
+        call("/api/v1/admin/cache/clear/1001", callerTenant = "1001", method = HttpMethod.POST)
+        val other = call("/api/v1/admin/cache/clear/2002", callerTenant = "1001", method = HttpMethod.POST)
+
+        assertEquals(HttpStatus.FORBIDDEN, other.response.statusCode)
+        assertEquals(2, opaCalls)
+    }
+
+    @Test
     fun `ids after the tenant segment still share one cache entry`() {
         opaAnswers.addAll(listOf(true))
 
@@ -88,9 +100,9 @@ class OpaAuthorizationFilterTest {
         assertEquals(1, opaCalls)
     }
 
-    private fun call(path: String, callerTenant: String): MockServerWebExchange {
+    private fun call(path: String, callerTenant: String, method: HttpMethod = HttpMethod.GET): MockServerWebExchange {
         val exchange = MockServerWebExchange.from(
-            MockServerHttpRequest.get(path)
+            MockServerHttpRequest.method(method, path)
                 .header(TenantFilter.TENANT_HEADER, callerTenant)
                 .header(TenantFilter.USER_ROLES_HEADER, "admin.tenants.settings:rw,documents:r")
         )

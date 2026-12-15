@@ -61,6 +61,7 @@ object GatewayTestInfra {
         registry.add("INTERNAL_GATEWAY_SECRET") { INTERNAL_SECRET }
         registry.add("DOCUMENT_SERVICE_URL") { wireMockUrl }
         registry.add("RAG_SERVICE_URL") { wireMockUrl }
+        registry.add("ADMIN_SERVICE_URL") { wireMockUrl }
     }
 
     /** Clears every stub and request log, then re-adds the JWKS and OPA-allow stubs. */
