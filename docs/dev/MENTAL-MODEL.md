@@ -603,3 +603,21 @@ Runbook:
     their limit; the clickhouse limit raised from 1G (it peaked at 1.0 GB).
   - ClickHouse's own system log tables disabled or given a seven-day TTL
     (`config/clickhouse/system-logs.xml`).
+- **PR #10 — trust boundary (2026-12-16):**
+  - Gateway: every client-supplied `X-User-*`, `X-Tenant-*`, `X-Org-*` and `X-Internal-*` header is
+    removed; `X-User-Role` is set from the token's `role` claim; a client `X-Request-Id` is kept
+    only in the shape `[A-Za-z0-9._-]{1,64}`.
+  - document-service, admin-service, data-loader, analytics-service-py and rag-service's
+    `/internal/*` routes refuse any request without a valid internal token; a bare `X-User-Id`
+    no longer passes. Verifiers refuse `:` in a signed field. One shared Python verifier
+    (`docintel_common.internal_auth.verify_request_token`).
+  - data-loader and analytics take the tenant only from the signed header; analytics gives
+    unfiltered aggregates only to `platform_admin`, and `default` is an ordinary tenant id.
+  - Behaviour change: platform admins now reach backends as `platform_admin`, so row-level
+    security no longer scopes them to their own tenant and admin stats and analytics are global
+    for them.
+  - Fixed on the way: document-service's tenant vector deletion was refused by ingestion-service;
+    admin-service's conversation purge was refused by rag-service.
+  - Qdrant and data-loader host ports bind to loopback by default (`DATA_PLANE_BIND`).
+  - Contract: [internal-auth](../contracts/internal-auth.md).
+
