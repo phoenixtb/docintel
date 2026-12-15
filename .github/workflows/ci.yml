@@ -161,6 +161,21 @@ jobs:
         run: scripts/check-image-pins.sh
 
   # ===========================================================================
+  # OPA policies — opa test with the OPA image compose runs (tag kept equal
+  # by scripts/check-image-pins.sh)
+  # ===========================================================================
+  opa-policies:
+    name: OPA policies
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: opa test
+        run: >-
+          docker run --rm -v "$PWD/config/opa:/work:ro"
+          openpolicyagent/opa:0.70.0-static test /work/policies /work/tests -v
+
+  # ===========================================================================
   # Kotlin Services
   # ===========================================================================
   kotlin-services:

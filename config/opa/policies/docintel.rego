@@ -14,7 +14,8 @@ import future.keywords.in
 #   input.request.path   = raw request path
 #
 # Evaluation:
-#   allow = true iff the route requires a role AND the user holds that role.
+#   allow = true iff the route requires a role AND the user holds that role
+#   AND the path names no tenant other than the user's own (tenant scope, below).
 #   Unknown / unmatched routes default to deny (fail-closed).
 
 default allow = false
@@ -276,12 +277,59 @@ is_internal_only_path(path) {
 }
 
 # ---------------------------------------------------------------------------
-# Allow rule — user must hold at least one matching role, and the path must
-# not be on the internal-only backstop list above.
+# Tenant scope
+#
+# A /api/v1/tenants/{tenant}/... path names a tenant. The route rules above
+# say which permission a route needs; this says which tenant it may name: the
+# user's own, unless the user holds admin:rw (platform admin). Without it a
+# tenant_admin could read or change any other tenant, or grant roles there.
+# admin-service checks the same rule again (TenantScopeInterceptor).
+#
+# A tenant path with an empty ("//"), "." or ".." segment is refused for
+# non-platform users, so the tenant segment checked here is the one the
+# backend resolves after path normalisation.
+# ---------------------------------------------------------------------------
+
+is_tenant_path(path) {
+    startswith(path, "/api/v1/tenants/")
+}
+
+tenant_scope_satisfied {
+    not is_tenant_path(input.request.path)
+}
+
+tenant_scope_satisfied {
+    "admin:rw" in input.user.roles
+}
+
+tenant_scope_satisfied {
+    segments := split(input.request.path, "/")
+    segments[4] == input.user.tenant_id
+    not has_ambiguous_segment(segments)
+}
+
+has_ambiguous_segment(segments) {
+    some i
+    segments[i] in {".", ".."}
+}
+
+# An empty segment anywhere except a trailing slash.
+has_ambiguous_segment(segments) {
+    some i
+    segments[i] == ""
+    i > 0
+    i < count(segments) - 1
+}
+
+# ---------------------------------------------------------------------------
+# Allow rule — user must hold at least one matching role, the path must
+# not be on the internal-only backstop list above, and the path must stay
+# inside the user's tenant scope.
 # ---------------------------------------------------------------------------
 
 allow {
     not is_internal_only_path(input.request.path)
+    tenant_scope_satisfied
     some role
     role = input.user.roles[_]
     route_requires_role(input.request.method, input.request.path, role)
