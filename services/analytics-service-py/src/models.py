@@ -4,7 +4,8 @@ from pydantic import BaseModel
 
 class QueryEvent(BaseModel):
     query_id: str
-    tenant_id: str
+    # Ignored: the event is recorded under the verified X-Tenant-Id header.
+    tenant_id: str = ""
     user_id: str = ""
     latency_ms: int = 0
     model_used: str = ""
@@ -26,7 +27,9 @@ class QueryEvent(BaseModel):
 
 class FeedbackEvent(BaseModel):
     query_id: str
-    tenant_id: str
+    # Ignored: the event is recorded under the verified X-Tenant-Id header. The web UI
+    # still sends it.
+    tenant_id: str = ""
     user_id: str = ""
     liked: Optional[bool] = None
     comment: Optional[str] = None

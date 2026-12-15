@@ -18,6 +18,10 @@ class Settings(BaseSettings):
 
     service_version: str = "0.1.0"
 
+    # HMAC key for X-Internal-Service-Token (docintel_common.internal_auth). Empty means
+    # every request except /health and /metrics is refused (fail-secure).
+    internal_gateway_secret: str = ""
+
     # ── Redis Streams consumer (A7 — query telemetry) ──────────────────────────
     redis_host: str = "redis"
     redis_port: int = 6379

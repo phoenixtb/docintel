@@ -12,6 +12,8 @@ import com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo
 import com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.http.MediaType
@@ -19,9 +21,11 @@ import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.springframework.test.web.reactive.server.WebTestClient
+import java.util.UUID
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 
 /**
  * The gateway end to end, through the production security chain and route table:
@@ -197,6 +201,79 @@ class GatewayIntegrationTest {
             getRequestedFor(urlPathEqualTo("/internal/documents"))
                 .withHeader("X-User-Email", absent())
         )
+    }
+
+    @Test
+    fun `never forwards client-supplied role, department, org or internal-token headers`() {
+        stubDocumentList()
+
+        webTestClient.get()
+            .uri("/api/v1/documents")
+            .headers {
+                it.setBearerAuth(GatewayTestInfra.token(tenantId = "acme", subject = "user-7"))
+                it.set("X-Request-Id", "req-forged")
+                it.set("X-User-Role", "platform_admin")
+                it.set("X-User-Department", "finance")
+                it.set("X-Org-Id", "victim-org")
+                it.set("X-Internal-Service-Token", "forged-token")
+                // Headers the gateway never sets, one per reserved prefix: only stripping
+                // (not an overwrite) can remove them.
+                it.set("X-User-Clearance-Override", "secret")
+                it.set("X-Tenant-Plan", "enterprise")
+                it.set("X-Internal-Caller", "admin-service")
+            }
+            .exchange()
+            .expectStatus().isOk
+
+        val forwarded = wireMock.findAll(getRequestedFor(urlPathEqualTo("/internal/documents"))).single()
+        assertEquals("tenant_user", forwarded.getHeader("X-User-Role"))
+        assertFalse(forwarded.containsHeader("X-User-Department"))
+        assertFalse(forwarded.containsHeader("X-Org-Id"))
+        assertFalse(forwarded.containsHeader("X-User-Clearance-Override"))
+        assertFalse(forwarded.containsHeader("X-Tenant-Plan"))
+        assertFalse(forwarded.containsHeader("X-Internal-Caller"))
+        assertEquals(hmac("req-forged:acme:user-7"), forwarded.getHeader("X-Internal-Service-Token"))
+    }
+
+    @Test
+    fun `replaces a client request id containing a colon before signing`() {
+        stubDocumentList()
+
+        // "x:victim" + tenant "acme" + user "u7" would sign "x:victim:acme:u7", which also
+        // reads as request "x", tenant "victim", user "acme:u7".
+        val response = webTestClient.get()
+            .uri("/api/v1/documents")
+            .headers {
+                it.setBearerAuth(GatewayTestInfra.token(tenantId = "acme", subject = "u7"))
+                it.set("X-Request-Id", "x:victim")
+            }
+            .exchange()
+            .expectStatus().isOk
+            .returnResult(String::class.java)
+
+        val forwarded = wireMock.findAll(getRequestedFor(urlPathEqualTo("/internal/documents"))).single()
+        val requestId = forwarded.getHeader("X-Request-Id")
+        assertEquals(requestId, UUID.fromString(requestId).toString())
+        assertEquals(requestId, response.responseHeaders.getFirst("X-Request-Id"))
+        assertEquals(hmac("$requestId:acme:u7"), forwarded.getHeader("X-Internal-Service-Token"))
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["platform_admin", "tenant_admin", "tenant_user"])
+    fun `forwards the role claim of the token as X-User-Role`(role: String) {
+        stubDocumentList()
+
+        webTestClient.get()
+            .uri("/api/v1/documents")
+            .headers {
+                it.setBearerAuth(GatewayTestInfra.token(extraClaims = mapOf("role" to role)))
+                it.set("X-User-Role", "platform_admin")
+            }
+            .exchange()
+            .expectStatus().isOk
+
+        val forwarded = wireMock.findAll(getRequestedFor(urlPathEqualTo("/internal/documents"))).single()
+        assertEquals(listOf(role), forwarded.header("X-User-Role").values())
     }
 
     @Test
