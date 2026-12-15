@@ -117,7 +117,7 @@ class AdminControllerTest : BaseIntegrationTest() {
 
     @Test
     fun `POST cache clear tenant should clear tenant cache`() {
-        mockMvc.perform(post("/internal/cache/clear/tenant-1"))
+        mockMvc.perform(post("/internal/cache/clear/tenant-1", "tenant-1"))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.success").value(true))
             .andExpect(jsonPath("$.entriesCleared").value(10))
@@ -144,7 +144,7 @@ class AdminControllerTest : BaseIntegrationTest() {
     fun `GET tenant usage delegates query stats to analytics-service`() {
         insertTestData()
 
-        mockMvc.perform(get("/internal/tenants/tenant-1/usage"))
+        mockMvc.perform(get("/internal/tenants/tenant-1/usage", "tenant-1"))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.tenantId").value("tenant-1"))
             .andExpect(jsonPath("$.documentCount").value(2))
@@ -154,7 +154,7 @@ class AdminControllerTest : BaseIntegrationTest() {
 
     @Test
     fun `GET tenant usage for non-existent tenant should return zeros`() {
-        mockMvc.perform(get("/internal/tenants/non-existent/usage"))
+        mockMvc.perform(get("/internal/tenants/non-existent/usage", "non-existent"))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.documentCount").value(0))
             .andExpect(jsonPath("$.totalQueries").value(3))  // from mocked analytics client
@@ -167,7 +167,7 @@ class AdminControllerTest : BaseIntegrationTest() {
             totalQueries = 10L, queriesLast24h = 5L, cacheHitRate = 0.5
         )
 
-        mockMvc.perform(get("/internal/tenants/tenant-1/usage"))
+        mockMvc.perform(get("/internal/tenants/tenant-1/usage", "tenant-1"))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.cacheHitRate").value(0.5))
     }

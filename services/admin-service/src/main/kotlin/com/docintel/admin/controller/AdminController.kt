@@ -1,6 +1,8 @@
 package com.docintel.admin.controller
 
+import com.docintel.admin.domain.CoarseRole
 import com.docintel.admin.dto.*
+import com.docintel.admin.error.UnknownRoleException
 import com.docintel.admin.service.ActiveModelsService
 import com.docintel.admin.service.CacheService
 import com.docintel.admin.service.HealthService
@@ -9,6 +11,8 @@ import com.docintel.admin.service.PlatformSettingsService
 import com.docintel.admin.service.StatsService
 import com.docintel.admin.service.TenantManagementService
 import com.docintel.admin.service.UserPreferencesService
+import com.docintel.admin.tenant.TenantContextHolder
+import com.docintel.admin.tenant.toCaller
 import jakarta.validation.Valid
 import org.springframework.http.ResponseEntity
 import org.springframework.validation.annotation.Validated
@@ -126,7 +130,8 @@ class AdminController(
     }
 
     /**
-     * Update a user's role within a tenant.
+     * Update a user's role within a tenant. Who may assign which role is RoleAssignmentPolicy;
+     * an unknown role name is 400 UNKNOWN_ROLE.
      */
     @PutMapping("/tenants/{tenantId}/users/{userId}/role")
     fun updateUserRole(
@@ -134,9 +139,9 @@ class AdminController(
         @PathVariable userId: String,
         @RequestBody req: UpdateUserRoleRequest
     ): ResponseEntity<Void> {
-        val updated = tenantManagementService.updateUserRole(tenantId, userId, req)
-        return if (updated) ResponseEntity.ok().build()
-        else ResponseEntity.badRequest().build()
+        val requestedRole = CoarseRole.fromWireName(req.role) ?: throw UnknownRoleException(req.role)
+        tenantManagementService.updateUserRole(TenantContextHolder.get().toCaller(), tenantId, userId, requestedRole)
+        return ResponseEntity.ok().build()
     }
 
     // -----------------------------------------------------------------------
@@ -162,7 +167,8 @@ class AdminController(
         ResponseEntity.ok(platformSettingsService.updatePlatformSettings(req))
 
     // -----------------------------------------------------------------------
-    // Tenant-level model settings (tenant_admin for own tenant — enforced by OPA)
+    // Tenant-level model settings (tenant_admin for own tenant — permission enforced by OPA,
+    // tenant by OPA and TenantScopeInterceptor)
     // -----------------------------------------------------------------------
 
     /**

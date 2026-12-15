@@ -24,6 +24,15 @@ CREATE TABLE IF NOT EXISTS admin.user_preferences (
     PRIMARY KEY (user_id, tenant_id, key)
 );
 
+-- Mirrors config/postgres/init.sql; TenantManagementService.deleteTenant deletes from it.
+CREATE TABLE IF NOT EXISTS admin.users (
+    id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id  VARCHAR(64) REFERENCES admin.tenants(id),
+    email      VARCHAR(255) NOT NULL UNIQUE,
+    roles      TEXT[] DEFAULT '{}',
+    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Unqualified alias — admin-service sets search_path = admin, ... so plain
 -- "tenants" resolves here in the test container as well.
 SET search_path = admin, documents, public;
