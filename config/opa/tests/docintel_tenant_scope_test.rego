@@ -117,34 +117,23 @@ test_tenant_admin_cannot_list_the_users_of_another_tenant if {
 }
 
 # ---------------------------------------------------------------------------
-# The tenant segment cannot be disguised
+# Non-normalised paths. The gateway firewall rejects these before OPA is
+# asked; these tests pin what the policy alone would answer.
 # ---------------------------------------------------------------------------
 
-test_tenant_admin_cannot_reach_another_tenant_through_a_dot_dot_segment if {
+# Denied by the route globs, not by tenant scope: "*" does not cross ".".
+test_route_globs_do_not_match_a_dot_dot_path_into_another_tenant if {
 	not authz.allow with input as {
 		"user": user("alpha", tenant_admin_roles),
 		"request": {"method": "GET", "path": "/api/v1/tenants/alpha/../beta/users"},
 	}
 }
 
-test_tenant_admin_cannot_use_a_dot_segment_in_a_tenant_path if {
-	not authz.allow with input as {
-		"user": user("alpha", tenant_admin_roles),
-		"request": {"method": "GET", "path": "/api/v1/tenants/alpha/./users"},
-	}
-}
-
-test_tenant_admin_cannot_shift_the_tenant_segment_with_a_double_slash if {
+# Denied by tenant scope: the segment after the prefix is "", not "alpha".
+test_a_double_slash_before_the_tenant_names_no_tenant if {
 	not authz.allow with input as {
 		"user": user("alpha", tenant_admin_roles),
 		"request": {"method": "GET", "path": "/api/v1/tenants//beta/users"},
-	}
-}
-
-test_tenant_admin_cannot_use_an_empty_segment_inside_their_own_tenant_path if {
-	not authz.allow with input as {
-		"user": user("alpha", tenant_admin_roles),
-		"request": {"method": "GET", "path": "/api/v1/tenants/alpha//users"},
 	}
 }
 
@@ -159,6 +148,55 @@ test_tenant_admin_trailing_slash_on_own_tenant_route_is_allowed if {
 	authz.allow with input as {
 		"user": user("alpha", tenant_admin_roles),
 		"request": {"method": "GET", "path": "/api/v1/tenants/alpha/users/"},
+	}
+}
+
+# ---------------------------------------------------------------------------
+# Semantic cache clearing
+# ---------------------------------------------------------------------------
+
+cache_clear(caller, path) if {
+	authz.allow with input as {"user": caller, "request": {"method": "POST", "path": path}}
+}
+
+test_tenant_admin_cannot_clear_every_tenants_cache if {
+	not cache_clear(user("alpha", tenant_admin_roles), "/api/v1/admin/cache/clear")
+}
+
+test_platform_admin_clears_every_tenants_cache if {
+	cache_clear(user("platform", platform_admin_roles), "/api/v1/admin/cache/clear")
+}
+
+test_tenant_admin_clears_their_own_tenants_cache if {
+	cache_clear(user("alpha", tenant_admin_roles), "/api/v1/admin/cache/clear/alpha")
+}
+
+test_tenant_admin_cannot_clear_another_tenants_cache if {
+	not cache_clear(user("alpha", tenant_admin_roles), "/api/v1/admin/cache/clear/beta")
+}
+
+test_tenant_admin_cannot_clear_another_numeric_tenants_cache if {
+	cache_clear(user("1001", tenant_admin_roles), "/api/v1/admin/cache/clear/1001")
+	not cache_clear(user("1001", tenant_admin_roles), "/api/v1/admin/cache/clear/2002")
+}
+
+test_tenant_admin_cannot_clear_a_cache_with_an_empty_tenant_segment if {
+	not cache_clear(user("alpha", tenant_admin_roles), "/api/v1/admin/cache/clear/")
+}
+
+test_platform_admin_clears_any_tenants_cache if {
+	cache_clear(user("platform", platform_admin_roles), "/api/v1/admin/cache/clear/beta")
+}
+
+test_tenant_user_cannot_clear_their_own_tenants_cache if {
+	not cache_clear(user("alpha", tenant_user_roles), "/api/v1/admin/cache/clear/alpha")
+}
+
+# Left as is (backlog): cache stats are global, not per tenant.
+test_tenant_admin_still_reads_the_global_cache_stats if {
+	authz.allow with input as {
+		"user": user("alpha", tenant_admin_roles),
+		"request": {"method": "GET", "path": "/api/v1/admin/cache/stats"},
 	}
 }
 

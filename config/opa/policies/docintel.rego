@@ -166,14 +166,17 @@ route_requires_role(method, path, "admin:rw") {
     glob.match("/api/v1/admin*", [], path)
 }
 
-# Cache management — tenant_admin can manage their own tenant's cache
+# Cache management — tenant_admin can clear their own tenant's cache.
+# POST /api/v1/admin/cache/clear (no tenant) drops every tenant's cache and
+# falls to the admin:rw rule above. The tenant in /cache/clear/{tenant} is
+# checked by tenant_scope_satisfied below.
 route_requires_role(method, path, "admin.cache:rw") {
     method == "GET"
     glob.match("/api/v1/admin/cache/stats*", [], path)
 }
 route_requires_role(method, path, "admin.cache:rw") {
     method == "POST"
-    glob.match("/api/v1/admin/cache/clear*", [], path)
+    glob.match("/api/v1/admin/cache/clear/*", [], path)
 }
 
 # Tenant settings — read/write (tenant_admin + platform_admin)
@@ -279,19 +282,35 @@ is_internal_only_path(path) {
 # ---------------------------------------------------------------------------
 # Tenant scope
 #
-# A /api/v1/tenants/{tenant}/... path names a tenant. The route rules above
-# say which permission a route needs; this says which tenant it may name: the
-# user's own, unless the user holds admin:rw (platform admin). Without it a
-# tenant_admin could read or change any other tenant, or grant roles there.
-# admin-service checks the same rule again (TenantScopeInterceptor).
+# A path that starts with one of tenant_path_prefixes names a tenant in the
+# segment right after the prefix. The route rules above say which permission
+# a route needs; this says which tenant it may name: the user's own, unless
+# the user holds admin:rw (platform admin). Without it a tenant_admin could
+# read or change any other tenant, grant roles there, or clear its cache.
 #
-# A tenant path with an empty ("//"), "." or ".." segment is refused for
-# non-platform users, so the tenant segment checked here is the one the
-# backend resolves after path normalisation.
+# Paths are not normalised here. The gateway's Spring Security firewall
+# rejects "//", "/./", "/../", ";" and encoded "/" or "." before OPA is asked
+# (GatewayIntegrationTest), and "*" in the route globs below does not cross
+# "." (glob.match with [] delimiters defaults to ["."]).
 # ---------------------------------------------------------------------------
 
+# Keep in step with TENANT_PATH_PREFIXES in the gateway's
+# OpaAuthorizationFilter.kt, which keeps the same segment out of the
+# decision-cache key normalisation.
+tenant_path_prefixes := {
+    "/api/v1/tenants/",
+    "/api/v1/admin/cache/clear/",
+}
+
 is_tenant_path(path) {
-    startswith(path, "/api/v1/tenants/")
+    some prefix in tenant_path_prefixes
+    startswith(path, prefix)
+}
+
+path_tenant(path) = tenant {
+    some prefix in tenant_path_prefixes
+    startswith(path, prefix)
+    tenant := split(substring(path, count(prefix), -1), "/")[0]
 }
 
 tenant_scope_satisfied {
@@ -303,22 +322,7 @@ tenant_scope_satisfied {
 }
 
 tenant_scope_satisfied {
-    segments := split(input.request.path, "/")
-    segments[4] == input.user.tenant_id
-    not has_ambiguous_segment(segments)
-}
-
-has_ambiguous_segment(segments) {
-    some i
-    segments[i] in {".", ".."}
-}
-
-# An empty segment anywhere except a trailing slash.
-has_ambiguous_segment(segments) {
-    some i
-    segments[i] == ""
-    i > 0
-    i < count(segments) - 1
+    path_tenant(input.request.path) == input.user.tenant_id
 }
 
 # ---------------------------------------------------------------------------
