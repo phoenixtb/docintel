@@ -36,9 +36,10 @@ services:
       - "8001:8001"
 
   # Expose data-loader for E2E test setup (dataset seeding) and local dev tooling.
+  # Loopback by default; DATA_PLANE_BIND in .env widens it (see .env.example).
   data-loader:
     ports:
-      - "8002:8002"
+      - "${DATA_PLANE_BIND:-127.0.0.1}:8002:8002"
 
   # redis: not exposed to host — internal only (no auth equivalent to HMAC here)
   # Access via: docker exec -it docintel-redis-1 redis-cli

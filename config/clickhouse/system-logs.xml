@@ -1,0 +1,44 @@
+<!--
+  Bounds ClickHouse's own system.*_log tables.
+
+  By default the server writes metric_log, asynchronous_metric_log, trace_log, text_log and
+  others with no retention. Over weeks of uptime metric_log alone reached ~49,000 parts and
+  3.5 GB; merging it needs more memory than the container limit, so every merge and most
+  queries failed with MEMORY_LIMIT_EXCEEDED (code 241). Neither Langfuse nor analytics-service
+  reads these tables.
+
+  remove="1" drops the section from the merged config, which disables that log.
+  Existing tables are not deleted by this file: see docs/dev/MENTAL-MODEL.md §9 runbook.
+-->
+<clickhouse>
+    <metric_log remove="1"/>
+    <asynchronous_metric_log remove="1"/>
+    <trace_log remove="1"/>
+    <text_log remove="1"/>
+    <processors_profile_log remove="1"/>
+    <query_metric_log remove="1"/>
+    <opentelemetry_span_log remove="1"/>
+    <asynchronous_insert_log remove="1"/>
+    <backup_log remove="1"/>
+    <blob_storage_log remove="1"/>
+    <error_log remove="1"/>
+    <session_log remove="1"/>
+    <query_views_log remove="1"/>
+    <query_thread_log remove="1"/>
+
+    <!-- Kept for debugging slow analytics queries and merges, with retention. -->
+    <query_log replace="1">
+        <database>system</database>
+        <table>query_log</table>
+        <partition_by>toYYYYMM(event_date)</partition_by>
+        <ttl>event_date + INTERVAL 7 DAY DELETE</ttl>
+        <flush_interval_milliseconds>7500</flush_interval_milliseconds>
+    </query_log>
+    <part_log replace="1">
+        <database>system</database>
+        <table>part_log</table>
+        <partition_by>toYYYYMM(event_date)</partition_by>
+        <ttl>event_date + INTERVAL 7 DAY DELETE</ttl>
+        <flush_interval_milliseconds>7500</flush_interval_milliseconds>
+    </part_log>
+</clickhouse>

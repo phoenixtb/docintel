@@ -18,6 +18,7 @@ import org.springframework.web.server.ServerWebExchange
 import reactor.core.publisher.Mono
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 
 /**
@@ -161,11 +162,48 @@ class TenantFilterTest {
     }
 
     @Test
+    fun `removes every inbound X-User, X-Tenant, X-Org and X-Internal header whatever its case`() {
+        val request = get()
+            .header("X-User-Department", "finance")
+            .header("x-user-region", "eu")
+            .header("X-Org-Id", "victim-org")
+            .header("X-TENANT-PLAN", "enterprise")
+            .header("X-Internal-Service-Token", "forged")
+            .build()
+
+        runWithJwt(request, jwt("tenant_id" to "acme"))
+
+        val names = forwardedRequest().headers.keys.map { it.lowercase() }
+        listOf("x-user-department", "x-user-region", "x-org-id", "x-tenant-plan", "x-internal-service-token")
+            .forEach { assertFalse(it in names, "$it must not be forwarded") }
+    }
+
+    @Test
+    fun `sets X-User-Role from the role claim, replacing a client-supplied one`() {
+        val request = get().header(TenantFilter.USER_ROLE_HEADER, "platform_admin").build()
+
+        runWithJwt(request, jwt("tenant_id" to "acme", "role" to "tenant_admin"))
+
+        assertEquals(listOf("tenant_admin"), forwardedRequest().headers[TenantFilter.USER_ROLE_HEADER])
+    }
+
+    @Test
+    fun `sets X-User-Role to tenant_user when the token has no role claim`() {
+        val request = get().header(TenantFilter.USER_ROLE_HEADER, "platform_admin").build()
+
+        runWithJwt(request, jwt("tenant_id" to "acme"))
+
+        assertEquals(listOf("tenant_user"), forwardedRequest().headers[TenantFilter.USER_ROLE_HEADER])
+    }
+
+    @Test
     fun `routes a request without a security context as tenant default with no user identity`() {
         // Only the "dev" profile, which permits every request, reaches this path.
         val request = get()
             .header(TenantFilter.TENANT_HEADER, "acme")
             .header(TenantFilter.USER_ID_HEADER, "spoofed")
+            .header(TenantFilter.USER_ROLE_HEADER, "platform_admin")
+            .header("X-Org-Id", "victim-org")
             .build()
 
         runWithoutSecurityContext(request)
@@ -173,6 +211,8 @@ class TenantFilterTest {
         val headers = forwardedRequest().headers
         assertEquals(TenantFilter.DEFAULT_TENANT, headers.getFirst(TenantFilter.TENANT_HEADER))
         assertNull(headers.getFirst(TenantFilter.USER_ID_HEADER))
+        assertEquals(listOf("tenant_user"), headers[TenantFilter.USER_ROLE_HEADER])
+        assertNull(headers.getFirst("X-Org-Id"))
     }
 
     @Test

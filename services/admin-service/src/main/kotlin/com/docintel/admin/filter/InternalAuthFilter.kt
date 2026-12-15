@@ -12,18 +12,18 @@ import org.springframework.stereotype.Component
 import org.springframework.web.filter.OncePerRequestFilter
 
 /**
- * Unified authentication filter for admin-service.
- *
- * The API gateway rewrites /api/v1/admin/X to /internal/X, so this service
- * receives both gateway-proxied user requests (X-User-Id) and direct
- * service-to-service calls (X-Internal-Service-Token + HMAC).
+ * Authenticates every request to admin-service by its X-Internal-Service-Token
+ * (docs/contracts/internal-auth.md).
  *
  * Rules:
- *   /actuator/   — open
- *   everything else:
- *     1. X-Internal-Service-Token present → validate HMAC (fail-secure if no secret)
- *     2. X-User-Id present → gateway-proxied user request, allow through
- *     3. Neither → 403
+ *   /actuator, /v3/api-docs, /swagger-ui — open (health probes, metrics, OpenAPI export)
+ *   everything else — a valid token is required, in either form:
+ *     gateway-proxied: HMAC("{X-Request-Id}:{X-Tenant-Id}:{X-User-Id}")
+ *     service-to-service: HMAC(":{X-Tenant-Id}:")
+ *   No token, a token that matches neither form, or no configured secret → 403 FORBIDDEN.
+ *
+ * Identity headers (X-Tenant-Id, X-User-*) are trusted only because a request that reaches
+ * the controllers carried a token; a bare X-User-Id proves nothing about who sent it.
  */
 @Component
 @Order(1)
@@ -46,41 +46,32 @@ class InternalAuthFilter(
             return
         }
 
-        val token  = request.getHeader("X-Internal-Service-Token")
-        val userId = request.getHeader("X-User-Id")
-
-        when {
-            !token.isNullOrBlank() -> {
-                if (secret.isBlank()) {
-                    log.error("INTERNAL_GATEWAY_SECRET not configured — rejecting service call to '{}' (fail-secure)", path)
-                    forbidden(response, "Internal auth secret not configured")
-                    return
-                }
-                val requestId = request.getHeader("X-Request-Id") ?: ""
-                val tenantId  = request.getHeader("X-Tenant-Id")  ?: ""
-                val gwUserId  = userId ?: ""
-
-                val gatewayValid = HmacUtils.verify(token, requestId, tenantId, gwUserId, secret)
-                val serviceValid = HmacUtils.verify(token, "",         tenantId, "",       secret)
-
-                if (!gatewayValid && !serviceValid) {
-                    log.warn("Invalid X-Internal-Service-Token for '{}' (tenant={})", path, tenantId)
-                    forbidden(response, "Invalid X-Internal-Service-Token")
-                    return
-                }
-                filterChain.doFilter(request, response)
-            }
-
-            !userId.isNullOrBlank() -> {
-                filterChain.doFilter(request, response)
-            }
-
-            else -> {
-                log.warn("Request to '{}' rejected: no X-User-Id or X-Internal-Service-Token", path)
-                forbidden(response, "Missing authentication headers. Use API Gateway or provide X-Internal-Service-Token.")
-                return
-            }
+        if (secret.isBlank()) {
+            log.error("INTERNAL_GATEWAY_SECRET not configured — rejecting request to '{}' (fail-secure)", path)
+            forbidden(response, "Internal auth secret not configured")
+            return
         }
+
+        val token = request.getHeader("X-Internal-Service-Token")
+        if (token.isNullOrBlank()) {
+            log.warn("Request to '{}' rejected: no X-Internal-Service-Token", path)
+            forbidden(response, "Missing X-Internal-Service-Token. Use the API Gateway or a service token.")
+            return
+        }
+
+        val requestId = request.getHeader("X-Request-Id") ?: ""
+        val tenantId  = request.getHeader("X-Tenant-Id")  ?: ""
+        val userId    = request.getHeader("X-User-Id")    ?: ""
+
+        val gatewayValid = HmacUtils.verify(token, requestId, tenantId, userId, secret)
+        val serviceValid = HmacUtils.verify(token, "",        tenantId, "",     secret)
+
+        if (!gatewayValid && !serviceValid) {
+            log.warn("Invalid X-Internal-Service-Token for '{}' (tenant={})", path, tenantId)
+            forbidden(response, "Invalid X-Internal-Service-Token")
+            return
+        }
+        filterChain.doFilter(request, response)
     }
 
     private fun forbidden(response: HttpServletResponse, message: String) {

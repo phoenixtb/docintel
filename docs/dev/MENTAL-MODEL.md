@@ -116,17 +116,23 @@ Settings come from the environment. `.env.example` holds labelled dev defaults, 
 
 ### Tenancy and internal auth
 
-The idea to own: **identity is decided once, at the gateway, from the validated JWT; backends trust
-only headers the gateway signed.**
+The idea to own: **identity is decided once, at the gateway, from the validated JWT; a backend
+trusts identity headers only on a request that carries a valid internal token.**
 
 Gateway filter chain for a routed request (order values in brackets):
 1. Spring Security verifies the bearer JWT against the IdP's JWKS (`jwk-set-uri`); none or
    invalid → 401 `UNAUTHORIZED`.
-2. `RequestCorrelationFilter` [`HIGHEST_PRECEDENCE`] sets `X-Request-Id`.
-3. `TenantFilter` [-100] removes every client-supplied identity header (`X-Tenant-Id`,
-   `X-User-Id/-Email/-Name/-Roles/-Clearance`) and sets them from the claims `tenant_id`, `sub`,
-   `email`, `name`, `roles`, `clearance`. A JWT without a non-blank `tenant_id` gets 403
-   `TENANT_CLAIM_MISSING`: a fallback tenant would pool every such caller into one tenant's data.
+2. `RequestCorrelationFilter` [`HIGHEST_PRECEDENCE`] keeps a client `X-Request-Id` only if it is
+   1–64 characters of `[A-Za-z0-9._-]`, else sets a UUID: the id is signed (step 4), and a `:` in
+   it would shift the signed fields.
+3. `TenantFilter` [-100] removes every inbound header named `X-User-*`, `X-Tenant-*`, `X-Org-*`
+   or `X-Internal-*` (any case), then sets `X-Tenant-Id`, `X-User-Id/-Email/-Name`,
+   `X-User-Role`, `X-User-Roles` and `X-User-Clearance` from the claims. Prefix stripping, not a
+   list, because backends read headers the gateway never sets (`X-User-Department`, `X-Org-Id`);
+   a named list would let a client supply them. `X-User-Role` is the action's `role` claim when it is
+   `platform_admin`, `tenant_admin` or `tenant_user`, else `tenant_user` (`CoarseRole`). A JWT
+   without a non-blank `tenant_id` gets 403 `TENANT_CLAIM_MISSING`: a fallback tenant would pool
+   every such caller into one tenant's data.
 4. `InternalAuthFilter` [-99] adds `X-Internal-Service-Token` = HMAC-SHA256 of
    `{requestId}:{tenantId}:{userId}` keyed with `INTERNAL_GATEWAY_SECRET`; without the secret
    every request gets 503 (fail-secure).
@@ -139,8 +145,30 @@ Gateway filter chain for a routed request (order values in brackets):
    `;` and encoded `/` or `.`.
 6. `QuotaEnforcementFilter` [-97] checks Redis quotas on uploads and queries → 429.
 
-The `dev` profile permits every request without a JWT; requests then carry tenant `default` and
-no user identity. Per-tenant isolation behind the gateway:
+Service-to-service calls sign the tenant alone: HMAC of `:{tenantId}:`. Every backend accepts
+either form (`verify_request_token` in Python, the same pair of checks in the Kotlin
+`InternalAuthFilter`); anything else is 403 `FORBIDDEN`. Only health, metrics and API docs are
+open, plus rag-service's `/` and `/models`. That closes the network, not just the gateway: a
+container on the compose network can no longer act as a tenant by naming a user in a header.
+Every verifier refuses a `:` in the request id, tenant id or user id, because the fields are
+joined by an unescaped `:`; Zitadel user ids are numeric, and a tenant id with `:` fails closed.
+The token signs neither the role nor the other headers and never expires; header set, forms, open
+paths and limitations are in [contracts/internal-auth.md](../contracts/internal-auth.md).
+
+`X-User-Role` decides how far a request reaches:
+
+| `X-User-Role` | Postgres (RLS via `TenantContextFilter` → `app.user_role`) | analytics `/analytics/*` reads |
+|---|---|---|
+| `platform_admin` | every policy lets it through: all tenants' rows | global aggregates |
+| anything else, or absent (service calls) | the `X-Tenant-Id` tenant only | the `X-Tenant-Id` tenant; none → 403 |
+
+Because the gateway forwards the `role` claim, platform admins see global admin-service stats, the
+full tenant list and global analytics, not only their own tenant's. `default` is an ordinary tenant
+id everywhere. data-loader and analytics take the
+tenant of a write only from the verified `X-Tenant-Id`; a body `tenant_id` is ignored.
+
+The `dev` profile permits every request without a JWT; requests then carry tenant `default`, role
+`tenant_user` and no user identity. Per-tenant isolation behind the gateway:
 - PostgreSQL row-level security, with session variables set by `TenantAwareDataSource`;
 - per-tenant Qdrant collections (`documents_{tenant}`);
 - per-tenant buckets.
@@ -168,21 +196,30 @@ platform-only handlers (`POST /tenants`, `PUT,DELETE /tenants/{id}`, platform se
 `/admin/model-profiles/{id}`, the all-tenants cache clear) rely on OPA's `admin:rw` alone. The
 per-route list is in the contract.
 
+Qdrant (no API key) and data-loader publish their host ports on `DATA_PLANE_BIND`, loopback by
+default (`docker-compose.yml`, `docker-compose.override.yml`).
+
 | File | Role |
 |---|---|
 | `services/api-gateway/.../config/SecurityConfig.kt` | JWT resource-server chain (`!dev`), permit-all chain (`dev`), CORS |
 | `services/api-gateway/.../config/JwtDecoderConfig.kt` | Nimbus decoder with a Caffeine cache keyed by token hash |
-| `services/api-gateway/.../filter/TenantFilter.kt` | claims → identity headers; header stripping; `TENANT_CLAIM_MISSING` |
-| `services/api-gateway/.../filter/InternalAuthFilter.kt` | HMAC service token |
-| `services/api-gateway/.../filter/OpaAuthorizationFilter.kt` | OPA call behind a circuit breaker; decision cache and its key |
+| `services/api-gateway/.../filter/RequestCorrelationFilter.kt` | `X-Request-Id` shape check or a fresh UUID |
+| `services/api-gateway/.../filter/TenantFilter.kt` | header stripping by prefix; claims → identity headers; `TENANT_CLAIM_MISSING` |
+| `services/api-gateway/.../filter/CoarseRole.kt` | `role` claim → the three values forwarded as `X-User-Role` |
+| `services/api-gateway/.../filter/InternalAuthFilter.kt` | gateway-style token |
 | `services/api-gateway/.../error/ErrorEnvelope.kt` | `{"error":{"code","message","request_id"}}` for every gateway-emitted error |
+| `services/{document,admin}-service/.../filter/InternalAuthFilter.kt` | token required on every non-actuator, non-docs path |
+| `services/{document,admin}-service/.../tenant/TenantContextFilter.kt` | `X-Tenant-Id`, `X-User-Role`, `X-User-Id` → RLS session variables |
+| `services/data-loader/src/api/main.py`, `services/analytics-service-py/src/main.py`, `services/ingestion-service/src/api/main.py`, `services/rag-service/src/api/dependencies.py` | `require_internal_token`, a thin dependency over `verify_request_token` |
+| `services/analytics-service-py/src/main.py` `_resolve_tenant` | tenant scope of aggregate reads |
+| `services/api-gateway/.../filter/OpaAuthorizationFilter.kt` | OPA call behind a circuit breaker; decision cache and its key |
 | `config/opa/policies/docintel.rego` | route → permission rules, internal-only backstop, `tenant_scope_satisfied` |
 | `config/opa/tests/*.rego` | `opa test` suites; CI job `opa-policies` runs them with the compose OPA image |
 | `services/admin-service/.../domain/TenantScopePolicy.kt`, `RoleAssignmentPolicy.kt` | the two admin rules as plain Kotlin, typed results |
 | `services/admin-service/.../tenant/TenantScopeInterceptor.kt` | applies `TenantScopePolicy` to any handler with a `{tenantId}` path variable |
 | `services/admin-service/.../service/ZitadelService.kt` | Zitadel lookups and grant writes; every role-change call fails loudly (`remote`) |
 | `services/admin-service/.../error/GlobalExceptionHandler.kt` | maps the typed denials and failures to 403/400/404/502 codes |
-| `lib/docintel-common/docintel_common/internal_auth.py` | Python side: verifies the HMAC |
+| `lib/docintel-common/docintel_common/internal_auth.py` | Python token compute; one-form and either-form verify; the `:` rule |
 | `config/zitadel/actions-v2/main.py` | Zitadel action that puts `tenant_id`, `role`, `roles`, `clearance` into every token; `GROUP_ROLES` maps roles to permissions |
 
 ## 4. Flows
@@ -264,6 +301,8 @@ Trigger: `DELETE /internal/documents/{id}`, which returns 202.
   `ingestion.complete`.
 - [contracts/admin-authorisation.md](../contracts/admin-authorisation.md): tenant scope,
   which check guards which admin route, role-assignment table, admin authorisation error codes.
+- [contracts/internal-auth.md](../contracts/internal-auth.md): identity headers, the internal
+  token's two forms, open paths, rejection, limitations.
 - REST: `docs/api/openapi.json` (generated by `scripts/generate-openapi.py`).
 - document-service schema: Flyway `services/document-service/src/main/resources/db/migration/`.
   - `deletion_tasks.object_store_done` comes from V6.
@@ -359,10 +398,22 @@ Examples: `tests/chat.spec.ts`, `tests/auth.spec.ts`.
 | Missing source object is terminal; outages are retried | `test_missing_source_object_fails_document_and_acks_without_retry`, `test_object_store_outage_fails_document_but_leaves_message_for_redelivery` |
 | `files.available` carries `objectPath` end to end | `test_publishes_object_path_of_the_uploaded_file`; `StreamConsumerTest` "FilesAvailableConsumer should carry the data-loader objectPath …" |
 | Retired MinIO entries are dropped from OpenTofu state, nothing else | `tests/scripts/test_start_helpers_minio_state.bats` |
+| Every long-running service has a memory limit, reservations stay below limits (with the GPU overlay), JVM heaps follow the limit | `tests/scripts/test_compose_memory_limits.py` |
+| ClickHouse mounts the config that bounds its system log tables | `test_clickhouse_bounds_its_own_system_logs` in `tests/scripts/test_compose_memory_limits.py` |
 | The gateway verifies JWT signatures against the JWKS; no token or a forged one gets 401 | `GatewayIntegrationTest` "rejects a request without a bearer token with 401", "rejects a token whose signature does not match the published key with 401" |
 | A JWT without `tenant_id` never reaches a backend | `GatewayIntegrationTest` "rejects a token without a tenant_id claim with 403 before reaching any backend"; `TenantFilterTest` "rejects a JWT …" (two) |
-| Client-supplied identity headers never reach a backend | `TenantFilterTest` "overwrites a client-supplied X-Tenant-Id …", "drops client-supplied identity headers …", "replaces every client-supplied identity header …"; `GatewayIntegrationTest` "does not forward a client-supplied X-User-Email …" |
-| Backends can verify the gateway's HMAC | `GatewayIntegrationTest` "signs forwarded requests with an HMAC …"; `InternalAuthFilterTest` |
+| Client-supplied identity headers never reach a backend | `TenantFilterTest` "overwrites a client-supplied X-Tenant-Id …", "drops client-supplied identity headers …", "replaces every client-supplied identity header …", "removes every inbound X-User, X-Tenant, X-Org and X-Internal header whatever its case"; `GatewayIntegrationTest` "does not forward a client-supplied X-User-Email …", "never forwards client-supplied role, department, org or internal-token headers" |
+| The backend receives the token's coarse role, never the client's | `GatewayIntegrationTest` "forwards the role claim of the token as X-User-Role" (all three roles); `TenantFilterTest` "sets X-User-Role …" (two); `CoarseRoleTest` |
+| Backends can verify the gateway's HMAC | `GatewayIntegrationTest` "signs forwarded requests with an HMAC …"; api-gateway `InternalAuthFilterTest` |
+| A client request id cannot shift the signed fields | `RequestCorrelationFilterTest`; `GatewayIntegrationTest` "replaces a client request id containing a colon before signing"; `InternalAuthFilterTest` "rejects a token whose signed fields are shifted across a colon" (each service); `lib/docintel-common/tests/test_internal_auth.py` `test_a_token_over_a_colon_request_id_cannot_be_replayed_with_shifted_fields` |
+| document- and admin-service refuse a bare `X-User-Id` and tampered, replayed or unsigned tokens, accept both token forms, keep actuator open | `InternalAuthFilterTest` in each service |
+| The filter is registered in front of real controllers | document-service `InternalAuthFilterRegistrationTest`; admin-service `AdminControllerTest` "refuses a controller request that carries no internal token" |
+| ingestion accepts document-service's service token for vector deletion | `services/ingestion-service/tests/test_internal_token.py` `test_deletes_tenant_vectors_for_document_service` |
+| Every rag-service `/internal/*` route needs the token; admin-service's conversation purge is accepted and the raw secret is not | `services/rag-service/tests/test_internal_routes_auth.py` |
+| A non-ASCII token is a 403, not a 500 | `test_internal_auth.py` `test_non_ascii_token_is_a_refusal_not_an_exception`; ingestion `test_refuses_a_non_ascii_token_with_403_not_500` |
+| data-loader requires the token on every route but `/health` and `/metrics`, and takes the tenant only from the verified header | `services/data-loader/tests/test_api.py` `test_rejects_a_forged_user_id_without_a_token`, `test_start_load_uses_the_verified_tenant_and_ignores_a_body_tenant_id`, `test_start_load_without_a_tenant_header_is_refused_even_with_a_body_tenant_id` |
+| analytics requires the token on every route but `/health` and `/metrics`, and records events under the verified tenant | `services/analytics-service-py/tests/test_main.py` `TestInternalToken`, `TestEventTenant` |
+| Only `platform_admin` reads unfiltered analytics; a read without a tenant is 403; `default` is scoped like any tenant | `test_main.py` `TestRoleAwareTenantScoping` |
 | OPA denial blocks the request | `GatewayIntegrationTest` "returns 403 when OPA denies the request" |
 | OPA denies a tenant admin every route of another tenant, and a tenant user every tenant route; a platform admin reaches every tenant | `config/opa/tests/docintel_tenant_scope_test.rego` `test_tenant_admin_is_denied_every_route_of_another_tenant`, `test_tenant_user_is_denied_every_tenant_route_of_their_own_tenant`, `test_platform_admin_is_allowed_every_tenant_route_of_any_tenant`, `test_tenant_admin_is_allowed_every_admin_route_of_their_own_tenant` |
 | `;`, `%2F`, `%2E`, `//`, `/./` and `/../` in a tenant path never reach OPA or a backend (Spring Security firewall, 400) | `GatewayIntegrationTest` "rejects a non-normalised tenant path before OPA or any backend" (nine paths), control "routes a well-formed tenant path to admin-service" |
@@ -449,6 +500,38 @@ Open decisions:
     open with "the documents do not contain…". A prompt change needs a full-generation run on
     both engines, not only `--retrieval-only`, and the normal run's teardown deletes the
     `e2e` corpus, so compare runs with `--no-setup` on one seeding.
+- **Memory budget: everything shares one 16 GB host (Ubuntu) or a 10 GiB Docker VM (Mac).**
+  - Measured peaks (2026-10-11, harness seeding 715 documents, then a 40-page PDF with tables):
+    the stack totals about 6 GB.
+
+    | Service | Peak | Limit |
+    |---|---|---|
+    | ingestion-service (docling, OCR off) | 1.9 GB | `INGESTION_MEMORY_LIMIT`, default 3G |
+    | clickhouse | 1.0 GB | 1536M |
+    | langfuse-web | 1.0 GB | 2G |
+    | rag-service | 0.7 GB | 1536M |
+    | document-service | 0.6 GB | 1G |
+    | api-gateway | 0.4 GB | 768M |
+    | admin-service | 0.35 GB | 768M |
+    | data-loader | 0.3 GB | 1G |
+
+  - Limits sit at about 1.5–2 times the peak, so a runaway service is OOM-killed inside its own
+    container instead of taking the host's memory, where the kernel would pick LMForge's
+    `llama-server` (seen 2026-10-11).
+  - The Ubuntu host also runs LMForge: about 6 GB with qwen3.5:2b, of which 2 GiB is the chat
+    prompt cache (`LMFORGE_LLAMACPP_CACHE_RAM_MIB`).
+  - JVM services size their heap from the limit: `JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=70`.
+    Without a limit the JVM takes 25% of host RAM, about 4 GB each on Ubuntu.
+  - Reservations must stay below limits, including `docker-compose.gpu.yml`'s; Docker refuses
+    otherwise. `tests/scripts/test_compose_memory_limits.py` checks both.
+  - Raise `INGESTION_MEMORY_LIMIT` before enabling OCR or VLM page routing, and re-measure.
+- **ClickHouse fills its own memory limit with its diagnostic logs.** The server writes
+  `system.metric_log` and a dozen similar tables with no retention. After weeks of uptime
+  `metric_log` had about 49,000 parts (3.5 GB); merging it needed more than the container limit,
+  so merges and ordinary queries failed with `MEMORY_LIMIT_EXCEEDED` (code 241) and the container
+  sat at 1.5 GiB of 1.5 GiB. `config/clickhouse/system-logs.xml` disables the logs nobody reads
+  and keeps `query_log` and `part_log` for seven days; ClickHouse then idles near 0.4 GB. The
+  file does not delete tables that already exist (runbook below).
 - **Images ignore `pyproject.toml` ranges.**
   - What a Python image contains is exactly `uv.lock`, so a dependency added without `uv lock`
     fails the build.
@@ -494,6 +577,10 @@ Open decisions:
 - **Retries turned failures into a "hang".** 54 failing Playwright specs × 3 attempts × a 30 s
   timeout ran the Web UI job for 47 minutes. Playwright now runs with `retries: 0`, a 20 s test
   timeout, and the job with `timeout-minutes: 15`.
+- **`ubuntu-latest` moves; Playwright's browser builds are per OS release.** When the runner
+  image became Ubuntu 26.04, `playwright install` failed with "does not support chromium on
+  ubuntu26.04" although no code had changed. `@playwright/test` is pinned to an exact version
+  (`docs/versions.md`); a new runner image needs a Playwright release that lists it.
 - **A red first step hides the steps after it.** RAG CI stopped at lint for months, so its mypy
   step (188 errors), its tests and `rag-service.yml`'s Docker build (wrong build context) were
   broken without anyone seeing it. After fixing a gate, check that every later step really ran.
@@ -532,6 +619,7 @@ Runbook:
 | Back up the object store | `./scripts/backup.sh` → `backups/<ts>/object-store.tar.gz` |
 | Restore it | stop `object-store`; `docker run --rm -v <volume>:/data -v <dir>:/backup:ro debian:13-slim tar --xattrs --xattrs-include='user.*' -xzf /backup/object-store.tar.gz -C /data`; start it |
 | Rotate object-store keys | change both keys in `.env`; `docker compose up -d` recreates the gateway and every client |
+| Shrink a ClickHouse volume that grew before `system-logs.xml` existed | for each of `metric_log`, `asynchronous_metric_log`, `trace_log`, `text_log`, `processors_profile_log`, `query_metric_log`, `opentelemetry_span_log`, `error_log`: `docker compose exec clickhouse clickhouse-client --user … --password … -q "DROP TABLE IF EXISTS system.<table> SYNC SETTINGS max_table_size_to_drop=0"`. Langfuse (`default.*`) and analytics (`docintel_analytics.*`) tables are not touched. `system.query_log_0` is the pre-TTL `query_log`, renamed by the server; it can be dropped the same way |
 | Browse objects | WebUI `http://localhost:19001`, S3 API `http://localhost:19000` (keys from `.env`) |
 
 ## 10. Glossary
@@ -547,8 +635,9 @@ Runbook:
 | PKCE | Proof Key for Code Exchange: the SPA sends `S256(code_verifier)` with the authorization request and the verifier with the code exchange |
 | JWKS | the IdP's published public keys; the gateway verifies JWT signatures against it |
 | OPA | Open Policy Agent; answers the gateway's per-request allow/deny question |
-| Identity headers | `X-Tenant-Id` and `X-User-*`, set only by the gateway's `TenantFilter` |
-| Coarse role | `platform_admin`, `tenant_admin` or `tenant_user`: the Zitadel role key; backends read it from `X-User-Role` |
+| Identity headers | `X-Tenant-*`, `X-User-*`, `X-Org-*`: stripped from client requests and set only by the gateway's `TenantFilter` |
+| Internal token | `X-Internal-Service-Token`: HMAC over request id, tenant and user (gateway) or tenant alone (service); see `contracts/internal-auth.md` |
+| Coarse role | `platform_admin`, `tenant_admin` or `tenant_user`; the `role` claim, forwarded as `X-User-Role`, used by RLS and analytics scoping |
 | Permission | fine-grained right such as `admin.tenants.settings:rw` that a coarse role expands to (`GROUP_ROLES`); `X-User-Roles` and OPA's `input.user.roles` |
 | Tenant scope | the rule that a request may name only the caller's own tenant unless the caller is a platform admin |
 | Project grant | Zitadel's share of the DocIntel project with a tenant's organisation; it limits which role keys users of that organisation can be granted |
@@ -598,3 +687,28 @@ Runbook:
     stream.
   - Harness: abstention judged from the opening sentence.
   - document-service's cleanup-job start and cancel tests hold the job active instead of racing it.
+- **PR #8 — Playwright for the Ubuntu 26.04 runner (2026-12-16):** `@playwright/test`
+  1.58.0 → 1.66.0, pinned exactly; the Web UI job had failed on `main` at browser install.
+- **PR #9 — memory limits (2026-12-16):**
+  - Memory limits on every long-running service, sized from measured peaks; JVM heaps follow
+    their limit; the clickhouse limit raised from 1G (it peaked at 1.0 GB).
+  - ClickHouse's own system log tables disabled or given a seven-day TTL
+    (`config/clickhouse/system-logs.xml`).
+- **PR #10 — trust boundary (2026-12-16):**
+  - Gateway: every client-supplied `X-User-*`, `X-Tenant-*`, `X-Org-*` and `X-Internal-*` header is
+    removed; `X-User-Role` is set from the token's `role` claim; a client `X-Request-Id` is kept
+    only in the shape `[A-Za-z0-9._-]{1,64}`.
+  - document-service, admin-service, data-loader, analytics-service-py and rag-service's
+    `/internal/*` routes refuse any request without a valid internal token; a bare `X-User-Id`
+    no longer passes. Verifiers refuse `:` in a signed field. One shared Python verifier
+    (`docintel_common.internal_auth.verify_request_token`).
+  - data-loader and analytics take the tenant only from the signed header; analytics gives
+    unfiltered aggregates only to `platform_admin`, and `default` is an ordinary tenant id.
+  - Behaviour change: platform admins now reach backends as `platform_admin`, so row-level
+    security no longer scopes them to their own tenant and admin stats and analytics are global
+    for them.
+  - Fixed on the way: document-service's tenant vector deletion was refused by ingestion-service;
+    admin-service's conversation purge was refused by rag-service.
+  - Qdrant and data-loader host ports bind to loopback by default (`DATA_PLANE_BIND`).
+  - Contract: [internal-auth](../contracts/internal-auth.md).
+

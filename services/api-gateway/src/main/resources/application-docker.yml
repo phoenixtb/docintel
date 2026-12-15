@@ -29,9 +29,11 @@ spring:
         #
         # Deny-by-default: only the endpoints actually used by web-ui are
         # routed here. Everything else under /internal/documents/** (from-path,
-        # chunks/bulk, chunks/append, data-sources — see InternalAuthFilter and
-        # docintel.rego for the other two defense-in-depth layers) is simply
-        # not reachable through the gateway. Order matters: single-segment
+        # chunks/bulk, chunks/append, data-sources) is simply not reachable
+        # through the gateway. The second layer is is_internal_only_path in
+        # docintel.rego, which denies those paths to every end-user token.
+        # document-service's InternalAuthFilter is not a layer here: it accepts
+        # any gateway-signed request, whatever its path. Order matters: single-segment
         # literal paths (events, stats, all) must precede the generic by-id
         # route below, or Path=/api/v1/documents/* would swallow them first.
         # ---------------------------------------------------------------

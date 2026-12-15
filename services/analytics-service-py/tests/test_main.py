@@ -6,7 +6,24 @@ import pytest
 from fastapi.testclient import TestClient
 from unittest.mock import MagicMock, patch
 
+from src.config import get_settings
 from src.main import app
+from tests.auth_headers import TEST_SECRET, gateway_headers, service_headers
+
+# Every aggregate read; each one scopes through _resolve_tenant.
+READ_PATHS = sorted(
+    path
+    for path, operations in app.openapi()["paths"].items()
+    if path.startswith("/analytics/") and "get" in operations
+)
+
+
+@pytest.fixture(autouse=True)
+def internal_secret(monkeypatch):
+    monkeypatch.setenv("INTERNAL_GATEWAY_SECRET", TEST_SECRET)
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 
 @pytest.fixture
@@ -54,7 +71,7 @@ class TestQueryEventIngestion:
             "cache_hit": False,
             "source_count": 5,
         }
-        resp = client.post("/events/query", json=payload)
+        resp = client.post("/events/query", json=payload, headers=gateway_headers("alpha"))
         assert resp.status_code == 202
         mock_clickhouse.insert.assert_called_once()
         call_kwargs = mock_clickhouse.insert.call_args
@@ -70,7 +87,7 @@ class TestQueryEventIngestion:
             "cache_hit": False, "source_count": 5,
             "thinking_truncated": True,
         }
-        resp = client.post("/events/query", json=payload)
+        resp = client.post("/events/query", json=payload, headers=gateway_headers("alpha"))
         assert resp.status_code == 202
         call_kwargs = mock_clickhouse.insert.call_args
         row = call_kwargs[0][1][0]
@@ -86,7 +103,7 @@ class TestQueryEventIngestion:
             "cache_hit": False, "source_count": 3,
             "prompt_tokens": 120, "completion_tokens": 45, "cost_usd": 0.0021,
         }
-        resp = client.post("/events/query", json=payload)
+        resp = client.post("/events/query", json=payload, headers=gateway_headers("alpha"))
         assert resp.status_code == 202
         call_kwargs = mock_clickhouse.insert.call_args
         row = call_kwargs[0][1][0]
@@ -102,7 +119,7 @@ class TestQueryEventIngestion:
             "latency_ms": 100, "model_used": "qwen3.5:4b",
             "cache_hit": False, "source_count": 1,
         }
-        resp = client.post("/events/query", json=payload)
+        resp = client.post("/events/query", json=payload, headers=gateway_headers("alpha"))
         assert resp.status_code == 202
         call_kwargs = mock_clickhouse.insert.call_args
         row = call_kwargs[0][1][0]
@@ -117,7 +134,7 @@ class TestQueryEventIngestion:
             "query_id": "q2", "tenant_id": "alpha", "user_id": "u2",
             "latency_ms": 0, "model_used": "none", "cache_hit": False, "source_count": 0,
         }
-        resp = client.post("/events/query", json=payload)
+        resp = client.post("/events/query", json=payload, headers=gateway_headers("alpha"))
         assert resp.status_code == 500
 
 
@@ -130,7 +147,7 @@ class TestFeedbackEventIngestion:
             "liked": True,
             "comment": "great answer",
         }
-        resp = client.post("/events/feedback", json=payload)
+        resp = client.post("/events/feedback", json=payload, headers=gateway_headers("alpha"))
         assert resp.status_code == 202
         mock_clickhouse.insert.assert_called_once()
         call_kwargs = mock_clickhouse.insert.call_args
@@ -143,9 +160,12 @@ class TestAnalyticsEndpoints:
         result.first_row = row
         mock_ch.query.return_value = result
 
-    def test_feedback_summary_no_tenant(self, client, mock_clickhouse):
+    def test_feedback_summary_for_a_platform_admin_is_global(self, client, mock_clickhouse):
         self._mock_query_result(mock_clickhouse, (10, 2, 12))
-        resp = client.get("/analytics/feedback/summary")
+        resp = client.get(
+            "/analytics/feedback/summary",
+            headers=gateway_headers("alpha", role="platform_admin"),
+        )
         assert resp.status_code == 200
         body = resp.json()
         assert body["liked"] == 10
@@ -159,7 +179,7 @@ class TestAnalyticsEndpoints:
         self._mock_query_result(mock_clickhouse, (5, 1, 6))
         resp = client.get(
             "/analytics/feedback/summary",
-            headers={"X-Tenant-Id": "alpha"},
+            headers=gateway_headers("alpha"),
         )
         assert resp.status_code == 200
         call_args = mock_clickhouse.query.call_args
@@ -167,7 +187,7 @@ class TestAnalyticsEndpoints:
 
     def test_queries_summary(self, client, mock_clickhouse):
         self._mock_query_result(mock_clickhouse, (100, 1250.5, 0.3))
-        resp = client.get("/analytics/queries/summary")
+        resp = client.get("/analytics/queries/summary", headers=gateway_headers("alpha"))
         assert resp.status_code == 200
         body = resp.json()
         assert body["total_queries"] == 100
@@ -176,7 +196,7 @@ class TestAnalyticsEndpoints:
 
     def test_queries_summary_ch_failure(self, client, mock_clickhouse):
         mock_clickhouse.query.side_effect = RuntimeError("CH timeout")
-        resp = client.get("/analytics/queries/summary")
+        resp = client.get("/analytics/queries/summary", headers=gateway_headers("alpha"))
         assert resp.status_code == 500
 
 
@@ -196,7 +216,7 @@ class TestRoleAwareTenantScoping:
         self._mock_query_result(mock_clickhouse, (100, 1250.5, 0.3))
         resp = client.get(
             "/analytics/queries/summary",
-            headers={"X-Tenant-Id": "alpha", "X-User-Role": "platform_admin"},
+            headers=gateway_headers("alpha", role="platform_admin"),
         )
         assert resp.status_code == 200
         call_args = mock_clickhouse.query.call_args
@@ -206,11 +226,39 @@ class TestRoleAwareTenantScoping:
         self._mock_query_result(mock_clickhouse, (5, 200.0, 0.1))
         resp = client.get(
             "/analytics/queries/summary",
-            headers={"X-Tenant-Id": "alpha", "X-User-Role": "tenant_admin"},
+            headers=gateway_headers("alpha", role="tenant_admin"),
         )
         assert resp.status_code == 200
         call_args = mock_clickhouse.query.call_args
         assert call_args.kwargs.get("parameters") == {"tenant_id": "alpha"}
+
+    def test_caller_without_a_role_is_scoped_to_its_tenant(self, client, mock_clickhouse):
+        """admin-service sends a service token and no X-User-Role."""
+        self._mock_query_result(mock_clickhouse, (5, 200.0, 0.1))
+        resp = client.get("/analytics/queries/summary", headers=service_headers("alpha"))
+        assert resp.status_code == 200
+        assert mock_clickhouse.query.call_args.kwargs.get("parameters") == {"tenant_id": "alpha"}
+
+    @pytest.mark.parametrize("role", ["tenant_admin", "tenant_user", "PLATFORM_ADMIN", "admin", ""])
+    def test_any_role_but_platform_admin_is_scoped_to_its_tenant(self, client, mock_clickhouse, role):
+        self._mock_query_result(mock_clickhouse, (5, 200.0, 0.1))
+        resp = client.get("/analytics/queries/summary", headers=gateway_headers("alpha", role=role))
+        assert resp.status_code == 200
+        assert mock_clickhouse.query.call_args.kwargs.get("parameters") == {"tenant_id": "alpha"}
+
+    def test_default_is_an_ordinary_tenant(self, client, mock_clickhouse):
+        self._mock_query_result(mock_clickhouse, (5, 200.0, 0.1))
+        resp = client.get("/analytics/queries/summary", headers=gateway_headers("default"))
+        assert resp.status_code == 200
+        assert mock_clickhouse.query.call_args.kwargs.get("parameters") == {"tenant_id": "default"}
+
+    @pytest.mark.parametrize("path", READ_PATHS)
+    def test_every_read_without_a_tenant_is_refused(self, client, mock_clickhouse, path):
+        """A signed call with no X-Tenant-Id and no platform_admin role must not fall back to
+        global aggregates."""
+        resp = client.get(path, headers=service_headers(""))
+        assert resp.status_code == 403
+        mock_clickhouse.query.assert_not_called()
 
     def test_tenant_admin_cannot_escalate_via_query_param(self, client, mock_clickhouse):
         """A tenant_admin passing ?tenant_id=beta must still be scoped to their
@@ -219,7 +267,7 @@ class TestRoleAwareTenantScoping:
         resp = client.get(
             "/analytics/queries/summary",
             params={"tenant_id": "beta"},
-            headers={"X-Tenant-Id": "alpha", "X-User-Role": "tenant_admin"},
+            headers=gateway_headers("alpha", role="tenant_admin"),
         )
         assert resp.status_code == 200
         call_args = mock_clickhouse.query.call_args
@@ -242,7 +290,7 @@ class TestQueryEventIngestionInsightsFields:
             "reranker_degraded": False,
             "trace_id": "trace-abc-123",
         }
-        resp = client.post("/events/query", json=payload)
+        resp = client.post("/events/query", json=payload, headers=gateway_headers("alpha"))
         assert resp.status_code == 202
         call_kwargs = mock_clickhouse.insert.call_args
         row = call_kwargs[0][1][0]
@@ -260,7 +308,7 @@ class TestQueryEventIngestionInsightsFields:
             "latency_ms": 100, "model_used": "qwen3.5:4b",
             "cache_hit": False, "source_count": 1,
         }
-        resp = client.post("/events/query", json=payload)
+        resp = client.post("/events/query", json=payload, headers=gateway_headers("alpha"))
         assert resp.status_code == 202
         call_kwargs = mock_clickhouse.insert.call_args
         row = call_kwargs[0][1][0]
@@ -279,7 +327,7 @@ class TestFeedbackEventReviewFields:
             "answer_text": "The refund policy is 30 days.",
             "sources_json": '[{"filename": "policy.pdf", "score": 0.9}]',
         }
-        resp = client.post("/events/feedback", json=payload)
+        resp = client.post("/events/feedback", json=payload, headers=gateway_headers("alpha"))
         assert resp.status_code == 202
         call_kwargs = mock_clickhouse.insert.call_args
         row = call_kwargs[0][1][0]
@@ -294,7 +342,7 @@ class TestAnalyticsUsageEndpoint:
         result = MagicMock()
         result.first_row = (42, 7, 120.0, 480.0, 0.35)
         mock_clickhouse.query.return_value = result
-        resp = client.get("/analytics/usage", params={"window": "7d"})
+        resp = client.get("/analytics/usage", params={"window": "7d"}, headers=gateway_headers("alpha"))
         assert resp.status_code == 200
         body = resp.json()
         assert body["total_queries"] == 42
@@ -307,7 +355,7 @@ class TestAnalyticsUsageEndpoint:
         result = MagicMock()
         result.first_row = (0, 0, 0.0, 0.0, 0.0)
         mock_clickhouse.query.return_value = result
-        resp = client.get("/analytics/usage")
+        resp = client.get("/analytics/usage", headers=gateway_headers("alpha"))
         assert resp.status_code == 200
         assert resp.json()["cache_hit_rate"] == 0.0
 
@@ -315,14 +363,14 @@ class TestAnalyticsUsageEndpoint:
         result = MagicMock()
         result.first_row = (5, 2, 100.0, 200.0, 0.1)
         mock_clickhouse.query.return_value = result
-        resp = client.get("/analytics/usage", headers={"X-Tenant-Id": "alpha", "X-User-Role": "tenant_admin"})
+        resp = client.get("/analytics/usage", headers=gateway_headers("alpha", role="tenant_admin"))
         assert resp.status_code == 200
         call_args = mock_clickhouse.query.call_args
         assert call_args.kwargs.get("parameters", {}).get("tenant_id") == "alpha"
 
     def test_usage_ch_failure_returns_500(self, client, mock_clickhouse):
         mock_clickhouse.query.side_effect = RuntimeError("CH down")
-        resp = client.get("/analytics/usage")
+        resp = client.get("/analytics/usage", headers=gateway_headers("alpha"))
         assert resp.status_code == 500
 
 
@@ -336,7 +384,7 @@ class TestAnalyticsQualityEndpoint:
         ts_result.result_rows = [("2026-08-01 00:00:00", 50, 5, 2)]
 
         mock_clickhouse.query.side_effect = [summary_result, feedback_result, ts_result]
-        resp = client.get("/analytics/quality", params={"window": "7d"})
+        resp = client.get("/analytics/quality", params={"window": "7d"}, headers=gateway_headers("alpha"))
         assert resp.status_code == 200
         body = resp.json()
         assert body["total_queries"] == 100
@@ -350,7 +398,7 @@ class TestAnalyticsQualityEndpoint:
 
     def test_quality_ch_failure_returns_500(self, client, mock_clickhouse):
         mock_clickhouse.query.side_effect = RuntimeError("CH down")
-        resp = client.get("/analytics/quality")
+        resp = client.get("/analytics/quality", headers=gateway_headers("alpha"))
         assert resp.status_code == 500
 
 
@@ -362,7 +410,7 @@ class TestAnalyticsTopQueriesEndpoint:
         zero_result.result_rows = [("does this cover quantum computing", 3)]
         mock_clickhouse.query.side_effect = [frequent_result, zero_result]
 
-        resp = client.get("/analytics/top-queries", params={"window": "7d"})
+        resp = client.get("/analytics/top-queries", params={"window": "7d"}, headers=gateway_headers("alpha"))
         assert resp.status_code == 200
         body = resp.json()
         assert body["frequent_queries"] == [{"query_text": "what is the refund policy", "count": 12}]
@@ -372,7 +420,7 @@ class TestAnalyticsTopQueriesEndpoint:
         empty = MagicMock()
         empty.result_rows = []
         mock_clickhouse.query.side_effect = [empty, empty]
-        resp = client.get("/analytics/top-queries", params={"limit": 9999})
+        resp = client.get("/analytics/top-queries", params={"limit": 9999}, headers=gateway_headers("alpha"))
         assert resp.status_code == 200
 
 
@@ -388,7 +436,7 @@ class TestAnalyticsFeedbackListEndpoint:
         )]
         mock_clickhouse.query.side_effect = [count_result, rows_result]
 
-        resp = client.get("/analytics/feedback", params={"page": 0, "liked": False})
+        resp = client.get("/analytics/feedback", params={"page": 0, "liked": False}, headers=gateway_headers("alpha"))
         assert resp.status_code == 200
         body = resp.json()
         assert body["total"] == 1
@@ -409,14 +457,14 @@ class TestAnalyticsFeedbackListEndpoint:
         )]
         mock_clickhouse.query.side_effect = [count_result, rows_result]
 
-        resp = client.get("/analytics/feedback")
+        resp = client.get("/analytics/feedback", headers=gateway_headers("alpha"))
         assert resp.status_code == 200
         body_item = resp.json()["items"][0]
         assert body_item["trace_url"] is None
 
     def test_feedback_list_ch_failure_returns_500(self, client, mock_clickhouse):
         mock_clickhouse.query.side_effect = RuntimeError("CH down")
-        resp = client.get("/analytics/feedback")
+        resp = client.get("/analytics/feedback", headers=gateway_headers("alpha"))
         assert resp.status_code == 500
 
 
@@ -433,7 +481,7 @@ class TestSqlInjectionProtection:
         malicious = "'; DROP TABLE feedback_events; --"
         resp = client.get(
             "/analytics/feedback/summary",
-            headers={"X-Tenant-Id": malicious},
+            headers=gateway_headers(malicious),
         )
         assert resp.status_code == 200
         call_args = mock_clickhouse.query.call_args
@@ -441,3 +489,97 @@ class TestSqlInjectionProtection:
         raw_sql = call_args[0][0]
         assert malicious not in raw_sql
         assert call_args.kwargs.get("parameters") == {"tenant_id": malicious}
+
+
+class TestInternalToken:
+    """Every route except /health and /metrics requires a valid internal token."""
+
+    OPEN_PATHS = {"/health", "/metrics", "/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
+
+    def test_every_route_except_health_and_metrics_rejects_a_request_without_a_token(
+        self, client, mock_clickhouse
+    ):
+        # The OpenAPI document lists every routed operation, including included routers.
+        guarded = [
+            (method.upper(), path)
+            for path, operations in app.openapi()["paths"].items()
+            if path not in self.OPEN_PATHS
+            for method in operations
+        ]
+        assert guarded, "expected guarded routes"
+        for method, path in guarded:
+            resp = client.request(method, path, headers={"X-Tenant-Id": "alpha"})
+            assert resp.status_code == 403, f"{method} {path} answered {resp.status_code}"
+        mock_clickhouse.query.assert_not_called()
+        mock_clickhouse.insert.assert_not_called()
+
+    def test_health_and_metrics_stay_open(self, client, mock_clickhouse):
+        assert client.get("/health").status_code == 200
+        assert client.get("/metrics").status_code == 200
+
+    def test_rejects_a_forged_user_id_without_a_token(self, client, mock_clickhouse):
+        resp = client.get("/analytics/usage", headers={"X-User-Id": "u1", "X-Tenant-Id": "alpha"})
+        assert resp.status_code == 403
+        assert resp.json()["error"]["code"] == "FORBIDDEN"
+
+    def test_rejects_a_tampered_token(self, client, mock_clickhouse):
+        headers = gateway_headers("alpha")
+        token = headers["X-Internal-Service-Token"]
+        headers["X-Internal-Service-Token"] = token[:-1] + ("0" if token[-1] != "0" else "1")
+        resp = client.get("/analytics/usage", headers=headers)
+        assert resp.status_code == 403
+
+    def test_rejects_a_gateway_token_replayed_for_another_tenant(self, client, mock_clickhouse):
+        headers = gateway_headers("alpha") | {"X-Tenant-Id": "beta"}
+        resp = client.get("/analytics/usage", headers=headers)
+        assert resp.status_code == 403
+
+    def test_accepts_a_service_token_with_a_request_id_for_tracing(self, client, mock_clickhouse):
+        result = MagicMock()
+        result.first_row = (0, 0, 0.0, 0.0, 0.0)
+        mock_clickhouse.query.return_value = result
+        headers = service_headers("alpha") | {"X-Request-Id": "req-9"}
+        resp = client.get("/analytics/usage", headers=headers)
+        assert resp.status_code == 200
+
+    def test_rejects_every_request_when_no_secret_is_configured(
+        self, client, mock_clickhouse, monkeypatch
+    ):
+        monkeypatch.setenv("INTERNAL_GATEWAY_SECRET", "")
+        get_settings.cache_clear()
+        resp = client.get("/analytics/usage", headers=gateway_headers("alpha"))
+        assert resp.status_code == 403
+
+
+class TestEventTenant:
+    """Events are recorded under the verified X-Tenant-Id, never a tenant named in the body."""
+
+    def _inserted_tenant(self, mock_ch) -> str:
+        call_kwargs = mock_ch.insert.call_args
+        row = call_kwargs[0][1][0]
+        columns = call_kwargs[1].get("column_names") or call_kwargs[0][2]
+        return row[columns.index("tenant_id")]
+
+    def test_feedback_is_recorded_under_the_verified_tenant_not_the_body_tenant(
+        self, client, mock_clickhouse
+    ):
+        payload = {"query_id": "q1", "tenant_id": "victim", "user_id": "u1", "liked": True}
+        resp = client.post("/events/feedback", json=payload, headers=gateway_headers("alpha"))
+        assert resp.status_code == 202
+        assert self._inserted_tenant(mock_clickhouse) == "alpha"
+
+    def test_query_event_is_recorded_under_the_verified_tenant_not_the_body_tenant(
+        self, client, mock_clickhouse
+    ):
+        payload = {"query_id": "q1", "tenant_id": "victim"}
+        resp = client.post("/events/query", json=payload, headers=gateway_headers("alpha"))
+        assert resp.status_code == 202
+        assert self._inserted_tenant(mock_clickhouse) == "alpha"
+
+    def test_event_without_a_tenant_header_is_refused_even_with_a_body_tenant(
+        self, client, mock_clickhouse
+    ):
+        payload = {"query_id": "q1", "tenant_id": "victim", "liked": False}
+        resp = client.post("/events/feedback", json=payload, headers=service_headers(""))
+        assert resp.status_code == 403
+        mock_clickhouse.insert.assert_not_called()

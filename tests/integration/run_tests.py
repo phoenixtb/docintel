@@ -157,8 +157,8 @@ def acquire_token(
 # =============================================================================
 # E2E test environment — setup and teardown
 #
-# setup_e2e_environment: seeds a small test dataset into the e2e tenant via the
-#   ingestion service (direct, port 8001 — requires INTERNAL_GATEWAY_SECRET).
+# setup_e2e_environment: seeds test datasets into the e2e tenant via data-loader
+#   (direct, port 8002 — requires INTERNAL_GATEWAY_SECRET for the service token).
 # teardown_e2e_environment: deletes ALL documents from the e2e tenant via the
 #   gateway's DELETE /api/v1/documents/all endpoint. Called in a try/finally so
 #   it always runs even when tests fail or are interrupted.
@@ -244,7 +244,6 @@ def _load_one_dataset(
     samples: int,
     tenant_id: str,
     data_loader_url: str,
-    user_id: str,
 ) -> None:
     """
     Start a data-loader job for a single dataset and block until it finishes.
@@ -255,14 +254,15 @@ def _load_one_dataset(
     (see queries.yaml config.seed_samples) without touching data-loader itself.
     """
     print(f"Setup: seeding '{dataset_key}' (samples={samples}) into e2e tenant …")
+    # data-loader requires an internal token; the service-style one covers the tenant alone.
+    auth_headers = {
+        "X-Tenant-Id": tenant_id,
+        "X-Internal-Service-Token": _compute_hmac("", tenant_id, "", _load_internal_secret()),
+    }
     try:
         resp = httpx.post(
             f"{data_loader_url}/datasets/load",
-            headers={
-                "Content-Type": "application/json",
-                "X-User-Id": user_id,
-                "X-Tenant-Id": tenant_id,
-            },
+            headers={"Content-Type": "application/json", **auth_headers},
             json={"datasets": [dataset_key], "samples_per_dataset": samples},
             timeout=30,
         )
@@ -287,10 +287,7 @@ def _load_one_dataset(
         with client.stream(
             "GET",
             f"{data_loader_url}/datasets/load/{job_id}/progress",
-            headers={
-                "X-User-Id": user_id,
-                "X-Tenant-Id": tenant_id,
-            },
+            headers=auth_headers,
         ) as stream:
             total_docs = 0
             done_docs = 0
@@ -347,7 +344,8 @@ def setup_e2e_environment(
 
     Dataset loading moved from ingestion-service (/ingest/dataset/*) to
     data-loader (/datasets/*) as part of the Phase 1 pipeline redesign.
-    The data-loader auth uses X-User-Id (not the HMAC service token).
+    data-loader calls carry the service-style X-Internal-Service-Token
+    (HMAC of ":{tenant}:" with INTERNAL_GATEWAY_SECRET from .env or the environment).
 
     seed_samples: per-dataset sample counts (see queries.yaml config.seed_samples,
     G1). Falls back to DEFAULT_SEED_SAMPLES (5 each — the pre-G1 behavior) when
@@ -355,7 +353,6 @@ def setup_e2e_environment(
 
     Blocks until every dataset's ingestion job completes or raises on error.
     """
-    user_id = "e2e-test-runner"
     samples = seed_samples or DEFAULT_SEED_SAMPLES
 
     for dataset_key in ("techqa", "hr_policies", "cuad"):
@@ -364,7 +361,6 @@ def setup_e2e_environment(
             samples=samples.get(dataset_key, DEFAULT_SEED_SAMPLES[dataset_key]),
             tenant_id=tenant_id,
             data_loader_url=data_loader_url,
-            user_id=user_id,
         )
 
     # The data-loader's "done" event means documents were handed to the
