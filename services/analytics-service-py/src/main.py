@@ -11,18 +11,25 @@ Endpoints:
   POST /events/feedback  — frontend fires this on like/dislike
   GET  /analytics/feedback/summary  — aggregate feedback stats per tenant
   GET  /health
+
+Auth: every route on `api` (all but /health and /metrics) requires a valid
+X-Internal-Service-Token (gateway- or service-style HMAC, verified with
+docintel_common.internal_auth). Events are recorded under the X-Tenant-Id the
+token covers, never under a tenant named in the body.
 """
 
 import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
+from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from prometheus_fastapi_instrumentator import Instrumentator
 
 from docintel_common.errors import install_error_handlers
+from docintel_common.internal_auth import verify_internal_token
 
 from .config import Settings, get_settings
 from .db import ensure_schema, get_client
@@ -89,11 +96,78 @@ def _settings() -> Settings:
 
 
 # =============================================================================
+# Internal auth
+# =============================================================================
+
+def require_internal_token(
+    x_internal_service_token: Annotated[
+        str | None, Header(alias="X-Internal-Service-Token")
+    ] = None,
+    x_request_id: Annotated[str | None, Header(alias="X-Request-Id")] = None,
+    x_tenant_id: Annotated[str | None, Header(alias="X-Tenant-Id")] = None,
+    x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
+) -> None:
+    """
+    Verify X-Internal-Service-Token before trusting any X-* header.
+
+    Accepts the gateway form HMAC("{requestId}:{tenantId}:{userId}") and the
+    service form HMAC(":{tenantId}:"), as document-service and admin-service do.
+    """
+    secret = _settings().internal_gateway_secret
+    if not secret:
+        logger.error("INTERNAL_GATEWAY_SECRET is not set; rejecting all requests.")
+        raise HTTPException(status_code=403, detail="Service misconfiguration.")
+
+    token = x_internal_service_token or ""
+    tenant_id = x_tenant_id or ""
+    gateway_valid = verify_internal_token(
+        token=token,
+        request_id=x_request_id or "",
+        tenant_id=tenant_id,
+        user_id=x_user_id or "",
+        secret=secret,
+    )
+    service_valid = verify_internal_token(
+        token=token, request_id="", tenant_id=tenant_id, user_id="", secret=secret
+    )
+    if not (gateway_valid or service_valid):
+        logger.warning(
+            "Invalid X-Internal-Service-Token — request may have bypassed the gateway "
+            "(request_id=%s, tenant=%s, user=%s)",
+            x_request_id,
+            x_tenant_id,
+            x_user_id,
+        )
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Missing or invalid internal service token. "
+                "All requests must pass through the API Gateway."
+            ),
+        )
+
+
+def get_event_tenant(
+    x_tenant_id: Annotated[str | None, Header(alias="X-Tenant-Id")] = None,
+) -> str:
+    """The verified tenant an event is recorded under; there is no fallback."""
+    if not x_tenant_id:
+        raise HTTPException(status_code=403, detail="No tenant in the request identity.")
+    return x_tenant_id
+
+
+EventTenantDep = Annotated[str, Depends(get_event_tenant)]
+
+# Every route except /health and /metrics hangs off this router.
+api = APIRouter(dependencies=[Depends(require_internal_token)])
+
+
+# =============================================================================
 # Events
 # =============================================================================
 
-@app.post("/events/query", status_code=202)
-async def ingest_query_event(event: QueryEvent):
+@api.post("/events/query", status_code=202)
+async def ingest_query_event(event: QueryEvent, tenant_id: EventTenantDep):
     """Secondary/manual query-event ingestion path (curl, tests, other producers).
 
     rag-service's production path publishes to the analytics.query Redis
@@ -111,7 +185,7 @@ async def ingest_query_event(event: QueryEvent):
         client.insert(
             f"{db}.query_events",
             [[
-                event.query_id, event.tenant_id, event.user_id,
+                event.query_id, tenant_id, event.user_id,
                 event.latency_ms, event.model_used,
                 event.cache_hit, event.source_count,
                 event.thinking_truncated,
@@ -138,8 +212,8 @@ async def ingest_query_event(event: QueryEvent):
         raise HTTPException(status_code=500, detail="Event ingestion failed")
 
 
-@app.post("/events/feedback", status_code=202)
-async def ingest_feedback_event(event: FeedbackEvent):
+@api.post("/events/feedback", status_code=202)
+async def ingest_feedback_event(event: FeedbackEvent, tenant_id: EventTenantDep):
     """Called by frontend on like/dislike."""
     settings = _settings()
     db = settings.clickhouse_database
@@ -149,7 +223,7 @@ async def ingest_feedback_event(event: FeedbackEvent):
         client.insert(
             f"{db}.feedback_events",
             [[
-                event.query_id, event.tenant_id, event.user_id,
+                event.query_id, tenant_id, event.user_id,
                 event.liked, event.comment,
                 event.query_text, event.answer_text, event.sources_json,
             ]],
@@ -207,7 +281,7 @@ def _window_to_hours(window: str) -> int:
         return 7 * 24
 
 
-@app.get("/analytics/feedback/summary")
+@api.get("/analytics/feedback/summary")
 async def feedback_summary(
     request: Request,
     tenant_id: str | None = None,
@@ -240,7 +314,7 @@ async def feedback_summary(
         raise HTTPException(status_code=500, detail="Analytics query failed")
 
 
-@app.get("/analytics/queries/summary")
+@api.get("/analytics/queries/summary")
 async def queries_summary(
     request: Request,
     tenant_id: str | None = None,
@@ -277,7 +351,7 @@ async def queries_summary(
         raise HTTPException(status_code=500, detail="Analytics query failed")
 
 
-@app.get("/analytics/queries/timeseries")
+@api.get("/analytics/queries/timeseries")
 async def queries_timeseries(
     request: Request,
     tenant_id: str | None = None,
@@ -331,7 +405,7 @@ async def queries_timeseries(
         raise HTTPException(status_code=500, detail="Analytics query failed")
 
 
-@app.get("/analytics/queries/by-model")
+@api.get("/analytics/queries/by-model")
 async def queries_by_model(
     request: Request,
     tenant_id: str | None = None,
@@ -373,7 +447,7 @@ async def queries_by_model(
         raise HTTPException(status_code=500, detail="Analytics query failed")
 
 
-@app.get("/analytics/feedback/timeseries")
+@api.get("/analytics/feedback/timeseries")
 async def feedback_timeseries(
     request: Request,
     tenant_id: str | None = None,
@@ -423,7 +497,7 @@ async def feedback_timeseries(
 # B1 — Insights aggregate endpoints (tenant-scoped, backing web-ui /insights)
 # =============================================================================
 
-@app.get("/analytics/usage")
+@api.get("/analytics/usage")
 async def analytics_usage(
     request: Request,
     window: str = "7d",
@@ -467,7 +541,7 @@ async def analytics_usage(
         raise HTTPException(status_code=500, detail="Analytics query failed")
 
 
-@app.get("/analytics/quality")
+@api.get("/analytics/quality")
 async def analytics_quality(
     request: Request,
     window: str = "7d",
@@ -547,7 +621,7 @@ async def analytics_quality(
         raise HTTPException(status_code=500, detail="Analytics query failed")
 
 
-@app.get("/analytics/top-queries")
+@api.get("/analytics/top-queries")
 async def analytics_top_queries(
     request: Request,
     window: str = "7d",
@@ -599,7 +673,7 @@ async def analytics_top_queries(
         raise HTTPException(status_code=500, detail="Analytics query failed")
 
 
-@app.get("/analytics/feedback")
+@api.get("/analytics/feedback")
 async def analytics_feedback_list(
     request: Request,
     page: int = 0,
@@ -676,6 +750,9 @@ async def analytics_feedback_list(
     except Exception as e:
         logger.error("Analytics feedback list query failed: %s", e)
         raise HTTPException(status_code=500, detail="Analytics query failed")
+
+
+app.include_router(api)
 
 
 # =============================================================================
