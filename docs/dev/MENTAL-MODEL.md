@@ -538,7 +538,6 @@ Runbook:
   - document-service's cleanup-job start and cancel tests hold the job active instead of racing it.
 - **PR #8 — Playwright for the Ubuntu 26.04 runner (2026-12-16):** `@playwright/test`
   1.58.0 → 1.66.0, pinned exactly; the Web UI job had failed on `main` at browser install.
-- **PR #9 — memory limits and LMForge 0.2.1 (2026-12-16):**
+- **PR #9 — memory limits (2026-12-16):**
   - Memory limits on every long-running service, sized from measured peaks; JVM heaps follow
     their limit; the clickhouse limit raised from 1G (it peaked at 1.0 GB).
-  - LMForge minimum is 0.2.1 (the probability-score release).
