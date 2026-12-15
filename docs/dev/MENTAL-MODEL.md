@@ -116,37 +116,60 @@ Settings come from the environment. `.env.example` holds labelled dev defaults, 
 
 ### Tenancy and internal auth
 
-The idea to own: **identity is decided once, at the gateway, from the validated JWT; backends trust
-only headers the gateway signed.**
+The idea to own: **identity is decided once, at the gateway, from the validated JWT; a backend
+trusts identity headers only on a request that carries a valid internal token.**
 
 Gateway filter chain for a routed request (order values in brackets):
 1. Spring Security verifies the bearer JWT against the IdP's JWKS (`jwk-set-uri`); none or
    invalid → 401 `UNAUTHORIZED`.
-2. `RequestCorrelationFilter` [`HIGHEST_PRECEDENCE`] sets `X-Request-Id`.
-3. `TenantFilter` [-100] removes every client-supplied identity header (`X-Tenant-Id`,
-   `X-User-Id/-Email/-Name/-Roles/-Clearance`) and sets them from the claims `tenant_id`, `sub`,
-   `email`, `name`, `roles`, `clearance`. A JWT without a non-blank `tenant_id` gets 403
-   `TENANT_CLAIM_MISSING`: a fallback tenant would pool every such caller into one tenant's data.
+2. `RequestCorrelationFilter` [`HIGHEST_PRECEDENCE`] keeps or sets `X-Request-Id`.
+3. `TenantFilter` [-100] removes every inbound header named `X-User-*`, `X-Tenant-*`, `X-Org-*`
+   or `X-Internal-*` (any case), then sets `X-Tenant-Id`, `X-User-Id/-Email/-Name`,
+   `X-User-Role`, `X-User-Roles` and `X-User-Clearance` from the claims. Prefix stripping, not a
+   list, because backends read headers the gateway never sets (`X-User-Department`, `X-Org-Id`);
+   a named list would let a client supply them. `X-User-Role` is the action's `role` claim when it is
+   `platform_admin`, `tenant_admin` or `tenant_user`, else `tenant_user` (`CoarseRole`). A JWT
+   without a non-blank `tenant_id` gets 403 `TENANT_CLAIM_MISSING`: a fallback tenant would pool
+   every such caller into one tenant's data.
 4. `InternalAuthFilter` [-99] adds `X-Internal-Service-Token` = HMAC-SHA256 of
    `{requestId}:{tenantId}:{userId}` keyed with `INTERNAL_GATEWAY_SECRET`; without the secret
    every request gets 503 (fail-secure).
 5. `OpaAuthorizationFilter` [-98] asks OPA (decisions cached 60 s); a denial or an OPA outage → 403.
 6. `QuotaEnforcementFilter` [-97] checks Redis quotas on uploads and queries → 429.
 
-The `dev` profile permits every request without a JWT; requests then carry tenant `default` and
-no user identity. Per-tenant isolation behind the gateway:
+Service-to-service calls sign the tenant alone: HMAC of `:{tenantId}:`. document-service,
+admin-service, data-loader and analytics-service-py accept either form on every path except
+health, metrics and API docs; anything else is 403 `FORBIDDEN`. That closes the network, not just
+the gateway: a container on the compose network can no longer act as a tenant by naming a user in
+a header. The token signs neither the role nor the other headers and never expires; header set,
+forms, open paths and limitations are in [contracts/internal-auth.md](../contracts/internal-auth.md).
+
+`X-User-Role` drives Postgres RLS: `TenantContextFilter` puts it in `app.user_role`, and every
+policy lets `platform_admin` through. In analytics it selects global rather than tenant-scoped
+aggregates. data-loader and analytics take the tenant of a write only from the verified
+`X-Tenant-Id`; a body `tenant_id` is ignored.
+
+The `dev` profile permits every request without a JWT; requests then carry tenant `default`, role
+`tenant_user` and no user identity. Per-tenant isolation behind the gateway:
 - PostgreSQL row-level security, with session variables set by `TenantAwareDataSource`;
 - per-tenant Qdrant collections (`documents_{tenant}`);
 - per-tenant buckets.
+
+Qdrant (no API key) and data-loader publish their host ports on `DATA_PLANE_BIND`, loopback by
+default (`docker-compose.yml`, `docker-compose.override.yml`).
 
 | File | Role |
 |---|---|
 | `services/api-gateway/.../config/SecurityConfig.kt` | JWT resource-server chain (`!dev`), permit-all chain (`dev`), CORS |
 | `services/api-gateway/.../config/JwtDecoderConfig.kt` | Nimbus decoder with a Caffeine cache keyed by token hash |
-| `services/api-gateway/.../filter/TenantFilter.kt` | claims → identity headers; header stripping; `TENANT_CLAIM_MISSING` |
-| `services/api-gateway/.../filter/InternalAuthFilter.kt` | HMAC service token |
+| `services/api-gateway/.../filter/TenantFilter.kt` | header stripping by prefix; claims → identity headers; `TENANT_CLAIM_MISSING` |
+| `services/api-gateway/.../filter/CoarseRole.kt` | `role` claim → the three values forwarded as `X-User-Role` |
+| `services/api-gateway/.../filter/InternalAuthFilter.kt` | gateway-style token |
 | `services/api-gateway/.../error/ErrorEnvelope.kt` | `{"error":{"code","message","request_id"}}` for every gateway-emitted error |
-| `lib/docintel-common/docintel_common/internal_auth.py` | Python side: verifies the HMAC |
+| `services/{document,admin}-service/.../filter/InternalAuthFilter.kt` | token required on every non-actuator, non-docs path |
+| `services/{document,admin}-service/.../tenant/TenantContextFilter.kt` | `X-Tenant-Id`, `X-User-Role`, `X-User-Id` → RLS session variables |
+| `services/data-loader/src/api/main.py`, `services/analytics-service-py/src/main.py` | `require_internal_token` (both forms) and the verified tenant |
+| `lib/docintel-common/docintel_common/internal_auth.py` | Python token compute and constant-time verify |
 | `config/zitadel/actions-v2/main.py` | Zitadel action that puts `tenant_id`, `role`, `roles`, `clearance` into every token |
 
 ## 4. Flows
@@ -226,6 +249,8 @@ Trigger: `DELETE /internal/documents/{id}`, which returns 202.
   `/v1/rerank`, the error codes, degraded behaviour and calibration.
 - [contracts/events.md](../contracts/events.md): `files.available`, `documents.ready`,
   `ingestion.complete`.
+- [contracts/internal-auth.md](../contracts/internal-auth.md): identity headers, the internal
+  token's two forms, open paths, rejection, limitations.
 - REST: `docs/api/openapi.json` (generated by `scripts/generate-openapi.py`).
 - document-service schema: Flyway `services/document-service/src/main/resources/db/migration/`.
   - `deletion_tasks.object_store_done` comes from V6.
@@ -313,8 +338,12 @@ Examples: `tests/chat.spec.ts`, `tests/auth.spec.ts`.
 | ClickHouse mounts the config that bounds its system log tables | `test_clickhouse_bounds_its_own_system_logs` in `tests/scripts/test_compose_memory_limits.py` |
 | The gateway verifies JWT signatures against the JWKS; no token or a forged one gets 401 | `GatewayIntegrationTest` "rejects a request without a bearer token with 401", "rejects a token whose signature does not match the published key with 401" |
 | A JWT without `tenant_id` never reaches a backend | `GatewayIntegrationTest` "rejects a token without a tenant_id claim with 403 before reaching any backend"; `TenantFilterTest` "rejects a JWT …" (two) |
-| Client-supplied identity headers never reach a backend | `TenantFilterTest` "overwrites a client-supplied X-Tenant-Id …", "drops client-supplied identity headers …", "replaces every client-supplied identity header …"; `GatewayIntegrationTest` "does not forward a client-supplied X-User-Email …" |
-| Backends can verify the gateway's HMAC | `GatewayIntegrationTest` "signs forwarded requests with an HMAC …"; `InternalAuthFilterTest` |
+| Client-supplied identity headers never reach a backend | `TenantFilterTest` "overwrites a client-supplied X-Tenant-Id …", "drops client-supplied identity headers …", "replaces every client-supplied identity header …", "removes every inbound X-User, X-Tenant, X-Org and X-Internal header whatever its case"; `GatewayIntegrationTest` "does not forward a client-supplied X-User-Email …", "never forwards client-supplied role, department, org or internal-token headers" |
+| The backend receives the token's coarse role, never the client's | `GatewayIntegrationTest` "forwards the role claim of the token as X-User-Role" (all three roles); `TenantFilterTest` "sets X-User-Role …" (two); `CoarseRoleTest` |
+| Backends can verify the gateway's HMAC | `GatewayIntegrationTest` "signs forwarded requests with an HMAC …"; api-gateway `InternalAuthFilterTest` |
+| document- and admin-service refuse a bare `X-User-Id` and tampered, replayed or unsigned tokens, accept both token forms, keep actuator open | `InternalAuthFilterTest` in each service |
+| data-loader requires the token on every route but `/health` and `/metrics`, and takes the tenant only from the verified header | `services/data-loader/tests/test_api.py` `test_rejects_a_forged_user_id_without_a_token`, `test_start_load_uses_the_verified_tenant_and_ignores_a_body_tenant_id`, `test_start_load_without_a_tenant_header_is_refused_even_with_a_body_tenant_id` |
+| analytics requires the token on every route but `/health` and `/metrics`, and records events under the verified tenant | `services/analytics-service-py/tests/test_main.py` `TestInternalToken`, `TestEventTenant` |
 | OPA denial blocks the request | `GatewayIntegrationTest` "returns 403 when OPA denies the request" |
 | The web UI logs in with PKCE (S256 verifier checked by the fake IdP) and sends the token and tenant | `tests/auth.spec.ts` "sends a visitor to a protected page …", "returns the user to the page they asked for …", "sends the access token and tenant on API calls" |
 | Role guards hide and block admin pages | `tests/auth.spec.ts` "Role guards" |
@@ -498,7 +527,9 @@ Runbook:
 | PKCE | Proof Key for Code Exchange: the SPA sends `S256(code_verifier)` with the authorization request and the verifier with the code exchange |
 | JWKS | the IdP's published public keys; the gateway verifies JWT signatures against it |
 | OPA | Open Policy Agent; answers the gateway's per-request allow/deny question |
-| Identity headers | `X-Tenant-Id` and `X-User-*`, set only by the gateway's `TenantFilter` |
+| Identity headers | `X-Tenant-*`, `X-User-*`, `X-Org-*`: stripped from client requests and set only by the gateway's `TenantFilter` |
+| Internal token | `X-Internal-Service-Token`: HMAC over request id, tenant and user (gateway) or tenant alone (service); see `contracts/internal-auth.md` |
+| Coarse role | `platform_admin`, `tenant_admin` or `tenant_user`; the `role` claim, forwarded as `X-User-Role`, used by RLS and analytics scoping |
 
 ## 11. Changelog
 
