@@ -43,6 +43,8 @@ zitadel:
   url: ${ZITADEL_URL:http://localhost:9090}
   pat: ${ZITADEL_SERVICE_ACCOUNT_PAT:}
   project-id: ${ZITADEL_PROJECT_ID:}
+  # Per-call timeout for every Zitadel request
+  timeout: ${ZITADEL_TIMEOUT:10s}
 
 # S3-compatible object store (ObjectStoreProperties) for per-tenant bucket provisioning.
 # Credentials have no defaults: a missing OBJECT_STORE_ACCESS_KEY / _SECRET_KEY fails startup.

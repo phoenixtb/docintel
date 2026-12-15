@@ -13,6 +13,14 @@ enum class CoarseRole(val wireName: String) {
     companion object {
         /** Null for any name outside the three roles: the caller decides whether that is invalid input. */
         fun fromWireName(name: String): CoarseRole? = entries.firstOrNull { it.wireName == name }
+
+        /**
+         * The role a user holds given the role keys of their grant: the highest-ranked known key
+         * (declaration order is rank order), and `tenant_user` when there is none, as the claims
+         * action in config/zitadel/actions-v2 does.
+         */
+        fun highestOf(roleKeys: Collection<String>): CoarseRole =
+            entries.firstOrNull { it.wireName in roleKeys } ?: TENANT_USER
     }
 }
 

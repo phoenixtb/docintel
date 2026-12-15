@@ -50,8 +50,20 @@ class GlobalExceptionHandler {
     fun handleIdentityProvider(e: IdentityProviderException): ResponseEntity<ErrorEnvelope> {
         log.error("Identity provider call failed: {}", e.message, e.cause)
         return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
-            .body(errorEnvelope("IDENTITY_PROVIDER_ERROR", "The identity provider did not accept the change."))
+            .body(errorEnvelope("IDENTITY_PROVIDER_ERROR", "The identity provider could not complete the request."))
     }
+
+    @ExceptionHandler(TenantOrganisationNotFoundException::class)
+    fun handleTenantOrganisationNotFound(e: TenantOrganisationNotFoundException): ResponseEntity<ErrorEnvelope> {
+        log.warn("No identity-provider organisation for tenant={}", e.tenantId)
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+            .body(errorEnvelope("TENANT_ORG_NOT_FOUND", e.message!!))
+    }
+
+    @ExceptionHandler(TenantUserNotFoundException::class)
+    fun handleTenantUserNotFound(e: TenantUserNotFoundException): ResponseEntity<ErrorEnvelope> =
+        ResponseEntity.status(HttpStatus.NOT_FOUND)
+            .body(errorEnvelope("TENANT_USER_NOT_FOUND", e.message!!))
 
     @ExceptionHandler(Exception::class)
     fun handleUnexpected(e: Exception): ResponseEntity<ErrorEnvelope> {

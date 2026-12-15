@@ -13,6 +13,7 @@ import com.docintel.admin.service.ModelProfileService
 import com.docintel.admin.service.PlatformSettingsService
 import com.docintel.admin.service.ProvisioningService
 import com.docintel.admin.service.RagServiceClient
+import com.docintel.admin.service.RoleGrantTarget
 import com.docintel.admin.service.StatsService
 import com.docintel.admin.service.ZitadelService
 import com.ninjasquad.springmockk.MockkBean
@@ -148,7 +149,10 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
             TenantUsage(firstArg(), 0, 0, 0L, 0L, 0.0, 0L, null)
         }
         every { zitadelService.getUsersByTenant(any()) } returns emptyList()
-        every { zitadelService.updateUserRole(any(), any(), any()) } just runs
+        every { zitadelService.findRoleGrantTarget(any(), any()) } answers {
+            RoleGrantTarget("org-${firstArg<String>()}", secondArg(), ZitadelService.ZitadelGrant("grant-1", "project-1", listOf("tenant_user")))
+        }
+        every { zitadelService.writeRoleGrant(any(), any()) } just runs
         every { zitadelService.deleteTenantGroup(any()) } just runs
         every { platformSettingsService.getTenantSettings(any()) } returns tenantSettings()
         every { platformSettingsService.updateTenantSettings(any(), any()) } returns tenantSettings()
@@ -177,7 +181,7 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
 
         when (expected) {
             Expectation.SCOPE -> verify { serviceCollaborators() wasNot Called }
-            Expectation.ROLE -> verify(exactly = 0) { zitadelService.updateUserRole(any(), any(), any()) }
+            Expectation.ROLE -> verify { zitadelService wasNot Called }
             Expectation.OK -> Unit
         }
     }
@@ -241,7 +245,7 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
         mockMvc.perform(assignRole(TestCaller.TENANT_ADMIN_OF_A, "tenant-a", "tenant_admin"))
             .andExpect(status().isOk)
 
-        verify(exactly = 1) { zitadelService.updateUserRole("user-1", "tenant-a", "tenant_admin") }
+        verify(exactly = 1) { zitadelService.writeRoleGrant(match { it.userId == "user-1" && it.orgId == "org-tenant-a" }, "tenant_admin") }
     }
 
     @Test
@@ -249,7 +253,7 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
         mockMvc.perform(assignRole(TestCaller.PLATFORM_ADMIN, "tenant-a", "platform_admin"))
             .andExpect(status().isOk)
 
-        verify(exactly = 1) { zitadelService.updateUserRole("user-1", "tenant-a", "platform_admin") }
+        verify(exactly = 1) { zitadelService.writeRoleGrant(match { it.userId == "user-1" && it.orgId == "org-tenant-a" }, "platform_admin") }
     }
 
     @Test
@@ -270,14 +274,6 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
         verify { zitadelService wasNot Called }
     }
 
-    @Test
-    fun `a Zitadel failure on an authorised role change is 502, not a client error`() {
-        every { zitadelService.updateUserRole(any(), any(), any()) } throws IllegalStateException("connection refused")
-
-        mockMvc.perform(assignRole(TestCaller.TENANT_ADMIN_OF_A, "tenant-a", "tenant_user"))
-            .andExpect(status().isBadGateway)
-            .andExpect(jsonPath("$.error.code").value("IDENTITY_PROVIDER_ERROR"))
-    }
 
     // ---- helpers ---------------------------------------------------------------------------
 

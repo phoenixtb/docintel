@@ -5,7 +5,6 @@ import com.docintel.admin.domain.CoarseRole
 import com.docintel.admin.domain.RoleAssignmentDecision
 import com.docintel.admin.domain.RoleAssignmentPolicy
 import com.docintel.admin.dto.*
-import com.docintel.admin.error.IdentityProviderException
 import com.docintel.admin.error.RoleAssignmentForbiddenException
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
@@ -97,20 +96,25 @@ class TenantManagementService(
 
     /**
      * Grants [requestedRole] to [userId] in [tenantId] if [RoleAssignmentPolicy] allows [caller]
-     * to; a denial never reaches Zitadel. Only the Zitadel call itself is translated into
-     * [IdentityProviderException], so a remote failure stays distinct from a refusal.
+     * to. A request the policy refuses without knowing the target never reaches Zitadel; the
+     * rest is decided after reading the target's organisation membership and current grant.
+     * ZitadelService raises IdentityProviderException for remote failures and its own
+     * not-found exceptions, so a failure is never reported as success or as a refusal.
      */
     fun updateUserRole(caller: Caller, tenantId: String, userId: String, requestedRole: CoarseRole) {
-        when (val decision = RoleAssignmentPolicy.decide(caller, tenantId, requestedRole)) {
-            is RoleAssignmentDecision.Denied -> throw RoleAssignmentForbiddenException(decision.reason)
-            RoleAssignmentDecision.Allowed -> Unit
-        }
-        try {
-            zitadelService.updateUserRole(userId, tenantId, requestedRole.wireName)
-        } catch (e: Exception) {
-            throw IdentityProviderException("Role update failed for user $userId in tenant $tenantId", e)
-        }
-        log.info("Role of user {} in tenant {} set to {} by a {}", userId, tenantId, requestedRole.wireName, caller.role.wireName)
+        refuseIfDenied(RoleAssignmentPolicy.decideBeforeLookup(caller, tenantId, requestedRole))
+        val target = zitadelService.findRoleGrantTarget(tenantId, userId)
+        val currentRole = CoarseRole.highestOf(target.currentRoleKeys)
+        refuseIfDenied(RoleAssignmentPolicy.decide(caller, tenantId, requestedRole, currentRole))
+        zitadelService.writeRoleGrant(target, requestedRole.wireName)
+        log.info(
+            "Role of user {} in tenant {} changed from {} to {} by a {}",
+            userId, tenantId, currentRole.wireName, requestedRole.wireName, caller.role.wireName,
+        )
+    }
+
+    private fun refuseIfDenied(decision: RoleAssignmentDecision) {
+        if (decision is RoleAssignmentDecision.Denied) throw RoleAssignmentForbiddenException(decision.reason)
     }
 
     private fun getTenantSummary(tenantId: String): TenantSummary? {

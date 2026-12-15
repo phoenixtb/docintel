@@ -13,5 +13,17 @@ class RoleAssignmentForbiddenException(val reason: RoleAssignmentDenial) : Runti
 class UnknownRoleException(role: String) :
     RuntimeException("Unknown role '$role'; expected one of platform_admin, tenant_admin, tenant_user.")
 
-/** The identity provider call that carries out an authorised change failed. */
-class IdentityProviderException(message: String, cause: Throwable) : RuntimeException(message, cause)
+/** The identity provider is not configured, unreachable, too slow, or rejected a call. */
+class IdentityProviderException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+
+/** The identity provider has no organisation for the tenant. */
+class TenantOrganisationNotFoundException(val tenantId: String) :
+    RuntimeException("The identity provider has no organisation for tenant '$tenantId'.")
+
+/**
+ * The user does not exist in the tenant's organisation. Raised alike for a user who does not
+ * exist and one who belongs to another organisation, so the answer reveals nothing about other
+ * tenants.
+ */
+class TenantUserNotFoundException(val tenantId: String) :
+    RuntimeException("No user with that id in tenant '$tenantId'.")
