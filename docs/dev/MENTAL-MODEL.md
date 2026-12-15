@@ -20,7 +20,7 @@ the flow in §4 for the capability being changed.
 Run and demo (5 minutes once images exist):
 
 ```bash
-./scripts/setup.sh          # once, and after pulls that add .env keys: backfills .env from .env.example
+./scripts/setup-lmforge.sh  # once, and after pulls that add .env keys: backfills .env from .env.example (Ollama: ./scripts/setup.sh)
 ./scripts/start.sh --build  # whole stack; refuses to start if object-store keys are missing
 open http://localhost:3001  # log in, upload a PDF on Documents, ask about it in Chat
 open http://localhost:19001 # object store WebUI: the file under docintel-<tenant>/docs/<hash>/
@@ -735,3 +735,7 @@ Runbook:
   - The gateway's OPA decision cache keeps the tenant path segment in its key.
   - CI runs the OPA policy tests (`opa-policies`); the OPA image is pinned.
   - Contract: [admin-authorisation](../contracts/admin-authorisation.md).
+- **PR #12 — README rewrite (2026-12-16):**
+  - `README.md` describes the system as built: architecture, first run, the five-minute demo,
+    demo accounts, tests, and known limitations taken from the open decisions in §8.
+  - §1 names `setup-lmforge.sh`, the default engine's setup script.
