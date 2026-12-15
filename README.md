@@ -88,9 +88,10 @@ the URLs and the demo logins. Later starts are `./scripts/start.sh`; add `--buil
 ### Five-minute demo
 
 1. Open <http://localhost:3001> and sign in as `alphaadmin` / `Alphaadmin@123`.
-2. **Documents → Load Sample Datasets** (or upload a PDF of your own). Wait for the documents to
-   reach `COMPLETED`.
-3. **Chat**: ask *"What is the work from home policy?"*. The answer streams with its sources.
+2. **Documents → Load Sample Datasets**, select **HR Policies** and keep the default sample count
+   (or upload a PDF of your own). Wait for the documents to reach `COMPLETED`.
+3. **Chat**: ask *"What are the consequences of not complying with the code of conduct?"*. The
+   answer streams with its sources.
 4. Ask something the documents do not cover, such as *"How many days of annual leave am I
    entitled to?"*. The system declines instead of inventing an answer.
 5. Sign out, sign in as `betauser` / `Betauser@123` and ask the first question again: tenant
@@ -171,6 +172,10 @@ someone deciding whether to reuse this code:
 - **Pipeline delivery is not exactly-once.** Document status changes are not guarded transitions,
   some events are published outside the database transaction, and the Kotlin stream consumers do
   not retry failed messages.
+- **Role changes from the UI do not complete.** The authorisation rules are enforced, but the
+  Zitadel service account the setup provisions is read-only, so a permitted change returns an
+  error; change roles in the Zitadel console. Some admin routes are checked by the gateway
+  policy alone ([contract](docs/contracts/admin-authorisation.md)).
 - **Tenant creation and deletion are not atomic** across Zitadel, PostgreSQL, Qdrant and the
   object store; a failure midway needs manual cleanup.
 - **Data stores are unauthenticated inside the network.** Qdrant has no API key and is published on
