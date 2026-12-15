@@ -129,8 +129,9 @@ Key resolver: `X-Tenant-Id` header (tenant-scoped).
 
 ## Security (Spring Security)
 
-- Profile `!dev`: JWT validation active. `jwk-set-uri` points to Zitadel's JWKS endpoint (internal Docker URL to avoid issuer mismatch).
-- Profile `dev`: `permitAll` — no auth required for local IDE development.
+- One chain for every profile: a valid JWT is required on port 8080 for everything but `GET /health` and `/openapi.json`. The token's signature (keys from `ZITADEL_JWK_SET_URI`, the internal Docker URL), `exp`/`nbf`, `iss` (`ZITADEL_ISSUER_URI`) and `aud` (must contain `ZITADEL_PROJECT_ID`) are checked; the gateway does not start if the issuer, audience or key-set URI is blank.
+- Actuator (`/actuator/health`, `/actuator/prometheus`, …) is served only on the management port 9080, which compose does not publish.
+- Error responses: [contracts/gateway-errors.md](../contracts/gateway-errors.md).
 - CSRF disabled.
 - CORS: all origins, all methods including `PATCH`, `allowCredentials=true`.
 
@@ -145,9 +146,9 @@ Key resolver: `X-Tenant-Id` header (tenant-scoped).
 | `filter/TenantFilter.kt` | JWT extraction, header injection (order -100) |
 | `filter/OpaAuthorizationFilter.kt` | OPA RBAC enforcement (order -99) |
 | `filter/QuotaEnforcementFilter.kt` | Redis-backed quota enforcement (order -98) |
-| `controller/HealthController.kt` | `GET /api/v1/health` |
-| `application.yml` | Base routes (dev/local) |
-| `application-docker.yml` | Docker routes, rate limiters, OPA URL |
+| `controller/HealthController.kt` | `GET /health` (public, reports OPA and Redis) |
+| `application.yml` | the one route table, rate limiters, timeouts, JWT checks, management port, breaker settings |
+| `application-docker.yml` | Redis host and password inside compose |
 
 ---
 
@@ -155,7 +156,12 @@ Key resolver: `X-Tenant-Id` header (tenant-scoped).
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `ZITADEL_JWK_SET_URI` | `http://zitadel-server:9000jwks/` | JWKS endpoint for JWT validation |
+| `ZITADEL_JWK_SET_URI` | none (required) | JWKS endpoint for JWT validation (compose: `http://zitadel-oidc/oauth/v2/keys`) |
+| `ZITADEL_ISSUER_URI` | none (required) | exact `iss` of accepted tokens (compose: `http://localhost:9095`) |
+| `ZITADEL_PROJECT_ID` | none (required) | required in `aud`; from `config/zitadel/generated.env` |
+| `GATEWAY_CONNECT_TIMEOUT_MS` | `2000` | connect timeout to backends |
+| `GATEWAY_RESPONSE_TIMEOUT` | `60s` | default wait for a backend's response headers |
+| `MANAGEMENT_PORT` | `9080` | actuator port (not published) |
 | `ADMIN_SERVICE_URL` | `http://admin-service:8082` | Admin service URL |
 | `OPA_URL` | `http://opa:8181` | OPA policy engine URL |
 | `SPRING_DATA_REDIS_PASSWORD` | `redissecret` | Redis password |
