@@ -9,6 +9,7 @@ import com.docintel.admin.service.CacheService
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.ninjasquad.springmockk.MockkBean
 import io.mockk.every
+import io.mockk.verify
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -71,6 +72,24 @@ class AdminControllerTest : BaseIntegrationTest() {
         MockMvcRequestBuilders.post(url)
             .header("X-Internal-Service-Token", internalToken(tenantId))
             .apply { if (tenantId.isNotBlank()) header("X-Tenant-Id", tenantId) }
+
+    // The other tests here would pass with no filter at all; these two prove that
+    // InternalAuthFilter is registered in front of the real controllers.
+    @Test
+    fun `refuses a controller request that carries no internal token`() {
+        mockMvc.perform(MockMvcRequestBuilders.post("/internal/cache/clear"))
+            .andExpect(status().isForbidden)
+            .andExpect(jsonPath("$.error.code").value("FORBIDDEN"))
+
+        verify(exactly = 0) { cacheService.clearAllCache() }
+    }
+
+    @Test
+    fun `refuses a controller request that carries only a user id`() {
+        mockMvc.perform(MockMvcRequestBuilders.get("/internal/tenants").header("X-User-Id", "user-1"))
+            .andExpect(status().isForbidden)
+            .andExpect(jsonPath("$.error.code").value("FORBIDDEN"))
+    }
 
     @Test
     fun `GET health should return system health status`() {
