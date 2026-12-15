@@ -63,7 +63,10 @@ dependencies {
     testImplementation("org.testcontainers:testcontainers:1.21.4")
     testImplementation("org.testcontainers:junit-jupiter:1.21.4")
     testImplementation("org.testcontainers:postgresql:1.21.4")
-    
+
+    // WireMock stands in for Zitadel in role-assignment tests (same version as api-gateway)
+    testImplementation("org.wiremock:wiremock-standalone:3.5.4")
+
     // MockK for Kotlin mocking
     testImplementation("io.mockk:mockk:1.13.13")
     testImplementation("com.ninja-squad:springmockk:4.0.2")

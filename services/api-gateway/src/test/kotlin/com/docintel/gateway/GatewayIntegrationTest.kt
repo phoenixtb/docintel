@@ -8,6 +8,7 @@ import com.github.tomakehurst.wiremock.client.WireMock.equalTo
 import com.github.tomakehurst.wiremock.client.WireMock.get
 import com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor
 import com.github.tomakehurst.wiremock.client.WireMock.post
+import com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor
 import com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo
 import com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching
 import org.junit.jupiter.api.BeforeEach
@@ -16,11 +17,16 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.http.MediaType
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.springframework.test.web.reactive.server.WebTestClient
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
 import java.util.UUID
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -374,5 +380,57 @@ class GatewayIntegrationTest {
             .headers { it.setBearerAuth(GatewayTestInfra.token()) }
             .exchange()
             .expectStatus().is5xxServerError
+    }
+
+    // ---- Non-normalised tenant paths ---------------------------------------------------------
+    // OPA reads the tenant from the raw path, so a path whose tenant segment could resolve
+    // differently downstream must never get as far as OPA or a backend. Spring Security's
+    // StrictServerWebExchangeFirewall rejects these. Sent with java.net.http so that no client
+    // normalises or re-encodes the path on the way.
+
+    @LocalServerPort
+    private var port: Int = 0
+
+    private fun sendRaw(path: String): HttpResponse<String> =
+        HttpClient.newHttpClient().send(
+            HttpRequest.newBuilder(URI.create("http://localhost:$port$path"))
+                .header("Authorization", "Bearer ${GatewayTestInfra.token(tenantId = "acme")}")
+                .GET()
+                .build(),
+            HttpResponse.BodyHandlers.ofString(),
+        )
+
+    @Test
+    fun `routes a well-formed tenant path to admin-service`() {
+        wireMock.stubFor(get(urlPathEqualTo("/internal/tenants/acme/users")).willReturn(aResponse().withStatus(200).withBody("[]")))
+
+        val response = sendRaw("/api/v1/tenants/acme/users")
+
+        assertEquals(200, response.statusCode())
+        wireMock.verify(1, getRequestedFor(urlPathEqualTo("/internal/tenants/acme/users")))
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "/api/v1/tenants/acme/../beta/users",
+            "/api/v1/tenants/acme/./users",
+            "/api/v1/tenants//beta/users",
+            "/api/v1/tenants/acme;x=1/users",
+            "/api/v1/tenants/acme%2F..%2Fbeta/users",
+            "/api/v1/tenants/acme%2fusers",
+            "/api/v1/tenants/%2E%2E/beta/users",
+            "/api/v1/tenants/acme/%2e%2e/beta/users",
+            "/api/v1/admin/cache/clear/acme/../beta",
+        ]
+    )
+    fun `rejects a non-normalised tenant path before OPA or any backend`(path: String) {
+        wireMock.stubFor(get(urlPathMatching("/internal/.*")).willReturn(aResponse().withStatus(200)))
+
+        val response = sendRaw(path)
+
+        assertEquals(400, response.statusCode())
+        wireMock.verify(0, anyRequestedFor(urlPathMatching("/internal/.*")))
+        wireMock.verify(0, postRequestedFor(urlPathEqualTo(GatewayTestInfra.OPA_ALLOW_PATH)))
     }
 }

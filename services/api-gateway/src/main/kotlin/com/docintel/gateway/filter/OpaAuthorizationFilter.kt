@@ -27,6 +27,9 @@ import java.time.Duration
  * A Caffeine cache avoids the OPA HTTP round-trip for repeated identical inputs.
  * Cache key uses normalized path segments (UUIDs/IDs replaced with '*') so that
  * e.g. GET /api/v1/documents/abc-123 and GET /api/v1/documents/xyz-789 share one entry.
+ * The tenant segment of a tenant path (TENANT_PATH_PREFIXES) is never normalized: the
+ * policy compares it with the caller's tenant, and a numeric or UUID-shaped tenant id would
+ * otherwise let one tenant's decision answer for another's path.
  *
  * Execution order: after InternalAuthFilter (-99) → this (-98) → other filters.
  */
@@ -56,8 +59,23 @@ class OpaAuthorizationFilter(
     // Regex that matches UUID-like segments and pure numeric IDs in URL paths
     private val idSegmentPattern = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|(?<=/)[0-9]+(?=/|\$)")
 
-    private fun normalizePath(path: String): String =
-        idSegmentPattern.replace(path, "*")
+    private fun normalizePath(path: String): String {
+        val prefix = TENANT_PATH_PREFIXES.firstOrNull { path.startsWith(it) }
+            ?: return idSegmentPattern.replace(path, "*")
+        val rest = path.substring(prefix.length)
+        val tenantEnd = rest.indexOf('/').let { if (it < 0) rest.length else it }
+        return prefix + rest.substring(0, tenantEnd) +
+            idSegmentPattern.replace(rest.substring(tenantEnd), "*")
+    }
+
+    private companion object {
+        /**
+         * Paths whose segment right after the prefix names a tenant. Keep in step with
+         * `tenant_path_prefixes` in config/opa/policies/docintel.rego, which compares that same
+         * segment with the caller's tenant.
+         */
+        val TENANT_PATH_PREFIXES = listOf("/api/v1/tenants/", "/api/v1/admin/cache/clear/")
+    }
 
     override fun filter(exchange: ServerWebExchange, chain: GatewayFilterChain): Mono<Void> {
         val req = exchange.request

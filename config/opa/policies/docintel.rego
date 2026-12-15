@@ -14,7 +14,8 @@ import future.keywords.in
 #   input.request.path   = raw request path
 #
 # Evaluation:
-#   allow = true iff the route requires a role AND the user holds that role.
+#   allow = true iff the route requires a role AND the user holds that role
+#   AND the path names no tenant other than the user's own (tenant scope, below).
 #   Unknown / unmatched routes default to deny (fail-closed).
 
 default allow = false
@@ -165,14 +166,17 @@ route_requires_role(method, path, "admin:rw") {
     glob.match("/api/v1/admin*", [], path)
 }
 
-# Cache management — tenant_admin can manage their own tenant's cache
+# Cache management — tenant_admin can clear their own tenant's cache.
+# POST /api/v1/admin/cache/clear (no tenant) drops every tenant's cache and
+# falls to the admin:rw rule above. The tenant in /cache/clear/{tenant} is
+# checked by tenant_scope_satisfied below.
 route_requires_role(method, path, "admin.cache:rw") {
     method == "GET"
     glob.match("/api/v1/admin/cache/stats*", [], path)
 }
 route_requires_role(method, path, "admin.cache:rw") {
     method == "POST"
-    glob.match("/api/v1/admin/cache/clear*", [], path)
+    glob.match("/api/v1/admin/cache/clear/*", [], path)
 }
 
 # Tenant settings — read/write (tenant_admin + platform_admin)
@@ -276,12 +280,60 @@ is_internal_only_path(path) {
 }
 
 # ---------------------------------------------------------------------------
-# Allow rule — user must hold at least one matching role, and the path must
-# not be on the internal-only backstop list above.
+# Tenant scope
+#
+# A path that starts with one of tenant_path_prefixes names a tenant in the
+# segment right after the prefix. The route rules above say which permission
+# a route needs; this says which tenant it may name: the user's own, unless
+# the user holds admin:rw (platform admin). Without it a tenant_admin could
+# read or change any other tenant, grant roles there, or clear its cache.
+#
+# Paths are not normalised here. The gateway's Spring Security firewall
+# rejects "//", "/./", "/../", ";" and encoded "/" or "." before OPA is asked
+# (GatewayIntegrationTest), and "*" in the route globs below does not cross
+# "." (glob.match with [] delimiters defaults to ["."]).
+# ---------------------------------------------------------------------------
+
+# Keep in step with TENANT_PATH_PREFIXES in the gateway's
+# OpaAuthorizationFilter.kt, which keeps the same segment out of the
+# decision-cache key normalisation.
+tenant_path_prefixes := {
+    "/api/v1/tenants/",
+    "/api/v1/admin/cache/clear/",
+}
+
+is_tenant_path(path) {
+    some prefix in tenant_path_prefixes
+    startswith(path, prefix)
+}
+
+path_tenant(path) = tenant {
+    some prefix in tenant_path_prefixes
+    startswith(path, prefix)
+    tenant := split(substring(path, count(prefix), -1), "/")[0]
+}
+
+tenant_scope_satisfied {
+    not is_tenant_path(input.request.path)
+}
+
+tenant_scope_satisfied {
+    "admin:rw" in input.user.roles
+}
+
+tenant_scope_satisfied {
+    path_tenant(input.request.path) == input.user.tenant_id
+}
+
+# ---------------------------------------------------------------------------
+# Allow rule — user must hold at least one matching role, the path must
+# not be on the internal-only backstop list above, and the path must stay
+# inside the user's tenant scope.
 # ---------------------------------------------------------------------------
 
 allow {
     not is_internal_only_path(input.request.path)
+    tenant_scope_satisfied
     some role
     role = input.user.roles[_]
     route_requires_role(input.request.method, input.request.path, role)

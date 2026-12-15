@@ -3,6 +3,7 @@ package com.docintel.admin.error
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
+import org.springframework.http.converter.HttpMessageNotReadableException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
 
@@ -20,6 +21,49 @@ class GlobalExceptionHandler {
     fun handleNotFound(e: NoSuchElementException): ResponseEntity<ErrorEnvelope> =
         ResponseEntity.status(HttpStatus.NOT_FOUND)
             .body(errorEnvelope("NOT_FOUND", e.message ?: "Resource not found."))
+
+    @ExceptionHandler(TenantScopeViolationException::class)
+    fun handleTenantScope(e: TenantScopeViolationException): ResponseEntity<ErrorEnvelope> {
+        log.warn("Tenant scope violation: target tenant={}", e.targetTenant)
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+            .body(errorEnvelope("TENANT_SCOPE_VIOLATION", e.message!!))
+    }
+
+    @ExceptionHandler(RoleAssignmentForbiddenException::class)
+    fun handleRoleAssignment(e: RoleAssignmentForbiddenException): ResponseEntity<ErrorEnvelope> {
+        log.warn("Role assignment denied: reason={}", e.reason)
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+            .body(errorEnvelope("ROLE_ASSIGNMENT_FORBIDDEN", e.message!!))
+    }
+
+    @ExceptionHandler(UnknownRoleException::class)
+    fun handleUnknownRole(e: UnknownRoleException): ResponseEntity<ErrorEnvelope> =
+        ResponseEntity.status(HttpStatus.BAD_REQUEST)
+            .body(errorEnvelope("UNKNOWN_ROLE", e.message!!))
+
+    @ExceptionHandler(HttpMessageNotReadableException::class)
+    fun handleUnreadableBody(e: HttpMessageNotReadableException): ResponseEntity<ErrorEnvelope> =
+        ResponseEntity.status(HttpStatus.BAD_REQUEST)
+            .body(errorEnvelope("MALFORMED_REQUEST", "Request body is missing, not JSON, or lacks a required field."))
+
+    @ExceptionHandler(IdentityProviderException::class)
+    fun handleIdentityProvider(e: IdentityProviderException): ResponseEntity<ErrorEnvelope> {
+        log.error("Identity provider call failed: {}", e.message, e.cause)
+        return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+            .body(errorEnvelope("IDENTITY_PROVIDER_ERROR", "The identity provider could not complete the request."))
+    }
+
+    @ExceptionHandler(TenantOrganisationNotFoundException::class)
+    fun handleTenantOrganisationNotFound(e: TenantOrganisationNotFoundException): ResponseEntity<ErrorEnvelope> {
+        log.warn("No identity-provider organisation for tenant={}", e.tenantId)
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+            .body(errorEnvelope("TENANT_ORG_NOT_FOUND", e.message!!))
+    }
+
+    @ExceptionHandler(TenantUserNotFoundException::class)
+    fun handleTenantUserNotFound(e: TenantUserNotFoundException): ResponseEntity<ErrorEnvelope> =
+        ResponseEntity.status(HttpStatus.NOT_FOUND)
+            .body(errorEnvelope("TENANT_USER_NOT_FOUND", e.message!!))
 
     @ExceptionHandler(Exception::class)
     fun handleUnexpected(e: Exception): ResponseEntity<ErrorEnvelope> {
