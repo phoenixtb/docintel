@@ -242,23 +242,21 @@ def _resolve_tenant(request: Request, _query_tenant_id: str | None) -> str | Non
     """
     Resolve the effective tenant filter for analytics reads.
 
-    Role-aware (ported from the Kotlin analytics-service): `platform_admin`
-    (from the gateway-injected X-User-Role header) sees global aggregates
-    (no tenant filter). Every other role is forced to their own tenant from
-    the trusted X-Tenant-Id header. The tenant_id query parameter is never
-    trusted for scoping — a client could otherwise pass an arbitrary
-    tenant_id to view another tenant's stats — so it is intentionally
-    unused; a non-admin caller with no tenant header gets an empty
-    (non-matching) scope rather than an attacker-controlled one.
+    None (no filter, global aggregates) only for X-User-Role `platform_admin`,
+    which the gateway sets from the token's role claim after stripping any
+    client copy. Every other caller is scoped to the X-Tenant-Id header the
+    internal token covers; without one the request is refused, so a missing
+    or unexpected header can never widen the scope. "default" is an ordinary
+    tenant id here. The tenant_id query parameter is never used for scoping:
+    a client could otherwise read another tenant's stats.
     """
-    role = request.headers.get("X-User-Role", "tenant_user")
-    if role == "platform_admin":
+    if request.headers.get("X-User-Role") == "platform_admin":
         return None
 
-    header_tenant = request.headers.get("X-Tenant-Id")
-    if header_tenant and header_tenant not in ("", "default"):
-        return header_tenant
-    return None
+    header_tenant = request.headers.get("X-Tenant-Id", "")
+    if not header_tenant:
+        raise HTTPException(status_code=403, detail="X-Tenant-Id is required.")
+    return header_tenant
 
 
 def _window_to_hours(window: str) -> int:
