@@ -105,6 +105,36 @@ class InternalAuthFilterTest {
     }
 
     @Test
+    fun `rejects a token whose signed fields are shifted across a colon`() {
+        // Signed "x:victim:acme:u7" as request id "x:victim", tenant "acme", user "u7"; the
+        // same bytes read as request id "x", tenant "victim", user "acme:u7".
+        val request = MockHttpServletRequest("GET", "/internal/tenants").apply {
+            addHeader("X-Request-Id", "x")
+            addHeader("X-Tenant-Id", "victim")
+            addHeader("X-User-Id", "acme:u7")
+            addHeader("X-Internal-Service-Token", HmacUtils.compute("x:victim:acme:u7", secret))
+        }
+
+        val (response, chain) = run(request)
+
+        assertRejected(response, chain)
+    }
+
+    @Test
+    fun `rejects a colon in any signed field even when the signature matches`() {
+        val request = MockHttpServletRequest("GET", "/internal/tenants").apply {
+            addHeader("X-Request-Id", "x:y")
+            addHeader("X-Tenant-Id", "tenant-a")
+            addHeader("X-User-Id", "user-1")
+            addHeader("X-Internal-Service-Token", HmacUtils.compute("x:y:tenant-a:user-1", secret))
+        }
+
+        val (response, chain) = run(request)
+
+        assertRejected(response, chain)
+    }
+
+    @Test
     fun `rejects a tampered token`() {
         val valid = HmacUtils.compute("req-1:tenant-a:user-1", secret)
         val tampered = valid.dropLast(1) + if (valid.last() == '0') '1' else '0'

@@ -32,6 +32,7 @@ if TYPE_CHECKING:
         compute_service_token,
         get_internal_secret,
         verify_internal_token,
+        verify_request_token,
     )
     from .tracing import TraceContext, TraceLogFilter, configure_trace_logging
     from .errors import error_envelope, install_error_handlers
@@ -77,6 +78,7 @@ __all__ = [
     "compute_internal_token",
     "compute_service_token",
     "verify_internal_token",
+    "verify_request_token",
     "get_internal_secret",
     # tracing
     "TraceContext",
@@ -124,6 +126,7 @@ _ATTR_TO_SUBMODULE = {
     "compute_service_token": "internal_auth",
     "get_internal_secret": "internal_auth",
     "verify_internal_token": "internal_auth",
+    "verify_request_token": "internal_auth",
     "TraceContext": "tracing",
     "TraceLogFilter": "tracing",
     "configure_trace_logging": "tracing",
