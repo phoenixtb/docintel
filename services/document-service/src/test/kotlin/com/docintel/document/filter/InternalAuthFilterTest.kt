@@ -2,6 +2,9 @@ package com.docintel.document.filter
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.springframework.mock.web.MockFilterChain
 import org.springframework.mock.web.MockHttpServletRequest
@@ -12,75 +15,141 @@ class InternalAuthFilterTest {
     private val secret = "test-secret"
     private val filter = InternalAuthFilter(secret, ObjectMapper())
 
-    @Test
-    fun `service-only from-path is rejected with only X-User-Id`() {
-        val request = MockHttpServletRequest("POST", "/internal/documents/from-path")
-        request.addHeader("X-User-Id", "user-1")
-        val response = MockHttpServletResponse()
-
-        filter.doFilter(request, response, MockFilterChain())
-
-        assertEquals(403, response.status)
-    }
-
-    @Test
-    fun `service-only chunks bulk is rejected with only X-User-Id`() {
-        val request = MockHttpServletRequest("POST", "/internal/documents/11111111-1111-1111-1111-111111111111/chunks/bulk")
-        request.addHeader("X-User-Id", "user-1")
-        val response = MockHttpServletResponse()
-
-        filter.doFilter(request, response, MockFilterChain())
-
-        assertEquals(403, response.status)
-    }
-
-    @Test
-    fun `service-only data-sources is rejected with only X-User-Id`() {
-        val request = MockHttpServletRequest("GET", "/internal/documents/data-sources")
-        request.addHeader("X-User-Id", "user-1")
-        val response = MockHttpServletResponse()
-
-        filter.doFilter(request, response, MockFilterChain())
-
-        assertEquals(403, response.status)
-    }
-
-    @Test
-    fun `service-only from-path is accepted with valid HMAC token`() {
-        val token = HmacUtils.compute(":tenant-a:", secret)
-        val request = MockHttpServletRequest("POST", "/internal/documents/from-path")
-        request.addHeader("X-Internal-Service-Token", token)
-        request.addHeader("X-Tenant-Id", "tenant-a")
+    private fun run(request: MockHttpServletRequest, filter: InternalAuthFilter = this.filter): Pair<MockHttpServletResponse, MockFilterChain> {
         val response = MockHttpServletResponse()
         val chain = MockFilterChain()
-
         filter.doFilter(request, response, chain)
+        return response to chain
+    }
 
+    private fun assertRejected(response: MockHttpServletResponse, chain: MockFilterChain) {
+        assertEquals(403, response.status)
+        assertTrue(response.contentAsString.contains("\"code\":\"FORBIDDEN\""), response.contentAsString)
+        assertNull(chain.request, "the request must not reach the controllers")
+    }
+
+    private fun assertAccepted(response: MockHttpServletResponse, chain: MockFilterChain) {
         assertEquals(200, response.status)
+        assertNotNull(chain.request, "the request must reach the controllers")
+    }
+
+    private fun gatewayStyle(path: String = "/internal/documents") =
+        MockHttpServletRequest("GET", path).apply {
+            addHeader("X-Request-Id", "req-1")
+            addHeader("X-Tenant-Id", "tenant-a")
+            addHeader("X-User-Id", "user-1")
+            addHeader("X-Internal-Service-Token", HmacUtils.compute("req-1:tenant-a:user-1", secret))
+        }
+
+    @Test
+    fun `rejects a request that carries only X-User-Id`() {
+        val request = MockHttpServletRequest("GET", "/internal/documents/some-id").apply {
+            addHeader("X-User-Id", "user-1")
+            addHeader("X-Tenant-Id", "tenant-a")
+        }
+
+        val (response, chain) = run(request)
+
+        assertRejected(response, chain)
     }
 
     @Test
-    fun `regular document route still allows plain X-User-Id`() {
-        val request = MockHttpServletRequest("GET", "/internal/documents/some-id")
-        request.addHeader("X-User-Id", "user-1")
-        val response = MockHttpServletResponse()
-        val chain = MockFilterChain()
+    fun `rejects a request with no headers at all`() {
+        val (response, chain) = run(MockHttpServletRequest("GET", "/internal/documents"))
 
-        filter.doFilter(request, response, chain)
+        assertRejected(response, chain)
+    }
 
-        assertEquals(200, response.status)
+    @Test
+    fun `accepts a gateway-style token over request id, tenant and user`() {
+        val (response, chain) = run(gatewayStyle())
+
+        assertAccepted(response, chain)
+    }
+
+    @Test
+    fun `accepts a service-style token over the tenant alone, with a request id for tracing`() {
+        val request = MockHttpServletRequest("POST", "/internal/documents/from-path").apply {
+            addHeader("X-Request-Id", "req-9")
+            addHeader("X-Tenant-Id", "tenant-a")
+            addHeader("X-Internal-Service-Token", HmacUtils.compute(":tenant-a:", secret))
+        }
+
+        val (response, chain) = run(request)
+
+        assertAccepted(response, chain)
+    }
+
+    @Test
+    fun `rejects a gateway token replayed with a different tenant`() {
+        val request = gatewayStyle().apply {
+            removeHeader("X-Tenant-Id")
+            addHeader("X-Tenant-Id", "tenant-b")
+        }
+
+        val (response, chain) = run(request)
+
+        assertRejected(response, chain)
+    }
+
+    @Test
+    fun `rejects a gateway token replayed with a different user`() {
+        val request = gatewayStyle().apply {
+            removeHeader("X-User-Id")
+            addHeader("X-User-Id", "user-2")
+        }
+
+        val (response, chain) = run(request)
+
+        assertRejected(response, chain)
+    }
+
+    @Test
+    fun `rejects a tampered token`() {
+        val valid = HmacUtils.compute("req-1:tenant-a:user-1", secret)
+        val tampered = valid.dropLast(1) + if (valid.last() == '0') '1' else '0'
+        val request = gatewayStyle().apply {
+            removeHeader("X-Internal-Service-Token")
+            addHeader("X-Internal-Service-Token", tampered)
+        }
+
+        val (response, chain) = run(request)
+
+        assertRejected(response, chain)
+    }
+
+    @Test
+    fun `rejects a token signed with another secret`() {
+        val request = gatewayStyle().apply {
+            removeHeader("X-Internal-Service-Token")
+            addHeader("X-Internal-Service-Token", HmacUtils.compute("req-1:tenant-a:user-1", "other-secret"))
+        }
+
+        val (response, chain) = run(request)
+
+        assertRejected(response, chain)
+    }
+
+    @Test
+    fun `rejects every request when no secret is configured`() {
+        val unconfigured = InternalAuthFilter("", ObjectMapper())
+        val request = MockHttpServletRequest("GET", "/internal/documents").apply {
+            addHeader("X-Tenant-Id", "tenant-a")
+            addHeader("X-Internal-Service-Token", HmacUtils.compute(":tenant-a:", secret))
+        }
+
+        val (response, chain) = run(request, unconfigured)
+
+        assertRejected(response, chain)
     }
 
     @Test
     fun `actuator and openapi paths are open`() {
-        for (path in listOf("/actuator/health", "/v3/api-docs", "/swagger-ui/index.html")) {
-            val request = MockHttpServletRequest("GET", path)
-            val response = MockHttpServletResponse()
-            val chain = MockFilterChain()
-
-            filter.doFilter(request, response, chain)
+        for (path in listOf("/actuator/health", "/actuator/prometheus", "/v3/api-docs", "/swagger-ui/index.html")) {
+            val (response, chain) = run(MockHttpServletRequest("GET", path))
 
             assertEquals(200, response.status, "expected $path to be open")
+            assertNotNull(chain.request, "expected $path to reach the chain")
         }
     }
 }
