@@ -131,10 +131,12 @@ Gateway filter chain for a routed request (order values in brackets):
    `{requestId}:{tenantId}:{userId}` keyed with `INTERNAL_GATEWAY_SECRET`; without the secret
    every request gets 503 (fail-secure).
 5. `OpaAuthorizationFilter` [-98] asks OPA whether the caller's permissions (`X-User-Roles`)
-   open the method and path, and whether a `/api/v1/tenants/{tenant}/...` path names the
-   caller's own tenant. Decisions are cached 60 s by method, path with id segments replaced by
-   `*` (the tenant segment kept verbatim), permissions and tenant. A denial or an OPA outage →
-   403 `FORBIDDEN`.
+   open the method and path, and whether a tenant path (`/api/v1/tenants/{tenant}/...`,
+   `/api/v1/admin/cache/clear/{tenant}`) names the caller's own tenant. Decisions are cached
+   60 s by method, path with id segments replaced by `*` (the tenant segment kept verbatim),
+   permissions and tenant. A denial or an OPA outage → 403 `FORBIDDEN`. OPA reads the raw path;
+   it can, because Spring Security's firewall has already answered 400 to `//`, `/./`, `/../`,
+   `;` and encoded `/` or `.`.
 6. `QuotaEnforcementFilter` [-97] checks Redis quotas on uploads and queries → 429.
 
 The `dev` profile permits every request without a JWT; requests then carry tenant `default` and
@@ -148,14 +150,23 @@ Admin authorisation answers two separate questions
 - **Which tenant may a request name?** Its own, unless the caller is a platform admin
   (`admin:rw`). OPA checks the path (`tenant_scope_satisfied`). admin-service checks again in
   `TenantScopeInterceptor` for every handler with a `{tenantId}` path variable → 403
-  `TENANT_SCOPE_VIOLATION`, so a route or policy mistake alone does not open another tenant.
-- **Which role may a caller grant?** OPA does not see the body, so admin-service decides with
-  `RoleAssignmentPolicy` before calling Zitadel: platform admins any role in any tenant, tenant
-  admins `tenant_admin`/`tenant_user` in their own tenant, tenant users nothing → 403
-  `ROLE_ASSIGNMENT_FORBIDDEN`.
+  `TENANT_SCOPE_VIOLATION`. The three tenant routes that go to rag-service
+  (`settings/invalidate-cache`, `model-profiles-cache`, `model-profiles/resolve`) have the OPA
+  check only.
+- **Which role may a caller grant?** OPA sees neither the body nor the target user, so
+  admin-service decides with `RoleAssignmentPolicy`: platform admins any role in any tenant,
+  tenant admins `tenant_admin`/`tenant_user` in their own tenant and never on a user who is
+  currently a platform admin, tenant users nothing → 403 `ROLE_ASSIGNMENT_FORBIDDEN`. The rules
+  that need no lookup run first; then `ZitadelService.findRoleGrantTarget` reads the tenant's
+  organisation, checks the user belongs to it (else 404 `TENANT_USER_NOT_FOUND`) and reads the
+  current grant; the full rule runs; only then `writeRoleGrant`. Any failed Zitadel call → 502
+  `IDENTITY_PROVIDER_ERROR`.
 
 Which endpoints a role may call at all is decided by OPA only. admin-service does not repeat that
-check: a tenant user's request for their own tenant passes its guard, except role assignment.
+check: a tenant user's request for their own tenant passes its guard, except role assignment, and
+platform-only handlers (`POST /tenants`, `PUT,DELETE /tenants/{id}`, platform settings,
+`/admin/model-profiles/{id}`, the all-tenants cache clear) rely on OPA's `admin:rw` alone. The
+per-route list is in the contract.
 
 | File | Role |
 |---|---|
@@ -169,7 +180,8 @@ check: a tenant user's request for their own tenant passes its guard, except rol
 | `config/opa/tests/*.rego` | `opa test` suites; CI job `opa-policies` runs them with the compose OPA image |
 | `services/admin-service/.../domain/TenantScopePolicy.kt`, `RoleAssignmentPolicy.kt` | the two admin rules as plain Kotlin, typed results |
 | `services/admin-service/.../tenant/TenantScopeInterceptor.kt` | applies `TenantScopePolicy` to any handler with a `{tenantId}` path variable |
-| `services/admin-service/.../error/GlobalExceptionHandler.kt` | maps the typed denials and failures to 403/400/502 codes |
+| `services/admin-service/.../service/ZitadelService.kt` | Zitadel lookups and grant writes; every role-change call fails loudly (`remote`) |
+| `services/admin-service/.../error/GlobalExceptionHandler.kt` | maps the typed denials and failures to 403/400/404/502 codes |
 | `lib/docintel-common/docintel_common/internal_auth.py` | Python side: verifies the HMAC |
 | `config/zitadel/actions-v2/main.py` | Zitadel action that puts `tenant_id`, `role`, `roles`, `clearance` into every token; `GROUP_ROLES` maps roles to permissions |
 
@@ -251,7 +263,7 @@ Trigger: `DELETE /internal/documents/{id}`, which returns 202.
 - [contracts/events.md](../contracts/events.md): `files.available`, `documents.ready`,
   `ingestion.complete`.
 - [contracts/admin-authorisation.md](../contracts/admin-authorisation.md): tenant scope,
-  role-assignment table, admin-service authorisation error codes.
+  which check guards which admin route, role-assignment table, admin authorisation error codes.
 - REST: `docs/api/openapi.json` (generated by `scripts/generate-openapi.py`).
 - document-service schema: Flyway `services/document-service/src/main/resources/db/migration/`.
   - `deletion_tasks.object_store_done` comes from V6.
@@ -316,8 +328,11 @@ The routes are the real ones from `application.yml`. Example: `GatewayIntegratio
 2. Add it to `TenantEndpoint` and a row to `matrix()` in `TenantAuthorisationMatrixTest`; the
    test "the matrix covers every handler that has a tenantId path variable" fails until you do.
 3. Add the gateway route rule to `docintel.rego`; `tenant_scope_satisfied` applies to every
-   `/api/v1/tenants/...` path by itself. Add the route to `tenant_admin_routes` or
+   path under `tenant_path_prefixes` by itself. Add the route to `tenant_admin_routes` or
    `platform_only_routes` in `config/opa/tests/docintel_tenant_scope_test.rego`.
+4. A tenant path outside `/api/v1/tenants/` needs its prefix in both `tenant_path_prefixes`
+   (`docintel.rego`) and `TENANT_PATH_PREFIXES` (`OpaAuthorizationFilter.kt`), plus a test in
+   `OpaAuthorizationFilterTest` that a numeric tenant's decision is not reused for another.
 
 **Write a web-ui e2e test:** import `test`/`expect` from `tests/support/fixtures.ts`. Then:
 - `await signIn('/path')` drives the real OIDC login against the fake IdP;
@@ -350,11 +365,16 @@ Examples: `tests/chat.spec.ts`, `tests/auth.spec.ts`.
 | Backends can verify the gateway's HMAC | `GatewayIntegrationTest` "signs forwarded requests with an HMAC …"; `InternalAuthFilterTest` |
 | OPA denial blocks the request | `GatewayIntegrationTest` "returns 403 when OPA denies the request" |
 | OPA denies a tenant admin every route of another tenant, and a tenant user every tenant route; a platform admin reaches every tenant | `config/opa/tests/docintel_tenant_scope_test.rego` `test_tenant_admin_is_denied_every_route_of_another_tenant`, `test_tenant_user_is_denied_every_tenant_route_of_their_own_tenant`, `test_platform_admin_is_allowed_every_tenant_route_of_any_tenant`, `test_tenant_admin_is_allowed_every_admin_route_of_their_own_tenant` |
-| `..`, `.` and `//` cannot disguise the tenant segment at OPA | `test_tenant_admin_cannot_reach_another_tenant_through_a_dot_dot_segment`, `test_tenant_admin_cannot_shift_the_tenant_segment_with_a_double_slash` |
-| The OPA decision cache never answers for another tenant's path | `OpaAuthorizationFilterTest` "a decision for one numeric tenant is not reused for another numeric tenant", "a decision for one UUID-shaped tenant is not reused for another" |
+| `;`, `%2F`, `%2E`, `//`, `/./` and `/../` in a tenant path never reach OPA or a backend (Spring Security firewall, 400) | `GatewayIntegrationTest` "rejects a non-normalised tenant path before OPA or any backend" (nine paths), control "routes a well-formed tenant path to admin-service" |
+| Paths that do reach OPA cannot shift the tenant segment through the route globs | `test_route_globs_do_not_match_a_dot_dot_path_into_another_tenant`, `test_a_double_slash_before_the_tenant_names_no_tenant` |
+| Only a platform admin clears every tenant's cache; a tenant admin clears only their own | `docintel_tenant_scope_test.rego` `test_tenant_admin_cannot_clear_every_tenants_cache`, `test_tenant_admin_clears_their_own_tenants_cache`, `test_tenant_admin_cannot_clear_another_tenants_cache`, `test_tenant_admin_cannot_clear_another_numeric_tenants_cache`, `test_platform_admin_clears_every_tenants_cache` |
+| The OPA decision cache never answers for another tenant's path | `OpaAuthorizationFilterTest` "a decision for one numeric tenant is not reused for another numeric tenant", "a decision for one UUID-shaped tenant is not reused for another", "a cache-clear decision for one numeric tenant is not reused for another" |
 | admin-service refuses every `{tenantId}` endpoint to another tenant's admin without touching a collaborator, and the matrix covers every such endpoint | `TenantAuthorisationMatrixTest` "tenant-scoped endpoints enforce the authorisation matrix", "the matrix covers every handler that has a tenantId path variable" |
-| A tenant admin cannot grant `platform_admin` or grant in another tenant; a refused grant never reaches Zitadel | `RoleAssignmentPolicyTest`; `TenantAuthorisationMatrixTest` "tenant admin cannot make a user of their own tenant a platform admin and Zitadel is never called", "tenant admin cannot assign any role in another tenant and Zitadel is never called" |
-| An unknown role is 400; a Zitadel failure on an authorised change is 502, not a client error | `TenantAuthorisationMatrixTest` "an unknown role is rejected with 400 UNKNOWN_ROLE before reaching Zitadel", "a Zitadel failure on an authorised role change is 502, not a client error" |
+| A tenant admin cannot grant `platform_admin`, grant in another tenant, or change a current platform admin; a refused grant never writes to Zitadel | `RoleAssignmentPolicyTest`; `TenantAuthorisationMatrixTest` "tenant admin cannot make a user of their own tenant a platform admin and Zitadel is never called", "tenant admin cannot assign any role in another tenant and Zitadel is never called"; `RoleAssignmentZitadelTest` "tenant admin cannot change the role of a user who currently is a platform admin" |
+| A role change against Zitadel replaces an existing grant or creates one through the tenant's project grant; the org is matched ignoring case | `RoleAssignmentZitadelTest` (WireMock as Zitadel) "tenant admin demotes a tenant admin of their own tenant by replacing the existing grant", "a user without a grant in a tenant org gets one through the tenant's project grant", "the tenant org is found when its name differs from the tenant id only in case, …" |
+| A user outside the tenant's org is 404 whether or not it exists elsewhere; a tenant with no org is 404 | `RoleAssignmentZitadelTest` "a user of another tenant is not found in this tenant and nothing is written", "a user whose resource owner is another org is not found in this tenant", "a tenant without a Zitadel organisation is 404 TENANT_ORG_NOT_FOUND" |
+| A failed, slow, dropped or unconfigured Zitadel call is 502, never success | `RoleAssignmentZitadelTest` "a Zitadel 5xx on the organisation lookup is 502 …", "a Zitadel timeout is 502 …", "a dropped connection is 502 …", "a failed grant lookup is 502 …", "a rejected grant write is 502, not success"; `ZitadelServiceTest` |
+| An unknown role is 400 before Zitadel is called | `TenantAuthorisationMatrixTest` "an unknown role is rejected with 400 UNKNOWN_ROLE before reaching Zitadel" |
 | The web UI logs in with PKCE (S256 verifier checked by the fake IdP) and sends the token and tenant | `tests/auth.spec.ts` "sends a visitor to a protected page …", "returns the user to the page they asked for …", "sends the access token and tenant on API calls" |
 | Role guards hide and block admin pages | `tests/auth.spec.ts` "Role guards" |
 | Chat streams an answer with cited sources from the SSE wire format rag-service emits | `tests/chat.spec.ts` "streams an answer with its cited source" |
@@ -393,12 +413,13 @@ Open decisions:
   Svelte security checklist forbids. Moving to memory plus refresh (or a BFF) is undecided.
 - **Colour contrast.** The glass theme's muted text fails WCAG AA contrast on every page; the
   e2e axe gate excludes only that rule until the palette is revisited.
-- **Demoting a platform admin.** `RoleAssignmentPolicy` does not take the target user's current
-  role, so a tenant admin can change the role of a platform admin whose Zitadel grant lives in
-  the tenant admin's own organisation. `ZitadelService` reads the grant only inside
-  `updateUserRole` and turns a failed lookup into "no grant", so it cannot refuse fail-closed
-  yet. A lookup that tells "absent" from "failed", tested against a stub Zitadel, would let the
-  policy take the current role as input.
+- **Single-layer admin routes.** OPA is the only check on: the rag-service tenant routes
+  (`DELETE /tenants/{t}/settings/invalidate-cache`, `DELETE /tenants/{t}/model-profiles-cache`,
+  `GET /tenants/{t}/model-profiles/resolve`), which have no service-side tenant guard; and the
+  platform-only admin-service handlers (`POST /tenants`, `PUT,DELETE /tenants/{id}`, platform
+  settings, `/admin/model-profiles[/{id}]`, the all-tenants cache clear), where admin-service
+  checks no role. Adding a service-side role and tenant check, or accepting OPA alone, is
+  undecided. Per-route list: [contracts/admin-authorisation.md](../contracts/admin-authorisation.md).
 
 ## 9. Gotchas and runbook
 
@@ -482,11 +503,23 @@ Open decisions:
 - **OPA `glob.match(p, [], s)` uses `.` as delimiter.** An empty delimiter list means the
   default `["."]`: `*` crosses `/` but not `.`, so `/api/v1/tenants/*/users*` also matches
   `/api/v1/tenants/a/b/users`. Route globs do not pin a path's shape; `tenant_scope_satisfied`
-  reads the tenant with `split` and refuses empty and dot segments itself.
+  reads the tenant with `split` after the prefix, and relies on the gateway firewall to have
+  rejected empty, dot and encoded segments.
 - **The OPA decision cache key normalises ids.** UUID and numeric segments become `*`, so a rule
   that compares a path segment with the caller must keep that segment verbatim in
-  `OpaAuthorizationFilter.normalizePath`, as the tenant segment is. Otherwise tenant `1001`'s
-  "allow" answers for `/api/v1/tenants/2002/...`.
+  `OpaAuthorizationFilter.normalizePath` (`TENANT_PATH_PREFIXES`). Otherwise tenant `1001`'s
+  "allow" answers for `/api/v1/tenants/2002/...` or `/api/v1/admin/cache/clear/2002`.
+- **Zitadel API shapes admin-service depends on** (checked against Zitadel v4):
+  - a user's grants are only listed by `POST /management/v1/users/grants/_search`;
+    `GET /management/v1/users/{id}/grants` answers 405;
+  - organisation names keep their case (`DocIntel` for tenant `docintel`), so the org search uses
+    `TEXT_QUERY_METHOD_EQUALS_IGNORE_CASE`;
+  - `GET /management/v1/users/{id}` with `x-zitadel-orgid` answers 404 for a user of another
+    org, exactly as for a user that does not exist;
+  - a new grant in a tenant org needs that org's `projectGrantId`
+    (`POST /management/v1/granted_projects/_search`); the project owner org needs none;
+  - a tenant org's project grant offers only `tenant_admin` and `tenant_user`, so a
+    `platform_admin` grant there is rejected by Zitadel (502 `IDENTITY_PROVIDER_ERROR`).
 - **document-service tests and the JDBC URL.** `TenantDataSourceConfig.flyway()` strips
   `user`/`password` with a regex that also eats the `?` when other parameters follow them.
   `BaseIntegrationTest` appends credentials after the container's own parameters for this reason.
@@ -518,6 +551,7 @@ Runbook:
 | Coarse role | `platform_admin`, `tenant_admin` or `tenant_user`: the Zitadel role key; backends read it from `X-User-Role` |
 | Permission | fine-grained right such as `admin.tenants.settings:rw` that a coarse role expands to (`GROUP_ROLES`); `X-User-Roles` and OPA's `input.user.roles` |
 | Tenant scope | the rule that a request may name only the caller's own tenant unless the caller is a platform admin |
+| Project grant | Zitadel's share of the DocIntel project with a tenant's organisation; it limits which role keys users of that organisation can be granted |
 
 ## 11. Changelog
 
