@@ -426,6 +426,10 @@ Open decisions:
 - **Retries turned failures into a "hang".** 54 failing Playwright specs × 3 attempts × a 30 s
   timeout ran the Web UI job for 47 minutes. Playwright now runs with `retries: 0`, a 20 s test
   timeout, and the job with `timeout-minutes: 15`.
+- **`ubuntu-latest` moves; Playwright's browser builds are per OS release.** When the runner
+  image became Ubuntu 26.04, `playwright install` failed with "does not support chromium on
+  ubuntu26.04" although no code had changed. `@playwright/test` is pinned to an exact version
+  (`docs/versions.md`); a new runner image needs a Playwright release that lists it.
 - **A red first step hides the steps after it.** RAG CI stopped at lint for months, so its mypy
   step (188 errors), its tests and `rag-service.yml`'s Docker build (wrong build context) were
   broken without anyone seeing it. After fixing a gate, check that every later step really ran.
@@ -506,3 +510,5 @@ Runbook:
     stream.
   - Harness: abstention judged from the opening sentence.
   - document-service's cleanup-job start and cancel tests hold the job active instead of racing it.
+- **PR #8 — Playwright for the Ubuntu 26.04 runner (2026-12-16):** `@playwright/test`
+  1.58.0 → 1.66.0, pinned exactly; the Web UI job had failed on `main` at browser install.
