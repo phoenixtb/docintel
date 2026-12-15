@@ -21,6 +21,7 @@ import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.springframework.test.web.reactive.server.WebTestClient
+import java.util.UUID
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import kotlin.test.assertEquals
@@ -215,6 +216,11 @@ class GatewayIntegrationTest {
                 it.set("X-User-Department", "finance")
                 it.set("X-Org-Id", "victim-org")
                 it.set("X-Internal-Service-Token", "forged-token")
+                // Headers the gateway never sets, one per reserved prefix: only stripping
+                // (not an overwrite) can remove them.
+                it.set("X-User-Clearance-Override", "secret")
+                it.set("X-Tenant-Plan", "enterprise")
+                it.set("X-Internal-Caller", "admin-service")
             }
             .exchange()
             .expectStatus().isOk
@@ -223,7 +229,33 @@ class GatewayIntegrationTest {
         assertEquals("tenant_user", forwarded.getHeader("X-User-Role"))
         assertFalse(forwarded.containsHeader("X-User-Department"))
         assertFalse(forwarded.containsHeader("X-Org-Id"))
+        assertFalse(forwarded.containsHeader("X-User-Clearance-Override"))
+        assertFalse(forwarded.containsHeader("X-Tenant-Plan"))
+        assertFalse(forwarded.containsHeader("X-Internal-Caller"))
         assertEquals(hmac("req-forged:acme:user-7"), forwarded.getHeader("X-Internal-Service-Token"))
+    }
+
+    @Test
+    fun `replaces a client request id containing a colon before signing`() {
+        stubDocumentList()
+
+        // "x:victim" + tenant "acme" + user "u7" would sign "x:victim:acme:u7", which also
+        // reads as request "x", tenant "victim", user "acme:u7".
+        val response = webTestClient.get()
+            .uri("/api/v1/documents")
+            .headers {
+                it.setBearerAuth(GatewayTestInfra.token(tenantId = "acme", subject = "u7"))
+                it.set("X-Request-Id", "x:victim")
+            }
+            .exchange()
+            .expectStatus().isOk
+            .returnResult(String::class.java)
+
+        val forwarded = wireMock.findAll(getRequestedFor(urlPathEqualTo("/internal/documents"))).single()
+        val requestId = forwarded.getHeader("X-Request-Id")
+        assertEquals(requestId, UUID.fromString(requestId).toString())
+        assertEquals(requestId, response.responseHeaders.getFirst("X-Request-Id"))
+        assertEquals(hmac("$requestId:acme:u7"), forwarded.getHeader("X-Internal-Service-Token"))
     }
 
     @ParameterizedTest
