@@ -42,6 +42,7 @@ from ..pipelines import RAGService
 from ..tracing import LangfuseTracer
 from ..utils.asyncio import _run_db
 from .dependencies import (
+    INTERNAL_AUTH,
     ConversationHistoryDep,
     RAGServiceDep,
     SettingsDep,
@@ -630,7 +631,7 @@ async def list_models(
 # =============================================================================
 
 
-@app.delete("/internal/settings-cache/{tenant_id}", status_code=204)
+@app.delete("/internal/settings-cache/{tenant_id}", status_code=204, dependencies=INTERNAL_AUTH)
 async def invalidate_settings_cache(tenant_id: str, http_request: Request) -> None:
     """
     Invalidate the in-process TenantModelResolver cache for all users in a tenant.
@@ -641,7 +642,7 @@ async def invalidate_settings_cache(tenant_id: str, http_request: Request) -> No
     logger.info("Model settings cache invalidated for tenant %s (all users)", tenant_id)
 
 
-@app.delete("/internal/user-settings-cache", status_code=204)
+@app.delete("/internal/user-settings-cache", status_code=204, dependencies=INTERNAL_AUTH)
 async def invalidate_user_settings_cache(
     http_request: Request,
     x_tenant_id: str = Header(alias="X-Tenant-Id", default=""),
@@ -663,7 +664,9 @@ async def invalidate_user_settings_cache(
 # =============================================================================
 
 
-@app.get("/internal/model-profiles/resolve/{tenant_id}", response_model=None)
+@app.get(
+    "/internal/model-profiles/resolve/{tenant_id}", response_model=None, dependencies=INTERNAL_AUTH
+)
 async def resolve_model_profile(tenant_id: str, model: str, http_request: Request) -> Any:
     """
     Return fully-resolved effective sampling parameters for a (tenant, model) pair.
@@ -708,7 +711,7 @@ async def resolve_model_profile(tenant_id: str, model: str, http_request: Reques
     }
 
 
-@app.delete("/internal/model-profiles-cache", status_code=204)
+@app.delete("/internal/model-profiles-cache", status_code=204, dependencies=INTERNAL_AUTH)
 async def invalidate_model_profiles_cache_global(http_request: Request) -> None:
     """
     Flush the entire ModelProfileResolver cache (platform profiles changed).
@@ -719,7 +722,9 @@ async def invalidate_model_profiles_cache_global(http_request: Request) -> None:
     logger.info("Model profile cache fully invalidated (platform profiles changed)")
 
 
-@app.delete("/internal/model-profiles-cache/{tenant_id}", status_code=204)
+@app.delete(
+    "/internal/model-profiles-cache/{tenant_id}", status_code=204, dependencies=INTERNAL_AUTH
+)
 async def invalidate_model_profiles_cache_tenant(tenant_id: str, http_request: Request) -> None:
     """
     Flush ModelProfileResolver cache entries for a specific tenant.
@@ -1171,22 +1176,15 @@ async def delete_conversation_endpoint(conversation_id: str, user_ctx: UserConte
 # =============================================================================
 
 
-@app.delete("/internal/conversations/tenant", response_model=None)
+@app.delete("/internal/conversations/tenant", response_model=None, dependencies=INTERNAL_AUTH)
 async def delete_tenant_conversations(
     x_tenant_id: str = Header(alias="X-Tenant-Id", default=""),
-    x_internal_service_token: str = Header(alias="X-Internal-Service-Token", default=""),
 ) -> Any:
     """
     Delete all conversations and messages for a tenant.
-    Called by admin-service during tenant deletion.
-    Auth: X-Internal-Service-Token (shared HMAC secret).
+    Called by admin-service during tenant deletion with a service token for that
+    tenant, so X-Tenant-Id is covered by the signature.
     """
-    import os
-
-    secret = os.environ.get("INTERNAL_GATEWAY_SECRET", "")
-    if secret and x_internal_service_token != secret:
-        raise HTTPException(status_code=403, detail="Invalid internal service token")
-
     if not x_tenant_id:
         raise HTTPException(status_code=400, detail="X-Tenant-Id header required")
 
