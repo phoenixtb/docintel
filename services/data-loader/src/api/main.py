@@ -7,23 +7,25 @@ Endpoints:
   GET  /datasets/load/{job_id}/progress    — SSE stream for job progress
   GET  /health
 
-All /datasets endpoints require the gateway-injected X-User-Id header (same
-pattern as other internal services). tenant_id is always taken from X-Tenant-Id.
+Auth: every endpoint except /health and /metrics requires a valid
+X-Internal-Service-Token (gateway- or service-style HMAC, verified with
+docintel_common.internal_auth). The tenant comes only from the X-Tenant-Id
+header the token covers; a request without one is refused.
 """
 
 import asyncio
 import logging
 from contextlib import asynccontextmanager
-from typing import Annotated, Optional
+from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request
+from docintel_common.errors import install_error_handlers
+from docintel_common.internal_auth import verify_internal_token
+from docintel_common.object_store import ObjectStore
+from docintel_common.tracing import TraceContext, configure_trace_logging
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-
-from docintel_common.tracing import TraceContext, configure_trace_logging
-from docintel_common.errors import install_error_handlers
-from docintel_common.object_store import ObjectStore
 
 from ..adapters import HuggingFaceAdapter, LoadedFile
 from ..config import get_settings
@@ -111,25 +113,66 @@ async def tracing_middleware(request: Request, call_next):
 # =============================================================================
 
 
-def require_user_id(
+def require_internal_token(
+    x_internal_service_token: Annotated[
+        str | None, Header(alias="X-Internal-Service-Token")
+    ] = None,
+    x_request_id: Annotated[str | None, Header(alias="X-Request-Id")] = None,
+    x_tenant_id: Annotated[str | None, Header(alias="X-Tenant-Id")] = None,
     x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
 ) -> None:
-    """Reject requests that did not originate from the API Gateway (no X-User-Id)."""
-    if not x_user_id:
+    """
+    Verify X-Internal-Service-Token before trusting any X-* header.
+
+    Accepts the gateway form HMAC("{requestId}:{tenantId}:{userId}") and the
+    service form HMAC(":{tenantId}:"), as document-service and admin-service do.
+    """
+    secret = get_settings().internal_gateway_secret
+    if not secret:
+        logger.error("INTERNAL_GATEWAY_SECRET is not set; rejecting all requests.")
+        raise HTTPException(status_code=403, detail="Service misconfiguration.")
+
+    token = x_internal_service_token or ""
+    tenant_id = x_tenant_id or ""
+    gateway_valid = verify_internal_token(
+        token=token,
+        request_id=x_request_id or "",
+        tenant_id=tenant_id,
+        user_id=x_user_id or "",
+        secret=secret,
+    )
+    service_valid = verify_internal_token(
+        token=token, request_id="", tenant_id=tenant_id, user_id="", secret=secret
+    )
+    if not (gateway_valid or service_valid):
+        logger.warning(
+            "Invalid X-Internal-Service-Token — request may have bypassed the gateway "
+            "(request_id=%s, tenant=%s, user=%s)",
+            x_request_id,
+            x_tenant_id,
+            x_user_id,
+        )
         raise HTTPException(
             status_code=403,
-            detail="Missing X-User-Id header. All requests must pass through the API Gateway.",
+            detail=(
+                "Missing or invalid internal service token. "
+                "All requests must pass through the API Gateway."
+            ),
         )
 
 
 def get_tenant_id(
+    _: Annotated[None, Depends(require_internal_token)],
     x_tenant_id: Annotated[str | None, Header(alias="X-Tenant-Id")] = None,
 ) -> str:
-    return x_tenant_id or "default"
+    """The verified tenant. There is no fallback: a request without one is refused."""
+    if not x_tenant_id:
+        raise HTTPException(status_code=403, detail="No tenant in the request identity.")
+    return x_tenant_id
 
 
-GatewayUserDep = Annotated[None, Header(alias="X-User-Id")]
-TenantDep = Annotated[str, Header(alias="X-Tenant-Id", default="default")]
+InternalAuthDep = Annotated[None, Depends(require_internal_token)]
+TenantDep = Annotated[str, Depends(get_tenant_id)]
 
 
 # =============================================================================
@@ -147,7 +190,8 @@ class DatasetInfo(BaseModel):
 class DatasetLoadRequest(BaseModel):
     datasets: list[str] = Field(default_factory=list)
     samples_per_dataset: int = Field(default=100, ge=1, le=1_000_000)
-    tenant_id: str = Field(default="default")
+    # No tenant_id: the tenant comes only from the verified X-Tenant-Id header. The web UI
+    # still sends one in the body; pydantic ignores unknown fields.
 
 
 class DatasetLoadResponse(BaseModel):
@@ -359,12 +403,8 @@ async def health() -> HealthResponse:
 
 
 @app.get("/datasets")
-async def list_datasets(
-    x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
-) -> dict:
+async def list_datasets(_: InternalAuthDep) -> dict:
     """Return the list of available sample datasets. Consumed by the web-UI Documents page."""
-    if not x_user_id:
-        raise HTTPException(status_code=403, detail="Missing X-User-Id header.")
     return {"available_datasets": [d.model_dump() for d in _AVAILABLE_DATASETS]}
 
 
@@ -373,8 +413,7 @@ async def start_dataset_load(
     request: DatasetLoadRequest,
     background_tasks: BackgroundTasks,
     http_request: Request,
-    x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
-    x_tenant_id: Annotated[str | None, Header(alias="X-Tenant-Id")] = None,
+    tenant_id: TenantDep,
 ) -> DatasetLoadResponse:
     """
     Start bulk-loading sample datasets; returns 202 + job_id immediately.
@@ -382,9 +421,6 @@ async def start_dataset_load(
     Subscribe to GET /datasets/load/{job_id}/progress for SSE progress updates.
     Isolation: job is scoped to the requesting tenant (JWT-derived X-Tenant-Id).
     """
-    if not x_user_id:
-        raise HTTPException(status_code=403, detail="Missing X-User-Id header.")
-
     if not request.datasets:
         raise HTTPException(status_code=400, detail="No datasets specified.")
 
@@ -395,7 +431,6 @@ async def start_dataset_load(
             detail=f"Unknown dataset key(s): {unknown}. Valid: {list(_DOMAIN_HINTS)}",
         )
 
-    tenant_id = x_tenant_id or request.tenant_id or "default"
     registry: JobRegistry = http_request.app.state.job_registry
     job_id = registry.create(tenant_id, request.datasets)
 
@@ -422,8 +457,7 @@ async def start_dataset_load(
 async def dataset_load_progress(
     job_id: str,
     http_request: Request,
-    x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
-    x_tenant_id: Annotated[str | None, Header(alias="X-Tenant-Id")] = None,
+    tenant_id: TenantDep,
 ) -> StreamingResponse:
     """
     SSE stream for dataset load job progress.
@@ -431,10 +465,6 @@ async def dataset_load_progress(
     Isolation: job_id is UUID4 (unguessable) AND we validate X-Tenant-Id so
     cross-tenant reads are impossible.
     """
-    if not x_user_id:
-        raise HTTPException(status_code=403, detail="Missing X-User-Id header.")
-
-    tenant_id = x_tenant_id or "default"
     registry: JobRegistry = http_request.app.state.job_registry
     job = registry.get_validated(job_id, tenant_id)
     if job is None:
