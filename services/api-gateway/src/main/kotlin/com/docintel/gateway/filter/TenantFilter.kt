@@ -36,8 +36,9 @@ import reactor.core.publisher.Mono
  * TENANT_CLAIM_MISSING. Falling back to a shared tenant would put every such caller
  * (e.g. when the Zitadel claims action fails) into the same tenant's data.
  *
- * Without a security context (only the "dev" profile, which permits everything), the
- * request is routed as tenant "default", role tenant_user, with no user identity.
+ * Every route requires a JWT (SecurityConfig), so a routed request always has one here. If it
+ * does not (a security misconfiguration), the request is refused with 401 rather than routed
+ * under some default tenant.
  *
  * Execution order: RequestCorrelationFilter (HIGHEST_PRECEDENCE) → this (-100)
  *   → InternalAuthFilter (-99) → OpaAuthorizationFilter (-98)
@@ -55,7 +56,6 @@ class TenantFilter : GlobalFilter, Ordered {
         const val USER_ROLE_HEADER  = "X-User-Role"
         const val USER_ROLES_HEADER = "X-User-Roles"
         const val USER_CLEARANCE_HEADER = "X-User-Clearance"
-        const val DEFAULT_TENANT   = "default"
         const val DEFAULT_CLEARANCE = "internal"
         const val TENANT_CLAIM_MISSING = "TENANT_CLAIM_MISSING"
         // Custom claim names injected by docintel-actions
@@ -80,20 +80,23 @@ class TenantFilter : GlobalFilter, Ordered {
                 if (authentication is JwtAuthenticationToken) {
                     extractFromJwt(authentication.token)
                 } else {
-                    ANONYMOUS
+                    NoJwt
                 }
             }
-            .switchIfEmpty(Mono.fromCallable {
-                log.warn(
-                    "No JWT security context — defaulting to tenant=default (path={}). " +
-                    "Check that this path is in permitAll().",
-                    exchange.request.uri.path,
-                )
-                ANONYMOUS
-            })
+            .defaultIfEmpty(NoJwt)
             .flatMap { identity ->
                 when (identity) {
                     is JwtClaimData -> continueWithClaims(exchange, chain, identity)
+                    NoJwt -> {
+                        log.error(
+                            "Routed request without a JWT security context — rejecting (path={})",
+                            exchange.request.uri.path,
+                        )
+                        writeErrorEnvelope(
+                            exchange, HttpStatus.UNAUTHORIZED, "UNAUTHORIZED",
+                            "Missing or invalid access token.",
+                        )
+                    }
                     MissingTenant -> {
                         log.warn(
                             "JWT has no tenant_id claim — rejecting (path={})",
@@ -158,11 +161,9 @@ class TenantFilter : GlobalFilter, Ordered {
 
     override fun getOrder(): Int = -100
 
-    // Request with no security context: "dev" profile only (see class doc).
-    private val ANONYMOUS: Identity =
-        JwtClaimData(DEFAULT_TENANT, "", "", "", CoarseRole.TENANT_USER, emptyList(), DEFAULT_CLEARANCE)
-
     private sealed interface Identity
+
+    private data object NoJwt : Identity
 
     private data object MissingTenant : Identity
 

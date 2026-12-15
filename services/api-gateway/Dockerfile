@@ -32,9 +32,10 @@ COPY --from=build /app/build/libs/*.jar app.jar
 RUN addgroup -S appgroup && adduser -S appuser -G appgroup
 USER appuser
 
-EXPOSE 8080
+# 8080: API (published by compose). 9080: actuator, for the healthcheck and Prometheus only.
+EXPOSE 8080 9080
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
-    CMD wget -q --spider http://localhost:8080/actuator/health || exit 1
+    CMD wget -q --spider http://localhost:9080/actuator/health || exit 1
 
 ENTRYPOINT ["java", "-jar", "app.jar"]

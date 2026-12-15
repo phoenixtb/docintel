@@ -89,7 +89,9 @@ class OpaAuthorizationFilter(
         val rolesHeader = req.headers.getFirst(TenantFilter.USER_ROLES_HEADER) ?: ""
         val roles = rolesHeader.split(",").map { it.trim() }.filter { it.isNotEmpty() }
         val clearance = req.headers.getFirst(TenantFilter.USER_CLEARANCE_HEADER) ?: TenantFilter.DEFAULT_CLEARANCE
-        val tenantId = req.headers.getFirst(TenantFilter.TENANT_HEADER) ?: TenantFilter.DEFAULT_TENANT
+        // TenantFilter sets the tenant on every request it lets through; without one, deny
+        // rather than ask OPA about a made-up tenant.
+        val tenantId = req.headers.getFirst(TenantFilter.TENANT_HEADER) ?: return forbidden(exchange)
         val userId = req.headers.getFirst(TenantFilter.USER_ID_HEADER) ?: ""
         val normalizedPath = normalizePath(path)
         val sortedRoles = roles.sorted().joinToString(",")

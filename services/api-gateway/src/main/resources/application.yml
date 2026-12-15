@@ -4,19 +4,43 @@ spring:
 
   cloud:
     gateway:
-      # Default route configuration.
-      #
-      # Kept aligned with application-docker.yml (G7.5) — same route surface,
-      # localhost URIs instead of docker service names, no rate-limiter
-      # default-filters (those need a reachable Redis; local/no-Redis dev is
-      # a supported mode for this profile).
+      # Proxied-call timeouts. connect-timeout (ms) bounds reaching a backend; response-timeout
+      # bounds the wait for its response headers, measured from the start of the request, so it
+      # includes sending the request body. Routes override either in their metadata:
+      # response-timeout -1 = none (SSE streams), a larger value for slow synchronous calls.
+      # A timeout answers 504 UPSTREAM_TIMEOUT, an unreachable backend 503 UPSTREAM_UNAVAILABLE.
+      httpclient:
+        connect-timeout: ${GATEWAY_CONNECT_TIMEOUT_MS:2000}
+        response-timeout: ${GATEWAY_RESPONSE_TIMEOUT:60s}
+
+      # Global rate limiter: 100 req/s per tenant, burst 150
+      default-filters:
+        - name: RequestRateLimiter
+          args:
+            rate-limiter: "#{@defaultRedisRateLimiter}"
+            key-resolver: "#{@tenantRateLimitKeyResolver}"
+
+      # The one route table for every profile. Backend URLs come from *_SERVICE_URL /
+      # DATA_LOADER_URL (docker-compose.yml sets them); the defaults are for a gateway run on the
+      # host. Order matters where predicates overlap: literal paths before the globs that would
+      # also match them.
       routes:
         # ---------------------------------------------------------------
-        # document-service — explicit public allowlist (G7.6a). See the
-        # matching block in application-docker.yml for the full rationale;
-        # order is load-bearing (literal single-segment paths before the
-        # generic by-id route).
+        # document-service — explicit public allowlist (G7.6a).
+        #
+        # Deny-by-default: only the endpoints actually used by web-ui are
+        # routed here. Everything else under /internal/documents/** (from-path,
+        # chunks/bulk, chunks/append, data-sources) is simply not reachable
+        # through the gateway. The second layer is is_internal_only_path in
+        # docintel.rego, which denies those paths to every end-user token.
+        # document-service's InternalAuthFilter is not a layer here: it accepts
+        # any gateway-signed request, whatever its path. Order matters: single-segment
+        # literal paths (events, stats, all) must precede the generic by-id
+        # route below, or Path=/api/v1/documents/* would swallow them first.
         # ---------------------------------------------------------------
+
+        # SSE — document lifecycle events. response-timeout=-1 prevents the
+        # gateway from closing the long-lived connection.
         - id: document-service-events
           uri: ${DOCUMENT_SERVICE_URL:http://localhost:8081}
           predicates:
@@ -28,6 +52,7 @@ spring:
             response-timeout: -1
             connect-timeout: 5000
 
+        # SSE — cleanup job progress.
         - id: document-service-cleanup-jobs-events
           uri: ${DOCUMENT_SERVICE_URL:http://localhost:8081}
           predicates:
@@ -71,6 +96,7 @@ spring:
           filters:
             - RewritePath=/api/v1/documents/stats, /internal/documents/stats
 
+        # Synchronous: deletes the tenant's whole corpus before answering.
         - id: document-service-delete-all
           uri: ${DOCUMENT_SERVICE_URL:http://localhost:8081}
           predicates:
@@ -78,7 +104,11 @@ spring:
             - Method=DELETE
           filters:
             - RewritePath=/api/v1/documents/all, /internal/documents/all
+          metadata:
+            response-timeout: 300000
 
+        # Upload (POST) + list (GET) at the collection root. The response timeout
+        # includes streaming the upload body (up to 100 MB) to document-service.
         - id: document-service-root
           uri: ${DOCUMENT_SERVICE_URL:http://localhost:8081}
           predicates:
@@ -86,7 +116,11 @@ spring:
             - Method=GET,POST
           filters:
             - RewritePath=/api/v1/documents, /internal/documents
+          metadata:
+            response-timeout: 300000
 
+        # Get (GET) / delete (DELETE) a single document by id — must come
+        # AFTER the literal single-segment routes above.
         - id: document-service-by-id
           uri: ${DOCUMENT_SERVICE_URL:http://localhost:8081}
           predicates:
@@ -95,21 +129,58 @@ spring:
           filters:
             - RewritePath=/api/v1/documents/(?<id>[^/]+), /internal/documents/${id}
 
+        - id: rag-service-settings-cache
+          uri: ${RAG_SERVICE_URL:http://localhost:8000}
+          predicates:
+            - Path=/api/v1/tenants/*/settings/invalidate-cache
+            - Method=DELETE
+          filters:
+            - RewritePath=/api/v1/tenants/(?<tid>[^/]+)/settings/invalidate-cache, /internal/settings-cache/${tid}
+
+        - id: user-preferences-cache
+          uri: ${RAG_SERVICE_URL:http://localhost:8000}
+          predicates:
+            - Path=/api/v1/users/me/preferences/invalidate-cache
+            - Method=DELETE
+          filters:
+            - RewritePath=/api/v1/users/me/preferences/invalidate-cache, /internal/user-settings-cache
+
+        - id: user-preferences
+          uri: ${ADMIN_SERVICE_URL:http://localhost:8082}
+          predicates:
+            - Path=/api/v1/users/me/preferences
+            - Method=GET,PATCH
+          filters:
+            - RewritePath=/api/v1/users/me/preferences, /internal/users/me/preferences
+
+        # Non-streaming query: rag-service answers only after the whole generation, which
+        # it bounds at 360 s in thinking mode (llm_thinking_stream_timeout_s); 400 s leaves
+        # room for retrieval and reranking.
         - id: rag-service-query
           uri: ${RAG_SERVICE_URL:http://localhost:8000}
           predicates:
             - Path=/api/v1/query
           filters:
             - RewritePath=/api/v1/query, /query
+            - name: RequestRateLimiter
+              args:
+                rate-limiter: "#{@queryRedisRateLimiter}"
+                key-resolver: "#{@tenantRateLimitKeyResolver}"
+          metadata:
+            response-timeout: 400000
 
-        # response-timeout=-1 prevents the gateway from closing the long-lived
-        # SSE connection (aligned with application-docker.yml — G7.5).
+        # SSE — the chat answer stream. response-timeout=-1 prevents the gateway
+        # from closing the long-lived connection.
         - id: rag-service-query-stream
           uri: ${RAG_SERVICE_URL:http://localhost:8000}
           predicates:
             - Path=/api/v1/query/stream
           filters:
             - RewritePath=/api/v1/query/stream, /query/stream
+            - name: RequestRateLimiter
+              args:
+                rate-limiter: "#{@queryRedisRateLimiter}"
+                key-resolver: "#{@tenantRateLimitKeyResolver}"
           metadata:
             response-timeout: -1
             connect-timeout: 10000
@@ -122,7 +193,7 @@ spring:
             - RewritePath=/api/v1/ingest(?<segment>/?.*), /ingest${segment}
 
         # data-loader: SSE progress stream — long-lived connection, no response timeout.
-        # Must come before data-loader-datasets below (aligned with docker profile — G7.5).
+        # Must come before data-loader-datasets below.
         - id: data-loader-dataset-progress
           uri: ${DATA_LOADER_URL:http://localhost:8002}
           predicates:
@@ -133,7 +204,7 @@ spring:
             response-timeout: -1
             connect-timeout: 5000
 
-        # data-loader: dataset list + bulk load trigger.
+        # data-loader: dataset list + bulk load trigger
         - id: data-loader-datasets
           uri: ${DATA_LOADER_URL:http://localhost:8002}
           predicates:
@@ -162,44 +233,6 @@ spring:
           filters:
             - RewritePath=/api/v1/models, /models
 
-        - id: rag-service-settings-cache
-          uri: ${RAG_SERVICE_URL:http://localhost:8000}
-          predicates:
-            - Path=/api/v1/tenants/*/settings/invalidate-cache
-            - Method=DELETE
-          filters:
-            - RewritePath=/api/v1/tenants/(?<tid>[^/]+)/settings/invalidate-cache, /internal/settings-cache/${tid}
-
-        - id: user-preferences-cache
-          uri: ${RAG_SERVICE_URL:http://localhost:8000}
-          predicates:
-            - Path=/api/v1/users/me/preferences/invalidate-cache
-            - Method=DELETE
-          filters:
-            - RewritePath=/api/v1/users/me/preferences/invalidate-cache, /internal/user-settings-cache
-
-        - id: user-preferences
-          uri: ${ADMIN_SERVICE_URL:http://localhost:8082}
-          predicates:
-            - Path=/api/v1/users/me/preferences
-            - Method=GET,PATCH
-          filters:
-            - RewritePath=/api/v1/users/me/preferences, /internal/users/me/preferences
-
-        - id: analytics-service-feedback
-          uri: ${ANALYTICS_SERVICE_URL:http://localhost:8001}
-          predicates:
-            - Path=/api/v1/feedback
-          filters:
-            - RewritePath=/api/v1/feedback, /events/feedback
-
-        - id: analytics-service-analytics
-          uri: ${ANALYTICS_SERVICE_URL:http://localhost:8001}
-          predicates:
-            - Path=/api/v1/analytics/**
-          filters:
-            - RewritePath=/api/v1/analytics/(?<segment>.*), /analytics/${segment}
-
         # Model-profile cache busting — routes to rag-service (must come BEFORE the
         # admin-service and admin-tenants catch-alls to avoid wrong service routing).
         - id: rag-service-model-profiles-cache-global
@@ -218,6 +251,8 @@ spring:
           filters:
             - RewritePath=/api/v1/tenants/(?<tenantId>[^/]+)/model-profiles-cache, /internal/model-profiles-cache/${tenantId}
 
+        # Resolve effective sampling params for a (tenant, model) — routes to rag-service.
+        # Must come BEFORE admin-tenants catch-all.
         - id: rag-service-model-profiles-resolve
           uri: ${RAG_SERVICE_URL:http://localhost:8000}
           predicates:
@@ -256,18 +291,45 @@ spring:
           filters:
             - RewritePath=/api/v1/tenants(?<segment>/?.*), /internal/tenants${segment}
 
+        - id: analytics-service-feedback
+          uri: ${ANALYTICS_SERVICE_URL:http://localhost:8001}
+          predicates:
+            - Path=/api/v1/feedback
+          filters:
+            - RewritePath=/api/v1/feedback, /events/feedback
+
+        - id: analytics-service-analytics
+          uri: ${ANALYTICS_SERVICE_URL:http://localhost:8001}
+          predicates:
+            - Path=/api/v1/analytics/**
+          filters:
+            - RewritePath=/api/v1/analytics/(?<segment>.*), /analytics/${segment}
+
 
 docintel:
   cors:
     allowed-origins: "${CORS_ALLOWED_ORIGINS:http://localhost:3001}"
   opa:
     url: "${OPA_URL:http://opa:8181}"
+  # Access-token checks (JwtProperties): startup fails if any is blank.
+  security:
+    jwt:
+      # Exact `iss` of the IdP's tokens: the public issuer URL.
+      issuer: "${ZITADEL_ISSUER_URI:}"
+      # Must be in `aud`: the Zitadel project id (config/zitadel/generated.env).
+      audience: "${ZITADEL_PROJECT_ID:}"
+      # Signing keys, fetched over the internal network (not derived from the issuer).
+      jwk-set-uri: "${ZITADEL_JWK_SET_URI:}"
 
 server:
   port: 8080
 
-# Actuator Configuration
+# Actuator lives on its own port, which docker-compose.yml does not publish: Prometheus
+# scrapes it over the compose network, the container healthcheck polls it inside the
+# container. The public health check is the gateway's GET /health on server.port.
 management:
+  server:
+    port: ${MANAGEMENT_PORT:9080}
   endpoints:
     web:
       exposure:
@@ -281,6 +343,17 @@ management:
 
 resilience4j:
   circuitbreaker:
+    configs:
+      # Per-backend breakers around proxied calls (UpstreamCircuitBreakerFilter). Opens when
+      # half of the last 20 calls (at least 10) timed out or failed on the connection; then
+      # answers 503 UPSTREAM_UNAVAILABLE for 15 s before letting 3 trial calls through.
+      upstream:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 20
+        minimum-number-of-calls: 10
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 15s
+        permitted-number-of-calls-in-half-open-state: 3
     instances:
       opa:
         sliding-window-size: 10

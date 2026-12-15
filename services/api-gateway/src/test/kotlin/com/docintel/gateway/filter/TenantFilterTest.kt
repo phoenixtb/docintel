@@ -197,22 +197,17 @@ class TenantFilterTest {
     }
 
     @Test
-    fun `routes a request without a security context as tenant default with no user identity`() {
-        // Only the "dev" profile, which permits every request, reaches this path.
+    fun `refuses a request without a security context with 401 instead of routing it under a default tenant`() {
         val request = get()
             .header(TenantFilter.TENANT_HEADER, "acme")
-            .header(TenantFilter.USER_ID_HEADER, "spoofed")
             .header(TenantFilter.USER_ROLE_HEADER, "platform_admin")
-            .header("X-Org-Id", "victim-org")
             .build()
 
-        runWithoutSecurityContext(request)
+        val exchange = runWithoutSecurityContext(request)
 
-        val headers = forwardedRequest().headers
-        assertEquals(TenantFilter.DEFAULT_TENANT, headers.getFirst(TenantFilter.TENANT_HEADER))
-        assertNull(headers.getFirst(TenantFilter.USER_ID_HEADER))
-        assertEquals(listOf("tenant_user"), headers[TenantFilter.USER_ROLE_HEADER])
-        assertNull(headers.getFirst("X-Org-Id"))
+        verify(exactly = 0) { chain.filter(any()) }
+        assertEquals(HttpStatus.UNAUTHORIZED, exchange.response.statusCode)
+        assertContains(exchange.response.bodyAsString.block()!!, "\"code\":\"UNAUTHORIZED\"")
     }
 
     @Test
