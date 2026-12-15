@@ -54,3 +54,10 @@ def test_jvm_heaps_follow_the_container_limit():
 def test_limit_parsing_reads_interpolation_defaults():
     assert _bytes("${INGESTION_MEMORY_LIMIT:-3G}") == 3 << 30
     assert _bytes("1536M") == 1536 << 20
+
+
+def test_clickhouse_bounds_its_own_system_logs():
+    # A memory limit alone starves ClickHouse once system.metric_log has grown for weeks.
+    assert (REPO_ROOT / "config/clickhouse/system-logs.xml").is_file()
+    mounts = COMPOSE["clickhouse"]["volumes"]
+    assert any("config/clickhouse/system-logs.xml:/etc/clickhouse-server/config.d/" in m for m in mounts)
