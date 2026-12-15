@@ -19,7 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 import metrics  # noqa: E402
-from run_tests import check_gate, evaluate  # noqa: E402
+from run_tests import check_gate, evaluate, token_scopes  # noqa: E402
 
 
 def _result(answer: str = "", source_count: int = 0, error: str | None = None) -> dict:
@@ -283,3 +283,23 @@ def test_abstention_correct_heuristic():
     assert metrics.abstention_correct("I couldn't find relevant information.", True) is True
     assert metrics.abstention_correct("The policy allows 20 days of leave.", False) is True
     assert metrics.abstention_correct("I couldn't find relevant information.", False) is False
+
+
+# ---------------------------------------------------------------------------
+# token_scopes() — the gateway requires the project id in the token's `aud`
+# ---------------------------------------------------------------------------
+
+
+def test_service_account_token_request_asks_for_the_project_audience():
+    scopes = token_scopes("openid email profile", "123456789")
+    assert scopes.split() == [
+        "openid",
+        "email",
+        "profile",
+        "urn:zitadel:iam:org:project:id:123456789:aud",
+    ]
+
+
+def test_project_audience_scope_is_not_requested_twice():
+    configured = "openid urn:zitadel:iam:org:project:id:123456789:aud"
+    assert token_scopes(configured, "123456789") == configured
