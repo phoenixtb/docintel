@@ -20,7 +20,7 @@ from typing import Annotated
 from uuid import UUID, uuid4
 
 from docintel_common.errors import install_error_handlers
-from docintel_common.internal_auth import verify_internal_token
+from docintel_common.internal_auth import verify_request_token
 from docintel_common.object_store import ObjectStore
 from docintel_common.tracing import TraceContext, configure_trace_logging
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
@@ -132,19 +132,13 @@ def require_internal_token(
         logger.error("INTERNAL_GATEWAY_SECRET is not set; rejecting all requests.")
         raise HTTPException(status_code=403, detail="Service misconfiguration.")
 
-    token = x_internal_service_token or ""
-    tenant_id = x_tenant_id or ""
-    gateway_valid = verify_internal_token(
-        token=token,
+    if not verify_request_token(
+        token=x_internal_service_token or "",
         request_id=x_request_id or "",
-        tenant_id=tenant_id,
+        tenant_id=x_tenant_id or "",
         user_id=x_user_id or "",
         secret=secret,
-    )
-    service_valid = verify_internal_token(
-        token=token, request_id="", tenant_id=tenant_id, user_id="", secret=secret
-    )
-    if not (gateway_valid or service_valid):
+    ):
         logger.warning(
             "Invalid X-Internal-Service-Token — request may have bypassed the gateway "
             "(request_id=%s, tenant=%s, user=%s)",
