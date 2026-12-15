@@ -30,7 +30,7 @@ from pydantic import BaseModel, Field
 
 from ..job_registry import JobRegistry
 
-from docintel_common.internal_auth import verify_internal_token
+from docintel_common.internal_auth import verify_request_token
 from docintel_common.messaging import RedisStreamBus, TOPIC_INGESTION_COMPLETE
 from docintel_common.security import CLASSIFICATION_ORDER, Classification, DocumentACL
 from docintel_common.tracing import TraceContext, configure_trace_logging
@@ -143,7 +143,10 @@ def require_internal_token(
 ) -> None:
     """
     Verify X-Internal-Service-Token HMAC before trusting any X-* headers.
-    Rejects requests that did not originate from the API Gateway.
+
+    Accepts the gateway form HMAC("{requestId}:{tenantId}:{userId}") and the service
+    form HMAC(":{tenantId}:") that document-service's VectorStoreClient sends; see
+    docintel_common.internal_auth.verify_request_token.
     """
     import os
     secret = os.environ.get("INTERNAL_GATEWAY_SECRET", "")
@@ -151,9 +154,8 @@ def require_internal_token(
         logger.error("INTERNAL_GATEWAY_SECRET is not set; rejecting all requests.")
         raise HTTPException(status_code=403, detail="Service misconfiguration.")
 
-    token = x_internal_service_token or ""
-    if not verify_internal_token(
-        token=token,
+    if not verify_request_token(
+        token=x_internal_service_token or "",
         request_id=x_request_id or "",
         tenant_id=x_tenant_id or "",
         user_id=x_user_id or "",
