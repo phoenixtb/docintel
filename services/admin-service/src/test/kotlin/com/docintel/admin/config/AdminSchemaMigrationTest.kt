@@ -29,8 +29,8 @@ import kotlin.test.assertTrue
 
 /**
  * A database volume initialised the way compose initialises one: the image compose runs, the
- * real config/postgres/00-roles.sh and init.sql (copied to src/test/resources/postgres-init and
- * kept equal by scripts/check-postgres-init-copies.sh), the docker profile's configuration and
+ * real config/postgres init files (copied to src/test/resources/postgres-init and kept equal
+ * by scripts/check-postgres-init-copies.sh), the docker profile's configuration and
  * the compose roles: DDL user docintel, runtime role docintel_admin.
  */
 @Testcontainers
@@ -202,13 +202,11 @@ class AdminSchemaMigrationTest {
                         "DOCINTEL_RAG_DB_PASSWORD" to "rag-test-password",
                     ),
                 )
+                // Every init file, as compose mounts all of config/postgres; initdb runs a .sh
+                // file whether or not the copy kept its executable bit.
                 .withCopyFileToContainer(
-                    MountableFile.forClasspathResource("postgres-init/00-roles.sh", 0b111_101_101),
-                    "/docker-entrypoint-initdb.d/00-roles.sh",
-                )
-                .withCopyFileToContainer(
-                    MountableFile.forClasspathResource("postgres-init/init.sql"),
-                    "/docker-entrypoint-initdb.d/init.sql",
+                    MountableFile.forClasspathResource("postgres-init/"),
+                    "/docker-entrypoint-initdb.d/",
                 )
 
         @DynamicPropertySource
