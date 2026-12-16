@@ -1,13 +1,15 @@
 """Authenticated request headers for tests: the gateway's and another backend's."""
 
-from docintel_common.identity_testing import TestGateway
-from docintel_common.internal_auth import compute_service_token
+from docintel_common.identity_testing import TestGateway, TestService
 
-TEST_SECRET = "test-internal-secret"
 AUDIENCE = "data-loader"
 
 # Stands in for the gateway; conftest configures its public key as INTERNAL_IDENTITY_PUBLIC_KEYS.
 GATEWAY = TestGateway()
+# The one direct caller: the operator's seed script (INTERNAL_SERVICE_PUBLIC_KEYS).
+OPERATOR = TestService("operator")
+# This service's own key pair, for the calls it signs to document-service.
+DATA_LOADER = TestService("data-loader")
 
 
 def gateway_headers(tenant_id: str, user_id: str = "u1", request_id: str = "req-1") -> dict:
@@ -18,8 +20,5 @@ def gateway_headers(tenant_id: str, user_id: str = "u1", request_id: str = "req-
 
 
 def service_headers(tenant_id: str) -> dict:
-    """Headers as a service or operator script sends them, signed over the tenant alone."""
-    return {
-        "X-Tenant-Id": tenant_id,
-        "X-Internal-Service-Token": compute_service_token(tenant_id, TEST_SECRET),
-    }
+    """Headers as the operator's seed script sends them: its token for this service and tenant."""
+    return OPERATOR.headers(audience=AUDIENCE, tenant_id=tenant_id)

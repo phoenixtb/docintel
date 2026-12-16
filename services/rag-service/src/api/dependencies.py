@@ -29,6 +29,7 @@ from docintel_common.internal_auth import (
     VerifiedCaller,
     authenticate_request,
     load_identity_public_keys,
+    load_service_public_keys,
 )
 from docintel_common.security import UserContext
 from docintel_common.tracing import TraceContext
@@ -93,7 +94,7 @@ def require_internal_token(request: Request) -> VerifiedCaller:
             request.headers,
             audience=IDENTITY_AUDIENCE,
             public_keys=load_identity_public_keys(settings.internal_identity_public_keys),
-            secret=settings.internal_gateway_secret,
+            service_keys=load_service_public_keys(settings.internal_service_public_keys),
         )
     except ValueError as e:
         logger.error("Identity public keys are unusable; rejecting all requests: %s", e)
@@ -200,10 +201,17 @@ def require_platform_scope(caller: TenantCallerDep) -> VerifiedCaller:
     raise ApiError(403, PLATFORM_ADMIN_REQUIRED, "Only a platform admin may do this.")
 
 
+# The one backend whose service routes exist here (tenant deletion).
+ADMIN_SERVICE = "admin-service"
+
+
 def require_service_caller(caller: TenantCallerDep) -> VerifiedCaller:
-    """Authorise a route meant only for other services, never for a gateway-forwarded user."""
-    if caller.kind is not CallerKind.SERVICE:
-        raise ApiError(403, SERVICE_CALLER_REQUIRED, "Only another service may call this route.")
+    """
+    Authorise a route written for admin-service: never a gateway-forwarded user, and no
+    other backend even if this service is later given its key for another purpose.
+    """
+    if caller.kind is not CallerKind.SERVICE or caller.service != ADMIN_SERVICE:
+        raise ApiError(403, SERVICE_CALLER_REQUIRED, "Only admin-service may call this route.")
     return caller
 
 

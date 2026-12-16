@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 from docintel_common.errors import install_error_handlers
-from docintel_common.internal_auth import load_identity_public_keys
+from docintel_common.internal_auth import load_identity_public_keys, load_service_public_keys
 from docintel_common.messaging import TOPIC_ANALYTICS_QUERY, RedisStreamBus
 from docintel_common.tracing import TraceContext, configure_trace_logging
 from fastapi import FastAPI, HTTPException, Request
@@ -187,6 +187,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.settings = settings
     # Fail at startup, not on the first request, when the gateway's key is missing or unusable.
     load_identity_public_keys(settings.internal_identity_public_keys)
+    load_service_public_keys(settings.internal_service_public_keys)
 
     logger.info("RAG Service starting (version=%s)", settings.service_version)
     logger.info("QDRANT_URL=%s", settings.qdrant_url)
@@ -1184,8 +1185,8 @@ async def delete_conversation_endpoint(conversation_id: str, owner: OwnerContext
 async def delete_tenant_conversations(caller: ServiceCallerDep) -> Any:
     """
     Delete all conversations and messages for a tenant, whoever owns them.
-    Called by admin-service during tenant deletion with a service token for that
-    tenant, so X-Tenant-Id is covered by the signature. Refused for gateway-forwarded
+    Called by admin-service during tenant deletion with a service token it signed for
+    that tenant. Refused for gateway-forwarded
     users: no user may delete other users' conversations.
     """
     x_tenant_id = caller.tenant_id

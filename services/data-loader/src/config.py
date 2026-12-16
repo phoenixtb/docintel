@@ -17,8 +17,11 @@ class Settings(BaseSettings):
     )
 
     # --- Internal auth ---
-    # HMAC key of the service token: verifies inbound, signs calls to document-service.
-    internal_gateway_secret: str = Field(default="", alias="INTERNAL_GATEWAY_SECRET")
+    # The services this one accepts calls from and their public keys:
+    # `issuer=key[,key];issuer=key` (base64 SPKI DER, EC P-256). Empty: no service may call.
+    internal_service_public_keys: str = Field(default="", alias="INTERNAL_SERVICE_PUBLIC_KEYS")
+    # This service's own key, base64 PKCS#8 DER (EC P-256): signs its calls to document-service.
+    internal_service_private_key: str = Field(default="", alias="INTERNAL_SERVICE_PRIVATE_KEY")
     # Public keys the gateway's X-Internal-Identity token is verified with: comma-separated
     # base64 SPKI DER, EC P-256. Required; the service does not start without a usable key.
     internal_identity_public_keys: str = Field(default="", alias="INTERNAL_IDENTITY_PUBLIC_KEYS")

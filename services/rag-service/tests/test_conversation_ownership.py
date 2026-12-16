@@ -15,8 +15,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from auth_headers import GATEWAY, gateway_headers
-from docintel_common.internal_auth import compute_service_token
+from auth_headers import ADMIN_SERVICE, GATEWAY, gateway_headers, service_headers
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
@@ -32,7 +31,6 @@ from src.pipelines.query import RAGService
 
 # Same tag as the postgres service in docker-compose.yml.
 POSTGRES_IMAGE = "postgres:18.1-trixie"
-SECRET = "rag-ownership-test-secret"
 TENANT = "acme"
 ALICE = "312000000000000001"
 BOB = "312000000000000002"
@@ -129,7 +127,8 @@ def rag_sessions(
 @pytest.fixture
 def client(rag_sessions: None) -> Generator[TestClient, None, None]:
     settings = Settings(
-        internal_gateway_secret=SECRET, internal_identity_public_keys=GATEWAY.public_keys_value
+        internal_identity_public_keys=GATEWAY.public_keys_value,
+        internal_service_public_keys=ADMIN_SERVICE.public_keys_entry,
     )
     app.state.settings = settings
     app.state.llm_semaphore = asyncio.Semaphore(settings.llm_concurrency_limit)
@@ -151,11 +150,8 @@ def as_user(user: str, tenant: str = TENANT) -> dict[str, str]:
 
 
 def as_service(tenant: str = TENANT) -> dict[str, str]:
-    """Headers as another service sends them: signed over the tenant alone."""
-    return {
-        "X-Tenant-Id": tenant,
-        "X-Internal-Service-Token": compute_service_token(tenant, SECRET),
-    }
+    """Headers as admin-service sends them: its token for this service and tenant."""
+    return service_headers(tenant)
 
 
 def alice_conversation(client: TestClient, *turns: str) -> str:

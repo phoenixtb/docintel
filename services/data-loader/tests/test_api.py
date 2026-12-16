@@ -9,10 +9,17 @@ import uuid
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from docintel_common.identity_testing import TestGateway
+from docintel_common.identity_testing import TestGateway, TestService
 from fastapi.testclient import TestClient
 
-from tests.auth_headers import AUDIENCE, GATEWAY, TEST_SECRET, gateway_headers, service_headers
+from tests.auth_headers import (
+    AUDIENCE,
+    DATA_LOADER,
+    GATEWAY,
+    OPERATOR,
+    gateway_headers,
+    service_headers,
+)
 
 # ---------------------------------------------------------------------------
 # Open endpoints
@@ -56,10 +63,41 @@ def test_rejects_a_tampered_service_token(client: TestClient) -> None:
     assert response.status_code == 403
 
 
-def test_rejects_a_service_token_replayed_for_another_tenant(client: TestClient) -> None:
+def test_a_tenant_header_beside_a_service_token_does_not_move_the_load(client: TestClient) -> None:
     headers = service_headers("tenant-1") | {"X-Tenant-Id": "tenant-2"}
+    with patch("src.api.main._run_bulk_load", new_callable=AsyncMock) as run:
+        response = client.post("/datasets/load", json={"datasets": ["cuad"]}, headers=headers)
+    assert response.status_code == 202
+    assert run.await_args.args[1] == "tenant-1"
+
+
+def test_rejects_a_service_token_signed_for_another_backend(client: TestClient) -> None:
+    headers = OPERATOR.headers(audience="document-service", tenant_id="tenant-1")
     response = client.get("/datasets", headers=headers)
     assert response.status_code == 403
+
+
+def test_rejects_a_service_this_backend_was_not_given_a_key_for(client: TestClient) -> None:
+    # Its own key signs calls to document-service; it does not open data-loader itself.
+    for stranger in (DATA_LOADER, TestService("admin-service")):
+        headers = stranger.headers(audience=AUDIENCE, tenant_id="tenant-1")
+        assert client.get("/datasets", headers=headers).status_code == 403
+
+
+def test_signs_its_calls_to_document_service_as_data_loader_for_one_minute() -> None:
+    from docintel_common.internal_auth import load_service_public_keys, verify_service_token
+
+    from src.document_client import _headers
+
+    headers = _headers("tenant-1")
+    caller = verify_service_token(
+        headers["X-Internal-Service-Token"],
+        audience="document-service",
+        service_keys=load_service_public_keys(DATA_LOADER.public_keys_entry),
+    )
+
+    assert (caller.service, caller.tenant_id) == ("data-loader", "tenant-1")
+    assert "X-Tenant-Id" not in headers
 
 
 def test_rejects_an_identity_token_issued_for_another_service(client: TestClient) -> None:
@@ -81,8 +119,8 @@ def test_rejects_an_identity_token_signed_by_an_unknown_key(client: TestClient) 
     assert response.status_code == 403
 
 
-def test_rejects_the_retired_gateway_form_hmac(client: TestClient) -> None:
-    token = hmac.new(TEST_SECRET.encode(), b"req-1:tenant-1:u1", hashlib.sha256).hexdigest()
+def test_rejects_the_retired_hmac_tokens(client: TestClient) -> None:
+    token = hmac.new(b"the-retired-shared-secret", b":tenant-1:", hashlib.sha256).hexdigest()
     headers = {
         "X-Request-Id": "req-1",
         "X-Tenant-Id": "tenant-1",
@@ -113,18 +151,18 @@ def test_accepts_a_service_token_with_a_request_id_for_tracing(client: TestClien
 
 
 @pytest.fixture
-def no_secret(monkeypatch: pytest.MonkeyPatch):
+def no_trusted_service(monkeypatch: pytest.MonkeyPatch):
     from src.config import get_settings
 
-    monkeypatch.setenv("INTERNAL_GATEWAY_SECRET", "")
+    monkeypatch.setenv("INTERNAL_SERVICE_PUBLIC_KEYS", "")
     get_settings.cache_clear()
     yield
-    monkeypatch.setenv("INTERNAL_GATEWAY_SECRET", TEST_SECRET)
+    monkeypatch.setenv("INTERNAL_SERVICE_PUBLIC_KEYS", OPERATOR.public_keys_entry)
     get_settings.cache_clear()
 
 
-def test_rejects_every_service_token_when_no_secret_is_configured(
-    client: TestClient, no_secret: None
+def test_rejects_every_service_token_when_no_service_is_trusted(
+    client: TestClient, no_trusted_service: None
 ) -> None:
     response = client.get("/datasets", headers=service_headers("tenant-1"))
     assert response.status_code == 403
@@ -212,7 +250,7 @@ def test_start_load_without_a_tenant_header_is_refused_even_with_a_body_tenant_i
         response = client.post(
             "/datasets/load",
             json={"datasets": ["techqa"], "tenant_id": "victim"},
-            headers={"X-Internal-Service-Token": service_headers("")["X-Internal-Service-Token"]},
+            headers=service_headers(""),
         )
     assert response.status_code == 403
     run.assert_not_called()

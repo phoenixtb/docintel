@@ -11,21 +11,24 @@ from collections.abc import Iterator
 from unittest.mock import patch
 
 import pytest
-from docintel_common.identity_testing import TestGateway
-from docintel_common.internal_auth import compute_service_token
+from docintel_common.identity_testing import TestGateway, TestService
+from docintel_common.internal_auth import load_service_public_keys, verify_service_token
 from fastapi.testclient import TestClient
 
 from src.api.main import app
 from src.config import get_settings
 
-SECRET = "ingestion-internal-auth-test-secret"
 AUDIENCE = "ingestion-service"
 GATEWAY = TestGateway()
+# The one backend that calls this service, and this service's own key pair.
+DOCUMENT_SERVICE = TestService("document-service")
+INGESTION = TestService("ingestion-service")
 
 
 @pytest.fixture
 def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    monkeypatch.setenv("INTERNAL_GATEWAY_SECRET", SECRET)
+    monkeypatch.setenv("INTERNAL_SERVICE_PUBLIC_KEYS", DOCUMENT_SERVICE.public_keys_entry)
+    monkeypatch.setenv("INTERNAL_SERVICE_PRIVATE_KEY", INGESTION.private_key_value)
     monkeypatch.setenv("INTERNAL_IDENTITY_PUBLIC_KEYS", GATEWAY.public_keys_value)
     get_settings.cache_clear()
     app.dependency_overrides.clear()
@@ -47,10 +50,8 @@ def stores() -> Iterator[dict[str, object]]:
 
 def document_service_headers(tenant: str) -> dict[str, str]:
     """What VectorStoreClient sends: a service token plus the request id from its MDC."""
-    return {
-        "X-Tenant-Id": tenant,
-        "X-Internal-Service-Token": compute_service_token(tenant, SECRET),
-        "X-Request-Id": "doc-req-42",
+    return DOCUMENT_SERVICE.headers(audience=AUDIENCE, tenant_id=tenant) | {
+        "X-Request-Id": "doc-req-42"
     }
 
 
@@ -106,8 +107,8 @@ def test_refuses_an_identity_token_signed_by_an_unknown_key(client: TestClient, 
     stores["tenant"].assert_not_called()
 
 
-def test_refuses_the_retired_gateway_form_hmac(client: TestClient, stores) -> None:
-    token = hmac.new(SECRET.encode(), b"req-1:acme:u7", hashlib.sha256).hexdigest()
+def test_refuses_the_retired_hmac_tokens(client: TestClient, stores) -> None:
+    token = hmac.new(b"the-retired-shared-secret", b":acme:", hashlib.sha256).hexdigest()
     headers = {
         "X-Request-Id": "req-1",
         "X-Tenant-Id": "acme",
@@ -148,10 +149,42 @@ def test_refuses_an_unsigned_request(client: TestClient, stores) -> None:
 
 
 def test_refuses_a_service_token_for_another_tenant(client: TestClient, stores) -> None:
+    # The tenant is the signed one; a header naming the path tenant does not change it.
     headers = document_service_headers("victim") | {"X-Tenant-Id": "acme"}
 
     assert client.delete("/vectors/acme", headers=headers).status_code == 403
     stores["tenant"].assert_not_called()
+
+
+def test_refuses_a_service_token_signed_for_another_backend(client: TestClient, stores) -> None:
+    headers = DOCUMENT_SERVICE.headers(audience="rag-service", tenant_id="acme")
+
+    assert client.delete("/vectors/acme", headers=headers).status_code == 403
+    stores["tenant"].assert_not_called()
+
+
+def test_refuses_a_service_this_backend_was_not_given_a_key_for(
+    client: TestClient, stores
+) -> None:
+    # Its own key signs calls to document-service; it does not open ingestion itself.
+    for stranger in (INGESTION, TestService("admin-service")):
+        headers = stranger.headers(audience=AUDIENCE, tenant_id="acme")
+        assert client.delete("/vectors/acme", headers=headers).status_code == 403
+    stores["tenant"].assert_not_called()
+
+
+def test_signs_its_calls_to_document_service_as_ingestion_service(client: TestClient) -> None:
+    from src.document_client import DocumentServiceClient
+
+    headers = DocumentServiceClient(base_url="http://document-service")._headers("acme")
+    caller = verify_service_token(
+        headers["X-Internal-Service-Token"],
+        audience="document-service",
+        service_keys=load_service_public_keys(INGESTION.public_keys_entry),
+    )
+
+    assert (caller.service, caller.tenant_id) == ("ingestion-service", "acme")
+    assert "X-Tenant-Id" not in headers
 
 
 def test_refuses_a_non_ascii_token_with_403_not_500(client: TestClient, stores) -> None:
@@ -167,7 +200,7 @@ def test_refuses_a_non_ascii_token_with_403_not_500(client: TestClient, stores) 
 def test_a_verified_request_without_a_tenant_is_refused(
     client: TestClient, stores, path: str
 ) -> None:
-    headers = {"X-Internal-Service-Token": compute_service_token("", SECRET)}
+    headers = DOCUMENT_SERVICE.headers(audience=AUDIENCE, tenant_id="")
 
     response = client.delete(path, headers=headers)
 

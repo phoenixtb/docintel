@@ -11,7 +11,7 @@ from uuid import UUID
 
 import httpx
 
-from docintel_common.internal_auth import compute_service_token
+from docintel_common.internal_auth import load_service_private_key, sign_service_token
 from docintel_common.tracing import TraceContext
 
 from .config import get_settings
@@ -19,16 +19,20 @@ from .config import get_settings
 logger = logging.getLogger(__name__)
 
 
+# The names the service token carries: who signs it and the one service it is for.
+SERVICE_NAME = "data-loader"
+DOCUMENT_SERVICE = "document-service"
+
+
 def _headers(tenant_id: str) -> dict[str, str]:
-    cfg = get_settings()
-    if not cfg.internal_gateway_secret:
-        raise RuntimeError(
-            "INTERNAL_GATEWAY_SECRET not configured — refusing unauthenticated "
-            "internal call from data-loader (fail-secure)"
-        )
-    token = compute_service_token(tenant_id, cfg.internal_gateway_secret)
+    """Headers of one call to document-service: a service token signed for this request."""
+    token = sign_service_token(
+        issuer=SERVICE_NAME,
+        audience=DOCUMENT_SERVICE,
+        tenant_id=tenant_id,
+        private_key=load_service_private_key(get_settings().internal_service_private_key),
+    )
     headers: dict[str, str] = {
-        "X-Tenant-Id": tenant_id,
         "Content-Type": "application/json",
         "X-Internal-Service-Token": token,
     }

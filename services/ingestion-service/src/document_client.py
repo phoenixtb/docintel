@@ -13,7 +13,7 @@ from typing import Any
 
 import httpx
 
-from docintel_common.internal_auth import compute_service_token
+from docintel_common.internal_auth import load_service_private_key, sign_service_token
 from docintel_common.tracing import TraceContext
 
 from .config import get_settings
@@ -45,23 +45,28 @@ class ChunkPayload:
         }
 
 
+# The names the service token carries: who signs it and the one service it is for.
+SERVICE_NAME = "ingestion-service"
+DOCUMENT_SERVICE = "document-service"
+
+
 class DocumentServiceClient:
     """Thin HTTP client for document-service internal endpoints."""
 
     def __init__(self, base_url: str | None = None) -> None:
         cfg = get_settings()
         self._base = (base_url or cfg.document_service_url).rstrip("/")
-        self._internal_secret = cfg.internal_gateway_secret
+        self._private_key_value = cfg.internal_service_private_key
 
     def _headers(self, tenant_id: str) -> dict[str, str]:
-        if not self._internal_secret:
-            raise RuntimeError(
-                "INTERNAL_GATEWAY_SECRET is not set — refusing to make unauthenticated "
-                "internal service call (fail-secure)"
-            )
-        token = compute_service_token(tenant_id, self._internal_secret)
+        """Headers of one call: a service token signed for this request (valid 60 s)."""
+        token = sign_service_token(
+            issuer=SERVICE_NAME,
+            audience=DOCUMENT_SERVICE,
+            tenant_id=tenant_id,
+            private_key=load_service_private_key(self._private_key_value),
+        )
         headers: dict[str, str] = {
-            "X-Tenant-Id":              tenant_id,
             "Content-Type":             "application/json",
             "X-Internal-Service-Token": token,
         }

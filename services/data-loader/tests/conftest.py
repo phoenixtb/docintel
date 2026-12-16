@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.auth_headers import GATEWAY, TEST_SECRET
+from tests.auth_headers import DATA_LOADER, GATEWAY, OPERATOR
 
 # Prevent real Redis connections during import / lifespan
 os.environ.setdefault("REDIS_HOST", "localhost")
@@ -20,9 +20,10 @@ os.environ.setdefault("REDIS_PORT", "6379")
 os.environ.setdefault("OBJECT_STORE_ENDPOINT", "http://localhost:7070")
 os.environ.setdefault("OBJECT_STORE_ACCESS_KEY", "test-access")
 os.environ.setdefault("OBJECT_STORE_SECRET_KEY", "test-secret")
-# Overwritten, not defaulted: the token tests depend on this exact secret.
-os.environ["INTERNAL_GATEWAY_SECRET"] = TEST_SECRET
+# Overwritten, not defaulted: the token tests depend on exactly these keys.
 os.environ["INTERNAL_IDENTITY_PUBLIC_KEYS"] = GATEWAY.public_keys_value
+os.environ["INTERNAL_SERVICE_PUBLIC_KEYS"] = OPERATOR.public_keys_entry
+os.environ["INTERNAL_SERVICE_PRIVATE_KEY"] = DATA_LOADER.private_key_value
 
 
 @pytest.fixture(scope="module")
