@@ -78,6 +78,8 @@ class UserContext(BaseModel):
       X-User-Roles    → roles (comma-separated fine-grained permissions)
       X-User-Clearance→ clearance (from docintel-actions custom claim)
       X-Org-Id        → org_id (optional, falls back to tenant_id)
+
+    tenant_id and user_id are empty when the request carried none.
     """
 
     user_id: str
@@ -102,6 +104,9 @@ class UserContext(BaseModel):
 
         `headers` is any dict-like that supports .get(key, default).
         Accepts both raw Header objects and plain dicts.
+
+        A missing tenant or user stays the empty string: no shared tenant is
+        substituted, so a caller that needs one must refuse the request.
         """
         raw_roles = headers.get("x-user-roles") or headers.get("X-User-Roles") or ""
         roles = [r.strip() for r in raw_roles.split(",") if r.strip()] if raw_roles else []
@@ -112,7 +117,7 @@ class UserContext(BaseModel):
         except ValueError:
             clearance = Classification.INTERNAL
 
-        tenant_id = headers.get("x-tenant-id") or headers.get("X-Tenant-Id") or "default"
+        tenant_id = headers.get("x-tenant-id") or headers.get("X-Tenant-Id") or ""
         org_id = headers.get("x-org-id") or headers.get("X-Org-Id") or tenant_id
         user_id = headers.get("x-user-id") or headers.get("X-User-Id") or ""
         department = headers.get("x-user-department") or headers.get("X-User-Department") or None
