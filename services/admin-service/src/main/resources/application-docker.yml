@@ -36,13 +36,8 @@ rag-service:
 analytics-service:
   url: ${ANALYTICS_SERVICE_URL:http://analytics-service:8001}
 
-internal:
-  gateway:
-    secret: ${INTERNAL_GATEWAY_SECRET:}
-
 docintel:
   default-llm-model: ${DEFAULT_LLM_MODEL:qwen3.5:4b}
-  internal-gateway-secret: ${INTERNAL_GATEWAY_SECRET:}
 
 logging:
   level:
