@@ -63,7 +63,7 @@ flowchart LR
   ING[ingestion-service :8001] -->|S3 GET| OS
   DL -- files.available --> R[(Redis Streams)]
   R -- files.available --> DOC
-  DOC -- documents.ready --> R
+  DOC -- documents.ready (outbox relay) --> R
   R -- documents.ready --> ING
   ING -- ingestion.complete --> R
   R -- ingestion.complete --> DOC
@@ -99,16 +99,13 @@ later stages react to.** Every hop into an object (upload, ingest, delete) carri
 | The gateway signs the whole identity per request (ES256), for one backend, with a key only it holds; backends act on the verified identity only; a service caller has a tenant and no user, role or permission | [ADR-0003](../adr/0003-gateway-signed-identity.md), [contracts/internal-auth.md](../contracts/internal-auth.md) |
 | Each calling service signs its service token with its own key (ES256, one backend as audience, 60 s); each backend lists the services it accepts, admin-service none; no shared secret | [ADR-0004](../adr/0004-per-service-keys.md), [contracts/internal-auth.md](../contracts/internal-auth.md) |
 | Document status changes only through the lifecycle table, in the update's `WHERE`; schedulers claim rows with `SKIP LOCKED` and a lease instead of a lock library | [contracts/document-lifecycle.md](../contracts/document-lifecycle.md), §4 Document status, §3 Scheduling |
+| Events leave document-service through an outbox table and a polling relay with an after-commit wake-up; at least once, no dead letter | [ADR-0005](../adr/0005-document-outbox-polling-relay.md), §3 Outbox |
 | admin-service writes to Zitadel with its own account (`IAM_ORG_MANAGER`); docintel-actions keeps the read-only one; each container loads only its env file | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#identity-provider-accounts), §3 Config and secrets |
 | A tenant's org is the one created with the org id admin-service reserved for it; any other org of that name is refused; public org and user sign-up are off | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#tenant-lifecycle-and-user-list), §3 Tenancy and internal auth |
 | Token roles come only from active grants on the DocIntel project; a role change on a deactivated grant is refused, not reactivated | `config/zitadel/actions-v2/main.py` docstring, [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#token-roles), §3 Tenancy and internal auth |
 | A deleted tenant's id is retired, never reused | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#tenant-lifecycle-and-user-list), `V8__retire_deleted_tenant_ids.sql`, §3 Tenancy and internal auth |
 
 Open decisions:
-- **Upload transaction.** `DocumentService.uploadDocument` is `@Transactional` and performs the
-  S3 PUT inside it, holding a DB transaction (and now the document's row lock) across a remote
-  call; `documents.ready` is published directly, not through an outbox. Both are the next change
-  to this flow.
 - **Tests do not run the Flyway schema.** document-service tests use Hibernate `create-drop`, so
   row-level security, foreign keys and check constraints are absent there; constraint-name
   mappings are proven against a constructed exception, not the database.
@@ -430,4 +427,16 @@ Open decisions:
   - `FAILED → COMPLETED` is an allowed move. PR #22 refused it, so a document whose ingestion
     failed once and succeeded on stream redelivery stayed FAILED although indexed.
   - A late FAILED still never undoes a COMPLETED, and nothing moves a DELETING document.
+- **PR #24 — outbox for `documents.ready`, upload PUT out of the transaction (2026-12-16):**
+  - Queueing a document (status PROCESSING + `documents.ready`) is one transaction; `OutboxRelay`
+    publishes afterwards. Application code no longer publishes to Redis.
+  - An upload stores the file before, not inside, the transaction, and answers with the document
+    PROCESSING. The controller's background coroutine is gone.
+  - Closed by this: a document registered but never announced until the 10-minute sweep; every
+    upload failing while Redis is down; a database transaction and row lock held across the PUT.
+  - `spring.data.redis` in document-service's base `application.yml` sat under `server:` and was
+    never read; it is under `spring:` now, which is what makes the timeout apply.
+  - New: Flyway V9 `document_outbox`, `docintel.outbox.*`, Redis command timeout 5 s, metrics
+    `docintel.outbox.pending`, `docintel.outbox.oldest.age.seconds` and
+    `docintel.outbox.publish.failures`, ADR-0005.
 

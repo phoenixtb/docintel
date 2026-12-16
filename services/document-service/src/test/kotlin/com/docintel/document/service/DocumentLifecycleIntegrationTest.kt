@@ -90,9 +90,8 @@ class DocumentLifecycleIntegrationTest : BaseIntegrationTest() {
         )
         assertFalse(duplicate)
 
-        documentService.processDocument(registered.id, tenant, "hr_policy")
-
         assertEquals(ProcessingStatus.PROCESSING, reloaded(registered.id).status)
+        assertEquals(1, reloaded(registered.id).ingestAttempts)
         assertTrue(documentService.markDocumentCompleted(registered.id, tenant, chunkCount = 4))
         assertEquals(ProcessingStatus.COMPLETED, reloaded(registered.id).status)
     }
@@ -205,9 +204,9 @@ class DocumentLifecycleIntegrationTest : BaseIntegrationTest() {
         )
 
         assertFalse(deduplicated)
-        assertEquals(ProcessingStatus.PENDING, response.status)
+        assertEquals(ProcessingStatus.PROCESSING, response.status)  // registered and queued in one go
         val after = reloaded(id)
-        assertEquals(listOf(ProcessingStatus.PENDING, "again.txt"), listOf(after.status, after.filename))
+        assertEquals(listOf(ProcessingStatus.PROCESSING, "again.txt", 1), listOf(after.status, after.filename, after.ingestAttempts))
         assertEquals(DeletionTaskStatus.CANCELLED, deletionTaskRepository.findAll().single().taskStatus)
     }
 

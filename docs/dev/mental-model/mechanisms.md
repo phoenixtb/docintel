@@ -29,6 +29,35 @@ Errors are typed at the edge:
 
 Timeouts: connect 5 s, socket/read 60 s; a Kotlin call is capped at 5 min including retries in document-service (uploads) and 30 s in admin-service.
 
+### Outbox
+
+A state change other services must hear about and its event are one database transaction;
+publishing is a separate, repeatable step. Decision and alternatives: [ADR-0005](../../adr/0005-document-outbox-polling-relay.md).
+
+1. Inside the transaction of the change, `DocumentOutbox.documentReady(event)` replaces any
+   waiting row of that document and inserts the new one (`OutboxRepository.add`,
+   `Propagation.MANDATORY`: it fails without a transaction).
+2. After the commit, `OutboxRelay.onQueued` submits a relay pass to the relay's own
+   single-thread executor (`outboxWakeUpExecutor`), not the shared scheduler; a poll every
+   `docintel.outbox.poll-interval` (2 s) covers restarts and failures.
+3. A pass claims due rows (`findDueForUpdate`: `SKIP LOCKED`, lease, back-off), commits, publishes
+   each with `DocumentStreamPublisher.publish`, and deletes it with `removePublished` (only under
+   the held lease). A failed publish is `recordFailure`: attempts + 1, due again after
+   2^attempts s (at most 60); the pass ends there, the rest of the batch is `release`d and the
+   relay pauses (2 s doubling to 30 s). There is no dead letter.
+4. While an event waits, its document is not stale: `claimStale` skips documents with an outbox
+   row. A completion and a deletion discard the document's waiting row.
+
+| File | Role |
+|---|---|
+| `messaging/DocumentOutbox.kt` | the only API application code uses to announce a change |
+| `repository/OutboxRepository.kt` | insert, claim, lease, remove, record failure, discard |
+| `messaging/OutboxRelay.kt` | wake-up listener (at most one queued), poll, one pass at a time, publish, pause after a failure, metrics (`docintel.outbox.pending`, `docintel.outbox.oldest.age.seconds`, `docintel.outbox.publish.failures`) |
+| `messaging/DocumentStreamPublisher.kt` | XADD; called by the relay only |
+| `entity/OutboxEvent.kt`, `V9__document_outbox.sql` | row and table (RLS as `deletion_tasks`) |
+
+Delivery is at least once; a consumer must give the same result for a repeated event.
+
 ### Messaging
 
 Redis Streams with consumer groups. Topic names live in `docintel_common.messaging` and Kotlin
@@ -39,12 +68,14 @@ Redis Streams with consumer groups. Topic names live in `docintel_common.messagi
 ### Scheduling
 
 Spring `@Scheduled` on a pool of 4 threads (`spring.task.scheduling.pool.size`), so a slow job
-does not delay the others. Every job that changes rows must be correct with several replicas
+does not delay the others. `SchedulingConfig` enables it; `docintel.scheduling.enabled=false`
+(test profile only) turns every job off. Every job that changes rows must be correct with several replicas
 running it at once; the database serialises them, there is no lock library.
 
 | Job (document-service) | Every | Safe in parallel because |
 |---|---|---|
 | `PendingDocumentSweeper.sweep` | 5 min | `claimStale`: `FOR UPDATE SKIP LOCKED` + `updated_at` bumped in the claiming transaction |
+| `OutboxRelay.relay` | 2 s + after each commit that queued an event | `findDueForUpdate`: `SKIP LOCKED` + lease; row removed only under the held lease |
 | `DeletionTaskWorker.process` | 30 s | `claimDue`: `SKIP LOCKED` + lease `claimed_until`, renewed per task; outcome written only under the held lease; final delete guarded by status |
 | `ReconciliationSweeper.reconcile` | daily 02:00 | read-mostly; repairs are idempotent |
 | `SseEmitterRegistry.sendHeartbeat`, `RedisStreamConfig.healthCheck` | 20 s / 30 s | per-instance state only |

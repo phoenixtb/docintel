@@ -16,8 +16,9 @@ sequenceDiagram
   participant ING as ingestion-service
   GW->>DOC: POST /internal/documents
   DOC->>OS: HEAD/CREATE docintel-{tenant}; PUT docs/{hash}/original.ext
-  DOC->>DOC: insert document PENDING
-  DOC->>R: documents.ready {bucket, objectPath}
+  DOC->>DOC: one transaction: document PROCESSING + outbox row
+  DOC-->>GW: 201 (PROCESSING)
+  DOC->>R: relay: documents.ready {bucket, objectPath}
   R->>ING: documents.ready
   ING->>OS: GET object → temp file
   ING->>ING: parse, chunk, embed, write Qdrant
@@ -26,35 +27,39 @@ sequenceDiagram
   R->>DOC: ingestion.complete → COMPLETED / FAILED
 ```
 
-1. document-service hashes tenant id + bytes; the hash is the document id. It then locks that row
-   (`findForUpdate`): a known document is returned as is (dedup), a FAILED or DELETING one is
-   reset to PENDING on the same row and a queued deletion is cancelled.
-2. `StorageService.storeFile` ensures the tenant bucket and PUTs at the content-addressable key.
-3. A new document is inserted PENDING (`Persistable.isNew`: never a merge onto an existing id).
-   `processDocument` moves it to PROCESSING and publishes `documents.ready`; if the move is
-   refused (deleted meanwhile) nothing is published.
-4. The data-loader path is the same from step 3:
-   - data-loader uploads with `docintel_common.object_store`, then publishes `files.available`;
-   - `FilesAvailableConsumer` registers the document and calls `processDocument`, never the
-     publisher directly: a document published while still PENDING has its result refused.
-5. ingestion-service downloads through `ObjectStoreAdapter`, runs the pipeline, persists chunks
+1. document-service hashes tenant id + bytes; the hash is the document id. A known document that
+   is not FAILED or DELETING is returned as is (dedup) before anything is stored.
+2. `StorageService.storeFile` ensures the tenant bucket and PUTs at the content-addressable key,
+   with no database transaction open.
+3. One transaction: lock the row (`findForUpdate`), decide again, insert the document or reset a
+   FAILED/DELETING one on the same row (a queued deletion is cancelled), move it to PROCESSING
+   and insert its `documents.ready` event into `document_outbox` (`processDocument`). If the move
+   is refused nothing is queued.
+4. After the commit `OutboxRelay` puts the event on the stream and deletes the row (§3 Outbox).
+5. The data-loader path joins at step 3: data-loader uploads with
+   `docintel_common.object_store` and publishes `files.available`; `FilesAvailableConsumer` calls
+   `registerFromPath`, which registers and queues in one transaction.
+6. ingestion-service downloads through `ObjectStoreAdapter`, runs the pipeline, persists chunks
    and publishes `documents.progress` on the way and `ingestion.complete` at the end.
-6. `DocumentProgressConsumer` forwards progress to SSE and restarts the document's stale window
+7. `DocumentProgressConsumer` forwards progress to SSE and restarts the document's stale window
    (`touchProcessing`, at most one write per 30 s per document). `IngestionCompleteConsumer` moves
    PROCESSING to COMPLETED or FAILED, and FAILED to COMPLETED (ingestion-service reports a
    failure, leaves the message unacked, and the redelivery may succeed); any other current
    status leaves the row alone.
-7. `PendingDocumentSweeper` (every 5 min) claims PENDING/PROCESSING documents untouched for
-   `docintel.ingestion.stale-after` and queues them again; after `max-attempts` queueings it
-   fails the document instead.
+8. `PendingDocumentSweeper` (every 5 min) claims PENDING/PROCESSING documents untouched for
+   `docintel.ingestion.stale-after` and queues them again (a new outbox row replaces a waiting
+   one); after `max-attempts` queueings it fails the document instead.
 
 | When things go wrong | Effect |
 |---|---|
-| object store down during upload | upload request fails (5xx); nothing registered |
+| object store down during upload | upload request fails (5xx); nothing registered, nothing queued |
+| Redis down during upload | upload succeeds; the event waits in `document_outbox` and is published when Redis returns |
+| the registering transaction fails after the PUT | the object stays at its content-addressed key; the same upload overwrites it |
 | object missing at ingest | `FAILED` + ack, no retry (`ObjectNotFoundError`) |
 | other object-store / pipeline error at ingest | `FAILED`, not acked → redelivered up to the limit |
 | `files.available` without `objectPath` | logged, acked, skipped |
-| document-service stops between insert and publish | row stays PENDING; the sweeper queues it after the stale window |
+| document-service stops between commit and publish | the outbox row survives; the relay publishes it on the next poll after restart |
+| the relay stops between publish and delete | the event is published twice; ingestion overwrites its own result (at least once) |
 | ingestion worker dies mid-document | no progress events, so the sweeper queues it again; third time → `FAILED` |
 | `ingestion.complete` arrives after a DELETE | refused by the transition guard; the document stays `DELETING` |
 | two uploads of the same new content at once | one inserts, the other gets 409 `DOCUMENT_CONFLICT` (`documents_pkey`) |
@@ -103,7 +108,7 @@ read-modify-write of one document (upload, delete) takes the row lock; `@Version
 Trigger: `DELETE /internal/documents/{id}` (202), or `DELETE /internal/documents/all`.
 
 1. `markForDeletion` locks the row, sets `DELETING` and inserts a `deletion_tasks` row in one
-   transaction. Delete-all drops the tenant's vectors, then marks its documents page by page
+   transaction, and drops the document's unpublished outbox event. Delete-all drops the tenant's vectors, then marks its documents page by page
    (200 per transaction, so the tenant's rows are not all locked at once), each with a task.
 2. `DeletionTaskWorker` runs every 30 s. It claims due tasks with `FOR UPDATE SKIP LOCKED` and
    sets a lease (`claimed_until`), commits, then works outside any transaction, one task at a

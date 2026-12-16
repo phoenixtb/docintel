@@ -73,7 +73,7 @@ line.
 | `event:` name | `data:` shape | When |
 |---|---|---|
 | `current_state` | `{"documentId", "status", "stage", "filename", "chunkCount", "errorMessage"}` | Sent once per connect/reconnect: a snapshot of every in-flight (`PENDING`/`PROCESSING`) document for the tenant, so the client can reconcile state without a separate REST call. |
-| `document_status` | Same shape as above, plus `progress: {"currentPage", "totalPages", "currentStage"}` when available. | Sent on every status transition (`PENDING` → `PROCESSING` → `COMPLETED`/`FAILED`) for any document belonging to the connected tenant. |
+| `document_status` | Same shape as above, plus `progress: {"currentPage", "totalPages", "currentStage"}` when available. | Sent on every status transition (`PROCESSING` when queued, then `COMPLETED`/`FAILED`) for any document belonging to the connected tenant. An upload is queued in the request that registers it, so no `PENDING` event precedes `PROCESSING`. |
 
 `stage` is a human-readable label derived from `status`: `Queued`,
 `Processing`, `Indexed`, `Failed`.

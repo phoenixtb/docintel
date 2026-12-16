@@ -103,8 +103,10 @@ interface DocumentRepository : JpaRepository<Document, UUID>, JpaSpecificationEx
      * The caller restarts their stale window before it commits.
      */
     @Query(
-        value = "SELECT * FROM documents WHERE status IN ('PENDING', 'PROCESSING') AND updated_at < :before " +
-            "ORDER BY updated_at LIMIT :limit FOR UPDATE SKIP LOCKED",
+        value = "SELECT d.* FROM documents d WHERE d.status IN ('PENDING', 'PROCESSING') AND d.updated_at < :before " +
+            // Its event has not left the outbox: it waits for Redis, not for an ingestion.
+            "AND NOT EXISTS (SELECT 1 FROM document_outbox o WHERE o.aggregate_id = d.id) " +
+            "ORDER BY d.updated_at LIMIT :limit FOR UPDATE OF d SKIP LOCKED",
         nativeQuery = true,
     )
     fun claimStale(before: Instant, limit: Int): List<Document>

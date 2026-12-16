@@ -10,8 +10,8 @@ between them happen, and the error codes of the service's envelope
 
 | Status | Meaning |
 |---|---|
-| `PENDING` | stored and registered; not yet queued for ingestion |
-| `PROCESSING` | queued (`documents.ready` published) or being ingested |
+| `PENDING` | registered, not yet queued; since the outbox only inside the registering transaction, so callers do not normally see it |
+| `PROCESSING` | queued (its `documents.ready` event is stored and will be published) or being ingested; the status an upload answers with |
 | `COMPLETED` | chunks and vectors written |
 | `FAILED` | ingestion failed, could not be queued, or was given up; `error` holds the reason |
 | `DELETING` | deletion accepted (202); stores are being cleaned, then the row is removed |

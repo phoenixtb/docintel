@@ -26,7 +26,7 @@ Producer: `services/data-loader/src/api/main.py` (`_load_dataset_background`).
 Consumer: `FilesAvailableConsumer` → `FilesAvailableEvent`.
 Proved by:
 - `test_publishes_object_path_of_the_uploaded_file` (producer);
-- `StreamConsumerTest` "FilesAvailableConsumer carries the data-loader objectPath into registration and the domain hint into queueing"
+- `StreamConsumerTest` "FilesAvailableConsumer carries the data-loader objectPath and domain hint into registration"
   and "FilesAvailableConsumer should ack and skip a payload still using the retired minioPath field" (consumer).
 
 ## `documents.ready` — document-service → ingestion-service
@@ -40,6 +40,13 @@ Proved by:
 | `filename` | string | yes | original name; its suffix selects the parser |
 | `domainHint` | string | no (`auto`) | routing hint |
 | `metadata` | object | no (`{}`) | copied from the document |
+
+Delivery: at least once. The event is stored with the status change and published by a relay
+([ADR-0005](../adr/0005-document-outbox-polling-relay.md)); the same event can arrive twice, and
+a stale document is announced again with a new entry. The consumer must reach the same result
+for a repeat: ingestion overwrites the document's chunks and vectors, whose ids derive from the
+document id and chunk index. An event may arrive for a document deleted meanwhile; its
+`ingestion.complete` is then ignored. Proved by `OutboxIntegrationTest` (producer side).
 
 Missing object (`NoSuchKey`/`NoSuchBucket`) is terminal: ingestion publishes `ingestion.complete`
 with `FAILED` and acks. Any other object-store error publishes `FAILED` without acking, so the

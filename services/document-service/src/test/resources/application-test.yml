@@ -50,3 +50,9 @@ logging:
     com.docintel: DEBUG
     org.hibernate.SQL: DEBUG
     org.testcontainers: INFO
+
+# No timers in tests: several cached application contexts share one database, and a scheduled
+# job in one would work on rows a test in another has just written. Tests call the jobs.
+docintel:
+  scheduling:
+    enabled: false

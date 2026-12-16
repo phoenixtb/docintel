@@ -84,7 +84,7 @@ class DocumentControllerTest : BaseIntegrationTest() {
         )
             .andExpect(status().isCreated)
             .andExpect(jsonPath("$.filename").value("test-document.txt"))
-            .andExpect(jsonPath("$.status").value("PENDING"))
+            .andExpect(jsonPath("$.status").value("PROCESSING"))
             .andExpect(jsonPath("$.id").exists())
     }
 
@@ -199,8 +199,7 @@ class DocumentControllerTest : BaseIntegrationTest() {
 
     @Test
     fun `DELETE queues deletion, returns 202 and marks the document DELETING`() {
-        // Straight after the upload, while it may still be queueing the document in the
-        // background: whichever of the two lands last, the document stays DELETING.
+        // Straight after the upload, which has already queued the document for ingestion.
         val docId = uploadTestDocument("deleted-at-once.txt")
 
         mockMvc.perform(
@@ -293,7 +292,7 @@ class DocumentControllerTest : BaseIntegrationTest() {
         )
             .andExpect(status().isCreated)
             .andExpect(jsonPath("$.document.filename").value("stream-doc.txt"))
-            .andExpect(jsonPath("$.document.status").value("PENDING"))
+            .andExpect(jsonPath("$.document.status").value("PROCESSING"))
             .andExpect(jsonPath("$.deduplicated").value(false))
             .andExpect(jsonPath("$.document.id").exists())
     }

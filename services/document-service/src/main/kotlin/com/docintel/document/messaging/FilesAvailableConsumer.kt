@@ -2,12 +2,10 @@ package com.docintel.document.messaging
 
 import com.docintel.document.dto.FromPathRequest
 import com.docintel.document.service.DocumentService
-import com.docintel.document.sse.DocumentStatusEvent
 import com.docintel.document.tenant.TenantContext
 import com.docintel.document.tenant.TenantContextHolder
 import com.fasterxml.jackson.databind.ObjectMapper
 import org.slf4j.LoggerFactory
-import org.springframework.context.ApplicationEventPublisher
 import org.springframework.data.redis.connection.stream.MapRecord
 import org.springframework.data.redis.core.StringRedisTemplate
 import org.springframework.data.redis.stream.StreamListener
@@ -21,16 +19,15 @@ import java.util.UUID
  * For each message:
  *   1. Register the document record via [DocumentService.registerFromPath]
  *      (dedup-safe — returns existing if content_hash already known).
- *   2. If new (not deduplicated), queue it with [DocumentService.processDocument], which
- *      moves it to PROCESSING and publishes to [StreamTopics.DOCUMENTS_READY].
- *   3. Acknowledge the message to remove it from the pending-entry list.
+ *      A new document is queued for ingestion in the same transaction: it moves to
+ *      PROCESSING and its [StreamTopics.DOCUMENTS_READY] event goes to the outbox.
+ *   2. Acknowledge the message to remove it from the pending-entry list.
  */
 @Component
 class FilesAvailableConsumer(
     private val documentService: DocumentService,
     private val redisTemplate: StringRedisTemplate,
     private val objectMapper: ObjectMapper,
-    private val eventPublisher: ApplicationEventPublisher,
 ) : StreamListener<String, MapRecord<String, String, String>> {
 
     private val logger = LoggerFactory.getLogger(FilesAvailableConsumer::class.java)
@@ -66,22 +63,14 @@ class FilesAvailableConsumer(
                 contentType  = event.contentType,
                 fileSize     = event.fileSize,
                 dataSourceId = event.dataSourceId?.let { UUID.fromString(it) },
-                metadata     = event.metadata
+                metadata     = event.metadata,
+                domainHint   = event.domainHint,
             )
 
             val (doc, isDuplicate) = documentService.registerFromPath(request, event.tenantId)
 
             if (!isDuplicate) {
-                eventPublisher.publishEvent(DocumentStatusEvent(
-                    documentId = doc.id.toString(),
-                    tenantId   = event.tenantId,
-                    status     = "PENDING",
-                    stage      = "Queued",
-                    filename   = event.filename,
-                ))
-                // Through processDocument, like an upload: it moves the document to PROCESSING
-                // before it publishes, so the ingestion result is accepted when it comes back.
-                documentService.processDocument(doc.id, event.tenantId, event.domainHint)
+                // registerFromPath has queued it too, in the same transaction (outbox).
                 logger.info(
                     "Registered + queued for ingestion: document_id={} tenant={} file={}",
                     doc.id, event.tenantId, event.filename

@@ -19,8 +19,8 @@ spring:
   task:
     scheduling:
       pool:
-        # Five scheduled jobs share four threads: a long nightly reconciliation or a slow
-        # deletion batch no longer delays the others.
+        # The scheduled jobs share four threads: a long nightly reconciliation or a slow
+        # deletion batch no longer delays the others, nor the outbox relay.
         size: 4
 
   jpa:
@@ -32,13 +32,17 @@ spring:
         format_sql: true
     open-in-view: false
 
-server:
-  port: 8081
-
   data:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+      # Every Redis command is bounded: a publish against a dead Redis fails in seconds and the
+      # outbox retries it. Above the stream consumers' 2 s blocking read.
+      timeout: ${REDIS_TIMEOUT:5s}
+      connect-timeout: ${REDIS_CONNECT_TIMEOUT:2s}
+
+server:
+  port: 8081
 
 docintel:
   ingestion:
@@ -46,6 +50,9 @@ docintel:
     stale-after: ${INGESTION_STALE_AFTER:10m}
     # Times a document is queued before the sweeper fails it.
     max-attempts: ${INGESTION_MAX_ATTEMPTS:3}
+  outbox:
+    # Fallback poll for events nobody woke the relay for; a fresh event does not wait for it.
+    poll-interval: ${OUTBOX_POLL_INTERVAL:2s}
 
 messaging:
   streams:
