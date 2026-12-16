@@ -114,10 +114,14 @@ Demo accounts (created by `start.sh`, for local use only):
 | Web UI | <http://localhost:3001> |
 | API gateway (REST + SSE) | <http://localhost:8080> |
 | Zitadel console | <http://localhost:9095> |
-| Langfuse | <http://localhost:3000> (`admin@docintel.local` / `admin123`) |
+| Langfuse | <http://localhost:3000> (`admin@docintel.local`, password from `.env`) |
 | Grafana / Prometheus | <http://localhost:3002> / <http://localhost:9091> |
 | Object store browser | <http://localhost:19001> (keys from `.env`) |
-| Qdrant dashboard | <http://localhost:6333/dashboard> (loopback only) |
+| Qdrant dashboard | <http://localhost:6333/dashboard> |
+
+The first three are published on every interface. The rest bind to loopback, so they answer
+only on the machine that runs the stack; `DATA_PLANE_BIND` in `.env` widens that. Every secret
+comes from `.env`: `docker compose` refuses to start when one is missing.
 
 ### Stop and clean up
 

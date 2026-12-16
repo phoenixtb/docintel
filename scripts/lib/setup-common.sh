@@ -208,6 +208,18 @@ setup_common_env() {
     _mk=$(grep -E "^ZITADEL_MASTERKEY=" "$env_file" 2>/dev/null | head -1 | cut -d= -f2-)
     if [ -n "$_mk" ] && [ "$_mk" != "MasterkeyNeedsToHave32Characters" ] && [ "${#_mk}" -eq 32 ]; then
         ok "ZITADEL_MASTERKEY already set — skipping."
+    elif [ -f "$PROJECT_DIR/terraform/stacks/identity/terraform.tfstate" ]; then
+        # The identity stack has been applied, so Zitadel is initialised here, and with
+        # the placeholder key: older compose files fell back to it when .env had none.
+        # A new key could not decrypt that data, so the placeholder is kept and written
+        # down. cleanup.sh --data removes the state file together with Zitadel's data.
+        if grep -q "^ZITADEL_MASTERKEY=" "$env_file" 2>/dev/null; then
+            sed -i.bak "s/^ZITADEL_MASTERKEY=.*/ZITADEL_MASTERKEY=MasterkeyNeedsToHave32Characters/" "$env_file" \
+                && rm -f "$env_file.bak"
+        else
+            echo "ZITADEL_MASTERKEY=MasterkeyNeedsToHave32Characters" >> "$env_file"
+        fi
+        warn "Zitadel is already initialised with the placeholder master key; keeping it. For a real key, wipe Zitadel's data (./scripts/cleanup.sh --data) and run setup again."
     else
         local _newmk
         _newmk=$(openssl rand -hex 16)   # 32 hex chars

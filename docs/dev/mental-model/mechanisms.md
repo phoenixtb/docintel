@@ -43,6 +43,19 @@ Settings come from the environment. `.env.example` holds labelled dev defaults, 
 `scripts/lib/setup-common.sh`). Object-store credentials have no in-code defaults: services and
 `start.sh` refuse to start without them.
 
+No secret has a default in the compose files: each is `${NAME:?…}`, so `docker compose` stops at
+interpolation when `.env` lacks one. The dev values live in `.env.example` only; setup generates
+the internal gateway secret and the Zitadel master key and copies the rest, so a fresh install
+still runs on passwords that are in the repository until `.env` is edited (open decision, §8).
+`cleanup.sh` checks that compose can load the project before it removes anything, and setup keeps
+the placeholder master key when the identity stack's state shows Zitadel already holds data
+encrypted with it.
+
+Published ports follow one rule: the gateway (8080), the web UI (3001) and the Zitadel proxy
+(9095) publish on every interface; every other published port is a developer convenience bound to
+`DATA_PLANE_BIND` (loopback unless `.env` widens it). `tests/scripts/test_compose_exposure.py`
+holds both rules.
+
 Zitadel values are not in `.env`: `start.sh` Phase 6 writes them from the identity stack's outputs
 into one file per secret holder, because a container that loads a file gets every secret in it.
 
@@ -252,8 +265,8 @@ platform-only handlers (`POST /tenants`, `PUT,DELETE /tenants/{id}`, platform se
 `/admin/model-profiles/{id}`, the all-tenants cache clear) rely on OPA's `admin:rw` alone. The
 per-route list is in the contract.
 
-Qdrant (no API key) and data-loader publish their host ports on `DATA_PLANE_BIND`, loopback by
-default (`docker-compose.yml`, `docker-compose.override.yml`).
+Qdrant has no API key; its host port, like every port but the three edge ones, is published on
+`DATA_PLANE_BIND` (Config and secrets, above).
 
 | File | Role |
 |---|---|
