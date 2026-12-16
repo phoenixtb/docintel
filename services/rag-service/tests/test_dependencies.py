@@ -32,10 +32,10 @@ def _make_rag_service(history_result=None, raises=None):
     return svc
 
 
-def _make_user_ctx(tenant_id: str = "tenant-1"):
-    ctx = MagicMock()
-    ctx.tenant_id = tenant_id
-    return ctx
+def _make_user_ctx(tenant_id: str = "tenant-1", user_id: str = "user-1"):
+    from docintel_common.security import UserContext
+
+    return UserContext(user_id=user_id, org_id=tenant_id, tenant_id=tenant_id)
 
 
 # ---------------------------------------------------------------------------
@@ -83,7 +83,26 @@ async def test_history_dep_loads_history_when_conversation_id_present():
     assert isinstance(result, LoadedHistory)
     assert result.messages == messages
     assert result.context_state == context_state
-    svc._load_conversation_history.assert_called_once_with("conv-abc123", "tenant-2")
+    svc._load_conversation_history.assert_called_once_with("conv-abc123", "tenant-2", "user-1")
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_naming_a_conversation_without_a_signed_user_is_refused_before_any_read():
+    from docintel_common.errors import ApiError
+
+    request = _make_request(conversation_id="conv-abc123")
+    svc = _make_rag_service()
+    ctx = _make_user_ctx(user_id="")
+
+    with patch("src.api.dependencies._run_db") as mock_run_db:
+        with pytest.raises(ApiError) as exc_info:
+            await get_conversation_history(request, svc, ctx)
+
+    assert exc_info.value.status_code == 403
+    assert exc_info.value.code == "USER_IDENTITY_MISSING"
+    mock_run_db.assert_not_called()
+    svc._load_conversation_history.assert_not_called()
 
 
 @pytest.mark.asyncio

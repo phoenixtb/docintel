@@ -28,14 +28,17 @@ if TYPE_CHECKING:
         get_domain_classifier,
     )
     from .internal_auth import (
+        CallerKind,
+        VerifiedCaller,
         compute_internal_token,
         compute_service_token,
         get_internal_secret,
+        verify_caller,
         verify_internal_token,
         verify_request_token,
     )
     from .tracing import TraceContext, TraceLogFilter, configure_trace_logging
-    from .errors import error_envelope, install_error_handlers
+    from .errors import ApiError, error_envelope, install_error_handlers
     from .messaging import (
         MessageBus,
         RedisStreamBus,
@@ -79,12 +82,16 @@ __all__ = [
     "compute_service_token",
     "verify_internal_token",
     "verify_request_token",
+    "verify_caller",
+    "CallerKind",
+    "VerifiedCaller",
     "get_internal_secret",
     # tracing
     "TraceContext",
     "TraceLogFilter",
     "configure_trace_logging",
     # error envelope
+    "ApiError",
     "error_envelope",
     "install_error_handlers",
     # messaging
@@ -127,10 +134,14 @@ _ATTR_TO_SUBMODULE = {
     "get_internal_secret": "internal_auth",
     "verify_internal_token": "internal_auth",
     "verify_request_token": "internal_auth",
+    "verify_caller": "internal_auth",
+    "CallerKind": "internal_auth",
+    "VerifiedCaller": "internal_auth",
     "TraceContext": "tracing",
     "TraceLogFilter": "tracing",
     "configure_trace_logging": "tracing",
     "error_envelope": "errors",
+    "ApiError": "errors",
     "install_error_handlers": "errors",
     "MessageBus": "messaging",
     "RedisStreamBus": "messaging",

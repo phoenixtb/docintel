@@ -9,8 +9,7 @@ import kotlin.coroutines.CoroutineContext
  * Without this, any suspend call on [Dispatchers.Default] or [Dispatchers.IO] can resume
  * on a different thread where the ThreadLocal is blank. [TenantAwareDataSource] reads
  * TenantContextHolder to set `app.current_tenant` on every JDBC connection checkout, so a
- * missing tenant causes PostgreSQL RLS to see `current_tenant = 'default'` and return
- * zero rows for every query.
+ * missing tenant causes PostgreSQL RLS to see no tenant and return zero rows for every query.
  *
  * Usage: launch(TenantCoroutineContext(tenantId)) { ... }
  *

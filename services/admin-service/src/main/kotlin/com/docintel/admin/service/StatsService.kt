@@ -1,5 +1,6 @@
 package com.docintel.admin.service
 
+import com.docintel.admin.domain.CacheStatsScope
 import com.docintel.admin.dto.SystemStats
 import com.docintel.admin.dto.TenantSummary
 import com.docintel.admin.dto.TenantUsage
@@ -24,7 +25,8 @@ class StatsService(
     private val analyticsServiceClient: AnalyticsServiceClient,
     private val objectMapper: ObjectMapper,
 ) {
-    fun getSystemStats(): SystemStats {
+    /** Platform-wide counts; the cache figure is limited to [cacheScope] like `GET /cache/stats`. */
+    fun getSystemStats(cacheScope: CacheStatsScope): SystemStats {
         val documentCount = jdbcTemplate.queryForObject(
             "SELECT COUNT(*) FROM documents.documents",
             Long::class.java
@@ -45,7 +47,7 @@ class StatsService(
             totalChunks    = chunkCount,
             totalQueries   = 0L,
             totalTenants   = tenantCount,
-            cacheStats     = cacheService.getCacheStats()
+            cacheStats     = cacheService.getCacheStats(cacheScope)
         )
     }
 

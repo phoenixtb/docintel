@@ -92,3 +92,83 @@ def test_refuses_a_non_ascii_token_with_403_not_500(client: TestClient, stores) 
 
     assert client.delete("/vectors/acme", headers=headers).status_code == 403
     stores["tenant"].assert_not_called()
+
+
+def gateway_headers(tenant: str, role: str | None = None) -> dict[str, str]:
+    headers = {
+        "X-Request-Id": "req-1",
+        "X-Tenant-Id": tenant,
+        "X-User-Id": "u7",
+        "X-Internal-Service-Token": compute_internal_token("req-1", tenant, "u7", SECRET),
+    }
+    if role is not None:
+        headers["X-User-Role"] = role
+    return headers
+
+
+@pytest.mark.parametrize(
+    "path", ["/vectors/acme", f"/vectors/acme/{uuid.uuid4()}"]
+)
+def test_a_verified_request_without_a_tenant_is_refused(
+    client: TestClient, stores, path: str
+) -> None:
+    headers = {"X-Internal-Service-Token": compute_service_token("", SECRET)}
+
+    response = client.delete(path, headers=headers)
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "TENANT_IDENTITY_MISSING"
+    stores["tenant"].assert_not_called()
+    stores["document"].assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [document_service_headers("default"), gateway_headers("default")],
+    ids=["service", "gateway"],
+)
+@pytest.mark.parametrize(
+    "path", ["/vectors/acme", f"/vectors/acme/{uuid.uuid4()}"]
+)
+def test_a_caller_of_tenant_default_cannot_delete_another_tenants_vectors(
+    client: TestClient, stores, path: str, headers: dict[str, str]
+) -> None:
+    response = client.delete(path, headers=headers)
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "TENANT_SCOPE_VIOLATION"
+    stores["tenant"].assert_not_called()
+    stores["document"].assert_not_called()
+
+
+def test_a_tenant_admin_cannot_delete_another_tenants_vectors(client: TestClient, stores) -> None:
+    response = client.delete("/vectors/victim", headers=gateway_headers("acme", "tenant_admin"))
+
+    assert response.status_code == 403
+    stores["tenant"].assert_not_called()
+
+
+def test_a_platform_admin_may_delete_another_tenants_vectors(client: TestClient, stores) -> None:
+    response = client.delete("/vectors/victim", headers=gateway_headers("acme", "platform_admin"))
+
+    assert response.status_code == 200
+    stores["tenant"].assert_called_once_with("victim")
+
+
+def test_a_service_caller_must_delete_for_the_tenant_it_signed_for(
+    client: TestClient, stores
+) -> None:
+    # X-User-Role is not signed; a service caller's copy confers nothing.
+    headers = document_service_headers("acme") | {"X-User-Role": "platform_admin"}
+
+    response = client.delete("/vectors/victim", headers=headers)
+
+    assert response.status_code == 403
+    stores["tenant"].assert_not_called()
+
+
+def test_default_is_an_ordinary_tenant_when_it_is_signed(client: TestClient, stores) -> None:
+    response = client.delete("/vectors/default", headers=document_service_headers("default"))
+
+    assert response.status_code == 200
+    stores["tenant"].assert_called_once_with("default")

@@ -67,14 +67,51 @@ the empty string for request id and user, so a service caller's `X-Request-Id` i
 | data-loader (`require_internal_token`) | gateway-style from the received headers, or service-style | `/health`, `/metrics`, FastAPI `/docs`, `/openapi.json` |
 | analytics-service-py (`require_internal_token` on the `api` router) | gateway-style from the received headers, or service-style | `/health`, `/metrics`, FastAPI `/docs`, `/openapi.json` |
 | ingestion-service (`require_internal_token`) | gateway-style from the received headers, or service-style | `/health`, `/metrics`, FastAPI `/docs`, `/openapi.json` |
-| rag-service (`require_internal_token`, on query, conversation, `/vector-stats` and every `/internal/*` route) | gateway-style from the received headers, or service-style | `/health`, `/metrics`, FastAPI `/docs`, `/openapi.json`, and unverified: `/` (static service info) and `/models` |
+| rag-service (`require_internal_token`, on query, conversation, `/models`, `/vector-stats` and every `/internal/*` route) | gateway-style from the received headers, or service-style | `/health`, `/metrics`, FastAPI `/docs`, `/openapi.json`, and unverified: `/` (static service info) |
 
-Every Python backend calls `verify_request_token`; document-service and admin-service apply the
-same two checks in `InternalAuthFilter`.
+Every Python backend calls `verify_caller` (`docintel_common.internal_auth`); document-service
+and admin-service apply the same two checks in `InternalAuthFilter`.
+
+## Caller kind and what a backend takes from the identity
+
+The form that verified is the **caller kind**: `GATEWAY` (a user whose JWT the gateway
+validated) or `SERVICE` (another backend acting for a tenant). The service form is tried first,
+so a token that verifies in both forms, which needs an empty request id and user id, is
+`SERVICE`. Kotlin keeps the kind in the request attribute set by `InternalAuthFilter`
+(admin-service also in `Caller.kind`); Python in `VerifiedCaller.kind`.
+
+| Value | GATEWAY caller | SERVICE caller |
+|---|---|---|
+| tenant | signed `X-Tenant-Id` | signed `X-Tenant-Id` |
+| user id | signed `X-User-Id` | none: the header is unsigned and is dropped (Python) |
+| role | `X-User-Role`, unsigned (Limitations) | rag-service and ingestion-service: `tenant_user`; admin-service platform routes: refused; elsewhere the unsigned header |
+
+Rules every backend follows:
+
+- **No tenant, no request.** A verified request without `X-Tenant-Id` is refused with 403
+  `TENANT_IDENTITY_MISSING` (data-loader: 403 `FORBIDDEN`). Nothing substitutes a tenant:
+  `default` is an ordinary tenant id that must be sent like any other. Code that runs outside a
+  request (schedulers, startup) has no tenant, which row-level security matches to no row, until
+  it sets one or elevates explicitly.
+- **Tenant, user and role come from the headers above, never from the body or the query
+  string.** Body fields named `tenant_id` or `user_id` are still accepted and ignored.
+- **A route that acts for a user needs a signed user**: 403 `USER_IDENTITY_MISSING` otherwise.
+  In rag-service these are the conversation routes, a query that names a `conversation_id` and
+  `DELETE /internal/user-settings-cache`; in analytics-service-py, `POST /events/feedback`.
+- **Conversations belong to one user of one tenant.** rag-service matches every conversation
+  read, write, history load and message insert on tenant and signed user id (`src/db.py`);
+  another user's conversation answers exactly like a missing one (404; a query naming it gets an
+  empty history and stores nothing). `DELETE /internal/conversations/tenant` is the one
+  tenant-wide operation and accepts only a SERVICE caller (403 `SERVICE_CALLER_REQUIRED`).
+- **rag-service binds the row-level-security variables from the verified identity**
+  (`require_tenant`), not from raw headers in middleware.
+- **ingestion-service** deletes vectors only for the signed tenant; a GATEWAY caller with
+  `platform_admin` may name another. A `documents.ready` message without a tenant is logged at
+  ERROR, acknowledged and dropped.
 
 data-loader takes the tenant only from the verified `X-Tenant-Id`; a request body `tenant_id` is
-ignored. analytics-service-py records query and feedback events under the verified `X-Tenant-Id`,
-ignoring the body `tenant_id`. In both, a verified request without `X-Tenant-Id` where a tenant is
+ignored. analytics-service-py records query and feedback events under the verified `X-Tenant-Id` and the
+signed `X-User-Id`, ignoring the body `tenant_id` and `user_id`. In both, a verified request without `X-Tenant-Id` where a tenant is
 needed gets 403.
 
 analytics-service-py aggregate reads (`/analytics/*`) are unfiltered only when `X-User-Role` is

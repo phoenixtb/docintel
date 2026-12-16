@@ -355,7 +355,7 @@
   }
 
   // Cache
-  interface CacheStats { totalEntries: number; hitRate: number; avgLatencySavedMs: number }
+  interface CacheStats { totalEntries: number; avgLatencySavedMs: number }
   let cacheLoading = $state(false);
   let cacheStats: CacheStats | null = $state(null);
   let clearingSemanticCache = $state(false);
@@ -2247,10 +2247,6 @@
                 <div class="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-3">
                   <p class="text-xs text-gray-500 dark:text-gray-400 mb-1">Cached responses</p>
                   <p class="text-xl font-semibold text-gray-900 dark:text-white">{cacheStats.totalEntries.toLocaleString()}</p>
-                </div>
-                <div class="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-3">
-                  <p class="text-xs text-gray-500 dark:text-gray-400 mb-1">Cache hit rate</p>
-                  <p class="text-xl font-semibold text-gray-900 dark:text-white">{(cacheStats.hitRate * 100).toFixed(1)}%</p>
                 </div>
               </div>
             {:else}

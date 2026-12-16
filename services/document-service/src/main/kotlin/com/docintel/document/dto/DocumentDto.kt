@@ -42,7 +42,7 @@ data class ChunkResponse(
 )
 
 data class DocumentUploadRequest(
-    val tenantId: String = "default",
+    val tenantId: String,
     val metadata: Map<String, String> = emptyMap()
 )
 

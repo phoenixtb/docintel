@@ -14,6 +14,10 @@ responses. Install once per FastAPI app:
 This registers handlers for `HTTPException` (including FastAPI's own
 subclass), `RequestValidationError` (422s), and a catch-all for any
 unhandled exception (mapped to 500 without leaking internals).
+
+A plain `HTTPException` gets the generic code for its status (403 →
+FORBIDDEN). Raise `ApiError` where a client must tell one refusal from
+another (e.g. TENANT_IDENTITY_MISSING vs TENANT_SCOPE_VIOLATION).
 """
 
 from __future__ import annotations
@@ -43,6 +47,14 @@ _STATUS_CODES: dict[int, str] = {
     500: "INTERNAL_ERROR",
     503: "SERVICE_UNAVAILABLE",
 }
+
+
+class ApiError(StarletteHTTPException):
+    """An HTTP error with a stable, specific `code` in the envelope."""
+
+    def __init__(self, status_code: int, code: str, message: str) -> None:
+        super().__init__(status_code=status_code, detail=message)
+        self.code = code
 
 
 def _code_for_status(status_code: int) -> str:
@@ -81,7 +93,12 @@ def install_error_handlers(app) -> None:
         message = detail if isinstance(detail, str) else str(detail)
         return JSONResponse(
             status_code=exc.status_code,
-            content=error_envelope(message, exc.status_code, _current_request_id(request)),
+            content=error_envelope(
+                message,
+                exc.status_code,
+                _current_request_id(request),
+                code=getattr(exc, "code", None),
+            ),
             headers=getattr(exc, "headers", None),
         )
 

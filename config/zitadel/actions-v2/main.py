@@ -236,9 +236,12 @@ def verify_signature(header: str, raw_body: bytes) -> bool:
 
 def resolve_claims(body: dict) -> list:
     org = body.get("org") or {}
-    # Zitadel sends snake_case in the real preaccesstoken payload
+    # Zitadel sends snake_case in the real preaccesstoken payload. An org with neither a
+    # name nor a primary domain has no tenant: no tenant_id claim is emitted, and the
+    # gateway refuses such a token (403 TENANT_CLAIM_MISSING) rather than putting the
+    # caller into some shared tenant.
     tenant_id = (
-        org.get("name") or org.get("primary_domain") or org.get("primaryDomain") or "default"
+        org.get("name") or org.get("primary_domain") or org.get("primaryDomain") or ""
     ).lower()
     org_id = org.get("id", "")
 
@@ -270,12 +273,16 @@ def resolve_claims(body: dict) -> list:
         tenant_id, user_id, coarse_roles, coarse_role, len(fine_roles), clearance,
     )
 
-    return [
-        {"key": "tenant_id", "value": tenant_id},
+    claims = [
         {"key": "role",      "value": coarse_role},
         {"key": "roles",     "value": fine_roles},
         {"key": "clearance", "value": clearance},
     ]
+    if tenant_id:
+        claims.insert(0, {"key": "tenant_id", "value": tenant_id})
+    else:
+        log.warning("org %s has no name or primary domain: no tenant_id claim", org_id or "-")
+    return claims
 
 
 # ---------------------------------------------------------------------------

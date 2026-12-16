@@ -22,6 +22,8 @@ ids are Zitadel's numeric ids.
 import hashlib
 import hmac as _hmac
 import os
+from dataclasses import dataclass
+from enum import StrEnum
 
 _SEPARATOR = ":"
 
@@ -55,6 +57,53 @@ def verify_internal_token(
     return _hmac.compare_digest(token.encode("utf-8"), expected.encode("ascii"))
 
 
+class CallerKind(StrEnum):
+    """Which token form a request carried; the form decides which headers are signed."""
+
+    # Gateway form: request id, tenant and user id are signed.
+    GATEWAY = "gateway"
+    # Service form: only the tenant is signed; X-Request-Id and X-User-Id are not.
+    SERVICE = "service"
+
+
+@dataclass(frozen=True)
+class VerifiedCaller:
+    """
+    The identity a verified token vouches for.
+
+    tenant_id is the empty string when the request named no tenant; callers that
+    need one refuse it, they never substitute another. user_id is the signed user,
+    so always empty for a SERVICE caller: the service form does not cover
+    X-User-Id, and an unsigned user id must not be trusted.
+    """
+
+    kind: CallerKind
+    tenant_id: str
+    user_id: str
+
+
+def verify_caller(
+    token: str,
+    request_id: str,
+    tenant_id: str,
+    user_id: str,
+    secret: str,
+) -> VerifiedCaller | None:
+    """
+    Verify a token against the headers a request carries and report which form matched.
+
+    The service form is checked first: when the request id and user id are both empty
+    the two forms sign the same message, and such a caller is a SERVICE caller. A
+    service caller may send X-Request-Id for tracing (and X-User-Id), neither of which
+    the service form covers. None when neither form verifies.
+    """
+    if verify_internal_token(token, "", tenant_id, "", secret):
+        return VerifiedCaller(kind=CallerKind.SERVICE, tenant_id=tenant_id, user_id="")
+    if verify_internal_token(token, request_id, tenant_id, user_id, secret):
+        return VerifiedCaller(kind=CallerKind.GATEWAY, tenant_id=tenant_id, user_id=user_id)
+    return None
+
+
 def verify_request_token(
     token: str,
     request_id: str,
@@ -65,12 +114,9 @@ def verify_request_token(
     """
     Verify a token against the headers a request carries, in either form:
     the gateway form over (request_id, tenant_id, user_id), or the service form
-    over the tenant alone. A service caller may send X-Request-Id for tracing
-    (and X-User-Id), neither of which the service form covers.
+    over the tenant alone. See verify_caller for which form matched.
     """
-    return verify_internal_token(
-        token, request_id, tenant_id, user_id, secret
-    ) or verify_internal_token(token, "", tenant_id, "", secret)
+    return verify_caller(token, request_id, tenant_id, user_id, secret) is not None
 
 
 def compute_service_token(tenant_id: str, secret: str) -> str:

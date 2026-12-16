@@ -103,9 +103,37 @@ class ModelProfileRepository(
 
     companion object {
         private val ALLOWED_KINDS = setOf("chat", "vlm", "embed", "rerank")
+
+        /** Values of the `scope` column (CHECK constraint in V5__model_profiles.sql). */
+        private const val PLATFORM_SCOPE = "platform"
+        private const val TENANT_SCOPE = "tenant"
     }
 
-    fun update(id: String, req: UpsertModelProfileRequest): ModelProfile? {
+    /** Updates platform profile [id]; null when no platform-scope row has that id. A tenant row is never touched. */
+    fun updatePlatformProfile(id: String, req: UpsertModelProfileRequest): ModelProfile? =
+        updateWhere(req, "id = ?::uuid AND scope = '$PLATFORM_SCOPE'", id)
+
+    /** Updates profile [id] only if it is [tenantId]'s (scope=tenant, tenant matches); null otherwise. */
+    fun updateTenantProfile(tenantId: String, id: String, req: UpsertModelProfileRequest): ModelProfile? =
+        updateWhere(req, "id = ?::uuid AND scope = '$TENANT_SCOPE' AND tenant_id = ?", id, tenantId)
+
+    /** Deletes platform profile [id]; false when no platform-scope row has that id. A tenant row is never touched. */
+    fun deletePlatformProfile(id: String): Boolean =
+        jdbcTemplate.update(
+            "DELETE FROM admin.model_profiles WHERE id = ?::uuid AND scope = '$PLATFORM_SCOPE'", id,
+        ) > 0
+
+    /** Deletes profile [id] only if it is [tenantId]'s. */
+    fun deleteTenantProfile(tenantId: String, id: String): Boolean =
+        jdbcTemplate.update(
+            "DELETE FROM admin.model_profiles WHERE id = ?::uuid AND scope = '$TENANT_SCOPE' AND tenant_id = ?", id, tenantId,
+        ) > 0
+
+    /**
+     * Updates the row matching [where] (whose first parameter is the profile id, [whereArgs][0]),
+     * so the scope check and the write are one statement.
+     */
+    private fun updateWhere(req: UpsertModelProfileRequest, where: String, vararg whereArgs: String): ModelProfile? {
         val rows = jdbcTemplate.update(
             """
             UPDATE admin.model_profiles SET
@@ -132,7 +160,7 @@ class ModelProfileRepository(
                 kind                       = ?,
                 notes                      = ?,
                 updated_at                 = NOW()
-            WHERE id = ?::uuid
+            WHERE $where
             """.trimIndent(),
             req.modelPattern, req.displayName,
             req.temperature, req.topP, req.maxTokens, req.frequencyPenalty,
@@ -141,26 +169,9 @@ class ModelProfileRepository(
             req.thinkingFrequencyPenalty, req.thinkingPresencePenalty, req.thinkingRepetitionPenalty,
             req.thinkingTopK, req.thinkingMinP, req.thinkingBudget, req.streamThinking,
             normalizeKind(req.kind), req.notes,
-            id,
+            *whereArgs,
         )
-        return if (rows > 0) findById(id) else null
-    }
-
-    fun delete(id: String): Boolean =
-        jdbcTemplate.update("DELETE FROM admin.model_profiles WHERE id = ?::uuid", id) > 0
-
-    /** Updates only if the profile belongs to this tenant (scope=tenant, tenantId matches). */
-    fun updateTenantProfile(tenantId: String, id: String, req: UpsertModelProfileRequest): ModelProfile? {
-        val profile = findById(id) ?: return null
-        if (profile.scope != "tenant" || profile.tenantId != tenantId) return null
-        return update(id, req)
-    }
-
-    /** Deletes only if the profile belongs to this tenant. */
-    fun deleteTenantProfile(tenantId: String, id: String): Boolean {
-        val profile = findById(id) ?: return false
-        if (profile.scope != "tenant" || profile.tenantId != tenantId) return false
-        return delete(id)
+        return if (rows > 0) findById(whereArgs.first()) else null
     }
 
     /**

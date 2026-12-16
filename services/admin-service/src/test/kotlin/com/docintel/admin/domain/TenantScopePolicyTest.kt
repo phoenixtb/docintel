@@ -10,14 +10,14 @@ class TenantScopePolicyTest {
     @ParameterizedTest
     @EnumSource(CoarseRole::class)
     fun `every role may act on its own tenant`(role: CoarseRole) {
-        assertEquals(TenantScopeDecision.Allowed, TenantScopePolicy.check(Caller("tenant-a", role), "tenant-a"))
+        assertEquals(TenantScopeDecision.Allowed, TenantScopePolicy.check(Caller("tenant-a", role, CallerKind.GATEWAY), "tenant-a"))
     }
 
     @Test
     fun `platform admin may act on another tenant`() {
         assertEquals(
             TenantScopeDecision.Allowed,
-            TenantScopePolicy.check(Caller("platform", CoarseRole.PLATFORM_ADMIN), "tenant-a"),
+            TenantScopePolicy.check(Caller("platform", CoarseRole.PLATFORM_ADMIN, CallerKind.GATEWAY), "tenant-a"),
         )
     }
 
@@ -26,7 +26,7 @@ class TenantScopePolicyTest {
     fun `tenant roles may not act on another tenant`(role: CoarseRole) {
         assertEquals(
             TenantScopeDecision.OutsideCallerTenant,
-            TenantScopePolicy.check(Caller("tenant-a", role), "tenant-b"),
+            TenantScopePolicy.check(Caller("tenant-a", role, CallerKind.GATEWAY), "tenant-b"),
         )
     }
 
@@ -34,7 +34,7 @@ class TenantScopePolicyTest {
     fun `tenant ids are compared exactly, not case-insensitively`() {
         assertEquals(
             TenantScopeDecision.OutsideCallerTenant,
-            TenantScopePolicy.check(Caller("tenant-a", CoarseRole.TENANT_ADMIN), "Tenant-A"),
+            TenantScopePolicy.check(Caller("tenant-a", CoarseRole.TENANT_ADMIN, CallerKind.GATEWAY), "Tenant-A"),
         )
     }
 }

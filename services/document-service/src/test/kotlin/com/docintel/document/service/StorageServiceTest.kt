@@ -140,6 +140,16 @@ class StorageServiceTest : BaseIntegrationTest() {
     }
 
     @Test
+    fun `getFile on a thread without a tenant fails instead of reading some tenant's bucket`() {
+        val storedPath = storageService.storeFile(
+            MockMultipartFile("file", "y.txt", "text/plain", "y".toByteArray()), "default", "e".repeat(64),
+        )
+        TenantContextHolder.clear()
+
+        assertThrows<IllegalStateException> { storageService.getFile(storedPath) }
+    }
+
+    @Test
     fun `deleteDocumentFiles removes every object under the document prefix and spares siblings`() {
         val tenant = "tenant-prefix"
         val doomed = storageService.storeFile(MockMultipartFile("file", "a.pdf", "application/pdf", "a".toByteArray()), tenant, "1".repeat(64))

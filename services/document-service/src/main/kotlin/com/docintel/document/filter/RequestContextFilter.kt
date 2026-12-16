@@ -18,7 +18,7 @@ import java.util.UUID
  * MDC keys:  requestId, tenantId, userId
  */
 @Component("docintelRequestContextFilter")
-@Order(0)
+@Order(FilterOrder.REQUEST_CONTEXT)
 class RequestContextFilter : OncePerRequestFilter() {
 
     override fun doFilterInternal(

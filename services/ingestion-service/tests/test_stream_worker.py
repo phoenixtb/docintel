@@ -209,6 +209,44 @@ async def test_message_over_retry_limit_is_failed_and_acked_without_fetching(bus
     bus.ack.assert_called_once_with(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, "6-1")
 
 
+@pytest.mark.parametrize("tenant_fields", [{}, {"tenantId": ""}, {"tenant_id": ""}])
+@pytest.mark.asyncio
+async def test_a_message_without_a_tenant_is_dropped_not_processed_under_default(
+    bus, pool, tenant_fields
+):
+    payload = {k: v for k, v in READY_PAYLOAD.items() if k != "tenantId"} | tenant_fields
+
+    with (
+        patch("src.stream_worker.ObjectStoreAdapter") as mock_adapter_cls,
+        patch("src.stream_worker.default_object_store"),
+        patch("src.stream_worker.run_ingestion") as mock_run,
+    ):
+        await _handle_message(bus, "7-1", payload, MagicMock(), pool)
+
+    mock_adapter_cls.assert_not_called()
+    mock_run.assert_not_called()
+    bus.publish.assert_not_called()
+    bus.ack.assert_called_once_with(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, "7-1")
+
+
+@pytest.mark.asyncio
+async def test_a_snake_case_tenant_is_still_read(bus, pool, mock_paths):
+    payload = {k: v for k, v in READY_PAYLOAD.items() if k != "tenantId"} | {
+        "tenant_id": _TENANT_ID
+    }
+
+    with (
+        patch("src.stream_worker.ObjectStoreAdapter") as mock_adapter_cls,
+        patch("src.stream_worker.default_object_store"),
+        patch("src.stream_worker.run_ingestion", return_value=MOCK_RESULT) as mock_run,
+        patch("src.stream_worker.DocumentServiceClient", return_value=MagicMock()),
+    ):
+        mock_adapter_cls.return_value.fetch = AsyncMock(return_value=mock_paths)
+        await _handle_message(bus, "8-1", payload, MagicMock(), pool)
+
+    assert mock_run.call_args.kwargs["tenant_id"] == _TENANT_ID
+
+
 @pytest.mark.asyncio
 async def test_handle_message_uses_camelcase_payload_keys(bus, pool, mock_paths):
     """Payload from document-service uses camelCase keys."""

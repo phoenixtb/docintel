@@ -1,8 +1,11 @@
 """The shared internal-token verifier (docs/contracts/internal-auth.md)."""
 
 from docintel_common.internal_auth import (
+    CallerKind,
+    VerifiedCaller,
     compute_internal_token,
     compute_service_token,
+    verify_caller,
     verify_internal_token,
     verify_request_token,
 )
@@ -86,3 +89,48 @@ def test_a_colon_in_any_field_is_refused_even_with_a_matching_signature():
     ]:
         token = gateway_token(request_id, tenant_id, user_id)
         assert not verify_request_token(token, request_id, tenant_id, user_id, SECRET)
+
+
+# ---- Which form matched ------------------------------------------------------------------
+
+
+def test_a_gateway_token_identifies_a_gateway_caller_with_its_signed_user():
+    token = gateway_token("req-1", "acme", "u7")
+    assert verify_caller(token, "req-1", "acme", "u7", SECRET) == VerifiedCaller(
+        kind=CallerKind.GATEWAY, tenant_id="acme", user_id="u7"
+    )
+
+
+def test_a_service_token_identifies_a_service_caller():
+    token = compute_service_token("acme", SECRET)
+    assert verify_caller(token, "", "acme", "", SECRET) == VerifiedCaller(
+        kind=CallerKind.SERVICE, tenant_id="acme", user_id=""
+    )
+
+
+def test_a_service_caller_never_carries_the_unsigned_user_id_it_sends():
+    token = compute_service_token("acme", SECRET)
+    caller = verify_caller(token, "req-9", "acme", "u7", SECRET)
+    assert caller is not None
+    assert caller.kind is CallerKind.SERVICE
+    assert caller.user_id == ""
+
+
+def test_a_token_valid_in_both_forms_is_a_service_caller():
+    # With no request id and no user the two forms sign the same message.
+    token = gateway_token("", "acme", "")
+    caller = verify_caller(token, "", "acme", "", SECRET)
+    assert caller is not None
+    assert caller.kind is CallerKind.SERVICE
+
+
+def test_a_caller_without_a_tenant_keeps_an_empty_tenant_never_default():
+    token = compute_service_token("", SECRET)
+    caller = verify_caller(token, "", "", "", SECRET)
+    assert caller == VerifiedCaller(kind=CallerKind.SERVICE, tenant_id="", user_id="")
+
+
+def test_an_unverifiable_token_identifies_no_caller():
+    token = gateway_token("req-1", "acme", "u7")
+    assert verify_caller(token, "req-1", "victim", "u7", SECRET) is None
+    assert verify_caller("", "req-1", "acme", "u7", SECRET) is None

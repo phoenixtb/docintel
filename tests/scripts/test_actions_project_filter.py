@@ -133,3 +133,37 @@ def test_without_a_project_id_no_grant_counts_in_either_path(actions, monkeypatc
     assert claims["roles"] == []
     assert claims["role"] == "tenant_user"
     assert claims["clearance"] == "public"
+
+
+# ---- Tenant claim --------------------------------------------------------------------------
+# The gateway refuses a token without tenant_id (403 TENANT_CLAIM_MISSING); a substitute
+# tenant would put every such user into the same tenant's data.
+
+@pytest.mark.parametrize("org", [
+    {"id": "org-1"},
+    {"id": "org-1", "name": "", "primary_domain": ""},
+    {"id": "org-1", "name": None, "primaryDomain": None},
+], ids=["absent", "empty", "null"])
+def test_an_org_without_a_name_or_domain_yields_no_tenant_claim(actions, monkeypatch, org):
+    _api_answers(actions, monkeypatch, [])
+    claims = _claims(actions, {"org": org, "userinfo": {"sub": "u1"}})
+    assert "tenant_id" not in claims
+    assert claims["role"] == "tenant_user"
+
+
+def test_a_payload_without_an_org_yields_no_tenant_claim(actions, monkeypatch):
+    _api_answers(actions, monkeypatch, [])
+    assert "tenant_id" not in _claims(actions, {"userinfo": {"sub": "u1"}})
+
+
+def test_the_tenant_is_the_lower_cased_org_name_else_its_primary_domain(actions, monkeypatch):
+    _api_answers(actions, monkeypatch, [])
+    assert _claims(actions, _body())["tenant_id"] == "alpha"
+    by_domain = {"org": {"id": "org-1", "primary_domain": "Beta.Example"}, "userinfo": {"sub": "u1"}}
+    assert _claims(actions, by_domain)["tenant_id"] == "beta.example"
+
+
+def test_an_org_named_default_is_an_ordinary_tenant(actions, monkeypatch):
+    _api_answers(actions, monkeypatch, [])
+    body = {"org": {"id": "org-1", "name": "default"}, "userinfo": {"sub": "u1"}}
+    assert _claims(actions, body)["tenant_id"] == "default"

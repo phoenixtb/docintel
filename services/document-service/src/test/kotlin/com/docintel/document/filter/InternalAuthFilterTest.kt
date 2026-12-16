@@ -81,6 +81,55 @@ class InternalAuthFilterTest {
     }
 
     @Test
+    fun `records a gateway-form token as a GATEWAY caller`() {
+        val request = gatewayStyle()
+
+        run(request)
+
+        assertEquals(CallerKind.GATEWAY, request.getAttribute(InternalAuthFilter.CALLER_KIND_ATTRIBUTE))
+    }
+
+    @Test
+    fun `records a service-form token as a SERVICE caller`() {
+        val request = MockHttpServletRequest("POST", "/internal/documents/from-path").apply {
+            addHeader("X-Request-Id", "req-9")
+            addHeader("X-Tenant-Id", "tenant-a")
+            addHeader("X-User-Id", "user-1")
+            addHeader("X-Internal-Service-Token", HmacUtils.compute(":tenant-a:", secret))
+        }
+
+        run(request)
+
+        assertEquals(CallerKind.SERVICE, request.getAttribute(InternalAuthFilter.CALLER_KIND_ATTRIBUTE))
+    }
+
+    @Test
+    fun `records a token valid in both forms as a SERVICE caller, since only the tenant was signed`() {
+        // No request id and no user id: the gateway form and the service form are the same message.
+        val request = MockHttpServletRequest("GET", "/internal/documents").apply {
+            addHeader("X-Tenant-Id", "tenant-a")
+            addHeader("X-Internal-Service-Token", HmacUtils.compute(":tenant-a:", secret))
+        }
+
+        val (response, chain) = run(request)
+
+        assertAccepted(response, chain)
+        assertEquals(CallerKind.SERVICE, request.getAttribute(InternalAuthFilter.CALLER_KIND_ATTRIBUTE))
+    }
+
+    @Test
+    fun `records no caller kind for a refused request`() {
+        val request = gatewayStyle().apply {
+            removeHeader("X-User-Id")
+            addHeader("X-User-Id", "user-2")
+        }
+
+        run(request)
+
+        assertNull(request.getAttribute(InternalAuthFilter.CALLER_KIND_ATTRIBUTE))
+    }
+
+    @Test
     fun `rejects a gateway token replayed with a different tenant`() {
         val request = gatewayStyle().apply {
             removeHeader("X-Tenant-Id")

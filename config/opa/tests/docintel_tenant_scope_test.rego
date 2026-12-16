@@ -192,8 +192,8 @@ test_tenant_user_cannot_clear_their_own_tenants_cache if {
 	not cache_clear(user("alpha", tenant_user_roles), "/api/v1/admin/cache/clear/alpha")
 }
 
-# Left as is (backlog): cache stats are global, not per tenant.
-test_tenant_admin_still_reads_the_global_cache_stats if {
+# admin-service scopes the answer to the caller's tenant (CacheStatsScope).
+test_tenant_admin_reads_cache_stats if {
 	authz.allow with input as {
 		"user": user("alpha", tenant_admin_roles),
 		"request": {"method": "GET", "path": "/api/v1/admin/cache/stats"},

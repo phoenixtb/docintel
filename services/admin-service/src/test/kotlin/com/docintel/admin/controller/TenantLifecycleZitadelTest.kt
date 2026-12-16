@@ -2,7 +2,6 @@ package com.docintel.admin.controller
 
 import com.docintel.admin.BaseIntegrationTest
 import com.docintel.admin.dto.ClearCacheResponse
-import com.docintel.admin.filter.HmacUtils
 import com.docintel.admin.service.AnalyticsServiceClient
 import com.docintel.admin.service.CacheService
 import com.docintel.admin.service.DocumentServiceClient
@@ -10,6 +9,7 @@ import com.docintel.admin.service.ModelProfileService
 import com.docintel.admin.service.ProvisioningService
 import com.docintel.admin.service.RagServiceClient
 import com.docintel.admin.service.ZitadelService.Companion.GRANT_ACTIVE
+import com.docintel.admin.support.asGatewayUser
 import com.github.tomakehurst.wiremock.WireMockServer
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder
 import com.github.tomakehurst.wiremock.client.WireMock.aResponse
@@ -699,9 +699,5 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
         mockMvc.perform(asPlatformAdmin(MockMvcRequestBuilders.get("/internal/tenants/gamma/users")))
 
     private fun asPlatformAdmin(request: MockHttpServletRequestBuilder): MockHttpServletRequestBuilder =
-        request
-            .header("X-Internal-Service-Token", HmacUtils.compute(":platform:", "test-internal-secret"))
-            .header("X-Tenant-Id", "platform")
-            .header("X-User-Role", "platform_admin")
-            .header("X-User-Id", "caller")
+        request.asGatewayUser("platform", "platform_admin", userId = "caller")
 }

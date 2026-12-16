@@ -153,6 +153,78 @@ class TestFeedbackEventIngestion:
         call_kwargs = mock_clickhouse.insert.call_args
         assert "feedback_events" in call_kwargs[0][0]
 
+    def test_feedback_is_stored_under_the_signed_user_not_the_body_user(
+        self, client, mock_clickhouse
+    ):
+        payload = {"query_id": "q1", "tenant_id": "beta", "user_id": "someone-else", "liked": False}
+
+        resp = client.post(
+            "/events/feedback", json=payload, headers=gateway_headers("alpha", user_id="u1")
+        )
+
+        assert resp.status_code == 202
+        row = mock_clickhouse.insert.call_args.args[1][0]
+        assert (row[1], row[2]) == ("alpha", "u1")
+
+    @pytest.mark.parametrize(
+        "headers",
+        [service_headers("alpha"), gateway_headers("alpha", user_id="")],
+        ids=["service", "gateway-without-user"],
+    )
+    def test_feedback_without_a_signed_user_is_refused(self, client, mock_clickhouse, headers):
+        # The body names a user; only the signed identity counts.
+        payload = {"query_id": "q1", "user_id": "u1", "liked": True}
+
+        resp = client.post("/events/feedback", json=payload, headers=headers)
+
+        assert resp.status_code == 403
+        assert resp.json()["error"]["code"] == "USER_IDENTITY_MISSING"
+        mock_clickhouse.insert.assert_not_called()
+
+    def test_a_service_callers_unsigned_user_header_is_not_used(self, client, mock_clickhouse):
+        resp = client.post(
+            "/events/feedback",
+            json={"query_id": "q1", "liked": True},
+            headers=service_headers("alpha") | {"X-User-Id": "u1"},
+        )
+
+        assert resp.status_code == 403
+        mock_clickhouse.insert.assert_not_called()
+
+    @pytest.mark.parametrize("path", ["/events/feedback", "/events/query"])
+    def test_an_event_without_a_tenant_is_refused(self, client, mock_clickhouse, path):
+        resp = client.post(path, json={"query_id": "q1"}, headers=service_headers(""))
+
+        assert resp.status_code == 403
+        assert resp.json()["error"]["code"] == "TENANT_IDENTITY_MISSING"
+        mock_clickhouse.insert.assert_not_called()
+
+
+class TestQueryEventUser:
+    def test_a_query_event_is_stored_under_the_signed_user_not_the_body_user(
+        self, client, mock_clickhouse
+    ):
+        payload = {"query_id": "q1", "user_id": "someone-else"}
+
+        resp = client.post(
+            "/events/query", json=payload, headers=gateway_headers("alpha", user_id="u1")
+        )
+
+        assert resp.status_code == 202
+        row = mock_clickhouse.insert.call_args.args[1][0]
+        assert (row[1], row[2]) == ("alpha", "u1")
+
+    def test_a_service_callers_query_event_has_no_user(self, client, mock_clickhouse):
+        payload = {"query_id": "q1", "user_id": "someone-else"}
+
+        resp = client.post(
+            "/events/query", json=payload, headers=service_headers("alpha") | {"X-User-Id": "u1"}
+        )
+
+        assert resp.status_code == 202
+        row = mock_clickhouse.insert.call_args.args[1][0]
+        assert (row[1], row[2]) == ("alpha", "")
+
 
 class TestAnalyticsEndpoints:
     def _mock_query_result(self, mock_ch, row):

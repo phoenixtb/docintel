@@ -28,5 +28,8 @@ enum class CoarseRole(val wireName: String) {
     }
 }
 
-/** Who is calling: the tenant the gateway resolved from the token, and the caller's coarse role. */
-data class Caller(val tenantId: String, val role: CoarseRole)
+/**
+ * Who is calling: the tenant the request is authenticated for, the caller's coarse role, and
+ * which token form authenticated it.
+ */
+data class Caller(val tenantId: String, val role: CoarseRole, val kind: CallerKind)

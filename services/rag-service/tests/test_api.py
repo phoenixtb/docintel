@@ -41,8 +41,13 @@ def client() -> Generator[TestClient, None, None]:
     mock_rag = MagicMock()
     mock_rag.query = AsyncMock(side_effect=RuntimeError("LLM not available in test"))
     app.state.rag_service = mock_rag
-    # Bypass HMAC internal-token auth so validation/routing tests reach their target.
-    app.dependency_overrides[require_internal_token] = lambda: None
+    # Bypass HMAC internal-token auth so validation/routing tests reach their target:
+    # every request is a gateway-forwarded user of test_tenant.
+    from docintel_common.internal_auth import CallerKind, VerifiedCaller
+
+    app.dependency_overrides[require_internal_token] = lambda: VerifiedCaller(
+        kind=CallerKind.GATEWAY, tenant_id="test_tenant", user_id="user-1"
+    )
     # raise_server_exceptions=False: unhandled server errors return HTTP 500
     # rather than re-raising inside the test.
     try:

@@ -19,14 +19,13 @@ import httpx
 from docintel_common.errors import install_error_handlers
 from docintel_common.messaging import TOPIC_ANALYTICS_QUERY, RedisStreamBus
 from docintel_common.tracing import TraceContext, configure_trace_logging
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from ..components.model_profile_resolver import ModelProfileResolver
 from ..components.model_resolver import TenantModelResolver
 from ..config import Settings
-from ..context import _role_ctx, _tenant_ctx
 from ..events import (
     ErrorEvent,
     MetadataEvent,
@@ -42,9 +41,12 @@ from ..pipelines import RAGService
 from ..tracing import LangfuseTracer
 from ..utils.asyncio import _run_db
 from .dependencies import (
-    INTERNAL_AUTH,
+    PLATFORM_SCOPE,
     ConversationHistoryDep,
+    OwnerContextDep,
+    PathTenantDep,
     RAGServiceDep,
+    ServiceCallerDep,
     SettingsDep,
     TracerDep,
     UserContextDep,
@@ -380,26 +382,21 @@ install_error_handlers(app)
 
 
 @app.middleware("http")
-async def tenant_context_middleware(
+async def request_id_middleware(
     request: Request, call_next: Callable[[Request], Awaitable["Response"]]
 ) -> "Response":
-    """Set tenant ContextVars and distributed trace context for every request."""
+    """
+    Set the request id for logs and echo it on the response.
+
+    Tenant and user are not read here: these headers are unverified until
+    api.dependencies.require_tenant has checked the token, which then binds the
+    RLS variables and the log context to the verified identity.
+    """
     request_id = request.headers.get("X-Request-Id") or str(uuid.uuid4())
-    tenant_id = request.headers.get("X-Tenant-Id", "default")
-    user_id = request.headers.get("X-User-Id", "")
-
-    TraceContext.set(request_id, tenant_id, user_id)
-
-    token_t = _tenant_ctx.set(tenant_id)
-    token_r = _role_ctx.set(request.headers.get("X-User-Role", "tenant_user"))
-
-    try:
-        response = await call_next(request)
-        response.headers["X-Request-Id"] = request_id
-        return response
-    finally:
-        _tenant_ctx.reset(token_t)
-        _role_ctx.reset(token_r)
+    TraceContext.set(request_id, "", "")
+    response = await call_next(request)
+    response.headers["X-Request-Id"] = request_id
+    return response
 
 
 # Prometheus metrics — must be registered before first request (module level)
@@ -569,14 +566,15 @@ async def root() -> Any:
 async def list_models(
     settings: SettingsDep,
     http_request: Request,
-    x_tenant_id: str | None = Header(None),
+    user_ctx: UserContextDep,
 ) -> Any:
     """
     List all models available from the configured LLM engine, with capability
     flags so the UI can filter per-kind dropdowns (chat / vlm / rerank).
 
     Embed models are returned for completeness but the UI typically hides them
-    because the embed model is env-locked.
+    because the embed model is env-locked. tenant_thinking_mode is the verified
+    tenant's setting, so the route needs the internal token and a tenant.
     """
     models: list[ModelInfo] = []
     try:
@@ -610,7 +608,7 @@ async def list_models(
         logger.warning("Failed to fetch model list from %s: %s", settings.llm_chat_url, exc)
 
     tenant_thinking_mode = False
-    tenant_id = x_tenant_id or "default"
+    tenant_id = user_ctx.tenant_id
     # For the model list we don't have a user context; use empty string to get default prefs.
     try:
         model_resolver: TenantModelResolver = http_request.app.state.model_resolver
@@ -631,32 +629,31 @@ async def list_models(
 # =============================================================================
 
 
-@app.delete("/internal/settings-cache/{tenant_id}", status_code=204, dependencies=INTERNAL_AUTH)
-async def invalidate_settings_cache(tenant_id: str, http_request: Request) -> None:
+@app.delete("/internal/settings-cache/{tenant_id}", status_code=204)
+async def invalidate_settings_cache(tenant_id: PathTenantDep, http_request: Request) -> None:
     """
     Invalidate the in-process TenantModelResolver cache for all users in a tenant.
-    Called by the UI after tenant model settings change.
+    Called by the UI after tenant model settings change; the path tenant must be the
+    caller's own unless a platform admin or another service calls.
     """
     model_resolver: TenantModelResolver = http_request.app.state.model_resolver
     model_resolver.invalidate(tenant_id=tenant_id)
     logger.info("Model settings cache invalidated for tenant %s (all users)", tenant_id)
 
 
-@app.delete("/internal/user-settings-cache", status_code=204, dependencies=INTERNAL_AUTH)
-async def invalidate_user_settings_cache(
-    http_request: Request,
-    x_tenant_id: str = Header(alias="X-Tenant-Id", default=""),
-    x_user_id: str = Header(alias="X-User-Id", default=""),
-) -> None:
+@app.delete("/internal/user-settings-cache", status_code=204)
+async def invalidate_user_settings_cache(http_request: Request, user_ctx: OwnerContextDep) -> None:
     """
-    Invalidate the in-process TenantModelResolver cache for a specific user.
+    Invalidate the in-process TenantModelResolver cache for the calling user.
     Called by the UI immediately after user preferences are saved.
     """
-    if not x_tenant_id or not x_user_id:
-        raise HTTPException(status_code=400, detail="X-Tenant-Id and X-User-Id headers required")
     model_resolver: TenantModelResolver = http_request.app.state.model_resolver
-    model_resolver.invalidate(tenant_id=x_tenant_id, user_id=x_user_id)
-    logger.info("User preferences cache invalidated for user=%s tenant=%s", x_user_id, x_tenant_id)
+    model_resolver.invalidate(tenant_id=user_ctx.tenant_id, user_id=user_ctx.user_id)
+    logger.info(
+        "User preferences cache invalidated for user=%s tenant=%s",
+        user_ctx.user_id,
+        user_ctx.tenant_id,
+    )
 
 
 # =============================================================================
@@ -664,10 +661,8 @@ async def invalidate_user_settings_cache(
 # =============================================================================
 
 
-@app.get(
-    "/internal/model-profiles/resolve/{tenant_id}", response_model=None, dependencies=INTERNAL_AUTH
-)
-async def resolve_model_profile(tenant_id: str, model: str, http_request: Request) -> Any:
+@app.get("/internal/model-profiles/resolve/{tenant_id}", response_model=None)
+async def resolve_model_profile(tenant_id: PathTenantDep, model: str, http_request: Request) -> Any:
     """
     Return fully-resolved effective sampling parameters for a (tenant, model) pair.
     Resolution chain: tenant DB → platform DB → built-in defaults → env var fallbacks.
@@ -711,21 +706,22 @@ async def resolve_model_profile(tenant_id: str, model: str, http_request: Reques
     }
 
 
-@app.delete("/internal/model-profiles-cache", status_code=204, dependencies=INTERNAL_AUTH)
+@app.delete("/internal/model-profiles-cache", status_code=204, dependencies=PLATFORM_SCOPE)
 async def invalidate_model_profiles_cache_global(http_request: Request) -> None:
     """
     Flush the entire ModelProfileResolver cache (platform profiles changed).
-    Called by the UI after platform-scope model profile CRUD.
+    Called by the UI after platform-scope model profile CRUD; platform admins and
+    other services only.
     """
     resolver: ModelProfileResolver = http_request.app.state.model_profile_resolver
     resolver.invalidate()
     logger.info("Model profile cache fully invalidated (platform profiles changed)")
 
 
-@app.delete(
-    "/internal/model-profiles-cache/{tenant_id}", status_code=204, dependencies=INTERNAL_AUTH
-)
-async def invalidate_model_profiles_cache_tenant(tenant_id: str, http_request: Request) -> None:
+@app.delete("/internal/model-profiles-cache/{tenant_id}", status_code=204)
+async def invalidate_model_profiles_cache_tenant(
+    tenant_id: PathTenantDep, http_request: Request
+) -> None:
     """
     Flush ModelProfileResolver cache entries for a specific tenant.
     Called by the UI after tenant-scope model profile CRUD.
@@ -1098,8 +1094,14 @@ async def query_documents_stream(
 # =============================================================================
 
 
+# Conversations belong to the signed user of the signed tenant (OwnerContextDep);
+# another user's conversation answers exactly like a missing one (404).
+
+
 class CreateConversationRequest(BaseModel):
-    tenant_id: str = Field(default="default")
+    # Ignored: the owner is the verified tenant and user. Kept so clients that still
+    # send them are not refused.
+    tenant_id: str = ""
     user_id: str | None = None
     title: str = Field(default="New Conversation")
 
@@ -1109,37 +1111,34 @@ class UpdateConversationRequest(BaseModel):
 
 
 @app.post("/conversations", response_model=None)
-async def create_conversation(request: CreateConversationRequest, user_ctx: UserContextDep) -> Any:
+async def create_conversation(request: CreateConversationRequest, owner: OwnerContextDep) -> Any:
     from ..db import create_conversation as _create
 
-    tenant_id = user_ctx.tenant_id
     return await _run_db(
-        lambda: _create(
-            tenant_id=tenant_id, user_id=user_ctx.user_id or request.user_id, title=request.title
-        )
+        lambda: _create(tenant_id=owner.tenant_id, user_id=owner.user_id, title=request.title)
     )
 
 
 @app.get("/conversations", response_model=None)
 async def list_conversations(
-    user_ctx: UserContextDep,
+    owner: OwnerContextDep,
     limit: int = 50,
     offset: int = 0,
 ) -> Any:
     from ..db import list_conversations as _list
 
     return await _run_db(
-        lambda: _list(
-            tenant_id=user_ctx.tenant_id, user_id=user_ctx.user_id, limit=limit, offset=offset
-        )
+        lambda: _list(tenant_id=owner.tenant_id, user_id=owner.user_id, limit=limit, offset=offset)
     )
 
 
 @app.get("/conversations/{conversation_id}", response_model=None)
-async def get_conversation(conversation_id: str, user_ctx: UserContextDep) -> Any:
+async def get_conversation(conversation_id: str, owner: OwnerContextDep) -> Any:
     from ..db import get_conversation as _get
 
-    conv = await _run_db(lambda: _get(conversation_id, user_ctx.tenant_id))
+    conv = await _run_db(
+        lambda: _get(conversation_id, tenant_id=owner.tenant_id, user_id=owner.user_id)
+    )
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found")
     return conv
@@ -1149,12 +1148,14 @@ async def get_conversation(conversation_id: str, user_ctx: UserContextDep) -> An
 async def update_conversation(
     conversation_id: str,
     request: UpdateConversationRequest,
-    user_ctx: UserContextDep,
+    owner: OwnerContextDep,
 ) -> Any:
     from ..db import update_conversation_title
 
     conv = await _run_db(
-        lambda: update_conversation_title(conversation_id, user_ctx.tenant_id, request.title)
+        lambda: update_conversation_title(
+            conversation_id, tenant_id=owner.tenant_id, user_id=owner.user_id, title=request.title
+        )
     )
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found")
@@ -1162,10 +1163,14 @@ async def update_conversation(
 
 
 @app.delete("/conversations/{conversation_id}", response_model=None)
-async def delete_conversation_endpoint(conversation_id: str, user_ctx: UserContextDep) -> Any:
+async def delete_conversation_endpoint(conversation_id: str, owner: OwnerContextDep) -> Any:
     from ..db import delete_conversation
 
-    deleted = await _run_db(lambda: delete_conversation(conversation_id, user_ctx.tenant_id))
+    deleted = await _run_db(
+        lambda: delete_conversation(
+            conversation_id, tenant_id=owner.tenant_id, user_id=owner.user_id
+        )
+    )
     if not deleted:
         raise HTTPException(status_code=404, detail="Conversation not found")
     return {"status": "deleted"}
@@ -1176,17 +1181,15 @@ async def delete_conversation_endpoint(conversation_id: str, user_ctx: UserConte
 # =============================================================================
 
 
-@app.delete("/internal/conversations/tenant", response_model=None, dependencies=INTERNAL_AUTH)
-async def delete_tenant_conversations(
-    x_tenant_id: str = Header(alias="X-Tenant-Id", default=""),
-) -> Any:
+@app.delete("/internal/conversations/tenant", response_model=None)
+async def delete_tenant_conversations(caller: ServiceCallerDep) -> Any:
     """
-    Delete all conversations and messages for a tenant.
+    Delete all conversations and messages for a tenant, whoever owns them.
     Called by admin-service during tenant deletion with a service token for that
-    tenant, so X-Tenant-Id is covered by the signature.
+    tenant, so X-Tenant-Id is covered by the signature. Refused for gateway-forwarded
+    users: no user may delete other users' conversations.
     """
-    if not x_tenant_id:
-        raise HTTPException(status_code=400, detail="X-Tenant-Id header required")
+    x_tenant_id = caller.tenant_id
 
     from sqlalchemy import CursorResult, text
 

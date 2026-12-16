@@ -12,7 +12,9 @@ from pydantic import BaseModel, Field
 
 class QueryRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=2000)
-    tenant_id: str = Field(default="default")
+    # Ignored: tenant, roles and user come from the verified request identity. Kept so
+    # clients that still send them are not refused.
+    tenant_id: str = ""
     user_roles: list[str] = Field(default_factory=list)
     user_id: str | None = None
     document_type: str | None = None
