@@ -14,9 +14,9 @@ import kotlin.test.assertEquals
 
 class RoleAssignmentPolicyTest {
 
-    private val platformAdmin = Caller(tenantId = "platform", role = PLATFORM_ADMIN)
-    private val adminOfA = Caller(tenantId = "tenant-a", role = TENANT_ADMIN)
-    private val userOfA = Caller(tenantId = "tenant-a", role = TENANT_USER)
+    private val platformAdmin = Caller(tenantId = "platform", role = PLATFORM_ADMIN, kind = CallerKind.GATEWAY)
+    private val adminOfA = Caller(tenantId = "tenant-a", role = TENANT_ADMIN, kind = CallerKind.GATEWAY)
+    private val userOfA = Caller(tenantId = "tenant-a", role = TENANT_USER, kind = CallerKind.GATEWAY)
 
     @ParameterizedTest
     @EnumSource(CoarseRole::class)

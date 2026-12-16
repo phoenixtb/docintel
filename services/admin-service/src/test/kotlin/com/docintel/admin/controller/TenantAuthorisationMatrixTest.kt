@@ -1,21 +1,37 @@
 package com.docintel.admin.controller
 
 import com.docintel.admin.BaseIntegrationTest
+import com.docintel.admin.domain.CacheStatsScope
+import com.docintel.admin.dto.ActiveModelInfo
+import com.docintel.admin.dto.ActiveModels
+import com.docintel.admin.dto.CacheStats
 import com.docintel.admin.dto.ClearCacheResponse
+import com.docintel.admin.dto.HealthStatus
 import com.docintel.admin.dto.ModelProfile
+import com.docintel.admin.dto.PlatformSettings
+import com.docintel.admin.dto.SystemHealth
+import com.docintel.admin.dto.SystemStats
 import com.docintel.admin.dto.TenantSettings
 import com.docintel.admin.dto.TenantUsage
+import com.docintel.admin.dto.UserPreferences
 import com.docintel.admin.filter.HmacUtils
+import com.docintel.admin.service.ActiveModelsService
 import com.docintel.admin.service.AnalyticsServiceClient
 import com.docintel.admin.service.CacheService
 import com.docintel.admin.service.DocumentServiceClient
+import com.docintel.admin.service.HealthService
 import com.docintel.admin.service.ModelProfileService
 import com.docintel.admin.service.PlatformSettingsService
 import com.docintel.admin.service.ProvisioningService
 import com.docintel.admin.service.RagServiceClient
 import com.docintel.admin.service.RoleGrantTarget
 import com.docintel.admin.service.StatsService
+import com.docintel.admin.service.UserPreferencesService
 import com.docintel.admin.service.ZitadelService
+import com.docintel.admin.support.TEST_SECRET
+import com.docintel.admin.support.asGatewayUser
+import com.docintel.admin.support.asService
+import com.docintel.admin.tenant.PlatformOnly
 import com.ninjasquad.springmockk.MockkBean
 import io.mockk.Called
 import io.mockk.every
@@ -27,6 +43,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
@@ -42,50 +59,89 @@ import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-private const val TEST_SECRET = "test-internal-secret"
 private const val TARGET_TENANT = "tenant-a"
 
-/** Every admin-service handler with a `{tenantId}` path variable, with a request that succeeds when authorised. */
-enum class TenantEndpoint(val method: HttpMethod, val pattern: String, val body: String?, val successStatus: Int) {
-    CLEAR_TENANT_CACHE(HttpMethod.POST, "/internal/cache/clear/{tenantId}", null, 200),
-    GET_USAGE(HttpMethod.GET, "/internal/tenants/{tenantId}/usage", null, 200),
-    UPDATE_TENANT(HttpMethod.PUT, "/internal/tenants/{tenantId}", """{"name":"Renamed"}""", 200),
-    DELETE_TENANT(HttpMethod.DELETE, "/internal/tenants/{tenantId}", null, 200),
-    LIST_USERS(HttpMethod.GET, "/internal/tenants/{tenantId}/users", null, 200),
-    ASSIGN_ROLE(HttpMethod.PUT, "/internal/tenants/{tenantId}/users/{userId}/role", """{"role":"tenant_user"}""", 200),
-    GET_SETTINGS(HttpMethod.GET, "/internal/tenants/{tenantId}/settings", null, 200),
-    UPDATE_SETTINGS(HttpMethod.PATCH, "/internal/tenants/{tenantId}/settings", """{"llmModel":"m"}""", 200),
-    LIST_MODEL_PROFILES(HttpMethod.GET, "/internal/tenants/{tenantId}/model-profiles", null, 200),
-    CREATE_MODEL_PROFILE(HttpMethod.POST, "/internal/tenants/{tenantId}/model-profiles", """{"modelPattern":"m*"}""", 200),
-    UPDATE_MODEL_PROFILE(HttpMethod.PUT, "/internal/tenants/{tenantId}/model-profiles/{id}", """{"modelPattern":"m*"}""", 200),
-    DELETE_MODEL_PROFILE(HttpMethod.DELETE, "/internal/tenants/{tenantId}/model-profiles/{id}", null, 204),
-    SEED_MODEL_PROFILES(HttpMethod.POST, "/internal/tenants/{tenantId}/model-profiles/seed", null, 200);
+/** How a route is authorised inside admin-service. */
+enum class Access {
+    /** `@PlatformOnly`: a user with platform_admin, never a service. */
+    PLATFORM,
+
+    /** A `{tenantId}` path variable: the caller's own tenant, or any for a platform admin. */
+    TENANT_PATH,
+
+    /** Acts on the caller's own tenant or user (or reports health): any authenticated caller. */
+    OWN,
+}
+
+/** Every admin-service route, with a request that succeeds when authorised. */
+enum class AdminRoute(
+    val method: HttpMethod,
+    val pattern: String,
+    val access: Access,
+    val body: String? = null,
+    val successStatus: Int = 200,
+) {
+    HEALTH(HttpMethod.GET, "/internal/health", Access.OWN),
+    SYSTEM_STATS(HttpMethod.GET, "/internal/stats", Access.PLATFORM),
+    CACHE_STATS(HttpMethod.GET, "/internal/cache/stats", Access.OWN),
+    CLEAR_ALL_CACHE(HttpMethod.POST, "/internal/cache/clear", Access.PLATFORM),
+    CLEAR_TENANT_CACHE(HttpMethod.POST, "/internal/cache/clear/{tenantId}", Access.TENANT_PATH),
+    LIST_TENANTS(HttpMethod.GET, "/internal/tenants", Access.PLATFORM),
+    CREATE_TENANT(HttpMethod.POST, "/internal/tenants", Access.PLATFORM, """{"id":"matrix-new","name":"New"}"""),
+    GET_USAGE(HttpMethod.GET, "/internal/tenants/{tenantId}/usage", Access.TENANT_PATH),
+    UPDATE_TENANT(HttpMethod.PUT, "/internal/tenants/{tenantId}", Access.PLATFORM, """{"name":"Renamed"}"""),
+    DELETE_TENANT(HttpMethod.DELETE, "/internal/tenants/{tenantId}", Access.PLATFORM),
+    LIST_USERS(HttpMethod.GET, "/internal/tenants/{tenantId}/users", Access.TENANT_PATH),
+    ASSIGN_ROLE(HttpMethod.PUT, "/internal/tenants/{tenantId}/users/{userId}/role", Access.TENANT_PATH, """{"role":"tenant_user"}"""),
+    GET_PLATFORM_SETTINGS(HttpMethod.GET, "/internal/platform/settings", Access.PLATFORM),
+    UPDATE_PLATFORM_SETTINGS(HttpMethod.PUT, "/internal/platform/settings", Access.PLATFORM, """{"llmModel":"m"}"""),
+    GET_TENANT_SETTINGS(HttpMethod.GET, "/internal/tenants/{tenantId}/settings", Access.TENANT_PATH),
+    UPDATE_TENANT_SETTINGS(HttpMethod.PATCH, "/internal/tenants/{tenantId}/settings", Access.TENANT_PATH, """{"llmModel":"m"}"""),
+    GET_PREFERENCES(HttpMethod.GET, "/internal/users/me/preferences", Access.OWN),
+    UPDATE_PREFERENCES(HttpMethod.PATCH, "/internal/users/me/preferences", Access.OWN, """{"thinkingMode":true}"""),
+    LIST_PLATFORM_PROFILES(HttpMethod.GET, "/internal/model-profiles", Access.PLATFORM),
+    CREATE_PLATFORM_PROFILE(HttpMethod.POST, "/internal/model-profiles", Access.PLATFORM, """{"modelPattern":"m*"}"""),
+    UPDATE_PLATFORM_PROFILE(HttpMethod.PUT, "/internal/model-profiles/{id}", Access.PLATFORM, """{"modelPattern":"m*"}"""),
+    DELETE_PLATFORM_PROFILE(HttpMethod.DELETE, "/internal/model-profiles/{id}", Access.PLATFORM, successStatus = 204),
+    LIST_TENANT_PROFILES(HttpMethod.GET, "/internal/tenants/{tenantId}/model-profiles", Access.TENANT_PATH),
+    CREATE_TENANT_PROFILE(HttpMethod.POST, "/internal/tenants/{tenantId}/model-profiles", Access.TENANT_PATH, """{"modelPattern":"m*"}"""),
+    UPDATE_TENANT_PROFILE(HttpMethod.PUT, "/internal/tenants/{tenantId}/model-profiles/{id}", Access.TENANT_PATH, """{"modelPattern":"m*"}"""),
+    DELETE_TENANT_PROFILE(HttpMethod.DELETE, "/internal/tenants/{tenantId}/model-profiles/{id}", Access.TENANT_PATH, successStatus = 204),
+    SEED_TENANT_PROFILES(HttpMethod.POST, "/internal/tenants/{tenantId}/model-profiles/seed", Access.TENANT_PATH),
+    ACTIVE_MODELS(HttpMethod.GET, "/internal/active-models", Access.OWN);
 
     fun path(tenantId: String): String =
         pattern.replace("{tenantId}", tenantId).replace("{userId}", "user-1").replace("{id}", "profile-1")
 }
 
-/** The caller headers the gateway sets: tenant from the token, coarse role. */
-enum class TestCaller(val tenantId: String, val role: String) {
-    TENANT_USER_OF_A("tenant-a", "tenant_user"),
-    TENANT_ADMIN_OF_A("tenant-a", "tenant_admin"),
-    TENANT_ADMIN_OF_B("tenant-b", "tenant_admin"),
-    PLATFORM_ADMIN("platform", "platform_admin"),
+/** Who calls: four gateway users and one backend service. */
+enum class TestCaller(val tenantId: String, val role: String, val viaGateway: Boolean) {
+    PLATFORM_ADMIN("platform", "platform_admin", viaGateway = true),
+    TENANT_ADMIN_OF_A("tenant-a", "tenant_admin", viaGateway = true),
+    TENANT_ADMIN_OF_B("tenant-b", "tenant_admin", viaGateway = true),
+    TENANT_USER_OF_A("tenant-a", "tenant_user", viaGateway = true),
+
+    /**
+     * A service token for tenant A whose unsigned role header claims platform_admin: platform
+     * routes refuse it anyway. On tenant routes the header still counts (unsigned roles are a
+     * known limit of the internal token, docs/contracts/internal-auth.md).
+     */
+    SERVICE_FOR_A("tenant-a", "platform_admin", viaGateway = false),
 }
 
 enum class Expectation(val status: Int?, val code: String?) {
-    /** The endpoint's own success status. */
+    /** The route's own success status. */
     OK(null, null),
+    PLATFORM(403, "PLATFORM_ADMIN_REQUIRED"),
     SCOPE(403, "TENANT_SCOPE_VIOLATION"),
     ROLE(403, "ROLE_ASSIGNMENT_FORBIDDEN"),
 }
 
 /**
- * Service-side authorisation matrix for tenant-scoped endpoints (target tenant A).
- *
- * The service checks tenant scope and role assignment only; whether a tenant user may call an
- * admin endpoint at all is OPA's decision at the gateway (config/opa/tests). A tenant user of A
- * therefore passes the service's checks on A's endpoints, except role assignment.
+ * Service-side authorisation matrix: every admin-service route × every kind of caller, with
+ * tenant routes targeting tenant A. Whether a tenant user may call a tenant admin endpoint at
+ * all is OPA's decision at the gateway (config/opa/tests); the service enforces platform-only
+ * operations, tenant scope and role assignment.
  */
 @AutoConfigureMockMvc
 class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
@@ -106,34 +162,55 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
     @MockkBean private lateinit var ragServiceClient: RagServiceClient
     @MockkBean private lateinit var analyticsServiceClient: AnalyticsServiceClient
     @MockkBean private lateinit var provisioningService: ProvisioningService
+    @MockkBean private lateinit var healthService: HealthService
+    @MockkBean private lateinit var userPreferencesService: UserPreferencesService
+    @MockkBean private lateinit var activeModelsService: ActiveModelsService
 
     companion object {
         @JvmStatic
         fun matrix(): List<Arguments> {
             val ok = Expectation.OK
+            val platform = Expectation.PLATFORM
             val scope = Expectation.SCOPE
             val role = Expectation.ROLE
-            // endpoint                                     tenant_user A  tenant_admin A  tenant_admin B  platform_admin
+            // route                                   platform_admin  tenant_admin A  tenant_admin B  tenant_user A  service A
             val rows = listOf(
-                row(TenantEndpoint.CLEAR_TENANT_CACHE,   ok,           ok,             scope,          ok),
-                row(TenantEndpoint.GET_USAGE,            ok,           ok,             scope,          ok),
-                row(TenantEndpoint.UPDATE_TENANT,        ok,           ok,             scope,          ok),
-                row(TenantEndpoint.DELETE_TENANT,        ok,           ok,             scope,          ok),
-                row(TenantEndpoint.LIST_USERS,           ok,           ok,             scope,          ok),
-                row(TenantEndpoint.ASSIGN_ROLE,          role,         ok,             scope,          ok),
-                row(TenantEndpoint.GET_SETTINGS,         ok,           ok,             scope,          ok),
-                row(TenantEndpoint.UPDATE_SETTINGS,      ok,           ok,             scope,          ok),
-                row(TenantEndpoint.LIST_MODEL_PROFILES,  ok,           ok,             scope,          ok),
-                row(TenantEndpoint.CREATE_MODEL_PROFILE, ok,           ok,             scope,          ok),
-                row(TenantEndpoint.UPDATE_MODEL_PROFILE, ok,           ok,             scope,          ok),
-                row(TenantEndpoint.DELETE_MODEL_PROFILE, ok,           ok,             scope,          ok),
-                row(TenantEndpoint.SEED_MODEL_PROFILES,  ok,           ok,             scope,          ok),
+                row(AdminRoute.HEALTH,                   ok,            ok,             ok,             ok,            ok),
+                row(AdminRoute.SYSTEM_STATS,             ok,            platform,       platform,       platform,      platform),
+                row(AdminRoute.CACHE_STATS,              ok,            ok,             ok,             ok,            ok),
+                row(AdminRoute.CLEAR_ALL_CACHE,          ok,            platform,       platform,       platform,      platform),
+                row(AdminRoute.CLEAR_TENANT_CACHE,       ok,            ok,             scope,          ok,            ok),
+                row(AdminRoute.LIST_TENANTS,             ok,            platform,       platform,       platform,      platform),
+                row(AdminRoute.CREATE_TENANT,            ok,            platform,       platform,       platform,      platform),
+                row(AdminRoute.GET_USAGE,                ok,            ok,             scope,          ok,            ok),
+                row(AdminRoute.UPDATE_TENANT,            ok,            platform,       platform,       platform,      platform),
+                row(AdminRoute.DELETE_TENANT,            ok,            platform,       platform,       platform,      platform),
+                row(AdminRoute.LIST_USERS,               ok,            ok,             scope,          ok,            ok),
+                row(AdminRoute.ASSIGN_ROLE,              ok,            ok,             scope,          role,          ok),
+                row(AdminRoute.GET_PLATFORM_SETTINGS,    ok,            platform,       platform,       platform,      platform),
+                row(AdminRoute.UPDATE_PLATFORM_SETTINGS, ok,            platform,       platform,       platform,      platform),
+                row(AdminRoute.GET_TENANT_SETTINGS,      ok,            ok,             scope,          ok,            ok),
+                row(AdminRoute.UPDATE_TENANT_SETTINGS,   ok,            ok,             scope,          ok,            ok),
+                row(AdminRoute.GET_PREFERENCES,          ok,            ok,             ok,             ok,            ok),
+                row(AdminRoute.UPDATE_PREFERENCES,       ok,            ok,             ok,             ok,            ok),
+                row(AdminRoute.LIST_PLATFORM_PROFILES,   ok,            platform,       platform,       platform,      platform),
+                row(AdminRoute.CREATE_PLATFORM_PROFILE,  ok,            platform,       platform,       platform,      platform),
+                row(AdminRoute.UPDATE_PLATFORM_PROFILE,  ok,            platform,       platform,       platform,      platform),
+                row(AdminRoute.DELETE_PLATFORM_PROFILE,  ok,            platform,       platform,       platform,      platform),
+                row(AdminRoute.LIST_TENANT_PROFILES,     ok,            ok,             scope,          ok,            ok),
+                row(AdminRoute.CREATE_TENANT_PROFILE,    ok,            ok,             scope,          ok,            ok),
+                row(AdminRoute.UPDATE_TENANT_PROFILE,    ok,            ok,             scope,          ok,            ok),
+                row(AdminRoute.DELETE_TENANT_PROFILE,    ok,            ok,             scope,          ok,            ok),
+                row(AdminRoute.SEED_TENANT_PROFILES,     ok,            ok,             scope,          ok,            ok),
+                row(AdminRoute.ACTIVE_MODELS,            ok,            ok,             ok,             ok,            ok),
             )
             return rows.flatten()
         }
 
-        private fun row(endpoint: TenantEndpoint, vararg perCaller: Expectation): List<Arguments> =
-            TestCaller.entries.zip(perCaller.toList()) { caller, expected -> Arguments.of(endpoint, caller, expected) }
+        private fun row(route: AdminRoute, vararg perCaller: Expectation): List<Arguments> {
+            require(perCaller.size == TestCaller.entries.size) { "$route needs one expectation per caller" }
+            return TestCaller.entries.zip(perCaller.toList()) { caller, expected -> Arguments.of(route, caller, expected) }
+        }
     }
 
     @BeforeEach
@@ -144,10 +221,15 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
         jdbcTemplate.update("INSERT INTO admin.tenants (id, name) VALUES (?, ?)", "tenant-a", "Tenant A")
         jdbcTemplate.update("INSERT INTO admin.tenants (id, name) VALUES (?, ?)", "tenant-b", "Tenant B")
 
-        every { cacheService.clearTenantCache(any()) } answers { ClearCacheResponse(true, 1, firstArg()) }
+        every { healthService.checkSystemHealth() } returns SystemHealth(HealthStatus.UP, emptyMap())
+        every { statsService.getSystemStats(any()) } returns SystemStats(0, 0, 0, 0, null)
+        every { statsService.listTenants() } returns emptyList()
         every { statsService.getTenantUsage(any()) } answers {
             TenantUsage(firstArg(), 0, 0, 0L, 0L, 0.0, 0L, null)
         }
+        every { cacheService.getCacheStats(any()) } returns CacheStats(0, 0, null, null)
+        every { cacheService.clearAllCache() } returns ClearCacheResponse(true, 0, null)
+        every { cacheService.clearTenantCache(any()) } answers { ClearCacheResponse(true, 1, firstArg()) }
         every { zitadelService.getUsersByTenant(any()) } returns emptyList()
         every { zitadelService.findRoleGrantTarget(any(), any()) } answers {
             RoleGrantTarget(
@@ -156,9 +238,19 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
             )
         }
         every { zitadelService.writeRoleGrant(any(), any()) } just runs
+        every { zitadelService.ensureTenantOrganisation(any(), any()) } just runs
         every { zitadelService.deactivateTenantOrganisation(any()) } just runs
+        every { platformSettingsService.getPlatformSettings() } returns PlatformSettings(null, null, null)
+        every { platformSettingsService.updatePlatformSettings(any()) } returns PlatformSettings("m", null, null)
         every { platformSettingsService.getTenantSettings(any()) } returns tenantSettings()
         every { platformSettingsService.updateTenantSettings(any(), any()) } returns tenantSettings()
+        every { userPreferencesService.getPreferences(any(), any()) } returns UserPreferences()
+        every { userPreferencesService.updatePreferences(any(), any(), any()) } returns UserPreferences(thinkingMode = true)
+        every { activeModelsService.get(any()) } returns activeModels()
+        every { modelProfileService.listPlatformProfiles() } returns emptyList()
+        every { modelProfileService.createPlatformProfile(any()) } returns profile(null)
+        every { modelProfileService.updatePlatformProfile(any(), any()) } returns profile(null)
+        every { modelProfileService.deletePlatformProfile(any()) } returns true
         every { modelProfileService.listTenantProfiles(any()) } returns emptyList()
         every { modelProfileService.createTenantProfile(any(), any()) } answers { profile(firstArg()) }
         every { modelProfileService.updateTenantProfile(any(), any(), any()) } answers { profile(firstArg()) }
@@ -167,36 +259,46 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
         every { documentServiceClient.deleteAllDocuments(any()) } just runs
         every { ragServiceClient.deleteAllConversations(any()) } just runs
         every { analyticsServiceClient.deleteTenantData(any()) } just runs
+        every { provisioningService.createQdrantCollection(any()) } just runs
+        every { provisioningService.createTenantBucket(any()) } just runs
         every { provisioningService.deleteQdrantCollection(any()) } just runs
         every { provisioningService.deleteTenantBucket(any()) } just runs
     }
 
-    @ParameterizedTest(name = "{1} calls {0} on tenant-a: {2}")
+    @ParameterizedTest(name = "{1} calls {0}: {2}")
     @MethodSource("matrix")
-    fun `tenant-scoped endpoints enforce the authorisation matrix`(
-        endpoint: TenantEndpoint,
+    fun `every route enforces the authorisation matrix`(
+        route: AdminRoute,
         caller: TestCaller,
         expected: Expectation,
     ) {
-        val result = mockMvc.perform(request(endpoint.method, endpoint.path(TARGET_TENANT), caller, endpoint.body))
-            .andExpect(status().`is`(expected.status ?: endpoint.successStatus))
+        val result = mockMvc.perform(request(route.method, route.path(TARGET_TENANT), caller, route.body))
+            .andExpect(status().`is`(expected.status ?: route.successStatus))
         expected.code?.let { result.andExpect(jsonPath("$.error.code").value(it)) }
 
         when (expected) {
-            Expectation.SCOPE -> verify { serviceCollaborators() wasNot Called }
+            Expectation.PLATFORM, Expectation.SCOPE -> verify { serviceCollaborators() wasNot Called }
             Expectation.ROLE -> verify { zitadelService wasNot Called }
             Expectation.OK -> Unit
         }
     }
 
     @Test
-    fun `the matrix covers every handler that has a tenantId path variable`() {
-        val tenantHandlers = handlerMapping.handlerMethods.keys.flatMap { info ->
-            info.patternValues.filter { "{tenantId}" in it }
-                .flatMap { pattern -> info.methodsCondition.methods.map { "${it.name} $pattern" } }
-        }.toSet()
+    fun `the matrix classifies every admin-service route, and exactly the platform routes are @PlatformOnly`() {
+        val handlers = handlerMapping.handlerMethods
+            .filter { (_, handler) -> handler.beanType.packageName.startsWith("com.docintel.admin") }
+            .flatMap { (info, handler) ->
+                info.patternValues.flatMap { pattern ->
+                    info.methodsCondition.methods.map { "${it.name} $pattern" to handler.hasMethodAnnotation(PlatformOnly::class.java) }
+                }
+            }
+            .toMap()
 
-        assertEquals(TenantEndpoint.entries.map { "${it.method.name()} ${it.pattern}" }.toSet(), tenantHandlers)
+        assertEquals(AdminRoute.entries.map { "${it.method.name()} ${it.pattern}" }.toSet(), handlers.keys)
+        val misclassified = AdminRoute.entries.filter { route ->
+            handlers.getValue("${route.method.name()} ${route.pattern}") != (route.access == Access.PLATFORM)
+        }
+        assertTrue(misclassified.isEmpty(), "@PlatformOnly does not match the matrix for: $misclassified")
     }
 
     @Test
@@ -212,6 +314,89 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
         }
 
         assertTrue(misnamed.isEmpty(), "tenant path variables not named tenantId: $misnamed")
+    }
+
+    // ---- Tenant identity -------------------------------------------------------------------
+
+    @ParameterizedTest(name = "X-Tenant-Id = \"{0}\"")
+    @ValueSource(strings = ["", "   "])
+    fun `a gateway request with a blank tenant is refused before any handler runs`(blankTenant: String) {
+        mockMvc.perform(MockMvcRequestBuilders.get("/internal/cache/stats").asGatewayUser(blankTenant, "platform_admin"))
+            .andExpect(status().isForbidden)
+            .andExpect(jsonPath("$.error.code").value("TENANT_IDENTITY_MISSING"))
+
+        verify { serviceCollaborators() wasNot Called }
+    }
+
+    @Test
+    fun `a service request without a tenant header is refused before any handler runs`() {
+        mockMvc.perform(
+            MockMvcRequestBuilders.get("/internal/health")
+                .header("X-Internal-Service-Token", HmacUtils.compute("::", TEST_SECRET))
+        )
+            .andExpect(status().isForbidden)
+            .andExpect(jsonPath("$.error.code").value("TENANT_IDENTITY_MISSING"))
+
+        verify { serviceCollaborators() wasNot Called }
+    }
+
+    @Test
+    fun `a tenant admin without a tenant header does not act as tenant default`() {
+        // Before tenant identity was required, the context fell back to tenant "default", which
+        // passed the scope check for /tenants/default/** and returned that tenant's settings.
+        val request = MockMvcRequestBuilders.get("/internal/tenants/default/settings")
+            .header("X-Request-Id", "req-1")
+            .header("X-User-Id", "user-caller")
+            .header("X-User-Role", "tenant_admin")
+            .header("X-Internal-Service-Token", HmacUtils.compute("req-1::user-caller", TEST_SECRET))
+
+        mockMvc.perform(request)
+            .andExpect(status().isForbidden)
+            .andExpect(jsonPath("$.error.code").value("TENANT_IDENTITY_MISSING"))
+
+        verify { platformSettingsService wasNot Called }
+    }
+
+    @Test
+    fun `an unauthenticated request without a tenant is refused as unauthenticated, so authentication runs first`() {
+        mockMvc.perform(MockMvcRequestBuilders.get("/internal/health"))
+            .andExpect(status().isForbidden)
+            .andExpect(jsonPath("$.error.code").value("FORBIDDEN"))
+    }
+
+    // ---- Cache scope -----------------------------------------------------------------------
+
+    @Test
+    fun `cache stats are counted for the whole cache for a platform admin`() {
+        mockMvc.perform(request(HttpMethod.GET, "/internal/cache/stats", TestCaller.PLATFORM_ADMIN, null))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.hitRate").doesNotExist())
+
+        verify(exactly = 1) { cacheService.getCacheStats(CacheStatsScope.AllTenants) }
+    }
+
+    @Test
+    fun `cache stats are counted for the caller's tenant for a tenant admin`() {
+        mockMvc.perform(request(HttpMethod.GET, "/internal/cache/stats", TestCaller.TENANT_ADMIN_OF_B, null))
+            .andExpect(status().isOk)
+
+        verify(exactly = 1) { cacheService.getCacheStats(CacheStatsScope.OneTenant("tenant-b")) }
+    }
+
+    @Test
+    fun `cache stats are counted for the signed tenant for a service that claims platform_admin`() {
+        mockMvc.perform(request(HttpMethod.GET, "/internal/cache/stats", TestCaller.SERVICE_FOR_A, null))
+            .andExpect(status().isOk)
+
+        verify(exactly = 1) { cacheService.getCacheStats(CacheStatsScope.OneTenant("tenant-a")) }
+    }
+
+    @Test
+    fun `system stats count the whole cache for a platform admin`() {
+        mockMvc.perform(request(HttpMethod.GET, "/internal/stats", TestCaller.PLATFORM_ADMIN, null))
+            .andExpect(status().isOk)
+
+        verify(exactly = 1) { statsService.getSystemStats(CacheStatsScope.AllTenants) }
     }
 
     // ---- Role escalation -------------------------------------------------------------------
@@ -283,24 +468,31 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
     private fun serviceCollaborators(): List<Any> = listOf(
         zitadelService, statsService, platformSettingsService, modelProfileService, cacheService,
         documentServiceClient, ragServiceClient, analyticsServiceClient, provisioningService,
+        healthService, userPreferencesService, activeModelsService,
     )
 
     private fun assignRole(caller: TestCaller, tenantId: String, role: String) =
         request(HttpMethod.PUT, "/internal/tenants/$tenantId/users/user-1/role", caller, """{"role":"$role"}""")
 
-    // The internal token is the service-to-service form, HMAC(":tenantId:"), valid with any X-User-Id.
     private fun request(method: HttpMethod, path: String, caller: TestCaller, body: String?): MockHttpServletRequestBuilder =
         MockMvcRequestBuilders.request(method, path)
-            .header("X-Internal-Service-Token", HmacUtils.compute(":${caller.tenantId}:", TEST_SECRET))
-            .header("X-Tenant-Id", caller.tenantId)
-            .header("X-User-Role", caller.role)
-            .header("X-User-Id", "caller-${caller.name.lowercase()}")
+            .let {
+                if (caller.viaGateway) it.asGatewayUser(caller.tenantId, caller.role, userId = "caller-${caller.name.lowercase()}")
+                // The preference routes read X-User-Id; the service token does not cover it.
+                else it.asService(caller.tenantId, caller.role).header("X-User-Id", "user-of-service")
+            }
             .apply { if (body != null) contentType("application/json").content(body) }
 
     private fun tenantSettings() = TenantSettings(null, null, null, "m", null, null)
 
-    private fun profile(tenantId: String) = ModelProfile(
-        id = "profile-1", scope = "tenant", tenantId = tenantId, modelPattern = "m*", displayName = null,
+    private fun activeModels(): ActiveModels {
+        val info = ActiveModelInfo(model = "m", kind = "chat", source = "env", envFallback = "m")
+        return ActiveModels(info, info.copy(kind = "vlm"), info.copy(kind = "embed", tunable = false), info.copy(kind = "rerank"))
+    }
+
+    private fun profile(tenantId: String?) = ModelProfile(
+        id = "profile-1", scope = if (tenantId == null) "platform" else "tenant", tenantId = tenantId,
+        modelPattern = "m*", displayName = null,
         temperature = null, topP = null, maxTokens = null, frequencyPenalty = null, presencePenalty = null,
         repetitionPenalty = null, topK = null, minP = null, thinkingTemperature = null, thinkingTopP = null,
         thinkingMaxTokens = null, thinkingFrequencyPenalty = null, thinkingPresencePenalty = null,

@@ -30,15 +30,17 @@ class ModelProfileService(
         return profile
     }
 
-    fun updateProfile(id: String, req: UpsertModelProfileRequest): ModelProfile? {
-        val profile = repo.update(id, req)
-        if (profile != null) log.info("Updated model profile id={} pattern={}", id, req.modelPattern)
+    /** Update a platform profile — returns null if no platform profile has this id. */
+    fun updatePlatformProfile(id: String, req: UpsertModelProfileRequest): ModelProfile? {
+        val profile = repo.updatePlatformProfile(id, req)
+        if (profile != null) log.info("Updated platform model profile id={} pattern={}", id, req.modelPattern)
         return profile
     }
 
-    fun deleteProfile(id: String): Boolean {
-        val deleted = repo.delete(id)
-        if (deleted) log.info("Deleted model profile id={}", id)
+    /** Delete a platform profile — returns false if no platform profile has this id. */
+    fun deletePlatformProfile(id: String): Boolean {
+        val deleted = repo.deletePlatformProfile(id)
+        if (deleted) log.info("Deleted platform model profile id={}", id)
         return deleted
     }
 

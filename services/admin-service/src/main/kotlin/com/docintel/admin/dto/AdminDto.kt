@@ -43,9 +43,9 @@ data class TenantUsage(
     val lastQueryAt: Instant?
 )
 
+/** Response-cache size in the caller's scope ([com.docintel.admin.domain.CacheStatsScope]). */
 data class CacheStats(
     val totalEntries: Long,
-    val hitRate: Double,
     val avgLatencySavedMs: Long,
     val oldestEntry: Instant?,
     val newestEntry: Instant?

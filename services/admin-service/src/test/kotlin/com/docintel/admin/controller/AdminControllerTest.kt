@@ -1,11 +1,15 @@
 package com.docintel.admin.controller
 
 import com.docintel.admin.BaseIntegrationTest
+import com.docintel.admin.domain.CacheStatsScope
 import com.docintel.admin.dto.CacheStats
 import com.docintel.admin.dto.ClearCacheResponse
 import com.docintel.admin.dto.TenantQueryStats
+import com.docintel.admin.dto.UpsertModelProfileRequest
+import com.docintel.admin.repository.ModelProfileRepository
 import com.docintel.admin.service.AnalyticsServiceClient
 import com.docintel.admin.service.CacheService
+import com.docintel.admin.support.asGatewayUser
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.ninjasquad.springmockk.MockkBean
 import io.mockk.every
@@ -21,8 +25,7 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.*
 import java.time.Instant
 import java.util.UUID
-
-private const val TEST_SECRET = "test-internal-secret"
+import kotlin.test.assertEquals
 
 @AutoConfigureMockMvc
 class AdminControllerTest : BaseIntegrationTest() {
@@ -30,6 +33,7 @@ class AdminControllerTest : BaseIntegrationTest() {
     @Autowired private lateinit var mockMvc: MockMvc
     @Autowired private lateinit var objectMapper: ObjectMapper
     @Autowired private lateinit var jdbcTemplate: JdbcTemplate
+    @Autowired private lateinit var modelProfileRepository: ModelProfileRepository
 
     @MockkBean private lateinit var cacheService: CacheService
     @MockkBean private lateinit var analyticsServiceClient: AnalyticsServiceClient
@@ -38,11 +42,11 @@ class AdminControllerTest : BaseIntegrationTest() {
     fun setUp() {
         jdbcTemplate.execute("DELETE FROM documents.documents")
         jdbcTemplate.execute("DELETE FROM admin.user_preferences")
+        jdbcTemplate.execute("DELETE FROM admin.model_profiles")
         jdbcTemplate.execute("DELETE FROM admin.tenants")
 
-        every { cacheService.getCacheStats() } returns CacheStats(
+        every { cacheService.getCacheStats(any()) } returns CacheStats(
             totalEntries = 100,
-            hitRate = 0.75,
             avgLatencySavedMs = 50,
             oldestEntry = Instant.now().minusSeconds(3600),
             newestEntry = Instant.now()
@@ -58,20 +62,14 @@ class AdminControllerTest : BaseIntegrationTest() {
         )
     }
 
-    // All test endpoints are /internal/**, which InternalAuthFilter validates via HMAC.
-    // Token = HMAC(":tenantId:", secret) matching the service-token convention.
-    private fun internalToken(tenantId: String = "") =
-        com.docintel.admin.filter.HmacUtils.compute(":$tenantId:", TEST_SECRET)
+    // All test endpoints are /internal/**, which InternalAuthFilter validates via HMAC: each
+    // request is a gateway-proxied user with an explicit tenant and role. The platform-wide
+    // routes need a platform admin; tenant routes are called by a tenant admin of that tenant.
+    private fun get(url: String, tenantId: String = "platform", role: String = "platform_admin", userId: String = "user-caller") =
+        MockMvcRequestBuilders.get(url).asGatewayUser(tenantId, role, userId)
 
-    private fun get(url: String, tenantId: String = "") =
-        MockMvcRequestBuilders.get(url)
-            .header("X-Internal-Service-Token", internalToken(tenantId))
-            .apply { if (tenantId.isNotBlank()) header("X-Tenant-Id", tenantId) }
-
-    private fun post(url: String, tenantId: String = "") =
-        MockMvcRequestBuilders.post(url)
-            .header("X-Internal-Service-Token", internalToken(tenantId))
-            .apply { if (tenantId.isNotBlank()) header("X-Tenant-Id", tenantId) }
+    private fun post(url: String, tenantId: String = "platform", role: String = "platform_admin") =
+        MockMvcRequestBuilders.post(url).asGatewayUser(tenantId, role)
 
     // The other tests here would pass with no filter at all; these two prove that
     // InternalAuthFilter is registered in front of the real controllers.
@@ -123,7 +121,9 @@ class AdminControllerTest : BaseIntegrationTest() {
         mockMvc.perform(get("/internal/cache/stats"))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.totalEntries").value(100))
-            .andExpect(jsonPath("$.hitRate").value(0.75))
+            .andExpect(jsonPath("$.hitRate").doesNotExist())
+
+        verify(exactly = 1) { cacheService.getCacheStats(CacheStatsScope.AllTenants) }
     }
 
     @Test
@@ -136,7 +136,7 @@ class AdminControllerTest : BaseIntegrationTest() {
 
     @Test
     fun `POST cache clear tenant should clear tenant cache`() {
-        mockMvc.perform(post("/internal/cache/clear/tenant-1", "tenant-1"))
+        mockMvc.perform(post("/internal/cache/clear/tenant-1", "tenant-1", "tenant_admin"))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.success").value(true))
             .andExpect(jsonPath("$.entriesCleared").value(10))
@@ -163,7 +163,7 @@ class AdminControllerTest : BaseIntegrationTest() {
     fun `GET tenant usage delegates query stats to analytics-service`() {
         insertTestData()
 
-        mockMvc.perform(get("/internal/tenants/tenant-1/usage", "tenant-1"))
+        mockMvc.perform(get("/internal/tenants/tenant-1/usage", "tenant-1", "tenant_admin"))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.tenantId").value("tenant-1"))
             .andExpect(jsonPath("$.documentCount").value(2))
@@ -173,7 +173,7 @@ class AdminControllerTest : BaseIntegrationTest() {
 
     @Test
     fun `GET tenant usage for non-existent tenant should return zeros`() {
-        mockMvc.perform(get("/internal/tenants/non-existent/usage", "non-existent"))
+        mockMvc.perform(get("/internal/tenants/non-existent/usage", "non-existent", "tenant_admin"))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.documentCount").value(0))
             .andExpect(jsonPath("$.totalQueries").value(3))  // from mocked analytics client
@@ -186,7 +186,7 @@ class AdminControllerTest : BaseIntegrationTest() {
             totalQueries = 10L, queriesLast24h = 5L, cacheHitRate = 0.5
         )
 
-        mockMvc.perform(get("/internal/tenants/tenant-1/usage", "tenant-1"))
+        mockMvc.perform(get("/internal/tenants/tenant-1/usage", "tenant-1", "tenant_admin"))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.cacheHitRate").value(0.5))
     }
@@ -200,8 +200,7 @@ class AdminControllerTest : BaseIntegrationTest() {
         jdbcTemplate.update("INSERT INTO admin.tenants (id, name) VALUES (?, ?)", "tenant-1", "Tenant One")
 
         mockMvc.perform(
-            get("/internal/users/me/preferences", "tenant-1")
-                .header("X-User-Id", "user-abc")
+            get("/internal/users/me/preferences", "tenant-1", "tenant_user", userId = "user-abc")
         )
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.thinkingMode").value(false))
@@ -213,9 +212,7 @@ class AdminControllerTest : BaseIntegrationTest() {
 
         mockMvc.perform(
             MockMvcRequestBuilders.patch("/internal/users/me/preferences")
-                .header("X-Internal-Service-Token", internalToken("tenant-1"))
-                .header("X-Tenant-Id", "tenant-1")
-                .header("X-User-Id", "user-abc")
+                .asGatewayUser("tenant-1", "tenant_user", userId = "user-abc")
                 .contentType("application/json")
                 .content("""{"thinkingMode": true}""")
         )
@@ -232,8 +229,7 @@ class AdminControllerTest : BaseIntegrationTest() {
         )
 
         mockMvc.perform(
-            get("/internal/users/me/preferences", "tenant-1")
-                .header("X-User-Id", "user-abc")
+            get("/internal/users/me/preferences", "tenant-1", "tenant_user", userId = "user-abc")
         )
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.thinkingMode").value(true))
@@ -249,12 +245,92 @@ class AdminControllerTest : BaseIntegrationTest() {
 
         // Different user should get default false
         mockMvc.perform(
-            get("/internal/users/me/preferences", "tenant-1")
-                .header("X-User-Id", "user-xyz")
+            get("/internal/users/me/preferences", "tenant-1", "tenant_user", userId = "user-xyz")
         )
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.thinkingMode").value(false))
     }
+
+    // -----------------------------------------------------------------------
+    // Platform model profiles never touch a tenant's profile
+    // -----------------------------------------------------------------------
+
+    @Test
+    fun `PUT platform model profile returns 404 for a tenant profile id and leaves it unchanged`() {
+        val tenantProfile = tenantProfileOfTenantOne()
+
+        mockMvc.perform(
+            MockMvcRequestBuilders.put("/internal/model-profiles/${tenantProfile.id}")
+                .asGatewayUser("platform", "platform_admin")
+                .contentType("application/json")
+                .content("""{"modelPattern": "hijacked*"}""")
+        )
+            .andExpect(status().isNotFound)
+
+        assertEquals("tenant-model*", modelProfileRepository.findById(tenantProfile.id)?.modelPattern)
+    }
+
+    @Test
+    fun `DELETE platform model profile returns 404 for a tenant profile id and keeps it`() {
+        val tenantProfile = tenantProfileOfTenantOne()
+
+        mockMvc.perform(
+            MockMvcRequestBuilders.delete("/internal/model-profiles/${tenantProfile.id}")
+                .asGatewayUser("platform", "platform_admin")
+        )
+            .andExpect(status().isNotFound)
+
+        assertEquals(tenantProfile.id, modelProfileRepository.findById(tenantProfile.id)?.id)
+    }
+
+    @Test
+    fun `PUT and DELETE platform model profile act on a platform profile`() {
+        val platformProfile = modelProfileRepository.create("platform", null, UpsertModelProfileRequest(modelPattern = "platform-model*"))
+
+        mockMvc.perform(
+            MockMvcRequestBuilders.put("/internal/model-profiles/${platformProfile.id}")
+                .asGatewayUser("platform", "platform_admin")
+                .contentType("application/json")
+                .content("""{"modelPattern": "renamed*"}""")
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.modelPattern").value("renamed*"))
+
+        mockMvc.perform(
+            MockMvcRequestBuilders.delete("/internal/model-profiles/${platformProfile.id}")
+                .asGatewayUser("platform", "platform_admin")
+        )
+            .andExpect(status().isNoContent)
+
+        assertEquals(null, modelProfileRepository.findById(platformProfile.id))
+    }
+
+    @Test
+    fun `tenant model profile writes do not touch a platform profile`() {
+        jdbcTemplate.update("INSERT INTO admin.tenants (id, name) VALUES (?, ?)", "tenant-1", "Tenant One")
+        val platformProfile = modelProfileRepository.create("platform", null, UpsertModelProfileRequest(modelPattern = "platform-model*"))
+
+        mockMvc.perform(
+            MockMvcRequestBuilders.put("/internal/tenants/tenant-1/model-profiles/${platformProfile.id}")
+                .asGatewayUser("tenant-1", "tenant_admin")
+                .contentType("application/json")
+                .content("""{"modelPattern": "hijacked*"}""")
+        )
+            .andExpect(status().isNotFound)
+        mockMvc.perform(
+            MockMvcRequestBuilders.delete("/internal/tenants/tenant-1/model-profiles/${platformProfile.id}")
+                .asGatewayUser("tenant-1", "tenant_admin")
+        )
+            .andExpect(status().isNotFound)
+
+        assertEquals("platform-model*", modelProfileRepository.findById(platformProfile.id)?.modelPattern)
+    }
+
+    private fun tenantProfileOfTenantOne() =
+        run {
+            jdbcTemplate.update("INSERT INTO admin.tenants (id, name) VALUES (?, ?)", "tenant-1", "Tenant One")
+            modelProfileRepository.create("tenant", "tenant-1", UpsertModelProfileRequest(modelPattern = "tenant-model*"))
+        }
 
     private fun insertTestData() {
         jdbcTemplate.update("INSERT INTO admin.tenants (id, name) VALUES (?, ?)", "tenant-1", "Tenant One")

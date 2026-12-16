@@ -1,5 +1,6 @@
 package com.docintel.admin.controller
 
+import com.docintel.admin.domain.CacheStatsScope
 import com.docintel.admin.domain.CoarseRole
 import com.docintel.admin.dto.*
 import com.docintel.admin.error.UnknownRoleException
@@ -11,6 +12,7 @@ import com.docintel.admin.service.PlatformSettingsService
 import com.docintel.admin.service.StatsService
 import com.docintel.admin.service.TenantManagementService
 import com.docintel.admin.service.UserPreferencesService
+import com.docintel.admin.tenant.PlatformOnly
 import com.docintel.admin.tenant.TenantContextHolder
 import com.docintel.admin.tenant.toCaller
 import jakarta.validation.Valid
@@ -18,6 +20,14 @@ import org.springframework.http.ResponseEntity
 import org.springframework.validation.annotation.Validated
 import org.springframework.web.bind.annotation.*
 
+/**
+ * Authorisation inside admin-service, behind OPA at the gateway:
+ * - [PlatformOnly] handlers act on the whole platform: a user with platform_admin only
+ *   (PlatformAccessPolicy).
+ * - Handlers with a `{tenantId}` path variable act on that tenant: the caller's own, or any for a
+ *   platform admin (TenantScopePolicy); role assignment is RoleAssignmentPolicy as well.
+ * - The rest act on the caller's own tenant or user, taken from the authenticated headers.
+ */
 @Validated
 @RestController
 @RequestMapping("/internal")
@@ -42,22 +52,25 @@ class AdminController(
     /**
      * System statistics.
      */
+    @PlatformOnly
     @GetMapping("/stats")
     fun stats(): ResponseEntity<SystemStats> {
-        return ResponseEntity.ok(statsService.getSystemStats())
+        return ResponseEntity.ok(statsService.getSystemStats(currentCacheScope()))
     }
 
     /**
-     * Cache statistics.
+     * Response-cache statistics: the whole cache for a platform admin, the caller's tenant's
+     * entries for anyone else.
      */
     @GetMapping("/cache/stats")
     fun cacheStats(): ResponseEntity<CacheStats> {
-        return ResponseEntity.ok(cacheService.getCacheStats())
+        return ResponseEntity.ok(cacheService.getCacheStats(currentCacheScope()))
     }
 
     /**
-     * Clear all cache entries.
+     * Clear all cache entries, of every tenant.
      */
+    @PlatformOnly
     @PostMapping("/cache/clear")
     fun clearCache(): ResponseEntity<ClearCacheResponse> {
         return ResponseEntity.ok(cacheService.clearAllCache())
@@ -74,6 +87,7 @@ class AdminController(
     /**
      * List all tenants.
      */
+    @PlatformOnly
     @GetMapping("/tenants")
     fun listTenants(): ResponseEntity<List<TenantSummary>> {
         return ResponseEntity.ok(statsService.listTenants())
@@ -92,6 +106,7 @@ class AdminController(
     /**
      * Create a new tenant (tenant row + Zitadel organisation with the project grant).
      */
+    @PlatformOnly
     @PostMapping("/tenants")
     fun createTenant(@Valid @RequestBody req: CreateTenantRequest): ResponseEntity<TenantSummary> {
         val tenant = tenantManagementService.createTenant(req)
@@ -101,6 +116,7 @@ class AdminController(
     /**
      * Update tenant name and/or quotas.
      */
+    @PlatformOnly
     @PutMapping("/tenants/{tenantId}")
     fun updateTenant(
         @PathVariable tenantId: String,
@@ -114,6 +130,7 @@ class AdminController(
     /**
      * Delete a tenant and all associated data.
      */
+    @PlatformOnly
     @DeleteMapping("/tenants/{tenantId}")
     fun deleteTenant(@PathVariable tenantId: String): ResponseEntity<DeleteTenantResponse> {
         val result = tenantManagementService.deleteTenant(tenantId)
@@ -145,12 +162,13 @@ class AdminController(
     }
 
     // -----------------------------------------------------------------------
-    // Platform-level settings (platform_admin only — enforced by OPA)
+    // Platform-level settings
     // -----------------------------------------------------------------------
 
     /**
      * Get platform-wide settings (e.g. global LLM model override).
      */
+    @PlatformOnly
     @GetMapping("/platform/settings")
     fun getPlatformSettings(): ResponseEntity<PlatformSettings> =
         ResponseEntity.ok(platformSettingsService.getPlatformSettings())
@@ -160,6 +178,7 @@ class AdminController(
      * Setting llmModel=null reverts to "Tenant Choice".
      * Cache invalidation is handled by the UI (separate cache/clear call).
      */
+    @PlatformOnly
     @PutMapping("/platform/settings")
     fun updatePlatformSettings(
         @RequestBody req: UpdatePlatformSettingsRequest
@@ -167,8 +186,7 @@ class AdminController(
         ResponseEntity.ok(platformSettingsService.updatePlatformSettings(req))
 
     // -----------------------------------------------------------------------
-    // Tenant-level model settings (tenant_admin for own tenant — permission enforced by OPA,
-    // tenant by OPA and TenantScopeInterceptor)
+    // Tenant-level model settings (which roles: OPA; which tenant: OPA and TenantScopeInterceptor)
     // -----------------------------------------------------------------------
 
     /**
@@ -194,8 +212,8 @@ class AdminController(
         ResponseEntity.ok(platformSettingsService.updateTenantSettings(tenantId, req))
 
     // -----------------------------------------------------------------------
-    // User-level preferences (any authenticated user — enforced by OPA)
-    // X-User-Id and X-Tenant-Id headers are injected by the API gateway.
+    // User-level preferences (any authenticated user), keyed by the X-User-Id and X-Tenant-Id
+    // headers the API gateway sets from the validated token.
     // -----------------------------------------------------------------------
 
     @GetMapping("/users/me/preferences")
@@ -215,32 +233,38 @@ class AdminController(
 
     // -----------------------------------------------------------------------
     // Model Profiles — sampling parameter overrides per model pattern.
-    // Platform profiles: platform_admin only.
-    // Tenant profiles: tenant_admin for own tenant.
+    // Platform profiles (/model-profiles): platform-only; these handlers never touch a
+    // tenant-scoped row. Tenant profiles (/tenants/{tenantId}/model-profiles): own tenant.
     // Cache invalidation is UI-driven (caller calls DELETE /model-profiles-cache on rag-service).
     // -----------------------------------------------------------------------
 
+    @PlatformOnly
     @GetMapping("/model-profiles")
     fun listPlatformProfiles(): ResponseEntity<List<ModelProfile>> =
         ResponseEntity.ok(modelProfileService.listPlatformProfiles())
 
+    @PlatformOnly
     @PostMapping("/model-profiles")
     fun createPlatformProfile(@RequestBody req: UpsertModelProfileRequest): ResponseEntity<ModelProfile> =
         ResponseEntity.ok(modelProfileService.createPlatformProfile(req))
 
+    /** Returns 404 if no platform profile has this id, including when a tenant profile does. */
+    @PlatformOnly
     @PutMapping("/model-profiles/{id}")
     fun updateProfile(
         @PathVariable id: String,
         @RequestBody req: UpsertModelProfileRequest,
     ): ResponseEntity<ModelProfile> {
-        val updated = modelProfileService.updateProfile(id, req)
+        val updated = modelProfileService.updatePlatformProfile(id, req)
             ?: return ResponseEntity.notFound().build()
         return ResponseEntity.ok(updated)
     }
 
+    /** Returns 404 if no platform profile has this id, including when a tenant profile does. */
+    @PlatformOnly
     @DeleteMapping("/model-profiles/{id}")
     fun deleteProfile(@PathVariable id: String): ResponseEntity<Void> {
-        return if (modelProfileService.deleteProfile(id)) ResponseEntity.noContent().build()
+        return if (modelProfileService.deletePlatformProfile(id)) ResponseEntity.noContent().build()
         else ResponseEntity.notFound().build()
     }
 
@@ -303,4 +327,6 @@ class AdminController(
         @RequestHeader("X-Tenant-Id") tenantId: String,
     ): ResponseEntity<ActiveModels> =
         ResponseEntity.ok(activeModelsService.get(tenantId))
+
+    private fun currentCacheScope(): CacheStatsScope = CacheStatsScope.of(TenantContextHolder.get().toCaller())
 }

@@ -22,6 +22,13 @@ class GlobalExceptionHandler {
         ResponseEntity.status(HttpStatus.NOT_FOUND)
             .body(errorEnvelope("NOT_FOUND", e.message ?: "Resource not found."))
 
+    @ExceptionHandler(PlatformAdminRequiredException::class)
+    fun handlePlatformAdminRequired(e: PlatformAdminRequiredException): ResponseEntity<ErrorEnvelope> {
+        log.warn("Platform operation refused: reason={}", e.reason)
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+            .body(errorEnvelope("PLATFORM_ADMIN_REQUIRED", e.message!!))
+    }
+
     @ExceptionHandler(TenantScopeViolationException::class)
     fun handleTenantScope(e: TenantScopeViolationException): ResponseEntity<ErrorEnvelope> {
         log.warn("Tenant scope violation: target tenant={}", e.targetTenant)

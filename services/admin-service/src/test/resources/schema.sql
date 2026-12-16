@@ -33,6 +33,40 @@ CREATE TABLE IF NOT EXISTS admin.users (
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Mirrors config/postgres/init.sql (columns ModelProfileRepository reads and writes, the scope
+-- CHECK and the tenant cascade); the platform/tenant scope tests run against it.
+CREATE TABLE IF NOT EXISTS admin.model_profiles (
+    id                          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    scope                       VARCHAR(20)  NOT NULL CHECK (scope IN ('platform', 'tenant')),
+    tenant_id                   VARCHAR(64)  REFERENCES admin.tenants(id) ON DELETE CASCADE,
+    model_pattern               VARCHAR(255) NOT NULL,
+    display_name                VARCHAR(255),
+    temperature                 DOUBLE PRECISION,
+    top_p                       DOUBLE PRECISION,
+    max_tokens                  INTEGER,
+    frequency_penalty           DOUBLE PRECISION,
+    presence_penalty            DOUBLE PRECISION,
+    repetition_penalty          DOUBLE PRECISION,
+    top_k                       INTEGER,
+    min_p                       DOUBLE PRECISION,
+    thinking_temperature        DOUBLE PRECISION,
+    thinking_top_p              DOUBLE PRECISION,
+    thinking_max_tokens         INTEGER,
+    thinking_frequency_penalty  DOUBLE PRECISION,
+    thinking_presence_penalty   DOUBLE PRECISION,
+    thinking_repetition_penalty DOUBLE PRECISION,
+    thinking_top_k              INTEGER,
+    thinking_min_p              DOUBLE PRECISION,
+    thinking_budget             INTEGER,
+    stream_thinking             BOOLEAN,
+    kind                        VARCHAR(16),
+    notes                       TEXT,
+    created_at                  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at                  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    CONSTRAINT model_profiles_tenant_required
+        CHECK (scope = 'platform' OR tenant_id IS NOT NULL)
+);
+
 -- Tables from V7 onwards are not listed here: AdminSchemaMigration baselines this schema at V6,
 -- as it does init.sql's, and applies the later migrations on context start. Their grants name
 -- the runtime roles, which config/postgres/00-roles.sh creates in a deployment.

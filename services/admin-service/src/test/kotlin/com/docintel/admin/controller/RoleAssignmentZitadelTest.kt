@@ -1,8 +1,8 @@
 package com.docintel.admin.controller
 
 import com.docintel.admin.BaseIntegrationTest
-import com.docintel.admin.filter.HmacUtils
 import com.docintel.admin.service.ZitadelService.Companion.GRANT_ACTIVE
+import com.docintel.admin.support.asGatewayUser
 import com.github.tomakehurst.wiremock.WireMockServer
 import com.github.tomakehurst.wiremock.client.WireMock.aResponse
 import com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor
@@ -323,10 +323,7 @@ class RoleAssignmentZitadelTest : BaseIntegrationTest() {
     private fun assign(callerTenant: String, callerRole: String, targetTenant: String, role: String): ResultActions =
         mockMvc.perform(
             MockMvcRequestBuilders.put("/internal/tenants/$targetTenant/users/$USER/role")
-                .header("X-Internal-Service-Token", HmacUtils.compute(":$callerTenant:", "test-internal-secret"))
-                .header("X-Tenant-Id", callerTenant)
-                .header("X-User-Role", callerRole)
-                .header("X-User-Id", "caller")
+                .asGatewayUser(callerTenant, callerRole, userId = "caller")
                 .contentType("application/json")
                 .content("""{"role": "$role"}""")
         )

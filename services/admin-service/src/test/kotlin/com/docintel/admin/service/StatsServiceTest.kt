@@ -1,5 +1,6 @@
 package com.docintel.admin.service
 
+import com.docintel.admin.domain.CacheStatsScope
 import com.docintel.admin.dto.CacheStats
 import com.docintel.admin.dto.TenantQueryStats
 import com.fasterxml.jackson.databind.ObjectMapper
@@ -28,9 +29,8 @@ class StatsServiceTest {
         analyticsServiceClient = mockk()
         statsService = StatsService(jdbcTemplate, cacheService, analyticsServiceClient, ObjectMapper())
 
-        every { cacheService.getCacheStats() } returns CacheStats(
+        every { cacheService.getCacheStats(any()) } returns CacheStats(
             totalEntries = 50,
-            hitRate = 0.8,
             avgLatencySavedMs = 50,
             oldestEntry = Instant.now().minusSeconds(3600),
             newestEntry = Instant.now()
@@ -51,7 +51,7 @@ class StatsServiceTest {
             jdbcTemplate.queryForObject(match { it.contains("tenants") && it.contains("COUNT") }, Long::class.java)
         } returns 10L
 
-        val stats = statsService.getSystemStats()
+        val stats = statsService.getSystemStats(CacheStatsScope.AllTenants)
 
         assertEquals(100L, stats.totalDocuments)
         assertEquals(500L, stats.totalChunks)
@@ -61,10 +61,19 @@ class StatsServiceTest {
     }
 
     @Test
+    fun `getSystemStats counts the cache in the scope it is given`() {
+        every { jdbcTemplate.queryForObject(any(), Long::class.java) } returns 0L
+
+        statsService.getSystemStats(CacheStatsScope.OneTenant("tenant-a"))
+
+        verify(exactly = 1) { cacheService.getCacheStats(CacheStatsScope.OneTenant("tenant-a")) }
+    }
+
+    @Test
     fun `getSystemStats handles null values from database`() {
         every { jdbcTemplate.queryForObject(any(), Long::class.java) } returns null
 
-        val stats = statsService.getSystemStats()
+        val stats = statsService.getSystemStats(CacheStatsScope.AllTenants)
 
         assertEquals(0L, stats.totalDocuments)
         assertEquals(0L, stats.totalChunks)

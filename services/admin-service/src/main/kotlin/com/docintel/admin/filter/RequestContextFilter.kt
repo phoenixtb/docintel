@@ -10,7 +10,7 @@ import org.springframework.web.filter.OncePerRequestFilter
 import java.util.UUID
 
 @Component("docintelRequestContextFilter")
-@Order(0)
+@Order(FilterOrder.REQUEST_CONTEXT)
 class RequestContextFilter : OncePerRequestFilter() {
 
     override fun doFilterInternal(

@@ -1,6 +1,10 @@
 package com.docintel.admin.error
 
+import com.docintel.admin.domain.PlatformAccessDenial
 import com.docintel.admin.domain.RoleAssignmentDenial
+
+/** [com.docintel.admin.domain.PlatformAccessPolicy] refused an operation on the whole platform. */
+class PlatformAdminRequiredException(val reason: PlatformAccessDenial) : RuntimeException(reason.message)
 
 /** The request names a tenant other than the caller's, and the caller is not a platform admin. */
 class TenantScopeViolationException(val targetTenant: String) :
