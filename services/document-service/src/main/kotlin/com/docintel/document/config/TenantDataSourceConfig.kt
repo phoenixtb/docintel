@@ -24,6 +24,21 @@ class TenantDataSourceConfig(
     @Value("\${flyway.ddl.password:\${spring.datasource.password}}") private val flywayPassword: String,
 ) {
 
+    companion object {
+        /**
+         * [jdbcUrl] without its `user` and `password` query parameters: Flyway connects as its
+         * own role, and credentials in the URL would win over the ones set on the pool. Every
+         * other parameter is kept, wherever it stands.
+         */
+        fun withoutCredentials(jdbcUrl: String): String {
+            val base = jdbcUrl.substringBefore('?')
+            val kept = jdbcUrl.substringAfter('?', missingDelimiterValue = "")
+                .split('&')
+                .filter { it.isNotEmpty() && it.substringBefore('=') !in setOf("user", "password") }
+            return if (kept.isEmpty()) base else base + "?" + kept.joinToString("&")
+        }
+    }
+
     @Bean("hikariDataSource")
     fun hikariDataSource(): HikariDataSource =
         HikariDataSource(HikariConfig().apply {
@@ -44,10 +59,7 @@ class TenantDataSourceConfig(
 
     @Bean
     fun flyway(): Flyway {
-        val baseUrl = url
-            .replace(Regex("[?&]user=[^&]*"), "")
-            .replace(Regex("[?&]password=[^&]*"), "")
-            .replace(Regex("\\?$"), "")
+        val baseUrl = withoutCredentials(url)
 
         val flywayDs = HikariDataSource(HikariConfig().apply {
             jdbcUrl = baseUrl
