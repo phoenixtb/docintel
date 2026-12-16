@@ -13,4 +13,17 @@ CREATE TABLE IF NOT EXISTS admin.tenant_zitadel_orgs (
     CONSTRAINT tenant_zitadel_orgs_org_id_key UNIQUE (zitadel_org_id)
 );
 
+-- init.sql's default privileges hand every new admin table to docintel_admin (ALL) and to the
+-- legacy docintel_app role (read/write). A reservation is never rewritten, and nothing but
+-- admin-service reads it, so both start from nothing and docintel_admin gets exactly what
+-- TenantOrganisationRepository uses. docintel_app is created by config/postgres/00-roles.sh but
+-- may be retired, hence the existence check.
+REVOKE ALL ON admin.tenant_zitadel_orgs FROM docintel_admin;
 GRANT SELECT, INSERT, DELETE ON admin.tenant_zitadel_orgs TO docintel_admin;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'docintel_app') THEN
+        REVOKE ALL ON admin.tenant_zitadel_orgs FROM docintel_app;
+    END IF;
+END
+$$;
