@@ -2,13 +2,17 @@
 FastAPI integration tests for the data-loader service.
 """
 
+import hashlib
+import hmac
+import time
 import uuid
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from docintel_common.identity_testing import TestGateway
 from fastapi.testclient import TestClient
 
-from tests.auth_headers import TEST_SECRET, gateway_headers, service_headers
+from tests.auth_headers import AUDIENCE, GATEWAY, TEST_SECRET, gateway_headers, service_headers
 
 # ---------------------------------------------------------------------------
 # Open endpoints
@@ -44,17 +48,56 @@ def test_rejects_a_forged_user_id_without_a_token(client: TestClient) -> None:
     assert response.status_code == 403
 
 
-def test_rejects_a_tampered_token(client: TestClient) -> None:
-    headers = gateway_headers("tenant-1")
+def test_rejects_a_tampered_service_token(client: TestClient) -> None:
+    headers = service_headers("tenant-1")
     token = headers["X-Internal-Service-Token"]
     headers["X-Internal-Service-Token"] = token[:-1] + ("0" if token[-1] != "0" else "1")
     response = client.get("/datasets", headers=headers)
     assert response.status_code == 403
 
 
-def test_rejects_a_gateway_token_replayed_for_another_tenant(client: TestClient) -> None:
-    headers = gateway_headers("tenant-1") | {"X-Tenant-Id": "tenant-2"}
+def test_rejects_a_service_token_replayed_for_another_tenant(client: TestClient) -> None:
+    headers = service_headers("tenant-1") | {"X-Tenant-Id": "tenant-2"}
     response = client.get("/datasets", headers=headers)
+    assert response.status_code == 403
+
+
+def test_rejects_an_identity_token_issued_for_another_service(client: TestClient) -> None:
+    headers = GATEWAY.headers(audience="document-service", tenant_id="tenant-1")
+    response = client.get("/datasets", headers=headers)
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "FORBIDDEN"
+
+
+def test_rejects_an_expired_identity_token(client: TestClient) -> None:
+    stale = GATEWAY.claims(audience=AUDIENCE, tenant_id="tenant-1", issued_at=time.time() - 600)
+    response = client.get("/datasets", headers={"X-Internal-Identity": GATEWAY.sign(stale)})
+    assert response.status_code == 403
+
+
+def test_rejects_an_identity_token_signed_by_an_unknown_key(client: TestClient) -> None:
+    headers = TestGateway().headers(audience=AUDIENCE, tenant_id="tenant-1")
+    response = client.get("/datasets", headers=headers)
+    assert response.status_code == 403
+
+
+def test_rejects_the_retired_gateway_form_hmac(client: TestClient) -> None:
+    token = hmac.new(TEST_SECRET.encode(), b"req-1:tenant-1:u1", hashlib.sha256).hexdigest()
+    headers = {
+        "X-Request-Id": "req-1",
+        "X-Tenant-Id": "tenant-1",
+        "X-User-Id": "u1",
+        "X-Internal-Service-Token": token,
+    }
+    response = client.get("/datasets", headers=headers)
+    assert response.status_code == 403
+
+
+def test_a_gateway_request_whose_token_names_no_tenant_cannot_load_into_a_header_tenant(
+    client: TestClient,
+) -> None:
+    headers = gateway_headers("") | {"X-Tenant-Id": "tenant-2"}
+    response = client.post("/datasets/load", json={"datasets": ["cuad"]}, headers=headers)
     assert response.status_code == 403
 
 
@@ -80,10 +123,10 @@ def no_secret(monkeypatch: pytest.MonkeyPatch):
     get_settings.cache_clear()
 
 
-def test_rejects_every_request_when_no_secret_is_configured(
+def test_rejects_every_service_token_when_no_secret_is_configured(
     client: TestClient, no_secret: None
 ) -> None:
-    response = client.get("/datasets", headers=gateway_headers("tenant-1"))
+    response = client.get("/datasets", headers=service_headers("tenant-1"))
     assert response.status_code == 403
 
 

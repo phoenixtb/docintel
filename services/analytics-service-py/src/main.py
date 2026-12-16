@@ -12,11 +12,11 @@ Endpoints:
   GET  /analytics/feedback/summary  — aggregate feedback stats per tenant
   GET  /health
 
-Auth: every route on `api` (all but /health and /metrics) requires a valid
-X-Internal-Service-Token (gateway- or service-style HMAC, verified with
-docintel_common.internal_auth) and a tenant. Events are recorded under the
-X-Tenant-Id and X-User-Id the token covers, never under a tenant or user named
-in the body.
+Auth: every route on `api` (all but /health and /metrics) requires the gateway's
+X-Internal-Identity token for this service or another backend's
+X-Internal-Service-Token (docintel_common.internal_auth), and a tenant. Events
+are recorded under the verified tenant and user, never under a tenant or user
+named in the body or in an X-* header.
 """
 
 import asyncio
@@ -25,12 +25,17 @@ import os
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from prometheus_fastapi_instrumentator import Instrumentator
 
 from docintel_common.errors import ApiError, install_error_handlers
-from docintel_common.internal_auth import VerifiedCaller, verify_caller
+from docintel_common.internal_auth import (
+    CallerRefused,
+    VerifiedCaller,
+    authenticate_request,
+    load_identity_public_keys,
+)
 
 from .config import Settings, get_settings
 from .db import ensure_schema, get_client
@@ -45,6 +50,8 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     settings = get_settings()
     app.state.settings = settings
+    # Fail at startup, not on the first request, when the gateway's key is missing or unusable.
+    load_identity_public_keys(settings.internal_identity_public_keys)
     try:
         ensure_schema(settings)
         logger.info("Analytics Service ready (clickhouse=%s)", settings.clickhouse_host)
@@ -104,52 +111,43 @@ TENANT_IDENTITY_MISSING = "TENANT_IDENTITY_MISSING"
 USER_IDENTITY_MISSING = "USER_IDENTITY_MISSING"
 
 
-def require_internal_token(
-    x_internal_service_token: Annotated[
-        str | None, Header(alias="X-Internal-Service-Token")
-    ] = None,
-    x_request_id: Annotated[str | None, Header(alias="X-Request-Id")] = None,
-    x_tenant_id: Annotated[str | None, Header(alias="X-Tenant-Id")] = None,
-    x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
-) -> VerifiedCaller:
-    """
-    Verify X-Internal-Service-Token before trusting any X-* header, and refuse a
-    verified request that names no tenant (403 TENANT_IDENTITY_MISSING).
+# The name the gateway issues identity tokens for on routes to this service.
+IDENTITY_AUDIENCE = "analytics-service"
+PLATFORM_ADMIN_ROLE = "platform_admin"
 
-    Accepts the gateway form HMAC("{requestId}:{tenantId}:{userId}") and the
-    service form HMAC(":{tenantId}:"), as document-service and admin-service do,
-    and returns which one matched (docintel_common.internal_auth.verify_caller):
-    only a gateway caller carries a signed user id.
-    """
-    secret = _settings().internal_gateway_secret
-    if not secret:
-        logger.error("INTERNAL_GATEWAY_SECRET is not set; rejecting all requests.")
-        raise HTTPException(status_code=403, detail="Service misconfiguration.")
 
-    caller = verify_caller(
-        token=x_internal_service_token or "",
-        request_id=x_request_id or "",
-        tenant_id=x_tenant_id or "",
-        user_id=x_user_id or "",
-        secret=secret,
-    )
-    if caller is None:
-        logger.warning(
-            "Invalid X-Internal-Service-Token — request may have bypassed the gateway "
-            "(request_id=%s, tenant=%s, user=%s)",
-            x_request_id,
-            x_tenant_id,
-            x_user_id,
+def require_internal_token(request: Request) -> VerifiedCaller:
+    """
+    Authenticate the request (docintel_common.internal_auth.authenticate_request) and
+    refuse a verified one that names no tenant (403 TENANT_IDENTITY_MISSING).
+
+    The caller is either a user behind the gateway, with the identity the gateway
+    signed, or another backend acting for a tenant, with no user and the least
+    privileged role. No X-User-* or X-Tenant-* header is read after this point.
+    """
+    settings = _settings()
+    try:
+        caller = authenticate_request(
+            request.headers,
+            audience=IDENTITY_AUDIENCE,
+            public_keys=load_identity_public_keys(settings.internal_identity_public_keys),
+            secret=settings.internal_gateway_secret,
         )
+    except ValueError as e:
+        logger.error("Identity public keys are unusable; rejecting all requests: %s", e)
+        raise HTTPException(status_code=403, detail="Service misconfiguration.") from e
+    except CallerRefused as refused:
+        logger.warning("Request to %s refused: %s", request.url.path, refused.reason)
         raise HTTPException(
             status_code=403,
             detail=(
-                "Missing or invalid internal service token. "
+                "Missing or invalid internal credentials. "
                 "All requests must pass through the API Gateway."
             ),
-        )
+        ) from refused
     if not caller.tenant_id:
         raise ApiError(403, TENANT_IDENTITY_MISSING, "No tenant in the request identity.")
+    request.state.caller = caller
     return caller
 
 
@@ -174,7 +172,7 @@ async def ingest_query_event(event: QueryEvent, caller: CallerDep):
     gateway route leads here.
 
     Recorded under the verified tenant and the signed user: empty for a
-    service caller, whose X-User-Id is not signed. The body's tenant_id and
+    service caller, which has no user. The body's tenant_id and
     user_id are ignored.
 
     202 Accepted: fire-and-forget telemetry, not a durable write acknowledgement.
@@ -258,21 +256,16 @@ def _resolve_tenant(request: Request, _query_tenant_id: str | None) -> str | Non
     """
     Resolve the effective tenant filter for analytics reads.
 
-    None (no filter, global aggregates) only for X-User-Role `platform_admin`,
-    which the gateway sets from the token's role claim after stripping any
-    client copy. Every other caller is scoped to the X-Tenant-Id header the
-    internal token covers; without one the request is refused, so a missing
-    or unexpected header can never widen the scope. "default" is an ordinary
-    tenant id here. The tenant_id query parameter is never used for scoping:
-    a client could otherwise read another tenant's stats.
+    None (no filter, global aggregates) only for a gateway user whose signed role is
+    `platform_admin`. Every other caller, another backend included, is scoped to
+    its verified tenant. "default" is an ordinary tenant id here. The tenant_id
+    query parameter is never used for scoping: a client could otherwise read
+    another tenant's stats.
     """
-    if request.headers.get("X-User-Role") == "platform_admin":
+    caller: VerifiedCaller = request.state.caller
+    if caller.role == PLATFORM_ADMIN_ROLE:
         return None
-
-    header_tenant = request.headers.get("X-Tenant-Id", "")
-    if not header_tenant:
-        raise HTTPException(status_code=403, detail="X-Tenant-Id is required.")
-    return header_tenant
+    return caller.tenant_id
 
 
 def _window_to_hours(window: str) -> int:

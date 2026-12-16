@@ -24,6 +24,7 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from functools import lru_cache
 
 import jwt
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -96,6 +97,7 @@ class CallerRefused(Exception):  # noqa: N818 - a refusal, named for what happen
 # ---------------------------------------------------------------------------
 
 
+@lru_cache(maxsize=8)
 def load_identity_public_keys(value: str) -> tuple[ec.EllipticCurvePublicKey, ...]:
     """
     Parse INTERNAL_IDENTITY_PUBLIC_KEYS: comma-separated base64 SPKI DER keys, EC P-256.
@@ -103,6 +105,7 @@ def load_identity_public_keys(value: str) -> tuple[ec.EllipticCurvePublicKey, ..
 
     Raises ValueError when the value holds no key or one that is not a P-256 public
     key, so a service fails at startup rather than refusing every gateway request.
+    Cached per value: services call this on every request with their configured string.
     """
     keys: list[ec.EllipticCurvePublicKey] = []
     for index, encoded in enumerate(part.strip() for part in value.split(",")):

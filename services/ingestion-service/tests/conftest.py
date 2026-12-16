@@ -15,6 +15,10 @@ os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 
 # Prevent auth check from failing due to missing secret in tests.
 os.environ.setdefault("INTERNAL_GATEWAY_SECRET", "test-secret-for-unit-tests")
+# The lifespan refuses to start without the gateway's public key; any P-256 key will do here.
+from docintel_common.identity_testing import TestGateway  # noqa: E402
+
+os.environ.setdefault("INTERNAL_IDENTITY_PUBLIC_KEYS", TestGateway().public_keys_value)
 
 # The lifespan builds the object store; constructing the client does not connect.
 os.environ.setdefault("OBJECT_STORE_ENDPOINT", "http://localhost:7070")

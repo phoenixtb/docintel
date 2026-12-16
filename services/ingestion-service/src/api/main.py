@@ -8,9 +8,10 @@ Endpoints:
   GET /health
   GET /metrics
 
-Auth: all non-health endpoints require the gateway-injected X-Internal-Service-Token.
-tenant_id is always taken from the gateway-injected X-Tenant-Id header (never
-trusted from the request body) to prevent cross-tenant isolation bypass.
+Auth: all non-health endpoints require the gateway's X-Internal-Identity token for
+this service or another backend's X-Internal-Service-Token
+(docintel_common.internal_auth). The tenant, role and clearance come only from the
+verified caller, never from the request body or an X-* header.
 
 Dataset loading (previously /ingest/dataset/*) has been moved to the data-loader
 service which uses content-addressed dedup and proper data source lifecycle tracking.
@@ -24,13 +25,18 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Optional
 
-from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from ..job_registry import JobRegistry
 
-from docintel_common.internal_auth import CallerKind, VerifiedCaller, verify_caller
+from docintel_common.internal_auth import (
+    CallerRefused,
+    VerifiedCaller,
+    authenticate_request,
+    load_identity_public_keys,
+)
 from docintel_common.messaging import RedisStreamBus, TOPIC_INGESTION_COMPLETE
 from docintel_common.security import CLASSIFICATION_ORDER, Classification, DocumentACL
 from docintel_common.tracing import TraceContext, configure_trace_logging
@@ -61,6 +67,8 @@ _job_registry = JobRegistry()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Ingestion service starting up")
+    # Fail at startup, not on the first request, when the gateway's key is missing or unusable.
+    load_identity_public_keys(get_settings().internal_identity_public_keys)
     app.state.job_registry = _job_registry
 
     # Haystack emits "Warming up component X..." on every Pipeline.run(), even when
@@ -121,9 +129,8 @@ configure_trace_logging()
 @app.middleware("http")
 async def tracing_middleware(request: Request, call_next):
     request_id = request.headers.get("X-Request-Id") or str(uuid.uuid4())
-    tenant_id  = request.headers.get("X-Tenant-Id", "-")
-    user_id    = request.headers.get("X-User-Id", "-")
-    TraceContext.set(request_id, tenant_id, user_id)
+    # Tenant and user are unknown until require_internal_token has verified them.
+    TraceContext.set(request_id, "-", "-")
     response = await call_next(request)
     response.headers["X-Request-Id"] = request_id
     return response
@@ -139,43 +146,40 @@ TENANT_SCOPE_VIOLATION = "TENANT_SCOPE_VIOLATION"
 PLATFORM_ADMIN_ROLE = "platform_admin"
 
 
-def require_internal_token(
-    request: Request,
-    x_internal_service_token: Annotated[str | None, Header(alias="X-Internal-Service-Token")] = None,
-    x_request_id: Annotated[str | None, Header(alias="X-Request-Id")] = None,
-    x_tenant_id: Annotated[str | None, Header(alias="X-Tenant-Id")] = None,
-    x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
-) -> VerifiedCaller:
-    """
-    Verify X-Internal-Service-Token HMAC before trusting any X-* headers.
+# The name the gateway issues identity tokens for on routes to this service.
+IDENTITY_AUDIENCE = "ingestion-service"
 
-    Accepts the gateway form HMAC("{requestId}:{tenantId}:{userId}") and the service
-    form HMAC(":{tenantId}:") that document-service's VectorStoreClient sends, and
-    returns which one matched; see docintel_common.internal_auth.verify_caller.
-    """
-    import os
-    secret = os.environ.get("INTERNAL_GATEWAY_SECRET", "")
-    if not secret:
-        logger.error("INTERNAL_GATEWAY_SECRET is not set; rejecting all requests.")
-        raise HTTPException(status_code=403, detail="Service misconfiguration.")
 
-    caller = verify_caller(
-        token=x_internal_service_token or "",
-        request_id=x_request_id or "",
-        tenant_id=x_tenant_id or "",
-        user_id=x_user_id or "",
-        secret=secret,
-    )
-    if caller is None:
-        logger.warning(
-            "Invalid X-Internal-Service-Token — request may have bypassed the gateway "
-            "(request_id=%s, tenant=%s, user=%s)",
-            x_request_id, x_tenant_id, x_user_id,
+async def require_internal_token(request: Request) -> VerifiedCaller:
+    """
+    Authenticate the request (docintel_common.internal_auth.authenticate_request): the
+    gateway's identity token for this service, or the service token document-service's
+    VectorStoreClient sends. No X-User-* or X-Tenant-* header is read after this point.
+
+    async on purpose: a sync dependency runs in a worker thread, and the log context
+    set there would not reach the endpoint.
+    """
+    settings = get_settings()
+    try:
+        caller = authenticate_request(
+            request.headers,
+            audience=IDENTITY_AUDIENCE,
+            public_keys=load_identity_public_keys(settings.internal_identity_public_keys),
+            secret=settings.internal_gateway_secret,
         )
+    except ValueError as e:
+        logger.error("Identity public keys are unusable; rejecting all requests: %s", e)
+        raise HTTPException(status_code=403, detail="Service misconfiguration.") from e
+    except CallerRefused as refused:
+        logger.warning("Request to %s refused: %s", request.url.path, refused.reason)
         raise HTTPException(
             status_code=403,
-            detail="Missing or invalid internal service token. All requests must pass through the API Gateway.",
-        )
+            detail=(
+                "Missing or invalid internal credentials. "
+                "All requests must pass through the API Gateway."
+            ),
+        ) from refused
+    TraceContext.set(TraceContext.get_request_id(), caller.tenant_id or "-", caller.user_id or "-")
     return caller
 
 
@@ -187,11 +191,11 @@ def get_tenant_id(caller: Annotated[VerifiedCaller, Depends(require_internal_tok
 
 
 def get_user_clearance(
-    _: Annotated[VerifiedCaller, Depends(require_internal_token)],
-    x_user_clearance: Annotated[str | None, Header(alias="X-User-Clearance")] = None,
+    caller: Annotated[VerifiedCaller, Depends(require_internal_token)],
 ) -> Classification:
+    """The signed clearance; `internal` for a caller without one (every service caller)."""
     try:
-        return Classification((x_user_clearance or "internal").lower())
+        return Classification((caller.clearance or "internal").lower())
     except ValueError:
         return Classification.INTERNAL
 
@@ -201,22 +205,17 @@ TenantDep = Annotated[str, Depends(get_tenant_id)]
 UserClearanceDep = Annotated[Classification, Depends(get_user_clearance)]
 
 
-def authorise_vector_delete(
-    path_tenant: str,
-    caller: VerifiedCaller,
-    caller_tenant: str,
-    x_user_role: str | None,
-) -> None:
+def authorise_vector_delete(path_tenant: str, caller: VerifiedCaller, caller_tenant: str) -> None:
     """
     Vectors are deleted only for the caller's own tenant.
 
     A service caller (document-service) signs for the tenant it deletes for, so the path
-    tenant must be that tenant. A gateway-forwarded caller may name another tenant only
-    as a platform admin (X-User-Role, set by the gateway from the token).
+    tenant must be that tenant. Another tenant may be named only by a platform admin,
+    which only a gateway user can be: the role is part of the signed identity.
     """
     if path_tenant == caller_tenant:
         return
-    if caller.kind is CallerKind.GATEWAY and x_user_role == PLATFORM_ADMIN_ROLE:
+    if caller.role == PLATFORM_ADMIN_ROLE:
         return
     raise ApiError(
         403,
@@ -429,10 +428,9 @@ async def delete_document_vectors(
     document_id: str,
     caller: GatewayUserDep,
     header_tenant_id: TenantDep,
-    x_user_role: Annotated[str | None, Header(alias="X-User-Role")] = None,
 ):
     """Delete all Qdrant vectors for a specific document."""
-    authorise_vector_delete(tenant_id, caller, header_tenant_id, x_user_role)
+    authorise_vector_delete(tenant_id, caller, header_tenant_id)
     loop = asyncio.get_running_loop()
     await loop.run_in_executor(None, delete_document_from_store, tenant_id, document_id)
     await loop.run_in_executor(None, invalidate_cache_for_tenant, tenant_id)
@@ -444,10 +442,9 @@ async def delete_tenant_vectors(
     tenant_id: str,
     caller: GatewayUserDep,
     header_tenant_id: TenantDep,
-    x_user_role: Annotated[str | None, Header(alias="X-User-Role")] = None,
 ):
     """Delete all Qdrant vectors and PG chunks for an entire tenant."""
-    authorise_vector_delete(tenant_id, caller, header_tenant_id, x_user_role)
+    authorise_vector_delete(tenant_id, caller, header_tenant_id)
     loop = asyncio.get_running_loop()
     await loop.run_in_executor(None, delete_tenant_from_store, tenant_id)
     await loop.run_in_executor(None, invalidate_cache_for_tenant, tenant_id)
