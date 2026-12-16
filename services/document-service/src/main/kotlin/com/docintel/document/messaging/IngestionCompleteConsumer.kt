@@ -34,6 +34,19 @@ class IngestionCompleteConsumer(
     }
 
     override fun onMessage(message: MapRecord<String, String, String>) {
+        val envelope = EventEnvelope.of(message)
+        // Log lines and any event queued while handling this one carry the entry's trace.
+        EventTrace.under(envelope.traceparent) { handle(message, envelope) }
+    }
+
+    private fun handle(message: MapRecord<String, String, String>, envelope: EventEnvelope) {
+        if (!envelope.supported) {
+            // A newer producer: the payload may mean something else. Kept, not guessed at.
+            deadLetters.deadLetter(
+                StreamTopics.INGESTION_COMPLETE, CONSUMER_GROUP, message, "unsupported version: ${message.value["v"]?.take(40)}"
+            )
+            return
+        }
         val raw = message.value["payload"]
         if (raw.isNullOrBlank()) {
             // Nothing to retry and nothing to read: kept for inspection instead of dropped.
@@ -51,12 +64,13 @@ class IngestionCompleteConsumer(
         try {
             TenantContextHolder.set(TenantContext(tenantId = event.tenantId, userRole = "tenant_user", userId = ""))
             val documentId = UUID.fromString(event.documentId)
+            val attemptId = event.attemptId?.let { UUID.fromString(it) }
             var moved: Boolean? = null
-            inbox.once(StreamTopics.INGESTION_COMPLETE, message.id) {
+            inbox.once(StreamTopics.INGESTION_COMPLETE, StreamInbox.keyOf(message, envelope)) {
                 moved = if (event.status == "COMPLETED") {
-                    documentService.markDocumentCompleted(documentId, event.tenantId, event.chunkCount)
+                    documentService.markDocumentCompleted(documentId, event.tenantId, event.chunkCount, attemptId)
                 } else {
-                    documentService.markDocumentFailed(documentId, event.tenantId, event.errorMessage)
+                    documentService.markDocumentFailed(documentId, event.tenantId, event.errorMessage, attemptId)
                 }
             }
             // Logged here, after the commit: inside, a failed commit would follow a success line.
@@ -64,10 +78,11 @@ class IngestionCompleteConsumer(
                 moved == null ->
                     logger.debug("ingestion.complete entry {} was processed before; skipped", message.id)
                 moved == false ->
-                    // Deleted, uploaded again or already finished meanwhile: the result is out of date.
+                    // Deleted, finished, or queued again since (the result names an attempt the
+                    // document no longer waits for): the result is out of date.
                     logger.info(
-                        "Ingestion result ignored, document is no longer being processed: document_id={} tenant={} status={}",
-                        event.documentId, event.tenantId, event.status
+                        "Ingestion result ignored, document is not waiting for it: document_id={} tenant={} status={} attempt={}",
+                        event.documentId, event.tenantId, event.status, event.attemptId ?: "-"
                     )
                 event.status == "COMPLETED" ->
                     logger.info(

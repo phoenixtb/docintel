@@ -46,7 +46,25 @@ class StreamInboxIntegrationTest : BaseIntegrationTest() {
 
     companion object {
         private val sequence = AtomicLong(System.currentTimeMillis())
-        fun entryId(): RecordId = RecordId.of("${sequence.incrementAndGet()}-0")
+        fun entryId(): String = "${sequence.incrementAndGet()}-0"
+    }
+
+    @Test
+    fun `two entries carrying one event id are one event, two without an id are two`() {
+        fun entry(entryId: String, vararg fields: Pair<String, String>) =
+            StreamRecords.newRecord().`in`(stream).withId(RecordId.of(entryId)).ofMap(mapOf(*fields, "payload" to "{}"))
+        val eventId = "event-${entryId()}"
+        val first = entry(entryId(), "id" to eventId)
+        val republished = entry(entryId(), "id" to eventId)
+        val plain = entry(entryId())
+        val alsoPlain = entry(entryId())
+        var runs = 0
+
+        for (record in listOf(first, republished, plain, alsoPlain)) {
+            inbox.once(stream, StreamInbox.keyOf(record, EventEnvelope.of(record))) { runs++ }
+        }
+
+        assertEquals(3, runs)
     }
 
     @Test
@@ -99,7 +117,7 @@ class StreamInboxIntegrationTest : BaseIntegrationTest() {
 
     @Test
     fun `an entry cannot be recorded outside a transaction`() {
-        assertThrows(IllegalTransactionStateException::class.java) { repository.record(stream, entryId().value, Instant.now()) }
+        assertThrows(IllegalTransactionStateException::class.java) { repository.record(stream, entryId(), Instant.now()) }
     }
 
     @Test
@@ -108,8 +126,8 @@ class StreamInboxIntegrationTest : BaseIntegrationTest() {
         val old = entryId()
         val recent = entryId()
         transactions.executeWithoutResult {
-            repository.record(stream, old.value, now.minus(Duration.ofDays(8)))
-            repository.record(stream, recent.value, now.minus(Duration.ofDays(6)))
+            repository.record(stream, old, now.minus(Duration.ofDays(8)))
+            repository.record(stream, recent, now.minus(Duration.ofDays(6)))
         }
         val purging = StreamInbox(repository, transactions, StreamProperties(), Clock.fixed(now, ZoneOffset.UTC))
 

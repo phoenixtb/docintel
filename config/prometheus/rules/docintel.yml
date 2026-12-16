@@ -47,3 +47,20 @@ groups:
           severity: warning
         annotations:
           summary: "API Gateway error rate > 5%"
+
+  - name: docintel.redis
+    rules:
+      # The pipeline streams, the gateway rate limiter and the response caches share this Redis,
+      # which rejects writes when full (maxmemory-policy noeviction): uploads, ingestion results
+      # and rate limiting then stop together. 70 % leaves time to act; the streams are bounded
+      # (docs/contracts/events.md, "Stream length"), so a steady climb means a consumer is down
+      # or a bound is too high for maxmemory.
+      - alert: RedisMemoryHigh
+        expr: |
+          redis_memory_used_bytes{job="redis"}
+            / (redis_memory_max_bytes{job="redis"} > 0) > 0.70
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Redis uses {{ $value | humanizePercentage }} of maxmemory; writes are rejected at 100 %"

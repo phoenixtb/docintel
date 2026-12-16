@@ -40,6 +40,7 @@ class PendingDocumentSweeperTest {
         createdAt = now.minus(Duration.ofHours(2)),
         updatedAt = now.minus(Duration.ofHours(1)),
         ingestAttempts = attempts,
+        ingestAttemptId = UUID.randomUUID(),
     )
 
     private fun claimReturns(vararg documents: Document) {
@@ -60,7 +61,7 @@ class PendingDocumentSweeperTest {
         sweeper.sweep()
 
         assertEquals("tenant-b", tenantDuringCall.captured)
-        verify(exactly = 0) { documentService.markDocumentFailed(any(), any(), any()) }
+        verify(exactly = 0) { documentService.markDocumentFailed(any(), any(), any(), any()) }
     }
 
     @Test
@@ -68,13 +69,14 @@ class PendingDocumentSweeperTest {
         val poison = stuck(attempts = 3)
         val retryable = stuck(attempts = 2)
         claimReturns(poison, retryable)
-        every { documentService.markDocumentFailed(poison.id, "tenant-a", any()) } returns true
+        every { documentService.markDocumentFailed(poison.id, "tenant-a", any(), any()) } returns true
         every { documentService.processDocument(retryable.id, "tenant-a", "auto") } returns
             ProcessingResult(documentId = retryable.id, chunkCount = 0, status = ProcessingStatus.PROCESSING)
 
         sweeper.sweep()
 
-        verify { documentService.markDocumentFailed(poison.id, "tenant-a", "Ingestion did not finish after 3 attempts.") }
+        // For the run it claimed, so a run started meanwhile is not failed in its place.
+        verify { documentService.markDocumentFailed(poison.id, "tenant-a", "Ingestion did not finish after 3 attempts.", poison.ingestAttemptId) }
         verify(exactly = 0) { documentService.processDocument(poison.id, any(), any()) }
         verify(exactly = 1) { documentService.processDocument(retryable.id, "tenant-a", "auto") }
     }

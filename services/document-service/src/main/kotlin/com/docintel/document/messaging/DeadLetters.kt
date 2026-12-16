@@ -34,23 +34,26 @@ class DeadLetters(
      * Copy [record] to the dead-letter stream (trimmed in the same command), then acknowledge
      * the original. In that order: if the copy fails the original stays pending and is tried
      * again; the reverse could lose it. If the acknowledgement fails the entry is dead-lettered
-     * a second time later, so the dead-letter stream can hold an entry twice.
+     * a second time later, so the dead-letter stream can hold an entry twice. The event's `id`
+     * and `traceparent` go with it, so a dead letter can be traced back and replayed as it was.
      */
     fun deadLetter(stream: String, group: String, record: MapRecord<String, String, String>, reason: String, deliveries: Long = 1) {
         val ops = redisTemplate.opsForStream<String, String>()
         val dlq = topicFor(stream)
+        val fields = mutableMapOf(
+            "payload" to (record.value["payload"] ?: ""),
+            "stream" to stream,
+            "group" to group,
+            "originalId" to record.id.value,
+            "reason" to reason,
+            "deliveries" to deliveries.toString(),
+            "deadAt" to clock.instant().toString(),
+        )
+        for (name in listOf("id", "traceparent")) {
+            record.value[name]?.takeIf { it.isNotBlank() }?.let { fields[name] = it.take(64) }
+        }
         ops.add(
-            StreamRecords.newRecord().`in`(dlq).ofMap(
-                mapOf(
-                    "payload" to (record.value["payload"] ?: ""),
-                    "stream" to stream,
-                    "group" to group,
-                    "originalId" to record.id.value,
-                    "reason" to reason,
-                    "deliveries" to deliveries.toString(),
-                    "deadAt" to clock.instant().toString(),
-                )
-            ),
+            StreamRecords.newRecord().`in`(dlq).ofMap(fields),
             XAddOptions.maxlen(properties.deadLetterMaxLength).approximateTrimming(true),
         )
         ops.acknowledge(stream, group, record.id)

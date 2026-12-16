@@ -33,8 +33,8 @@ sequenceDiagram
    with no database transaction open.
 3. One transaction: lock the row (`findForUpdate`), decide again, insert the document or reset a
    FAILED/DELETING one on the same row (a queued deletion is cancelled), move it to PROCESSING
-   and insert its `documents.ready` event into `document_outbox` (`processDocument`). If the move
-   is refused nothing is queued.
+   (a start from PENDING gets a new attempt id) and insert its `documents.ready` event, which
+   names that attempt, into `document_outbox` (`processDocument`). If the move is refused nothing is queued.
 4. After the commit `OutboxRelay` puts the event on the stream and deletes the row (§3 Outbox).
 5. The data-loader path joins at step 3: data-loader uploads with
    `docintel_common.object_store` and publishes `files.available`; `FilesAvailableConsumer` calls
@@ -44,12 +44,13 @@ sequenceDiagram
 7. `DocumentProgressConsumer` forwards progress to SSE and restarts the document's stale window
    (`touchProcessing`, at most one write per 30 s per document). `IngestionCompleteConsumer` moves
    PROCESSING to COMPLETED or FAILED, and FAILED to COMPLETED (a document failed by the
-   sweeper's attempt limit can still be completed by an ingestion that was running); any other
-   current status leaves the row alone. ingestion-service reports FAILED once, after its last
+   sweeper's attempt limit can still be completed by the ingestion it was waiting for); any
+   other current status leaves the row alone, and so does a result whose `attemptId` is not
+   the run the document waits for (it finished or failed and was reprocessed or uploaded again since). ingestion-service reports FAILED once, after its last
    delivery (§3 Messaging).
 8. `PendingDocumentSweeper` (every 5 min) claims PENDING/PROCESSING documents untouched for
    `docintel.ingestion.stale-after` and queues them again (a new outbox row replaces a waiting
-   one); after `max-attempts` queueings it fails the document instead.
+   one; the attempt id stays, it is the same run); after `max-attempts` queueings it fails the document instead.
 
 | When things go wrong | Effect |
 |---|---|
@@ -59,6 +60,10 @@ sequenceDiagram
 | object missing at ingest | `FAILED` + ack, no retry (`ObjectNotFoundError`) |
 | other object-store / pipeline error at ingest | not acked, not reported; retried after 120 s, three deliveries; then `FAILED` and `documents.ready.dlq` |
 | ingestion-service stops mid-document | its entries lose their heartbeat and are taken over after 120 s |
+| a failed document is reprocessed while a late delivery of its failed run still ingests | both run; the earlier one's result is ignored, the document finishes with the new run's |
+| a reprocess is requested while the document is PENDING or PROCESSING | the current run is queued again; the first result finishes the document |
+| the sweeper queues a document again while its entry still waits or runs | both entries are ingested; the first result finishes the document, the second changes nothing |
+| more than 50 000 documents wait for ingestion | Redis drops the oldest `documents.ready` entries; their documents are queued again after the stale window, at the cost of an attempt |
 | `files.available` without `objectPath` | moved to `files.available.dlq`, nothing registered |
 | document-service stops between commit and publish | the outbox row survives; the relay publishes it on the next poll after restart |
 | the relay stops between publish and delete | the event is published twice; ingestion overwrites its own result (at least once) |

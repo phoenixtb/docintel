@@ -305,9 +305,74 @@ class StreamConsumerTest {
         return record
     }
 
-    private fun mockRawMessage(stream: String, raw: String): MapRecord<String, String, String> {
+    // =========================================================================
+    // Envelope
+    // =========================================================================
+
+    private val trace = "00-${"ab".repeat(16)}-${"cd".repeat(8)}-01"
+
+    @Test
+    fun `an entry of a version the consumer does not know is dead-lettered unread, on both streams`() {
+        val files = mockRawMessage(StreamTopics.FILES_AVAILABLE, dataLoaderPayload, mapOf("v" to "2"))
+        val result = mockRawMessage(StreamTopics.INGESTION_COMPLETE, "{}", mapOf("v" to "next"))
+
+        filesConsumer.onMessage(files)
+        ingestionConsumer.onMessage(result)
+
+        verify { deadLetters.deadLetter(StreamTopics.FILES_AVAILABLE, FilesAvailableConsumer.CONSUMER_GROUP, files, "unsupported version: 2") }
+        verify { deadLetters.deadLetter(StreamTopics.INGESTION_COMPLETE, IngestionCompleteConsumer.CONSUMER_GROUP, result, "unsupported version: next") }
+        verify(exactly = 0) { documentService.registerFromPath(any(), any()) }
+        verify(exactly = 0) { inbox.once(any(), any(), any()) }
+    }
+
+    @Test
+    fun `the event id is what the inbox remembers, the entry id when the entry has none`() {
+        every { documentService.registerFromPath(any(), any()) } returns Pair(docResponse(UUID.randomUUID()), false)
+
+        filesConsumer.onMessage(mockRawMessage(StreamTopics.FILES_AVAILABLE, dataLoaderPayload, mapOf("v" to "1", "id" to "event-7")))
+        filesConsumer.onMessage(mockRawMessage(StreamTopics.FILES_AVAILABLE, dataLoaderPayload))
+
+        verifyOrder {
+            inbox.once(StreamTopics.FILES_AVAILABLE, "event-7", any())
+            inbox.once(StreamTopics.FILES_AVAILABLE, "1-2", any())
+        }
+    }
+
+    @Test
+    fun `a registration runs under the trace of its entry and the thread is left without one`() {
+        var during: String? = null
+        every { documentService.registerFromPath(any(), any()) } answers {
+            during = EventTrace.current()
+            Pair(docResponse(UUID.randomUUID()), false)
+        }
+
+        filesConsumer.onMessage(mockRawMessage(StreamTopics.FILES_AVAILABLE, dataLoaderPayload, mapOf("traceparent" to trace)))
+
+        assertEquals(trace, during)
+        assertEquals(null, EventTrace.current())
+    }
+
+    @Test
+    fun `IngestionCompleteConsumer passes the attempt the result names`() {
+        val docId = UUID.randomUUID()
+        val attemptId = UUID.randomUUID()
+        val raw = """{"documentId":"$docId","tenantId":"tenant-a","chunkCount":3,"domain":"hr","status":"COMPLETED","attemptId":"$attemptId"}"""
+        every { documentService.markDocumentCompleted(docId, "tenant-a", 3, attemptId) } returns false
+
+        ingestionConsumer.onMessage(mockRawMessage(StreamTopics.INGESTION_COMPLETE, raw))
+
+        verify { documentService.markDocumentCompleted(docId, "tenant-a", 3, attemptId) }
+        // Out of date is an answer, not a failure: acknowledged.
+        verify { streamOps.acknowledge(StreamTopics.INGESTION_COMPLETE, IngestionCompleteConsumer.CONSUMER_GROUP, any<RecordId>()) }
+    }
+
+    private fun mockRawMessage(
+        stream: String,
+        raw: String,
+        envelope: Map<String, String> = emptyMap(),
+    ): MapRecord<String, String, String> {
         val record: MapRecord<String, String, String> = mockk()
-        every { record.value } returns mapOf("payload" to raw)
+        every { record.value } returns envelope + ("payload" to raw)
         every { record.id } returns RecordId.of("1-2")
         every { record.stream } returns stream
         return record

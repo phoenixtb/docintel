@@ -101,6 +101,7 @@ later stages react to.** Every hop into an object (upload, ingest, delete) carri
 | Document status changes only through the lifecycle table, in the update's `WHERE`; schedulers claim rows with `SKIP LOCKED` and a lease instead of a lock library | [contracts/document-lifecycle.md](../contracts/document-lifecycle.md), §4 Document status, §3 Scheduling |
 | Events leave document-service through an outbox table and a polling relay with an after-commit wake-up; at least once, no dead letter | [ADR-0005](../adr/0005-document-outbox-polling-relay.md), §3 Outbox |
 | Unacknowledged stream entries are redelivered a bounded number of times, then moved to a dead-letter stream per stream (document-service: 5, with an inbox so an entry's effect happens once; ingestion-service: 3, reading only what it has slots for, heartbeat conditional on ownership, FAILED reported once) | [ADR-0006](../adr/0006-stream-redelivery-and-dead-letter.md), §3 Messaging |
+| Every pipeline event has an envelope beside its payload (version, event id, time, `traceparent`); an ingestion result names the run it answers (new when a document is started or a finished one restarted, kept when an unfinished one is queued again) and applies to that run only; `documents.ready` is a work queue whose entries are deleted when acknowledged | [ADR-0007](../adr/0007-event-envelope-and-attempt-identity.md), [contracts/events.md](../contracts/events.md#envelope), §3 Messaging |
 | admin-service writes to Zitadel with its own account (`IAM_ORG_MANAGER`); docintel-actions keeps the read-only one; each container loads only its env file | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#identity-provider-accounts), §3 Config and secrets |
 | A tenant's org is the one created with the org id admin-service reserved for it; any other org of that name is refused; public org and user sign-up are off | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#tenant-lifecycle-and-user-list), §3 Tenancy and internal auth |
 | Token roles come only from active grants on the DocIntel project; a role change on a deactivated grant is refused, not reactivated | `config/zitadel/actions-v2/main.py` docstring, [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#token-roles), §3 Tenancy and internal auth |
@@ -471,3 +472,18 @@ Open decisions:
     `ingestion.complete` and `documents.progress` are trimmed by their publishers.
   - New settings: `STREAM_MAX_DELIVERIES`, `STREAM_HEARTBEAT_S`, `STREAM_CLAIM_IDLE_S`,
     `STREAM_CLAIM_EVERY_S`, `STREAM_DOCUMENT_DEADLINE_S` (ingestion-service). ADR-0006 extended; events contract updated.
+- **PR #27 — event envelope, attempt identity, bounded `documents.ready` (2026-12-17):**
+  - Pipeline entries carry `v`, `id`, `occurredAt` and `traceparent` beside `payload`. A
+    consumer dead-letters a version it does not know; document-service's inbox keys on the
+    event id, so a repeated publish of `files.available` or `ingestion.complete` is applied
+    once.
+  - Every run of a document (upload, re-upload, reprocess of a finished one) has an `attemptId`
+    (`documents.ready` → `ingestion.complete`, `documents.ingest_attempt_id`); a re-queue of
+    an unfinished document keeps it, and the sweeper's give-up names the run it gave up on. The result of an earlier run is ignored. Before, it completed or failed
+    the document and discarded the new run's waiting event.
+  - ingestion-service deletes a `documents.ready` entry when it acknowledges it; the
+    publisher caps the stream at 50 000. Before, the stream grew without bound.
+  - The trace id of the entry being handled is in document-service's log lines (`traceId`)
+    and in ingestion-service's processing line.
+  - New: Flyway V11 (`documents.ingest_attempt_id`, `document_outbox.traceparent`),
+    `messaging.streams.documents-ready-max-length`, alert `RedisMemoryHigh`, ADR-0007.

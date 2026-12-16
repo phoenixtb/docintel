@@ -8,9 +8,11 @@ library (torch, transformers) into a lightweight data-loader container.
 
 import json
 import logging
+from collections.abc import Callable
+from datetime import datetime, timezone
 
 import redis.asyncio as aioredis
-from docintel_common.messaging import DEFAULT_MAXLEN
+from docintel_common.messaging import DEFAULT_MAXLEN, envelope_fields
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +23,14 @@ _DOCUMENT_SERVICE_GROUP = "document-service"
 class StreamPublisher:
     """Async publisher for the files.available Redis Stream."""
 
-    def __init__(self, host: str, port: int, password: str | None = None) -> None:
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        password: str | None = None,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
+        self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._redis = aioredis.Redis(
             host=host,
             port=port,
@@ -63,16 +72,19 @@ class StreamPublisher:
           objectPath, contentHash, tenantId, filename, contentType,
           fileSize, dataSourceId, domainHint, metadata
         """
+        # The pipeline starts here: a new event id and a new trace for every file.
+        fields = envelope_fields(self._clock())
+        fields["payload"] = json.dumps(payload)
         msg_id: str = await self._redis.xadd(
             TOPIC_FILES_AVAILABLE,
-            {"payload": json.dumps(payload)},
+            fields,
             # Bounded like every pipeline stream; the consumer handles an entry in milliseconds.
             maxlen=DEFAULT_MAXLEN[TOPIC_FILES_AVAILABLE],
             approximate=True,
         )
         logger.debug(
-            "Published files.available: file=%s tenant=%s id=%s",
-            payload.get("filename"), payload.get("tenantId"), msg_id,
+            "Published files.available: file=%s tenant=%s id=%s trace=%s",
+            payload.get("filename"), payload.get("tenantId"), msg_id, fields["traceparent"][3:35],
         )
         return msg_id
 

@@ -22,8 +22,8 @@ interface OutboxRepository : JpaRepository<OutboxEvent, UUID> {
     @Modifying(flushAutomatically = true)
     @Transactional(propagation = Propagation.MANDATORY)
     @Query(
-        value = "INSERT INTO document_outbox (id, tenant_id, topic, aggregate_id, payload, created_at, attempts) " +
-            "VALUES (:id, :tenantId, :topic, :aggregateId, :payload, :createdAt, 0)",
+        value = "INSERT INTO document_outbox (id, tenant_id, topic, aggregate_id, payload, created_at, attempts, traceparent) " +
+            "VALUES (:id, :tenantId, :topic, :aggregateId, :payload, :createdAt, 0, :traceparent)",
         nativeQuery = true,
     )
     fun add(
@@ -33,6 +33,7 @@ interface OutboxRepository : JpaRepository<OutboxEvent, UUID> {
         @Param("aggregateId") aggregateId: UUID,
         @Param("payload") payload: String,
         @Param("createdAt") createdAt: Instant,
+        @Param("traceparent") traceparent: String?,
     ): Int
 
     /**

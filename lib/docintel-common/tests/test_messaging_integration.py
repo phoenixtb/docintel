@@ -18,7 +18,16 @@ from testcontainers.core.container import DockerContainer
 from testcontainers.core.wait_strategies import LogMessageWaitStrategy
 
 from docintel_common import messaging
-from docintel_common.messaging import RedisStreamBus, consumer_name, dead_letter_topic
+from docintel_common.messaging import (
+    Envelope,
+    RedisStreamBus,
+    consumer_name,
+    dead_letter_topic,
+    envelope_fields,
+    envelope_of,
+    new_traceparent,
+    trace_id_of,
+)
 
 # Keep in sync with the redis service in docker-compose.yml.
 REDIS_IMAGE = "redis:7.4.0-alpine"
@@ -260,12 +269,149 @@ async def test_a_stream_with_a_default_length_is_trimmed_and_one_without_is_not(
     assert await raw.xlen(unbounded) == 500
 
 
-def test_the_pipeline_streams_this_library_publishes_have_a_default_length():
+def test_every_pipeline_stream_has_a_length_bound():
     assert set(messaging.DEFAULT_MAXLEN) == {
         messaging.TOPIC_FILES_AVAILABLE,
         messaging.TOPIC_INGESTION_COMPLETE,
         messaging.TOPIC_DOCUMENTS_PROGRESS,
+        messaging.TOPIC_DOCUMENTS_READY,
     }
+
+
+# ── envelope ─────────────────────────────────────────────────────────────────
+
+TRACE = "00-" + "ab" * 16 + "-" + "cd" * 8 + "-01"
+
+
+async def test_an_event_is_read_with_the_envelope_it_was_published_with(bus, raw, topic):
+    message_id = await bus.publish(topic, {"n": 1}, event_id="event-1", traceparent=TRACE)
+
+    assert (await raw.xrange(topic))[0][1] == {
+        "v": "1",
+        "id": "event-1",
+        "occurredAt": "2026-12-16T10:00:00Z",
+        "traceparent": TRACE,
+        "payload": '{"n": 1}',
+    }
+    [(read_id, payload)] = await bus.read(topic, GROUP, "c1", count=1, block_ms=10)
+    assert read_id == message_id
+    assert payload == {"n": 1}
+    assert envelope_of(payload) == Envelope(
+        id="event-1", occurred_at="2026-12-16T10:00:00Z", traceparent=TRACE, version=1
+    )
+    assert envelope_of(payload).trace_id == "ab" * 16
+
+
+async def test_an_event_published_without_an_id_or_a_trace_gets_its_own(bus, raw, topic):
+    await bus.publish(topic, {"n": 1})
+    await bus.publish(topic, {"n": 2})
+
+    first, second = [fields for _, fields in await raw.xrange(topic)]
+    assert uuid.UUID(first["id"]) != uuid.UUID(second["id"])
+    assert trace_id_of(first["traceparent"]) and trace_id_of(second["traceparent"])
+    assert first["traceparent"] != second["traceparent"]
+
+
+async def test_an_entry_written_before_the_envelope_is_read_as_version_1(bus, raw, topic):
+    await raw.xadd(topic, {"payload": '{"n": 1}'})
+
+    [(_, payload)] = await bus.read(topic, GROUP, "c1", count=1, block_ms=10)
+
+    assert payload == {"n": 1}
+    assert envelope_of(payload) == Envelope()
+    assert envelope_of({"a": "plain dict"}) == Envelope()
+
+
+@pytest.mark.parametrize("version", ["2", "one", ""])
+async def test_an_entry_of_a_version_the_reader_does_not_know_is_dead_lettered_unread(bus, raw, topic, version):
+    await raw.xadd(topic, {"v": version, "id": "event-5", "traceparent": TRACE, "payload": '{"n": 1}'})
+
+    assert await bus.read(topic, GROUP, "c1", count=10, block_ms=10) == []
+
+    dead = (await raw.xrange(dead_letter_topic(topic)))[0][1]
+    assert dead["reason"] == f"unsupported version: {version}"
+    assert dead["payload"] == '{"n": 1}'
+    # Unreadable, but still traceable to its event.
+    assert (dead["id"], dead["traceparent"]) == ("event-5", TRACE)
+    assert await pending(raw, topic) == []
+
+
+async def test_a_malformed_traceparent_is_not_passed_on(bus, raw, topic):
+    await raw.xadd(topic, {"v": "1", "traceparent": "garbage", "payload": "{}"})
+
+    [(_, payload)] = await bus.read(topic, GROUP, "c1", count=1, block_ms=10)
+
+    assert envelope_of(payload).traceparent is None
+    assert trace_id_of(envelope_fields(NOW, traceparent="garbage")["traceparent"]) is not None
+
+
+def test_a_new_traceparent_is_well_formed_and_an_all_zero_id_is_not_one():
+    trace = new_traceparent()
+
+    assert trace_id_of(trace) is not None
+    assert trace != new_traceparent()
+    assert trace_id_of("00-" + "0" * 32 + "-" + "cd" * 8 + "-01") is None
+    assert trace_id_of("00-" + "ab" * 16 + "-" + "0" * 16 + "-01") is None
+
+
+async def test_a_dead_letter_keeps_the_id_and_trace_the_entry_was_delivered_with(bus, raw, topic):
+    await bus.publish(topic, {"n": 1}, event_id="event-9", traceparent=TRACE)
+    [(message_id, payload)] = await bus.read(topic, GROUP, "c1", count=1, block_ms=10)
+
+    await bus.dead_letter(topic, GROUP, message_id, payload, "no tenant")
+
+    dead = (await raw.xrange(dead_letter_topic(topic)))[0][1]
+    assert (dead["id"], dead["traceparent"], dead["payload"]) == ("event-9", TRACE, '{"n": 1}')
+
+
+# ── work queues ──────────────────────────────────────────────────────────────
+
+
+async def test_acknowledging_on_a_work_queue_deletes_the_entry_elsewhere_it_stays(bus, raw, topic, monkeypatch):
+    queue = f"test.{uuid.uuid4()}"
+    await bus.ensure_group(queue, GROUP)
+    monkeypatch.setattr(messaging, "WORK_QUEUES", frozenset({queue}))
+    for name in (queue, topic):
+        await bus.publish(name, {"n": 1})
+        await bus.publish(name, {"n": 2})
+        [(first, _), _] = await bus.read(name, GROUP, "c1", count=2, block_ms=10)
+        await bus.ack(name, GROUP, first)
+
+    # The queue holds what is still being worked on; the ordinary stream keeps its history.
+    assert await raw.xlen(queue) == 1
+    assert len(await pending(raw, queue)) == 1
+    assert await raw.xlen(topic) == 2
+    assert len(await pending(raw, topic)) == 1
+
+
+async def test_a_dead_letter_on_a_work_queue_leaves_nothing_behind_in_it(bus, raw, monkeypatch):
+    queue = f"test.{uuid.uuid4()}"
+    await bus.ensure_group(queue, GROUP)
+    monkeypatch.setattr(messaging, "WORK_QUEUES", frozenset({queue}))
+    await raw.xadd(queue, {"payload": "{not json"})
+
+    assert await bus.read(queue, GROUP, "c1", count=1, block_ms=10) == []
+
+    assert await raw.xlen(queue) == 0
+    assert await raw.xlen(dead_letter_topic(queue)) == 1
+
+
+async def test_a_deleted_entry_still_pending_elsewhere_is_dropped_by_the_next_claim(bus, raw, monkeypatch):
+    # The length bound can remove an entry a worker still holds; the claim must not hand out
+    # an entry that no longer exists, nor fail on it.
+    queue = f"test.{uuid.uuid4()}"
+    await bus.ensure_group(queue, GROUP)
+    message_id = await bus.publish(queue, {"n": 1})
+    await bus.read(queue, GROUP, "gone", count=1, block_ms=10)
+    await raw.xdel(queue, message_id)
+    await make_idle(raw, queue, message_id, FIVE_MINUTES_MS)
+
+    assert await bus.claim_idle(queue, GROUP, "c2", min_idle_ms=FIVE_MINUTES_MS, batch_size=10) == []
+    assert await pending(raw, queue) == []
+
+
+def test_documents_ready_is_the_only_work_queue():
+    assert messaging.WORK_QUEUES == frozenset({messaging.TOPIC_DOCUMENTS_READY})
 
 
 async def test_forgetting_consumers_removes_the_idle_empty_ones_only(bus, raw, topic):
@@ -287,3 +433,17 @@ def test_consumer_name_carries_the_host(monkeypatch):
     monkeypatch.setattr(messaging.socket, "gethostname", lambda: "pod-7f9c")
 
     assert consumer_name("ingestion-service") == "ingestion-service-pod-7f9c"
+
+
+async def test_a_heartbeat_for_an_entry_the_stream_no_longer_holds_drops_its_pending_record(bus, raw):
+    queue = f"test.{uuid.uuid4()}"
+    await bus.ensure_group(queue, GROUP)
+    message_id = await bus.publish(queue, {"n": 1})
+    await bus.read(queue, GROUP, "c1", count=1, block_ms=10)
+    await raw.xdel(queue, message_id)
+
+    await bus.heartbeat(queue, GROUP, "c1", [message_id])
+
+    # Gone from the pending list: the next heartbeat reports it as no longer owned.
+    assert await pending(raw, queue) == []
+    assert await bus.heartbeat(queue, GROUP, "c1", [message_id]) == []

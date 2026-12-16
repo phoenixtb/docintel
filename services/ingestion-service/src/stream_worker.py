@@ -22,6 +22,10 @@ Concurrency model:
     by this or another instance. The document is reported FAILED only when the last allowed
     delivery fails; the entry then goes to documents.ready.dlq.
   - Entries are taken in stream order. There is no per-tenant fairness.
+  - documents.ready is a work queue: an acknowledged entry is deleted from the stream.
+  - What is published because of an entry carries that entry's trace and, in
+    ingestion.complete, its attemptId; document-service applies a result only to the run
+    it is waiting for.
 """
 
 import asyncio
@@ -29,6 +33,7 @@ import logging
 import random
 import shutil
 import time
+import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -39,6 +44,7 @@ from docintel_common.messaging import (
     TOPIC_DOCUMENTS_READY,
     TOPIC_INGESTION_COMPLETE,
     consumer_name,
+    envelope_of,
 )
 from docintel_common.object_store import ObjectNotFoundError
 from docintel_common.security import DocumentACL
@@ -53,6 +59,8 @@ logger = logging.getLogger(__name__)
 _CONSUMER_GROUP = "ingestion-service"
 _READ_BLOCK_MS = 2000
 _FORGET_CONSUMERS_IDLE_MS = 24 * 3600 * 1000
+# Namespace of result ids: one id per (documents.ready entry, outcome), whoever publishes it.
+_RESULT_NAMESPACE = uuid.UUID("6f1d1c7e-2a5b-4f0e-9c0a-6c2f4d8b9e10")
 
 
 async def run_stream_worker(settings: Settings) -> None:
@@ -170,7 +178,7 @@ class StreamWorker:
             if tenant_id:
                 await _publish_complete(
                     self._bus, payload.get("documentId") or payload.get("document_id", ""),
-                    tenant_id, 0, "general", "FAILED", f"Ingestion {reason}.",
+                    tenant_id, 0, "general", "FAILED", f"Ingestion {reason}.", cause=(msg_id, payload),
                 )
             await self._bus.dead_letter(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, msg_id, payload, reason, deliveries)
         except asyncio.CancelledError:
@@ -286,15 +294,17 @@ async def _handle_message(
     metadata    = payload.get("metadata", {})
 
     logger.info(
-        "Processing documents.ready: document_id=%s tenant=%s file=%s msg_id=%s",
-        document_id, tenant_id, filename, msg_id,
+        "Processing documents.ready: document_id=%s tenant=%s file=%s msg_id=%s trace=%s",
+        document_id, tenant_id, filename, msg_id, envelope_of(payload).trace_id or "-",
     )
 
     if deliveries > max_deliveries:
         # Every allowed delivery ended without an outcome, not even a caught failure: the
         # worker was stopped or killed each time. Not tried again.
         reason = f"not processed after {max_deliveries} deliveries"
-        await _publish_complete(bus, document_id, tenant_id, 0, "general", "FAILED", f"Ingestion {reason}.")
+        await _publish_complete(
+            bus, document_id, tenant_id, 0, "general", "FAILED", f"Ingestion {reason}.", cause=(msg_id, payload),
+        )
         await bus.dead_letter(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, msg_id, payload, reason, deliveries)
         return
 
@@ -374,7 +384,7 @@ async def _handle_message(
         )
         await _with_retries(lambda: _publish_complete(
             bus, document_id, tenant_id, 0, "general", "FAILED",
-            f"Source file missing from object store: {object_path}",
+            f"Source file missing from object store: {object_path}", cause=(msg_id, payload),
         ))
         await _with_retries(lambda: bus.ack(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, msg_id))
         return
@@ -385,7 +395,7 @@ async def _handle_message(
         # changes nothing at document-service.
         await _with_retries(lambda: _publish_complete(
             bus, document_id, tenant_id,
-            result["chunk_count"], result["domain"], "COMPLETED",
+            result["chunk_count"], result["domain"], "COMPLETED", cause=(msg_id, payload),
         ))
         logger.info(
             "Ingestion complete (stream): document_id=%s chunks=%d domain=%s",
@@ -402,13 +412,18 @@ async def _handle_message(
             "Ingestion of document %s failed on delivery %d of %d, will be retried: %s",
             document_id, deliveries, max_deliveries, failure, exc_info=failure,
         )
-        await _publish_retrying(bus, document_id, tenant_id, filename, deliveries + 1, max_deliveries)
+        await _publish_retrying(
+            bus, document_id, tenant_id, filename, deliveries + 1, max_deliveries,
+            traceparent=envelope_of(payload).traceparent,
+        )
         return
 
     logger.error(
         "Ingestion of document %s failed on its last delivery (%d)", document_id, deliveries, exc_info=failure
     )
-    await _publish_complete(bus, document_id, tenant_id, 0, "general", "FAILED", str(failure))
+    await _publish_complete(
+        bus, document_id, tenant_id, 0, "general", "FAILED", str(failure), cause=(msg_id, payload),
+    )
     await _with_retries(lambda: bus.dead_letter(
         TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, msg_id, payload,
         f"failed on delivery {deliveries} of {max_deliveries}: {str(failure)[:300]}", deliveries,
@@ -436,7 +451,8 @@ async def _with_retries(call, attempts: int = 3):
 
 
 async def _publish_retrying(
-    bus: RedisStreamBus, document_id: str, tenant_id: str, filename: str, next_delivery: int, max_deliveries: int
+    bus: RedisStreamBus, document_id: str, tenant_id: str, filename: str, next_delivery: int, max_deliveries: int,
+    traceparent: str | None = None,
 ) -> None:
     """
     Tell document-service the document is still being worked on. Progress restarts the
@@ -451,7 +467,7 @@ async def _publish_retrying(
             "currentPage": 0,
             "totalPages":  0,
             "stage":       f"Retrying (attempt {next_delivery} of {max_deliveries})",
-        })
+        }, traceparent=traceparent)
     except Exception as e:
         logger.debug("Retry notice for document %s not published: %s", document_id, e)
 
@@ -490,7 +506,14 @@ async def _publish_complete(
     domain: str,
     status: str,
     error_message: str | None = None,
+    *,
+    cause: tuple[str, dict] | None = None,
 ) -> None:
+    """
+    Report an outcome. [cause] is the documents.ready entry it answers (id, payload): the result
+    then names that entry's attempt and trace, and has an id of its own that is the same
+    however often it is published, so document-service applies a repeat once.
+    """
     payload: dict = {
         "documentId": document_id,
         "tenantId":   tenant_id,
@@ -500,4 +523,16 @@ async def _publish_complete(
     }
     if error_message:
         payload["errorMessage"] = error_message
-    await bus.publish(TOPIC_INGESTION_COMPLETE, payload)
+    if cause is None:
+        await bus.publish(TOPIC_INGESTION_COMPLETE, payload)
+        return
+    entry_id, ready = cause
+    attempt_id = ready.get("attemptId")
+    if attempt_id:
+        payload["attemptId"] = attempt_id
+    await bus.publish(
+        TOPIC_INGESTION_COMPLETE,
+        payload,
+        event_id=str(uuid.uuid5(_RESULT_NAMESPACE, f"{entry_id}:{status}")),
+        traceparent=envelope_of(ready).traceparent,
+    )

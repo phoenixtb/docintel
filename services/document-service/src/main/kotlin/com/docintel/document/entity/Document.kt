@@ -76,6 +76,15 @@ data class Document(
     var ingestAttempts: Int = 0,
 
     /**
+     * The ingestion run the document is waiting for: new when the document is started (upload,
+     * re-upload, reprocess), kept when a silent run is queued again. Sent in `documents.ready`
+     * and echoed in `ingestion.complete`; a result naming another run is out of date. Null
+     * until first queued.
+     */
+    @Column(name = "ingest_attempt_id")
+    var ingestAttemptId: UUID? = null,
+
+    /**
      * Optimistic lock. Entity saves fail on a concurrent change instead of overwriting it; the
      * guarded status updates in DocumentRepository increment it themselves.
      */

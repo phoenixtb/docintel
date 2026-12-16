@@ -178,6 +178,69 @@ class DocumentLifecycleIntegrationTest : BaseIntegrationTest() {
         assertTrue(after.updatedAt.isAfter(now.minus(Duration.ofMinutes(1))))
     }
 
+    // ---- Attempt identity ---------------------------------------------------------------------
+
+    private fun started(): Pair<Document, UUID> {
+        val doc = document(ProcessingStatus.PENDING)
+        assertTrue(documentService.markDocumentProcessing(doc.id, tenant))
+        return doc to reloaded(doc.id).ingestAttemptId!!
+    }
+
+    @Test
+    fun `a run queued again keeps its attempt, so the result of either queueing completes the document`() {
+        val (doc, attempt) = started()
+
+        assertTrue(documentService.markDocumentProcessing(doc.id, tenant), "the sweeper, while the run was silent")
+
+        assertEquals(attempt, reloaded(doc.id).ingestAttemptId)
+        assertTrue(documentService.markDocumentCompleted(doc.id, tenant, chunkCount = 4, attemptId = attempt))
+        assertEquals(ProcessingStatus.COMPLETED, reloaded(doc.id).status)
+    }
+
+    @Test
+    fun `reprocessing starts a new run and the result of the earlier one changes nothing, whatever it says`() {
+        val (doc, earlier) = started()
+        assertTrue(documentService.markDocumentFailed(doc.id, tenant, "gave up"))
+
+        documentService.reprocessDocument(doc.id, tenant)
+        val current = reloaded(doc.id).ingestAttemptId!!
+
+        assertTrue(current != earlier)
+        assertFalse(documentService.markDocumentCompleted(doc.id, tenant, chunkCount = 1, attemptId = earlier))
+        assertFalse(documentService.markDocumentFailed(doc.id, tenant, "the earlier run crashed", attemptId = earlier))
+        assertEquals(ProcessingStatus.PROCESSING, reloaded(doc.id).status)
+        assertTrue(documentService.markDocumentCompleted(doc.id, tenant, chunkCount = 6, attemptId = current))
+        assertEquals(6, reloaded(doc.id).chunkCount)
+    }
+
+    @Test
+    fun `a failure naming the current run is applied`() {
+        val (doc, attempt) = started()
+
+        assertTrue(documentService.markDocumentFailed(doc.id, tenant, "parser crashed", attemptId = attempt))
+
+        val after = reloaded(doc.id)
+        assertEquals(ProcessingStatus.FAILED, after.status)
+        assertEquals("parser crashed", after.errorMessage)
+    }
+
+    @Test
+    fun `a document the sweeper gave up on is still completed by the run it was waiting for`() {
+        val (doc, attempt) = started()
+
+        assertTrue(documentService.markDocumentFailed(doc.id, tenant, "Ingestion did not finish after 3 attempts."))
+        assertTrue(documentService.markDocumentCompleted(doc.id, tenant, chunkCount = 2, attemptId = attempt))
+        assertEquals(ProcessingStatus.COMPLETED, reloaded(doc.id).status)
+    }
+
+    @Test
+    fun `a result without an attempt is judged by the status alone`() {
+        val (doc, _) = started()
+
+        assertTrue(documentService.markDocumentCompleted(doc.id, tenant, chunkCount = 5))
+        assertEquals(ProcessingStatus.COMPLETED, reloaded(doc.id).status)
+    }
+
     // ---- Read-modify-write --------------------------------------------------------------------
 
     @Test

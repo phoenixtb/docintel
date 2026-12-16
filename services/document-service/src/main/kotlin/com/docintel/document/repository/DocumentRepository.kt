@@ -55,15 +55,22 @@ interface DocumentRepository : JpaRepository<Document, UUID>, JpaSpecificationEx
     // check and the write cannot be separated by another writer. They return the number of rows
     // changed: 0 means the document is gone or in a status the move is not allowed from.
 
-    /** Queue for ingestion: counts the attempt and restarts the stale window. */
+    /**
+     * Queue for ingestion: counts the queueing and restarts the stale window. A document that
+     * is started (from PENDING) gets [attemptId]; one already PROCESSING is the same run queued
+     * again and keeps the id it has, so a result of either queueing still applies.
+     */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Transactional
     @Query(
         "UPDATE Document d SET d.status = com.docintel.document.entity.ProcessingStatus.PROCESSING, " +
-        "d.ingestAttempts = d.ingestAttempts + 1, d.updatedAt = :now, d.version = d.version + 1 " +
+        "d.ingestAttempts = d.ingestAttempts + 1, " +
+        "d.ingestAttemptId = CASE WHEN d.status = com.docintel.document.entity.ProcessingStatus.PROCESSING " +
+        "AND d.ingestAttemptId IS NOT NULL THEN d.ingestAttemptId ELSE :attemptId END, " +
+        "d.updatedAt = :now, d.version = d.version + 1 " +
         "WHERE d.id = :id AND d.tenantId = :tenantId AND d.status IN :from"
     )
-    fun markProcessing(id: UUID, tenantId: String, from: Collection<ProcessingStatus>, now: Instant): Int
+    fun markProcessing(id: UUID, tenantId: String, from: Collection<ProcessingStatus>, now: Instant, attemptId: UUID): Int
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Transactional
@@ -74,6 +81,18 @@ interface DocumentRepository : JpaRepository<Document, UUID>, JpaSpecificationEx
     )
     fun markCompleted(id: UUID, tenantId: String, chunkCount: Int, from: Collection<ProcessingStatus>, now: Instant): Int
 
+    /** [markCompleted], only if [attemptId] is the attempt the document is waiting for. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Transactional
+    @Query(
+        "UPDATE Document d SET d.status = com.docintel.document.entity.ProcessingStatus.COMPLETED, " +
+        "d.chunkCount = :chunkCount, d.errorMessage = NULL, d.updatedAt = :now, d.version = d.version + 1 " +
+        "WHERE d.id = :id AND d.tenantId = :tenantId AND d.status IN :from AND d.ingestAttemptId = :attemptId"
+    )
+    fun markCompletedForAttempt(
+        id: UUID, tenantId: String, chunkCount: Int, from: Collection<ProcessingStatus>, now: Instant, attemptId: UUID,
+    ): Int
+
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Transactional
     @Query(
@@ -82,6 +101,18 @@ interface DocumentRepository : JpaRepository<Document, UUID>, JpaSpecificationEx
         "WHERE d.id = :id AND d.tenantId = :tenantId AND d.status IN :from"
     )
     fun markFailed(id: UUID, tenantId: String, message: String?, from: Collection<ProcessingStatus>, now: Instant): Int
+
+    /** [markFailed], only if [attemptId] is the attempt the document is waiting for. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Transactional
+    @Query(
+        "UPDATE Document d SET d.status = com.docintel.document.entity.ProcessingStatus.FAILED, " +
+        "d.errorMessage = :message, d.updatedAt = :now, d.version = d.version + 1 " +
+        "WHERE d.id = :id AND d.tenantId = :tenantId AND d.status IN :from AND d.ingestAttemptId = :attemptId"
+    )
+    fun markFailedForAttempt(
+        id: UUID, tenantId: String, message: String?, from: Collection<ProcessingStatus>, now: Instant, attemptId: UUID,
+    ): Int
 
     /**
      * Heartbeat of a running ingestion: restarts the stale window of a PROCESSING document, at
