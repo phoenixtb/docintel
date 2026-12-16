@@ -99,7 +99,7 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   bypassed. `DocumentService` and the schedulers use `TransactionTemplate` for inner units.
 - **A `@Modifying` query does not update entities already loaded.** The guarded updates use
   `clearAutomatically` and `flushAutomatically`; read the row again after one.
-- **Events stuck in the outbox.** `docintel.outbox.pending` above zero for minutes, or
+- **Events stuck in the outbox.** `docintel.outbox.oldest.age.seconds` above a minute, or
   `SELECT topic, aggregate_id, attempts, last_attempt_at FROM documents.document_outbox`, means
   the relay cannot publish: check Redis and the "Outbox: publishing … failed" warnings. Nothing
   needs replaying by hand; rows are published when Redis answers. Deleting a row cancels that

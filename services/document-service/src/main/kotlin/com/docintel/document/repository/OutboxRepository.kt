@@ -72,6 +72,19 @@ interface OutboxRepository : JpaRepository<OutboxEvent, UUID> {
     fun recordFailure(@Param("id") id: UUID, @Param("held") held: Instant, @Param("now") now: Instant): Int
 
     /**
+     * Give back rows this relay claimed and did not get to (the pass ended at a failed
+     * publish), without counting an attempt against them.
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Transactional
+    @Query("UPDATE OutboxEvent e SET e.claimedUntil = NULL WHERE e.id IN :ids AND e.claimedUntil = :held")
+    fun release(@Param("ids") ids: Collection<UUID>, @Param("held") held: Instant): Int
+
+    /** When the oldest waiting event was stored; null when nothing waits. */
+    @Query("SELECT MIN(e.createdAt) FROM OutboxEvent e")
+    fun oldestCreatedAt(): Instant?
+
+    /**
      * Drop what is not published yet for a document: it is being deleted, or queued again (the
      * newer event replaces the older, so an outage does not end in two ingestions).
      */

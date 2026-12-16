@@ -11,32 +11,34 @@ import com.docintel.document.scheduler.DeletionTaskWorker
 import com.docintel.document.scheduler.PendingDocumentSweeper
 import com.docintel.document.service.DocumentService
 import com.docintel.document.service.StorageService
+import com.docintel.document.service.VectorStoreClient
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.ninjasquad.springmockk.MockkBean
 import com.ninjasquad.springmockk.SpykBean
 import io.mockk.clearMocks
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.slot
 import io.mockk.verify
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNotNull
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.autoconfigure.data.redis.RedisProperties
 import org.springframework.data.domain.Range
 import org.springframework.data.redis.core.StringRedisTemplate
-import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.mock.web.MockMultipartFile
 import org.springframework.scheduling.TaskScheduler
 import org.springframework.transaction.IllegalTransactionStateException
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate
+import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -48,7 +50,8 @@ import java.util.concurrent.TimeUnit
  * its state change committed, the relay delivers and removes it, and a failed publish waits.
  *
  * The scheduler is a mock, so nothing relays behind the test's back: the after-commit wake-up
- * is observed as a scheduled task, and the test runs the relay itself.
+ * is observed as a scheduled task, and the test runs the relay itself. The clock is the test's
+ * too: back-off and the relay's pause are passed by moving it, never by waiting.
  */
 class OutboxIntegrationTest : BaseIntegrationTest() {
 
@@ -60,25 +63,46 @@ class OutboxIntegrationTest : BaseIntegrationTest() {
     @Autowired private lateinit var redis: StringRedisTemplate
     @Autowired private lateinit var transactions: TransactionTemplate
     @Autowired private lateinit var objectMapper: ObjectMapper
-    @Autowired private lateinit var jdbc: JdbcTemplate
     @Autowired private lateinit var redisProperties: RedisProperties
     @Autowired private lateinit var outboxProperties: OutboxProperties
 
     @SpykBean private lateinit var streamPublisher: DocumentStreamPublisher
     @SpykBean private lateinit var storageService: StorageService
     @MockkBean(relaxed = true) private lateinit var taskScheduler: TaskScheduler
+    @MockkBean private lateinit var clock: Clock
     @MockkBean(relaxed = true) private lateinit var deletionTaskWorker: DeletionTaskWorker
+    @MockkBean private lateinit var vectorStoreClient: VectorStoreClient
     @MockkBean(relaxed = true) private lateinit var pendingDocumentSweeper: PendingDocumentSweeper
 
     private val tenant = "outbox-tenant"
 
+    /** One clock for the whole class: the relay is a singleton and remembers its pause. */
+    private companion object {
+        var now: Instant = Instant.now().truncatedTo(ChronoUnit.MILLIS)
+    }
+
+    private fun advance(duration: Duration) {
+        now = now.plus(duration)
+    }
+
     @BeforeEach
     fun clean() {
         clearMocks(streamPublisher, storageService, taskScheduler, answers = true, recordedCalls = true)
+        every { clock.instant() } answers { now }
+        every { clock.zone } returns ZoneOffset.UTC
+        advance(Duration.ofHours(1))  // past any pause or back-off an earlier test left behind
         outboxRepository.deleteAllInBatch()
         deletionTaskRepository.deleteAllInBatch()
         documentRepository.deleteAllInBatch()
         redis.delete(StreamTopics.DOCUMENTS_READY)
+    }
+
+    /** The mock scheduler runs nothing: run what was queued, or the relay keeps waiting for it. */
+    @AfterEach
+    fun runQueuedWakeUps() {
+        val queued = mutableListOf<Runnable>()
+        verify(atLeast = 0) { taskScheduler.schedule(capture(queued), any<Instant>()) }
+        queued.forEach { it.run() }
     }
 
     private fun upload(content: String) = documentService.uploadDocument(
@@ -125,13 +149,18 @@ class OutboxIntegrationTest : BaseIntegrationTest() {
     @Test
     fun `the relay is woken after the commit, and not for a change that rolled back`() {
         val document = upload("wakes the relay")
+        val second = upload("commits while the first wake-up is still queued")
         val wakeUp = slot<Runnable>()
+        // One wake-up for both commits: a burst of uploads does not flood the scheduler.
         verify(exactly = 1) { taskScheduler.schedule(capture(wakeUp), any<Instant>()) }
 
         wakeUp.captured.run()
 
-        assertEquals(listOf(document.id.toString()), published().map { it.documentId })
+        assertEquals(setOf(document.id.toString(), second.id.toString()), published().map { it.documentId }.toSet())
+        upload("after the wake-up ran")
+        verify(exactly = 2) { taskScheduler.schedule(any<Runnable>(), any<Instant>()) }
 
+        wakeUp.captured.run()
         clearMocks(taskScheduler, answers = false, recordedCalls = true)
         val hash = "ab".repeat(32)
         assertThrows(IllegalStateException::class.java) {
@@ -162,7 +191,7 @@ class OutboxIntegrationTest : BaseIntegrationTest() {
     @Test
     fun `an event cannot be added outside a transaction`() {
         assertThrows(IllegalTransactionStateException::class.java) {
-            outboxRepository.add(UUID.randomUUID(), tenant, StreamTopics.DOCUMENTS_READY, UUID.randomUUID(), "{}", Instant.now())
+            outboxRepository.add(UUID.randomUUID(), tenant, StreamTopics.DOCUMENTS_READY, UUID.randomUUID(), "{}", now)
         }
     }
 
@@ -208,22 +237,83 @@ class OutboxIntegrationTest : BaseIntegrationTest() {
     }
 
     @Test
-    fun `a publish that fails keeps the event and the document, and is due again after the back-off`() {
+    fun `a publish that fails keeps the event and the document, and is retried after the back-off`() {
         val document = register("34".repeat(32))
         every { streamPublisher.publish(any(), any()) } throws IllegalStateException("Redis is down")
 
         relay.relay()
 
         val waiting = outboxRepository.findAll().single()
-        assertEquals(1, waiting.attempts)
-        assertNotNull(waiting.lastAttemptAt)
-        assertNull(waiting.claimedUntil)
+        assertEquals(listOf(1, now, null), listOf(waiting.attempts, waiting.lastAttemptAt, waiting.claimedUntil))
         assertEquals(ProcessingStatus.PROCESSING, documentRepository.findById(document.id).orElseThrow().status)
-        val failedAt = waiting.lastAttemptAt!!
-        transactions.execute {
-            assertEquals(emptyList<UUID>(), outboxRepository.findDueForUpdate(failedAt.plusMillis(1500), 10).map { it.id })
-            assertEquals(listOf(waiting.id), outboxRepository.findDueForUpdate(failedAt.plusMillis(2500), 10).map { it.id })
-        }
+
+        // Redis is back at once, but neither the row's back-off nor the relay's pause is over.
+        clearMocks(streamPublisher, answers = true, recordedCalls = true)
+        advance(Duration.ofMillis(1500))
+        relay.relay()
+        verify(exactly = 0) { streamPublisher.publish(any(), any()) }
+
+        advance(Duration.ofSeconds(1))
+        relay.relay()
+
+        assertEquals(listOf(document.id.toString()), published().map { it.documentId })
+        assertEquals(0, outboxRepository.count())
+    }
+
+    @Test
+    fun `a pass ends at its first failed publish and gives the rest of the batch back untouched`() {
+        listOf("a1", "a2", "a3").forEach { register(it.repeat(32)); advance(Duration.ofMillis(10)) }
+        every { streamPublisher.publish(any(), any()) } throws IllegalStateException("Redis is down")
+
+        relay.relay()
+
+        // One timeout, not one per waiting event; nothing stays claimed.
+        verify(exactly = 1) { streamPublisher.publish(any(), any()) }
+        val rows = outboxRepository.findAll().sortedBy { it.createdAt }
+        assertEquals(listOf(1, 0, 0), rows.map { it.attempts })
+        assertTrue(rows.all { it.claimedUntil == null })
+
+        // The pause grows with consecutive failed passes: 2 s, then 4 s.
+        advance(Duration.ofSeconds(2))
+        relay.relay()
+        verify(exactly = 2) { streamPublisher.publish(any(), any()) }
+        advance(Duration.ofSeconds(2))
+        relay.relay()
+        verify(exactly = 2) { streamPublisher.publish(any(), any()) }
+
+        clearMocks(streamPublisher, answers = true, recordedCalls = true)
+        advance(Duration.ofMinutes(2))
+        relay.relay()
+        assertEquals(3, published().size)
+        assertEquals(0, outboxRepository.count())
+    }
+
+    @Test
+    fun `the sweeper leaves alone a document whose event has not left the outbox`() {
+        val document = register("b1".repeat(32))
+        advance(Duration.ofHours(2))  // a long Redis outage: untouched for far longer than the stale window
+
+        val whileWaiting = transactions.execute { documentRepository.claimStale(now.minus(Duration.ofMinutes(10)), 10).map { it.id } }
+        relay.relay()
+        val oncePublished = transactions.execute { documentRepository.claimStale(now.minus(Duration.ofMinutes(10)), 10).map { it.id } }
+
+        assertEquals(emptyList<UUID>(), whileWaiting)
+        assertEquals(listOf(document.id), oncePublished)
+        assertEquals(1, documentRepository.findById(document.id).orElseThrow().ingestAttempts)
+    }
+
+    @Test
+    fun `a completed document and a tenant's deleted documents lose their waiting events`() {
+        val finished = register("c1".repeat(32))
+        register("c2".repeat(32))
+        register("c3".repeat(32))
+        coEvery { vectorStoreClient.deleteTenantVectors(tenant) } returns true
+
+        assertTrue(documentService.markDocumentCompleted(finished.id, tenant, chunkCount = 3))
+        assertEquals(2, outboxRepository.count())
+
+        assertEquals(3, documentService.deleteAllDocuments(tenant))
+        assertEquals(0, outboxRepository.count())
     }
 
     @Test
@@ -243,8 +333,7 @@ class OutboxIntegrationTest : BaseIntegrationTest() {
             docker.unpauseContainerCmd(redisId).exec()
         }
 
-        // Move the failed attempt into the past instead of waiting out its back-off.
-        jdbc.update("UPDATE document_outbox SET last_attempt_at = last_attempt_at - interval '1 minute'")
+        advance(Duration.ofMinutes(1))  // past the back-off and the relay's pause
         relay.relay()
 
         assertEquals(0, outboxRepository.count())
@@ -257,14 +346,14 @@ class OutboxIntegrationTest : BaseIntegrationTest() {
     fun `an event is removed or marked failed only by the relay that holds it`() {
         register("56".repeat(32))
         val event = outboxRepository.findAll().single()
-        val mine = Instant.now().plusSeconds(60).truncatedTo(ChronoUnit.MILLIS)
+        val mine = now.plusSeconds(60).truncatedTo(ChronoUnit.MILLIS)
         transactions.execute { outboxRepository.lease(listOf(event.id), mine) }
         val another = mine.plusSeconds(60)
 
         assertEquals(0, outboxRepository.removePublished(event.id, another))
-        assertEquals(0, outboxRepository.recordFailure(event.id, another, Instant.now()))
+        assertEquals(0, outboxRepository.recordFailure(event.id, another, now))
         transactions.execute {
-            assertEquals(emptyList<UUID>(), outboxRepository.findDueForUpdate(Instant.now(), 10).map { it.id })  // held
+            assertEquals(emptyList<UUID>(), outboxRepository.findDueForUpdate(now, 10).map { it.id })  // held
         }
         assertEquals(1, outboxRepository.removePublished(event.id, mine))
     }
@@ -274,11 +363,11 @@ class OutboxIntegrationTest : BaseIntegrationTest() {
         val ids = (1..6).map { i ->
             val id = UUID.randomUUID()
             transactions.execute {
-                outboxRepository.add(id, tenant, StreamTopics.DOCUMENTS_READY, UUID.randomUUID(), "{}", Instant.now().minusSeconds(60L - i))
+                outboxRepository.add(id, tenant, StreamTopics.DOCUMENTS_READY, UUID.randomUUID(), "{}", now.minusSeconds(60L - i))
             }
             id
         }
-        val now = Instant.now()
+        val now = now
         val firstHolds = CountDownLatch(1)
         val secondDone = CountDownLatch(1)
         val pool = Executors.newFixedThreadPool(2)

@@ -437,5 +437,6 @@ Open decisions:
   - `spring.data.redis` in document-service's base `application.yml` sat under `server:` and was
     never read; it is under `spring:` now, which is what makes the timeout apply.
   - New: Flyway V9 `document_outbox`, `docintel.outbox.*`, Redis command timeout 5 s, metrics
-    `docintel.outbox.pending` and `docintel.outbox.publish.failures`, ADR-0005.
+    `docintel.outbox.pending`, `docintel.outbox.oldest.age.seconds` and
+    `docintel.outbox.publish.failures`, ADR-0005.
 

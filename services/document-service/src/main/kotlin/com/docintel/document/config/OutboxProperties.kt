@@ -21,8 +21,9 @@ data class OutboxProperties(
     @field:Min(1) @field:Max(500)
     val batchSize: Int = 50,
     /**
-     * How long claimed events are kept from other relays. Above what publishing one batch can
-     * take: each publish is bounded by the Redis command timeout.
+     * How long claimed events are kept from other relays. A pass ends at its first failed
+     * publish, so it lasts at most one Redis command timeout plus a batch of successful
+     * publishes; the lease must stay well above that.
      */
     val lease: Duration = Duration.ofMinutes(1),
 ) {

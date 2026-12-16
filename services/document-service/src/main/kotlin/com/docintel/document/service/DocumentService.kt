@@ -342,6 +342,9 @@ class DocumentService(
         val moved = documentRepository.markCompleted(
             documentId, tenantId, chunkCount, DocumentLifecycle.allowedFrom(ProcessingStatus.COMPLETED), clock.instant()
         ) == 1
+        // A second queueing that has not been published yet (the sweeper, while the first
+        // attempt was slow) would ingest a finished document again.
+        if (moved) outbox.discardFor(documentId, tenantId)
         return announce(moved, documentId, tenantId, ProcessingStatus.COMPLETED, "Indexed", chunkCount = chunkCount)
     }
 

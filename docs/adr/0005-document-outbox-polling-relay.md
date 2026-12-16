@@ -33,13 +33,23 @@ The object-store PUT cannot be part of the database transaction either way; the 
    lifecycle.
 4. **No dead letter.** A failed publish is retried with back-off (2^attempts s, at most 60) for
    as long as it takes. The row is the only thing that gets the document ingested; the bound on a
-   document that cannot be ingested is the sweeper's attempt cap, and an operator sees a stuck
-   relay in `docintel.outbox.pending`.
-5. **One waiting event per document.** Queueing again replaces the waiting row; a deletion drops
-   it. An outage therefore does not end in several ingestions of one document.
-6. **Rows are deleted when published.** The table holds what is pending, not a history; the
+   document that cannot be ingested is the sweeper's attempt cap. An operator sees a stuck relay
+   in `docintel.outbox.pending` and `docintel.outbox.oldest.age.seconds`, which are read on every
+   poll, also while the relay is paused.
+5. **One waiting event per document.** Queueing again replaces the waiting row; a deletion or a
+   completion drops it. An outage therefore does not end in several ingestions of one document.
+   This covers rows that wait; a row a relay has already claimed is still published once.
+6. **A pass ends at its first failed publish.** The failed row is counted, the rest of the batch
+   is given back unattempted, and the relay pauses (2 s doubling to 30 s). During an outage the
+   relay costs one command timeout per pause on one thread; trying every row would outlast the
+   lease and occupy the scheduler's threads. One pass runs per instance at a time, and commits
+   queue at most one wake-up.
+7. **Waiting for Redis is not an ingestion attempt.** The stale-document sweep skips a document
+   whose event is still in the outbox, so a long outage neither uses up its attempts nor fails
+   it.
+8. **Rows are deleted when published.** The table holds what is pending, not a history; the
    stream and the document row are the record.
-7. **Upload order.** Object PUT first, outside any transaction; then one transaction that locks
+9. **Upload order.** Object PUT first, outside any transaction; then one transaction that locks
    the row, registers the document and queues it. A failed transaction leaves an object at a
    content-addressed key, which the same upload overwrites and a deletion removes.
 
@@ -59,7 +69,7 @@ The object-store PUT cannot be part of the database transaction either way; the 
 - An upload answers with the document already PROCESSING; PENDING is now a state inside the
   registering transaction and of documents written before this change.
 - Redis being down no longer fails uploads; they are ingested when it returns.
-- Every Redis command of document-service has a timeout (5 s), so a publish against a dead Redis
-  fails within the relay's lease.
+- Every Redis command of document-service has a timeout (5 s); a pass that meets a dead Redis
+  ends after one of them, well inside the relay's 1-minute lease.
 - data-loader still publishes `files.available` directly; it has no database. Out of scope.
 - The table needs no cleanup job. A row older than a few minutes is an alert condition.

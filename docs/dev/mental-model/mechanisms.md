@@ -42,13 +42,16 @@ publishing is a separate, repeatable step. Decision and alternatives: [ADR-0005]
 3. A pass claims due rows (`findDueForUpdate`: `SKIP LOCKED`, lease, back-off), commits, publishes
    each with `DocumentStreamPublisher.publish`, and deletes it with `removePublished` (only under
    the held lease). A failed publish is `recordFailure`: attempts + 1, due again after
-   2^attempts s (at most 60). There is no dead letter.
+   2^attempts s (at most 60); the pass ends there, the rest of the batch is `release`d and the
+   relay pauses (2 s doubling to 30 s). There is no dead letter.
+4. While an event waits, its document is not stale: `claimStale` skips documents with an outbox
+   row. A completion and a deletion discard the document's waiting row.
 
 | File | Role |
 |---|---|
 | `messaging/DocumentOutbox.kt` | the only API application code uses to announce a change |
 | `repository/OutboxRepository.kt` | insert, claim, lease, remove, record failure, discard |
-| `messaging/OutboxRelay.kt` | wake-up listener, poll, publish, metrics (`docintel.outbox.pending`, `docintel.outbox.publish.failures`) |
+| `messaging/OutboxRelay.kt` | wake-up listener (at most one queued), poll, one pass at a time, publish, pause after a failure, metrics (`docintel.outbox.pending`, `docintel.outbox.oldest.age.seconds`, `docintel.outbox.publish.failures`) |
 | `messaging/DocumentStreamPublisher.kt` | XADD; called by the relay only |
 | `entity/OutboxEvent.kt`, `V9__document_outbox.sql` | row and table (RLS as `deletion_tasks`) |
 
