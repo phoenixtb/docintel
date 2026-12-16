@@ -323,6 +323,43 @@ class GatewayIntegrationTest {
     }
 
     @Test
+    fun `writes the request id it returns into the 401 envelope of a request without a token`() {
+        val response = webTestClient.get().uri("/api/v1/documents").exchange().expectStatus().isUnauthorized
+
+        val requestId = GatewayTestInfra.assertEnvelopeRequestIdMatchesHeader(response)
+        assertEquals(requestId, UUID.fromString(requestId).toString())
+    }
+
+    @Test
+    fun `writes the request id it returns into the 401 envelope of a refused token`() {
+        val response = webTestClient.get()
+            .uri("/api/v1/documents")
+            .headers { it.setBearerAuth(GatewayTestInfra.token(signedBy = GatewayTestInfra.foreignKey)) }
+            .exchange()
+            .expectStatus().isUnauthorized
+
+        GatewayTestInfra.assertEnvelopeRequestIdMatchesHeader(response)
+    }
+
+    @Test
+    fun `keeps a well-formed client request id in a 401 envelope and replaces a malformed one`() {
+        val kept = webTestClient.get()
+            .uri("/api/v1/documents")
+            .header("X-Request-Id", "req-401")
+            .exchange()
+            .expectStatus().isUnauthorized
+        assertEquals("req-401", GatewayTestInfra.assertEnvelopeRequestIdMatchesHeader(kept))
+
+        val replaced = webTestClient.get()
+            .uri("/api/v1/documents")
+            .header("X-Request-Id", "x:victim")
+            .exchange()
+            .expectStatus().isUnauthorized
+        val requestId = GatewayTestInfra.assertEnvelopeRequestIdMatchesHeader(replaced)
+        assertEquals(requestId, UUID.fromString(requestId).toString())
+    }
+
+    @Test
     fun `rejects a token without a tenant_id claim with 403 before reaching any backend`() {
         stubDocumentList()
 

@@ -6,10 +6,10 @@ import io.mockk.slot
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
-import org.springframework.cloud.gateway.filter.GatewayFilterChain
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest
 import org.springframework.mock.web.server.MockServerWebExchange
 import org.springframework.web.server.ServerWebExchange
+import org.springframework.web.server.WebFilterChain
 import reactor.core.publisher.Mono
 import java.util.UUID
 import kotlin.test.assertEquals
@@ -17,19 +17,28 @@ import kotlin.test.assertNotEquals
 
 class RequestCorrelationFilterTest {
 
-    private val chain: GatewayFilterChain = mockk()
+    private val chain: WebFilterChain = mockk()
 
-    private fun forwardedRequestIds(vararg inbound: String): List<String> {
+    private class Outcome(val forwarded: List<String>, val attribute: String?, val responseHeader: String?)
+
+    private fun filter(vararg inbound: String): Outcome {
         val forwarded = slot<ServerWebExchange>()
         every { chain.filter(capture(forwarded)) } returns Mono.empty()
         val request = MockServerHttpRequest.get("/api/v1/documents")
             .apply { if (inbound.isNotEmpty()) header(RequestCorrelationFilter.REQUEST_ID_HEADER, *inbound) }
             .build()
+        val exchange = MockServerWebExchange.from(request)
 
-        RequestCorrelationFilter().filter(MockServerWebExchange.from(request), chain).block()
+        RequestCorrelationFilter().filter(exchange, chain).then(exchange.response.setComplete()).block()
 
-        return forwarded.captured.request.headers[RequestCorrelationFilter.REQUEST_ID_HEADER].orEmpty()
+        return Outcome(
+            forwarded = forwarded.captured.request.headers[RequestCorrelationFilter.REQUEST_ID_HEADER].orEmpty(),
+            attribute = exchange.getAttribute(RequestCorrelationFilter.REQUEST_ID_ATTRIBUTE),
+            responseHeader = exchange.response.headers.getFirst(RequestCorrelationFilter.REQUEST_ID_HEADER),
+        )
     }
+
+    private fun forwardedRequestIds(vararg inbound: String): List<String> = filter(*inbound).forwarded
 
     private fun assertIsUuid(value: String) {
         assertEquals(value, UUID.fromString(value).toString())
@@ -71,5 +80,15 @@ class RequestCorrelationFilterTest {
     fun `forwards exactly one request id when the client sends several`() {
         val forwarded = forwardedRequestIds("req-1", "x:victim")
         assertEquals(listOf("req-1"), forwarded)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["req-123", "x:victim"])
+    fun `exposes the forwarded id to error handlers and the response header`(inbound: String) {
+        val outcome = filter(inbound)
+        val forwarded = outcome.forwarded.single()
+
+        assertEquals(forwarded, outcome.attribute)
+        assertEquals(forwarded, outcome.responseHeader)
     }
 }

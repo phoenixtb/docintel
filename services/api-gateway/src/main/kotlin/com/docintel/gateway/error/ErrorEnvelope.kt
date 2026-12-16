@@ -1,5 +1,6 @@
 package com.docintel.gateway.error
 
+import com.docintel.gateway.filter.RequestCorrelationFilter
 import com.fasterxml.jackson.databind.ObjectMapper
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
@@ -27,7 +28,11 @@ fun writeErrorEnvelope(
     val response = exchange.response
     response.statusCode = status
     response.headers.contentType = MediaType.APPLICATION_JSON
-    val requestId = exchange.request.headers.getFirst("X-Request-Id") ?: "-"
+    // The attribute is set by RequestCorrelationFilter before any filter or handler that can
+    // fail; the header and "-" only remain for exchanges built outside the filter chain.
+    val requestId = exchange.getAttribute<String>(RequestCorrelationFilter.REQUEST_ID_ATTRIBUTE)
+        ?: exchange.request.headers.getFirst(RequestCorrelationFilter.REQUEST_ID_HEADER)
+        ?: "-"
     val body = mapOf(
         "error" to mapOf(
             "code" to code,

@@ -1,5 +1,6 @@
 package com.docintel.gateway.support
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import com.github.tomakehurst.wiremock.WireMockServer
 import com.github.tomakehurst.wiremock.client.WireMock.aResponse
 import com.github.tomakehurst.wiremock.client.WireMock.get
@@ -16,6 +17,7 @@ import com.nimbusds.jose.jwk.gen.RSAKeyGenerator
 import com.nimbusds.jwt.JWTClaimsSet
 import com.nimbusds.jwt.SignedJWT
 import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.web.reactive.server.WebTestClient
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.containers.wait.strategy.Wait
 import org.testcontainers.utility.DockerImageName
@@ -24,6 +26,9 @@ import java.net.ServerSocket
 import java.time.Duration
 import java.time.Instant
 import java.util.Date
+import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 
 /**
  * Shared, JVM-wide test infrastructure for gateway integration tests:
@@ -114,6 +119,23 @@ object GatewayTestInfra {
     /** Makes the IdP's JWKS endpoint answer [status], as during an IdP outage. */
     fun failKeySet(status: Int) {
         wireMock.stubFor(get(urlPathEqualTo(JWKS_PATH)).willReturn(aResponse().withStatus(status)))
+    }
+
+    /**
+     * Asserts that a gateway error envelope carries the same request id as the response's
+     * X-Request-Id header, and that it is a real id ("-" means none was found); with [code],
+     * also the envelope's code. Returns the id.
+     */
+    fun assertEnvelopeRequestIdMatchesHeader(response: WebTestClient.ResponseSpec, code: String? = null): String {
+        val result = response.expectBody().returnResult()
+        val header = result.responseHeaders.getFirst("X-Request-Id")
+        val error = ObjectMapper().readTree(result.responseBody)["error"]
+        if (code != null) assertEquals(code, error["code"].asText())
+        val body = error["request_id"].asText()
+        assertNotNull(header, "X-Request-Id response header")
+        assertNotEquals("-", body)
+        assertEquals(header, body)
+        return body
     }
 
     fun stubOpa(allow: Boolean) {
