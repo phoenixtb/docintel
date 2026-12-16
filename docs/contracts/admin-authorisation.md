@@ -13,7 +13,7 @@ because OPA does not see request bodies or the target user's current role.
 
 ## Roles
 
-| Coarse role (`X-User-Role`, Zitadel role key) | Holds permission | Meaning here |
+| Coarse role (identity claim `role`, Zitadel role key) | Holds permission | Meaning here |
 |---|---|---|
 | `platform_admin` | `admin:rw` | acts on every tenant |
 | `tenant_admin` | `admin.tenants.settings:rw`, `admin.cache:rw` | acts on its own tenant |
@@ -24,12 +24,13 @@ Permission lists per role: `GROUP_ROLES` in `config/zitadel/actions-v2/main.py`.
 ## Tenant scope
 
 A request whose path names a tenant may proceed only if that tenant is the caller's own
-(`tenant_id` claim / `X-Tenant-Id`), or the caller is a platform admin.
+(the `tenant_id` claim of the access token, carried to backends as the identity claim `tenant`),
+or the caller is a platform admin.
 
 | Layer | Paths that name a tenant | Tenant read from | Platform admin recognised by |
 |---|---|---|---|
 | OPA | `/api/v1/tenants/{tenant}/...`, `/api/v1/admin/cache/clear/{tenant}` (`tenant_path_prefixes`) | the segment right after the prefix | `admin:rw` in `input.user.roles` |
-| admin-service | any handler with a `tenantId` path variable | the path variable | `X-User-Role: platform_admin` |
+| admin-service | any handler with a `tenantId` path variable | the path variable | signed identity claim `role` = `platform_admin` |
 
 Tenant ids are compared exactly (case-sensitive). OPA does not normalise paths: the gateway's
 Spring Security firewall answers 400 to any path with `//`, `/./`, `/../`, `;`, or an encoded `/`
@@ -48,15 +49,15 @@ missing or wrong gateway route or policy does not open the route:
 - **platform**: the caller must be a platform admin (`@PlatformOnly` + `PlatformAccessPolicy` in
   admin-service, `require_platform_scope` in rag-service) → 403 `PLATFORM_ADMIN_REQUIRED`.
 
-Both read `X-User-Role`, which the internal token does not sign (`internal-auth.md`,
-Limitations): they stop a routing or policy gap, not a holder of a valid internal token. The
-finer permission (for example `admin.tenants.settings:rw` against `tenant_user`) is checked by
-OPA only.
+Both read the role from the identity the gateway signed (`internal-auth.md`): a role header on
+the request changes nothing, whoever sends it. The finer permission (for example
+`admin.tenants.settings:rw` against `tenant_user`) is checked by OPA only.
 
-A backend also knows which token form authenticated the request (`internal-auth.md`, Caller
-kind). admin-service refuses every service-style caller on platform routes, whatever role header
-it sends: no backend calls them. rag-service lets a service-style caller through both checks,
-because it signs for the tenant it acts on.
+A backend also knows how the request was authenticated (`internal-auth.md`, GATEWAY or SERVICE
+caller). A SERVICE caller has no role: admin-service treats it as `tenant_user` of the tenant it
+signed for and refuses it on every platform route, since no backend calls them. rag-service lets
+a SERVICE caller through both checks, because the calling backend has already authorised the
+operation and signs for the tenant it acts on.
 
 | Gateway route | Backend | OPA permission | OPA tenant scope | Backend check |
 |---|---|---|---|---|
@@ -86,7 +87,7 @@ caller's own tenant's entries for everyone else (`CacheStatsScope`); the `cacheS
 `GET /api/v1/admin/stats` follows the same rule. `hitRate` is no longer returned: it was a
 constant, not a measurement.
 
-Every admin-service and document-service route refuses a verified request without `X-Tenant-Id`
+Every admin-service and document-service route refuses a verified request without a tenant
 with 403 `TENANT_IDENTITY_MISSING`; no request is placed in a fallback tenant.
 
 ## Role assignment — `PUT /api/v1/tenants/{tenant}/users/{userId}/role`
@@ -203,10 +204,10 @@ Envelope: `{"error": {"code", "message", "request_id"}}`.
 | 400 | (Spring Security default) | api-gateway | the path is rejected by the firewall (see Tenant scope) |
 | 403 | `FORBIDDEN` | api-gateway | OPA denied the request (any rule, including tenant scope) |
 | 403 | `TENANT_SCOPE_VIOLATION` | admin-service, rag-service, ingestion-service | path tenant ≠ caller tenant and caller is not a platform admin |
-| 403 | `PLATFORM_ADMIN_REQUIRED` | admin-service, rag-service | a platform route called by anyone but a platform admin (admin-service: also by any service-style caller) |
-| 403 | `TENANT_IDENTITY_MISSING` | every backend but data-loader | the verified request carries no `X-Tenant-Id` |
-| 403 | `USER_IDENTITY_MISSING` | rag-service, analytics-service-py | a route that acts for a user (conversations, a query naming a conversation, user settings cache, feedback) reached without a signed user id |
-| 403 | `SERVICE_CALLER_REQUIRED` | rag-service | `DELETE /internal/conversations/tenant` called with a gateway-style token |
+| 403 | `PLATFORM_ADMIN_REQUIRED` | admin-service, rag-service | a platform route called by anyone but a platform admin (admin-service: also by any SERVICE caller) |
+| 403 | `TENANT_IDENTITY_MISSING` | every backend but data-loader | the verified caller has no tenant |
+| 403 | `USER_IDENTITY_MISSING` | rag-service, analytics-service-py, admin-service | a route that acts for a user (conversations, a query naming a conversation, user settings cache, feedback, `/users/me/preferences`) reached by a caller without a user: a SERVICE caller, or a token without `sub` |
+| 403 | `SERVICE_CALLER_REQUIRED` | rag-service | `DELETE /internal/conversations/tenant` called by a GATEWAY caller |
 | 403 | `ROLE_ASSIGNMENT_FORBIDDEN` | admin-service | role assignment refused by the table above |
 | 400 | `UNKNOWN_ROLE` | admin-service | `role` is not one of the three coarse roles (exact, lowercase) |
 | 400 | `MALFORMED_REQUEST` | admin-service | body missing, not JSON, or without a required field such as `role` (any admin-service endpoint) |

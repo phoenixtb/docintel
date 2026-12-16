@@ -1,6 +1,6 @@
 # Test profile. Routes are the production ones from application.yml; tests point
 # their *_SERVICE_URL placeholders, the OPA URL, the JWKS URI, Redis and
-# INTERNAL_GATEWAY_SECRET at WireMock / Testcontainers via @DynamicPropertySource
+# identity-signing key at WireMock / Testcontainers via @DynamicPropertySource
 # (see support/GatewayTestInfra.kt).
 docintel:
   security:

@@ -1,5 +1,6 @@
 package com.docintel.document
 
+import com.docintel.document.support.TestIdentity
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.util.TestPropertyValues
 import org.springframework.context.ApplicationContextInitializer
@@ -64,6 +65,8 @@ abstract class BaseIntegrationTest {
                 "object-store.secret-key=$OBJECT_STORE_SECRET_KEY",
                 "spring.data.redis.host=$redisHost",
                 "spring.data.redis.port=$redisPort",
+                // The gateway's public key: tests sign identity tokens with TestIdentity.gatewayKey.
+                "internal.identity.public-keys=${TestIdentity.publicKeysProperty()}",
             ).applyTo(ctx.environment)
         }
     }

@@ -1,6 +1,9 @@
 package com.docintel.document.filter
 
 import com.docintel.document.BaseIntegrationTest
+import com.docintel.document.support.TestIdentity
+import com.docintel.document.support.asGatewayUser
+import com.docintel.document.support.asService
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
@@ -40,17 +43,58 @@ class InternalAuthFilterRegistrationTest : BaseIntegrationTest() {
 
     @Test
     fun `lets a controller request with a valid service token through`() {
-        mockMvc.perform(
-            get("/internal/documents")
-                .header("X-Tenant-Id", tenantId)
-                .header("X-Internal-Service-Token", HmacUtils.compute(":$tenantId:", TEST_SECRET))
-        )
+        mockMvc.perform(get("/internal/documents").asService(tenantId))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.content").isArray)
     }
 
-    private companion object {
-        /** internal.gateway.secret in src/test/resources/application-test.yml. */
-        const val TEST_SECRET = "test-internal-secret"
+    @Test
+    fun `lets a controller request with the gateway's identity token through`() {
+        mockMvc.perform(get("/internal/documents").asGatewayUser(tenantId))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.content").isArray)
+    }
+
+    @Test
+    fun `refuses an identity token issued for another service`() {
+        val token = TestIdentity.sign(TestIdentity.claims(tenantId = tenantId, audience = listOf("admin-service")))
+
+        mockMvc.perform(get("/internal/documents").header("X-Internal-Identity", token))
+            .andExpect(status().isForbidden)
+            .andExpect(jsonPath("$.error.code").value("FORBIDDEN"))
+    }
+
+    @Test
+    fun `answers a cross-tenant read by the permissions in the token, not by a forged header`() {
+        // The tenant_id override needs documents:delete_all; the header claims it, the token does not.
+        mockMvc.perform(
+            get("/internal/documents")
+                .param("tenant_id", "another-tenant")
+                .asGatewayUser(tenantId, roles = listOf("documents:r"))
+                .header("X-User-Roles", "documents:delete_all")
+                .header("X-User-Role", "platform_admin")
+        )
+            .andExpect(status().isForbidden)
+    }
+
+    @Test
+    fun `honours a cross-tenant read when the token itself carries the permission`() {
+        mockMvc.perform(
+            get("/internal/documents")
+                .param("tenant_id", "another-tenant")
+                .asGatewayUser(tenantId, roles = listOf("documents:r", "documents:delete_all"))
+        )
+            .andExpect(status().isOk)
+    }
+
+    @Test
+    fun `a service caller cannot claim permissions with a header`() {
+        mockMvc.perform(
+            get("/internal/documents")
+                .param("tenant_id", "another-tenant")
+                .asService(tenantId)
+                .header("X-User-Roles", "documents:delete_all")
+        )
+            .andExpect(status().isForbidden)
     }
 }

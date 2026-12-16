@@ -42,7 +42,8 @@ services:
       - OPA_URL=http://opa:8181
       - SPRING_DATA_REDIS_PASSWORD=${REDIS_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-http://localhost:3001}
-      - INTERNAL_GATEWAY_SECRET=${INTERNAL_GATEWAY_SECRET:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
+      # Signs the identity token for backends; no other container gets this key.
+      - INTERNAL_IDENTITY_PRIVATE_KEY=${INTERNAL_IDENTITY_PRIVATE_KEY:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
     depends_on:
       redis:
         condition: service_healthy
@@ -95,6 +96,7 @@ services:
       - REDIS_PORT=6379
       - SPRING_DATA_REDIS_PASSWORD=${REDIS_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - INTERNAL_GATEWAY_SECRET=${INTERNAL_GATEWAY_SECRET:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
+      - INTERNAL_IDENTITY_PUBLIC_KEYS=${INTERNAL_IDENTITY_PUBLIC_KEYS:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
     depends_on:
       postgres:
         condition: service_healthy
@@ -195,6 +197,7 @@ services:
       - POSTGRES_URL=postgresql://docintel_rag:${DOCINTEL_RAG_DB_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}@postgres:5432/docintel
       - OPA_URL=http://opa:8181
       - INTERNAL_GATEWAY_SECRET=${INTERNAL_GATEWAY_SECRET:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
+      - INTERNAL_IDENTITY_PUBLIC_KEYS=${INTERNAL_IDENTITY_PUBLIC_KEYS:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
     depends_on:
       qdrant:
         condition: service_healthy
@@ -236,6 +239,7 @@ services:
       - OBJECT_STORE_SECRET_KEY=${OBJECT_STORE_SECRET_KEY:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - DOCUMENT_SERVICE_URL=http://document-service:8081
       - INTERNAL_GATEWAY_SECRET=${INTERNAL_GATEWAY_SECRET:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
+      - INTERNAL_IDENTITY_PUBLIC_KEYS=${INTERNAL_IDENTITY_PUBLIC_KEYS:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
@@ -303,6 +307,7 @@ services:
       - HAYSTACK_TELEMETRY_ENABLED=false
       # DOMAIN_CLASSIFIER_MODEL is consumed by docintel-common inside the container image
       - INTERNAL_GATEWAY_SECRET=${INTERNAL_GATEWAY_SECRET:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
+      - INTERNAL_IDENTITY_PUBLIC_KEYS=${INTERNAL_IDENTITY_PUBLIC_KEYS:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
@@ -354,6 +359,7 @@ services:
       - CLICKHOUSE_PASSWORD=${CLICKHOUSE_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - CLICKHOUSE_DATABASE=docintel_analytics
       - INTERNAL_GATEWAY_SECRET=${INTERNAL_GATEWAY_SECRET:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
+      - INTERNAL_IDENTITY_PUBLIC_KEYS=${INTERNAL_IDENTITY_PUBLIC_KEYS:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-http://localhost:3001}
       # A7: background consumer batches analytics.query (Redis Streams) into ClickHouse
       - REDIS_HOST=redis
@@ -411,6 +417,7 @@ services:
       - RAG_SERVICE_URL=http://rag-service:8000
       - ANALYTICS_SERVICE_URL=http://analytics-service:8001
       - INTERNAL_GATEWAY_SECRET=${INTERNAL_GATEWAY_SECRET:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
+      - INTERNAL_IDENTITY_PUBLIC_KEYS=${INTERNAL_IDENTITY_PUBLIC_KEYS:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       # Active model ids — surfaced by GET /internal/active-models for the UI's
       # "Active Models" panel. Source of truth is the deployment env (these
       # mirror the values passed to rag-service / ingestion-service above).

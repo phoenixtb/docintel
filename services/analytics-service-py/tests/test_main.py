@@ -2,13 +2,18 @@
 Unit tests for analytics-service-py endpoints.
 Mocks ClickHouse to avoid external dependencies.
 """
+import hashlib
+import hmac
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 from unittest.mock import MagicMock, patch
 
 from src.config import get_settings
 from src.main import app
-from tests.auth_headers import TEST_SECRET, gateway_headers, service_headers
+from docintel_common.identity_testing import TestGateway
+from tests.auth_headers import AUDIENCE, GATEWAY, TEST_SECRET, gateway_headers, service_headers
 
 # Every aggregate read; each one scopes through _resolve_tenant.
 READ_PATHS = sorted(
@@ -21,6 +26,7 @@ READ_PATHS = sorted(
 @pytest.fixture(autouse=True)
 def internal_secret(monkeypatch):
     monkeypatch.setenv("INTERNAL_GATEWAY_SECRET", TEST_SECRET)
+    monkeypatch.setenv("INTERNAL_IDENTITY_PUBLIC_KEYS", GATEWAY.public_keys_value)
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -166,16 +172,18 @@ class TestFeedbackEventIngestion:
         row = mock_clickhouse.insert.call_args.args[1][0]
         assert (row[1], row[2]) == ("alpha", "u1")
 
+    # Credentials are built inside the test: a token signed at collection time would have
+    # expired by the time a slow run reaches it.
     @pytest.mark.parametrize(
-        "headers",
-        [service_headers("alpha"), gateway_headers("alpha", user_id="")],
+        "credential",
+        [lambda: service_headers("alpha"), lambda: gateway_headers("alpha", user_id="")],
         ids=["service", "gateway-without-user"],
     )
-    def test_feedback_without_a_signed_user_is_refused(self, client, mock_clickhouse, headers):
+    def test_feedback_without_a_signed_user_is_refused(self, client, mock_clickhouse, credential):
         # The body names a user; only the signed identity counts.
         payload = {"query_id": "q1", "user_id": "u1", "liked": True}
 
-        resp = client.post("/events/feedback", json=payload, headers=headers)
+        resp = client.post("/events/feedback", json=payload, headers=credential())
 
         assert resp.status_code == 403
         assert resp.json()["error"]["code"] == "USER_IDENTITY_MISSING"
@@ -594,17 +602,73 @@ class TestInternalToken:
         assert resp.status_code == 403
         assert resp.json()["error"]["code"] == "FORBIDDEN"
 
-    def test_rejects_a_tampered_token(self, client, mock_clickhouse):
-        headers = gateway_headers("alpha")
+    def test_rejects_a_tampered_service_token(self, client, mock_clickhouse):
+        headers = service_headers("alpha")
         token = headers["X-Internal-Service-Token"]
         headers["X-Internal-Service-Token"] = token[:-1] + ("0" if token[-1] != "0" else "1")
         resp = client.get("/analytics/usage", headers=headers)
         assert resp.status_code == 403
 
-    def test_rejects_a_gateway_token_replayed_for_another_tenant(self, client, mock_clickhouse):
-        headers = gateway_headers("alpha") | {"X-Tenant-Id": "beta"}
+    def test_rejects_a_service_token_replayed_for_another_tenant(self, client, mock_clickhouse):
+        headers = service_headers("alpha") | {"X-Tenant-Id": "beta"}
         resp = client.get("/analytics/usage", headers=headers)
         assert resp.status_code == 403
+
+    def test_rejects_an_identity_token_issued_for_another_service(self, client, mock_clickhouse):
+        headers = GATEWAY.headers(audience="rag-service", tenant_id="alpha", role="platform_admin")
+        resp = client.get("/analytics/usage", headers=headers)
+        assert resp.status_code == 403
+        assert resp.json()["error"]["code"] == "FORBIDDEN"
+        mock_clickhouse.query.assert_not_called()
+
+    def test_rejects_an_expired_identity_token(self, client, mock_clickhouse):
+        stale = GATEWAY.claims(audience=AUDIENCE, tenant_id="alpha", issued_at=time.time() - 600)
+        resp = client.get("/analytics/usage", headers={"X-Internal-Identity": GATEWAY.sign(stale)})
+        assert resp.status_code == 403
+        mock_clickhouse.query.assert_not_called()
+
+    def test_rejects_an_identity_token_signed_by_an_unknown_key(self, client, mock_clickhouse):
+        headers = TestGateway().headers(audience=AUDIENCE, tenant_id="alpha")
+        resp = client.get("/analytics/usage", headers=headers)
+        assert resp.status_code == 403
+
+    def test_rejects_the_retired_gateway_form_hmac(self, client, mock_clickhouse):
+        token = hmac.new(TEST_SECRET.encode(), b"req-1:alpha:u1", hashlib.sha256).hexdigest()
+        headers = {
+            "X-Request-Id": "req-1",
+            "X-Tenant-Id": "alpha",
+            "X-User-Id": "u1",
+            "X-Internal-Service-Token": token,
+        }
+        resp = client.get("/analytics/usage", headers=headers)
+        assert resp.status_code == 403
+
+    def test_a_tenant_header_beside_the_identity_token_does_not_move_the_caller(
+        self, client, mock_clickhouse
+    ):
+        result = MagicMock()
+        result.first_row = (0, 0, 0.0, 0.0, 0.0)
+        mock_clickhouse.query.return_value = result
+        headers = gateway_headers("alpha") | {"X-Tenant-Id": "beta"}
+        resp = client.get("/analytics/queries/summary", headers=headers)
+        assert resp.status_code == 200
+        assert mock_clickhouse.query.call_args.kwargs.get("parameters") == {"tenant_id": "alpha"}
+
+    @pytest.mark.parametrize(
+        "credential",
+        [lambda: gateway_headers("alpha", role="tenant_user"), lambda: service_headers("alpha")],
+        ids=["gateway-user", "service"],
+    )
+    def test_a_role_header_nobody_signed_does_not_widen_the_scope(
+        self, client, mock_clickhouse, credential
+    ):
+        result = MagicMock()
+        result.first_row = (0, 0, 0.0)
+        mock_clickhouse.query.return_value = result
+        headers = credential() | {"X-User-Role": "platform_admin"}
+        resp = client.get("/analytics/queries/summary", headers=headers)
+        assert resp.status_code == 200
+        assert mock_clickhouse.query.call_args.kwargs.get("parameters") == {"tenant_id": "alpha"}
 
     def test_accepts_a_service_token_with_a_request_id_for_tracing(self, client, mock_clickhouse):
         result = MagicMock()
@@ -614,13 +678,28 @@ class TestInternalToken:
         resp = client.get("/analytics/usage", headers=headers)
         assert resp.status_code == 200
 
-    def test_rejects_every_request_when_no_secret_is_configured(
+    def test_rejects_every_service_token_when_no_secret_is_configured(
         self, client, mock_clickhouse, monkeypatch
     ):
         monkeypatch.setenv("INTERNAL_GATEWAY_SECRET", "")
         get_settings.cache_clear()
-        resp = client.get("/analytics/usage", headers=gateway_headers("alpha"))
+        resp = client.get("/analytics/usage", headers=service_headers("alpha"))
         assert resp.status_code == 403
+
+    def test_rejects_every_request_when_the_identity_keys_are_unusable(
+        self, client, mock_clickhouse, monkeypatch
+    ):
+        monkeypatch.setenv("INTERNAL_IDENTITY_PUBLIC_KEYS", "not-a-key")
+        get_settings.cache_clear()
+        for headers in (gateway_headers("alpha"), service_headers("alpha")):
+            assert client.get("/analytics/usage", headers=headers).status_code == 403
+
+    def test_does_not_start_without_an_identity_public_key(self, monkeypatch):
+        monkeypatch.setenv("INTERNAL_IDENTITY_PUBLIC_KEYS", "")
+        get_settings.cache_clear()
+        with pytest.raises(ValueError, match="INTERNAL_IDENTITY_PUBLIC_KEYS is not set"):
+            with TestClient(app):
+                pass
 
 
 class TestEventTenant:

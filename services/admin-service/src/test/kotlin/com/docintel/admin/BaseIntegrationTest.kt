@@ -1,5 +1,6 @@
 package com.docintel.admin
 
+import com.docintel.admin.support.TestIdentity
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.DynamicPropertyRegistry
@@ -38,6 +39,8 @@ abstract class BaseIntegrationTest {
             registry.add("spring.datasource.driver-class-name") { "org.postgresql.Driver" }
             registry.add("flyway.ddl.username")                { postgresContainer.username }
             registry.add("flyway.ddl.password")                { postgresContainer.password }
+            // The gateway's public key: tests sign identity tokens with TestIdentity.gatewayKey.
+            registry.add("internal.identity.public-keys")      { TestIdentity.publicKeysProperty() }
         }
     }
 }

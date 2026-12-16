@@ -41,7 +41,7 @@ import reactor.core.publisher.Mono
  * under some default tenant.
  *
  * Execution order: RequestCorrelationFilter (HIGHEST_PRECEDENCE) → this (-100)
- *   → InternalAuthFilter (-99) → OpaAuthorizationFilter (-98)
+ *   → InternalIdentityFilter (-99) → OpaAuthorizationFilter (-98)
  */
 @Component
 class TenantFilter : GlobalFilter, Ordered {

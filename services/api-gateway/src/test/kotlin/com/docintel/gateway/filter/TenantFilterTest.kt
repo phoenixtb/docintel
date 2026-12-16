@@ -224,7 +224,7 @@ class TenantFilterTest {
     }
 
     @Test
-    fun `runs before InternalAuthFilter and OPA`() {
+    fun `runs before InternalIdentityFilter and OPA`() {
         assertEquals(-100, filter.order)
     }
 }

@@ -7,10 +7,10 @@ Endpoints:
   GET  /datasets/load/{job_id}/progress    — SSE stream for job progress
   GET  /health
 
-Auth: every endpoint except /health and /metrics requires a valid
-X-Internal-Service-Token (gateway- or service-style HMAC, verified with
-docintel_common.internal_auth). The tenant comes only from the X-Tenant-Id
-header the token covers; a request without one is refused.
+Auth: every endpoint except /health and /metrics requires the gateway's
+X-Internal-Identity token for this service or another backend's
+X-Internal-Service-Token (docintel_common.internal_auth). The tenant comes only
+from the verified caller; a request without one is refused.
 """
 
 import asyncio
@@ -20,10 +20,15 @@ from typing import Annotated
 from uuid import UUID, uuid4
 
 from docintel_common.errors import install_error_handlers
-from docintel_common.internal_auth import verify_request_token
+from docintel_common.internal_auth import (
+    CallerRefused,
+    VerifiedCaller,
+    authenticate_request,
+    load_identity_public_keys,
+)
 from docintel_common.object_store import ObjectStore
 from docintel_common.tracing import TraceContext, configure_trace_logging
-from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -59,6 +64,8 @@ async def lifespan(app: FastAPI):
     app.state.object_store = ObjectStore.from_env()
 
     settings = get_settings()
+    # Fail at startup, not on the first request, when the gateway's key is missing or unusable.
+    load_identity_public_keys(settings.internal_identity_public_keys)
     publisher = StreamPublisher(
         host=settings.redis_host,
         port=settings.redis_port,
@@ -100,9 +107,8 @@ configure_trace_logging()
 @app.middleware("http")
 async def tracing_middleware(request: Request, call_next):
     request_id = request.headers.get("X-Request-Id") or str(uuid4())
-    tenant_id  = request.headers.get("X-Tenant-Id", "-")
-    user_id    = request.headers.get("X-User-Id", "-")
-    TraceContext.set(request_id, tenant_id, user_id)
+    # Tenant and user are unknown until require_internal_token has verified them.
+    TraceContext.set(request_id, "-", "-")
     response = await call_next(request)
     response.headers["X-Request-Id"] = request_id
     return response
@@ -113,59 +119,51 @@ async def tracing_middleware(request: Request, call_next):
 # =============================================================================
 
 
-def require_internal_token(
-    x_internal_service_token: Annotated[
-        str | None, Header(alias="X-Internal-Service-Token")
-    ] = None,
-    x_request_id: Annotated[str | None, Header(alias="X-Request-Id")] = None,
-    x_tenant_id: Annotated[str | None, Header(alias="X-Tenant-Id")] = None,
-    x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
-) -> None:
-    """
-    Verify X-Internal-Service-Token before trusting any X-* header.
+# The name the gateway issues identity tokens for on routes to this service.
+IDENTITY_AUDIENCE = "data-loader"
 
-    Accepts the gateway form HMAC("{requestId}:{tenantId}:{userId}") and the
-    service form HMAC(":{tenantId}:"), as document-service and admin-service do.
-    """
-    secret = get_settings().internal_gateway_secret
-    if not secret:
-        logger.error("INTERNAL_GATEWAY_SECRET is not set; rejecting all requests.")
-        raise HTTPException(status_code=403, detail="Service misconfiguration.")
 
-    if not verify_request_token(
-        token=x_internal_service_token or "",
-        request_id=x_request_id or "",
-        tenant_id=x_tenant_id or "",
-        user_id=x_user_id or "",
-        secret=secret,
-    ):
-        logger.warning(
-            "Invalid X-Internal-Service-Token — request may have bypassed the gateway "
-            "(request_id=%s, tenant=%s, user=%s)",
-            x_request_id,
-            x_tenant_id,
-            x_user_id,
+async def require_internal_token(request: Request) -> VerifiedCaller:
+    """
+    Authenticate the request (docintel_common.internal_auth.authenticate_request): the
+    gateway's identity token for this service, or another backend's service token.
+    No X-User-* or X-Tenant-* header is read after this point.
+
+    async on purpose: a sync dependency runs in a worker thread, and the log context
+    set there would not reach the endpoint.
+    """
+    settings = get_settings()
+    try:
+        caller = authenticate_request(
+            request.headers,
+            audience=IDENTITY_AUDIENCE,
+            public_keys=load_identity_public_keys(settings.internal_identity_public_keys),
+            secret=settings.internal_gateway_secret,
         )
+    except ValueError as e:
+        logger.error("Identity public keys are unusable; rejecting all requests: %s", e)
+        raise HTTPException(status_code=403, detail="Service misconfiguration.") from e
+    except CallerRefused as refused:
+        logger.warning("Request to %s refused: %s", request.url.path, refused.reason)
         raise HTTPException(
             status_code=403,
             detail=(
-                "Missing or invalid internal service token. "
+                "Missing or invalid internal credentials. "
                 "All requests must pass through the API Gateway."
             ),
-        )
+        ) from refused
+    TraceContext.set(TraceContext.get_request_id(), caller.tenant_id or "-", caller.user_id or "-")
+    return caller
 
 
-def get_tenant_id(
-    _: Annotated[None, Depends(require_internal_token)],
-    x_tenant_id: Annotated[str | None, Header(alias="X-Tenant-Id")] = None,
-) -> str:
+def get_tenant_id(caller: Annotated[VerifiedCaller, Depends(require_internal_token)]) -> str:
     """The verified tenant. There is no fallback: a request without one is refused."""
-    if not x_tenant_id:
+    if not caller.tenant_id:
         raise HTTPException(status_code=403, detail="No tenant in the request identity.")
-    return x_tenant_id
+    return caller.tenant_id
 
 
-InternalAuthDep = Annotated[None, Depends(require_internal_token)]
+InternalAuthDep = Annotated[VerifiedCaller, Depends(require_internal_token)]
 TenantDep = Annotated[str, Depends(get_tenant_id)]
 
 

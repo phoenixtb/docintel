@@ -166,20 +166,19 @@ maintained list is the "open decisions" in
 [MENTAL-MODEL §8](docs/dev/MENTAL-MODEL.md#8-decisions-index). The ones that matter most to
 someone deciding whether to reuse this code:
 
-- **Internal trust is a shared secret.** Backends accept a request only with a token the gateway
-  (or another service) signed, but the token has no expiry, does not cover the role header, and
-  every service holds the same key. Treat the compose network as trusted
-  ([contract](docs/contracts/internal-auth.md)).
+- **Service-to-service trust is still a shared secret.** A user's identity reaches a backend in
+  a token the gateway signs per request with a key only it holds (one backend, 60 seconds), and
+  backends ignore identity headers. Calls between backends, however, use one HMAC secret that
+  all six hold, without expiry or audience: a compromised backend can act for any tenant at the
+  others: without a user or a platform role, but with every tenant-level operation, deletes
+  included. The gateway's private key lives in `.env`
+  ([contract](docs/contracts/internal-auth.md), [ADR-0003](docs/adr/0003-gateway-signed-identity.md)).
 - **The semantic cache is tenant-scoped, not user-scoped.** An answer built from restricted chunks
   can be served from cache to another user of the same tenant with lower clearance.
 - **Browser tokens live in `localStorage`** and the UI sets no Content-Security-Policy.
 - **Pipeline delivery is not exactly-once.** Document status changes are not guarded transitions,
   some events are published outside the database transaction, and the Kotlin stream consumers do
   not retry failed messages.
-- **Backend role checks trust an unsigned header.** The services repeat the tenant and
-  platform-admin checks behind the gateway, but the role header is outside the internal token's
-  signature, so the checks stop a routing or policy mistake, not someone holding a valid internal
-  token ([contract](docs/contracts/internal-auth.md)).
 - **Tenant creation and deletion are not atomic** across Zitadel, PostgreSQL, Qdrant and the
   object store. A Zitadel failure answers 502 and leaves the tenant row and data as they were,
   but other failures midway need manual cleanup. A deleted tenant's id is retired and never

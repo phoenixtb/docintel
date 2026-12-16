@@ -36,6 +36,12 @@ class Settings(BaseSettings):
         default="",
         alias="INTERNAL_GATEWAY_SECRET",
     )
+    # Public keys the gateway's X-Internal-Identity token is verified with: comma-separated
+    # base64 SPKI DER, EC P-256. Required; the service does not start without a usable key.
+    internal_identity_public_keys: str = Field(
+        default="",
+        alias="INTERNAL_IDENTITY_PUBLIC_KEYS",
+    )
 
     # --- PostgreSQL (read-only access to admin.model_profiles for VLM sampling) ---
     # docintel_documents role has SELECT on admin.model_profiles via init.sql grant.

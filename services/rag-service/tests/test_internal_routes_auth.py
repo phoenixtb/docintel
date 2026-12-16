@@ -5,20 +5,19 @@ service form are accepted.
 """
 
 import asyncio
+import hashlib
+import hmac
+import time
 from collections.abc import Generator
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from docintel_common.internal_auth import (
-    CallerKind,
-    VerifiedCaller,
-    compute_internal_token,
-    compute_service_token,
-)
+from auth_headers import AUDIENCE, GATEWAY, gateway_headers
+from docintel_common.identity_testing import TestGateway
+from docintel_common.internal_auth import compute_service_token
 from fastapi.testclient import TestClient
 
-from src.api.dependencies import coarse_role
 from src.api.main import app
 from src.components.model_resolver import TenantResolved
 from src.config import Settings
@@ -28,7 +27,9 @@ SECRET = "rag-internal-auth-test-secret"
 
 @pytest.fixture
 def client() -> Generator[TestClient, None, None]:
-    settings = Settings(internal_gateway_secret=SECRET)
+    settings = Settings(
+        internal_gateway_secret=SECRET, internal_identity_public_keys=GATEWAY.public_keys_value
+    )
     app.state.settings = settings
     app.state.llm_semaphore = asyncio.Semaphore(settings.llm_concurrency_limit)
     app.state.tracer = MagicMock()
@@ -49,15 +50,7 @@ def client() -> Generator[TestClient, None, None]:
 def _gateway_headers(
     tenant: str = "acme", user: str = "u7", request_id: str = "req-1", role: str | None = None
 ) -> dict[str, str]:
-    headers = {
-        "X-Request-Id": request_id,
-        "X-Tenant-Id": tenant,
-        "X-User-Id": user,
-        "X-Internal-Service-Token": compute_internal_token(request_id, tenant, user, SECRET),
-    }
-    if role is not None:
-        headers["X-User-Role"] = role
-    return headers
+    return gateway_headers(tenant, user, role=role, request_id=request_id)
 
 
 def _admin_service_headers(tenant: str = "acme") -> dict[str, str]:
@@ -104,10 +97,10 @@ class TestInternalRoutesRequireToken:
         assert response.status_code == 403
 
     @pytest.mark.parametrize(("method", "path"), _internal_operations())
-    def test_refuses_a_token_signed_for_another_tenant(
+    def test_refuses_a_service_token_signed_for_another_tenant(
         self, client: TestClient, method: str, path: str
     ) -> None:
-        headers = _gateway_headers(tenant="victim") | {"X-Tenant-Id": "acme"}
+        headers = _admin_service_headers("victim") | {"X-Tenant-Id": "acme"}
         response = client.request(method, _concrete(path), headers=headers)
         assert response.status_code == 403
 
@@ -355,11 +348,63 @@ class TestNoTenantNoDefault:
         assert response.status_code == 403
         fake_list.assert_not_called()
 
-    def test_a_service_caller_runs_as_the_least_privileged_role(self) -> None:
-        # X-User-Role is not signed; only the gateway's copy is honoured.
-        caller = VerifiedCaller(kind=CallerKind.SERVICE, tenant_id="acme", user_id="")
+    def test_identity_headers_nobody_signed_do_not_reach_database_code(
+        self, client: TestClient
+    ) -> None:
+        from src.context import _role_ctx, _tenant_ctx
 
-        assert coarse_role(caller, "platform_admin") == "tenant_user"
+        seen: dict[str, Any] = {}
+
+        def fake_list(**kwargs: Any) -> list[Any]:
+            seen.update(kwargs, rls_tenant=_tenant_ctx.get(), rls_role=_role_ctx.get())
+            return []
+
+        forged = {"X-Tenant-Id": "victim", "X-User-Id": "u8", "X-User-Role": "platform_admin"}
+        with patch("src.db.list_conversations", fake_list):
+            response = client.get(
+                "/conversations", headers=_gateway_headers("acme", role="tenant_user") | forged
+            )
+
+        assert response.status_code == 200
+        assert (seen["rls_tenant"], seen["rls_role"]) == ("acme", "tenant_user")
+        assert (seen["tenant_id"], seen["user_id"]) == ("acme", "u7")
+
+    def test_refuses_an_identity_token_issued_for_another_service(
+        self, client: TestClient
+    ) -> None:
+        headers = GATEWAY.headers(audience="document-service", tenant_id="acme")
+
+        response = client.get("/conversations", headers=headers)
+
+        assert response.status_code == 403
+        assert response.json()["error"]["code"] == "FORBIDDEN"
+
+    def test_refuses_an_expired_identity_token(self, client: TestClient) -> None:
+        stale = GATEWAY.claims(audience=AUDIENCE, tenant_id="acme", issued_at=time.time() - 600)
+
+        response = client.get(
+            "/conversations", headers={"X-Internal-Identity": GATEWAY.sign(stale)}
+        )
+
+        assert response.status_code == 403
+
+    def test_refuses_an_identity_token_signed_by_an_unknown_key(
+        self, client: TestClient
+    ) -> None:
+        headers = TestGateway().headers(audience=AUDIENCE, tenant_id="acme")
+
+        assert client.get("/conversations", headers=headers).status_code == 403
+
+    def test_refuses_the_retired_gateway_form_hmac(self, client: TestClient) -> None:
+        token = hmac.new(SECRET.encode(), b"req-1:acme:u7", hashlib.sha256).hexdigest()
+        headers = {
+            "X-Request-Id": "req-1",
+            "X-Tenant-Id": "acme",
+            "X-User-Id": "u7",
+            "X-Internal-Service-Token": token,
+        }
+
+        assert client.get("/conversations", headers=headers).status_code == 403
 
 
 @pytest.mark.unit

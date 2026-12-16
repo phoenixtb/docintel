@@ -10,6 +10,9 @@ dependencies = [
     "pydantic>=2.0",
     # Redis Streams message bus (docintel_common.messaging)
     "redis>=5.0.0",
+    # Verifies the gateway's ES256 identity token (docintel_common.internal_auth):
+    # compact JWS parsing, the algorithm allow-list and the raw ECDSA signature format.
+    "pyjwt[crypto]>=2.15.1",
 ]
 
 [project.optional-dependencies]

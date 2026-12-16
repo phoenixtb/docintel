@@ -77,6 +77,77 @@ env_value() {
     [ "$(grep -c '^QDRANT_API_KEY=' "$PROJECT_DIR/.env")" -eq 1 ]
 }
 
+# The public key (base64 SPKI DER) of a base64 PKCS#8 DER private key.
+public_key_of() {
+    printf '%s' "$1" | base64 -d | openssl pkey -inform DER -pubout -outform DER 2>/dev/null | base64 | tr -d '\n'
+}
+
+@test "a fresh setup generates a P-256 identity key pair whose halves match" {
+    setup_common_env > /dev/null
+    local private public
+    private=$(env_value INTERNAL_IDENTITY_PRIVATE_KEY)
+    public=$(env_value INTERNAL_IDENTITY_PUBLIC_KEYS)
+
+    [ -n "$private" ]
+    [ "$public" = "$(public_key_of "$private")" ]
+    printf '%s' "$public" | base64 -d | openssl pkey -pubin -inform DER -noout -text 2>/dev/null \
+        | grep -Eq 'prime256v1|P-256'
+}
+
+@test "a second setup keeps the identity key pair and writes each name once" {
+    setup_common_env > /dev/null
+    local private public
+    private=$(env_value INTERNAL_IDENTITY_PRIVATE_KEY)
+    public=$(env_value INTERNAL_IDENTITY_PUBLIC_KEYS)
+
+    setup_common_env > /dev/null
+
+    [ "$(env_value INTERNAL_IDENTITY_PRIVATE_KEY)" = "$private" ]
+    [ "$(env_value INTERNAL_IDENTITY_PUBLIC_KEYS)" = "$public" ]
+    [ "$(grep -c '^INTERNAL_IDENTITY_PRIVATE_KEY=' "$PROJECT_DIR/.env")" -eq 1 ]
+    [ "$(grep -c '^INTERNAL_IDENTITY_PUBLIC_KEYS=' "$PROJECT_DIR/.env")" -eq 1 ]
+}
+
+@test "a rotation keeps the previous public key beside the new one" {
+    setup_common_env > /dev/null
+    local old_public; old_public=$(env_value INTERNAL_IDENTITY_PUBLIC_KEYS)
+    # Rotate: drop the private key, keep the public list.
+    grep -v '^INTERNAL_IDENTITY_PRIVATE_KEY=' "$PROJECT_DIR/.env" > "$PROJECT_DIR/.env.new"
+    mv "$PROJECT_DIR/.env.new" "$PROJECT_DIR/.env"
+
+    setup_common_env > /dev/null
+
+    local new_public; new_public=$(public_key_of "$(env_value INTERNAL_IDENTITY_PRIVATE_KEY)")
+    [ "$new_public" != "$old_public" ]
+    [ "$(env_value INTERNAL_IDENTITY_PUBLIC_KEYS)" = "$new_public,$old_public" ]
+}
+
+@test "a public key list without the gateway's key gets it added" {
+    setup_common_env > /dev/null
+    local private; private=$(env_value INTERNAL_IDENTITY_PRIVATE_KEY)
+    sed -i.bak 's/^INTERNAL_IDENTITY_PUBLIC_KEYS=.*/INTERNAL_IDENTITY_PUBLIC_KEYS=/' "$PROJECT_DIR/.env"
+
+    setup_common_env > /dev/null
+
+    [ "$(env_value INTERNAL_IDENTITY_PUBLIC_KEYS)" = "$(public_key_of "$private")" ]
+}
+
+@test "a private key that is not a key stops the setup instead of being replaced" {
+    printf 'INTERNAL_IDENTITY_PRIVATE_KEY=bm90LWEta2V5\n' > "$PROJECT_DIR/.env"
+
+    run ensure_identity_key_pair "$PROJECT_DIR/.env"
+
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"not a PKCS#8 DER key"* ]]
+    [ "$(env_value INTERNAL_IDENTITY_PRIVATE_KEY)" = "bm90LWEta2V5" ]
+}
+
+@test "the identity private key does not leave .env readable by others" {
+    setup_common_env > /dev/null
+    local mode; mode=$(stat -c '%a' "$PROJECT_DIR/.env" 2>/dev/null || stat -f '%Lp' "$PROJECT_DIR/.env")
+    [ "$mode" = "600" ]
+}
+
 @test "a fresh setup gives Langfuse's Redis a password of its own" {
     setup_common_env > /dev/null
     local password; password=$(env_value LANGFUSE_REDIS_PASSWORD)

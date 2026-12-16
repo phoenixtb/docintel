@@ -45,8 +45,8 @@ Settings come from the environment. `.env.example` holds labelled dev defaults, 
 
 No secret has a default in the compose files: each is `${NAME:?…}`, so `docker compose` stops at
 interpolation when `.env` lacks one. The dev values live in `.env.example` only; setup generates
-the internal gateway secret, the Qdrant API key, the Langfuse Redis password and the Zitadel
-master key and copies the rest, so
+the internal gateway secret, the identity key pair (private half to the gateway only), the Qdrant
+API key, the Langfuse Redis password and the Zitadel master key and copies the rest, so
 a fresh install still runs on passwords that are in the repository until `.env` is edited (open
 decision, §8).
 `cleanup.sh` checks that compose can load the project before it removes anything, and setup keeps
@@ -154,13 +154,16 @@ into one file per secret holder, because a container that loads a file gets ever
 
 ### Tenancy and internal auth
 
-The idea to own: **identity is decided once, at the gateway, from the validated JWT; a backend
-trusts identity headers only on a request that carries a valid internal token.**
+The idea to own: **identity is decided once, at the gateway, from the validated JWT, and signed;
+a backend acts on what a signature vouches for and on nothing else.** Two credentials exist: the
+gateway's identity token, which carries a whole user identity for one backend for a minute, and
+the service token one backend sends another, which carries a tenant and no user or role
+([contract](../../contracts/internal-auth.md), [ADR-0003](../../adr/0003-gateway-signed-identity.md)).
 
 Gateway filter chain for a routed request (order values in brackets):
 1. `RequestCorrelationFilter` [WebFilter, `HIGHEST_PRECEDENCE`, ahead of the security chain's
    -100] keeps a client `X-Request-Id` only if it is 1–64 characters of `[A-Za-z0-9._-]`, else
-   sets a UUID: the id is signed (step 4), and a `:` in it would shift the signed fields. It runs
+   sets a UUID, so only that shape reaches logs, backends and the identity token. It runs
    first so that every error, a 401 from security included, carries the same id: it is stored in
    the exchange attribute `REQUEST_ID_ATTRIBUTE`, which `writeErrorEnvelope` reads, and set as the
    response header at commit.
@@ -176,14 +179,16 @@ Gateway filter chain for a routed request (order values in brackets):
 3. `TenantFilter` [-100] removes every inbound header named `X-User-*`, `X-Tenant-*`, `X-Org-*`
    or `X-Internal-*` (any case), then sets `X-Tenant-Id`, `X-User-Id/-Email/-Name`,
    `X-User-Role`, `X-User-Roles` and `X-User-Clearance` from the claims. Prefix stripping, not a
-   list, because backends read headers the gateway never sets (`X-User-Department`, `X-Org-Id`);
-   a named list would let a client supply them. `X-User-Role` is the action's `role` claim when it is
+   list, so no client-chosen name in those families survives; the headers it sets feed step 4
+   and OPA, and are forwarded for traces only. `X-User-Role` is the action's `role` claim when it is
    `platform_admin`, `tenant_admin` or `tenant_user`, else `tenant_user` (`CoarseRole`). A JWT
    without a non-blank `tenant_id` gets 403 `TENANT_CLAIM_MISSING`: a fallback tenant would pool
    every such caller into one tenant's data.
-4. `InternalAuthFilter` [-99] adds `X-Internal-Service-Token` = HMAC-SHA256 of
-   `{requestId}:{tenantId}:{userId}` keyed with `INTERNAL_GATEWAY_SECRET`; without the secret
-   every request gets 503 (fail-secure).
+4. `InternalIdentityFilter` [-99] adds `X-Internal-Identity`: a JWS (ES256) over tenant, user,
+   coarse role, permissions, clearance, email, name and request id, with `aud` = the backend the
+   route names in `metadata.audience` and `exp` 60 s ahead. The private key
+   (`INTERNAL_IDENTITY_PRIVATE_KEY`) exists in the gateway only; a missing or malformed key, or a
+   route without a known audience (`RouteAudienceCheck`), stops the gateway at startup.
 5. `OpaAuthorizationFilter` [-98] asks OPA whether the caller's permissions (`X-User-Roles`)
    open the method and path, and whether a tenant path (`/api/v1/tenants/{tenant}/...`,
    `/api/v1/admin/cache/clear/{tenant}`) names the caller's own tenant. Decisions are cached
@@ -195,22 +200,30 @@ Gateway filter chain for a routed request (order values in brackets):
 7. Route filters (rate limiter), then `UpstreamCallFilter` [10001] and the proxied call
    ([Gateway edge](#gateway-edge-timeouts-breakers-actuator)).
 
-Service-to-service calls sign the tenant alone: HMAC of `:{tenantId}:`. Every backend accepts
-either form (`verify_request_token` in Python, the same pair of checks in the Kotlin
-`InternalAuthFilter`); anything else is 403 `FORBIDDEN`. Only health, metrics and API docs are
-open, plus rag-service's `/` and `/models`. That closes the network, not just the gateway: a
-container on the compose network can no longer act as a tenant by naming a user in a header.
-Every verifier refuses a `:` in the request id, tenant id or user id, because the fields are
-joined by an unescaped `:`; Zitadel user ids are numeric, and a tenant id with `:` fails closed.
-The token signs neither the role nor the other headers and never expires; header set, forms, open
-paths and limitations are in [contracts/internal-auth.md](../../contracts/internal-auth.md).
+A backend authenticates every request outside its open paths (health, metrics, API docs, plus
+rag-service's `/`) in one place: `InternalAuthFilter` in document-service and admin-service,
+`authenticate_request` (`docintel_common.internal_auth`) behind each Python service's
+`require_internal_token`.
 
-`X-User-Role` decides how far a request reaches:
+| Request carries | Verified how | Caller | Identity |
+|---|---|---|---|
+| `X-Internal-Identity` | ES256 signature against `INTERNAL_IDENTITY_PUBLIC_KEYS`; `typ`, `iss`, `aud` = this backend only, `exp`/`iat`, lifetime ≤ 5 min | GATEWAY | the token's claims |
+| `X-Internal-Service-Token` (and no identity token) | HMAC-SHA256 of `:{X-Tenant-Id}:` keyed with `INTERNAL_GATEWAY_SECRET` | SERVICE | the signed tenant; no user, role `tenant_user`, no permissions |
+| neither, or one that fails | | | 403 `FORBIDDEN`; the reason is logged, not returned |
 
-| `X-User-Role` | Postgres (RLS via `TenantContextFilter` → `app.user_role`) | analytics `/analytics/*` reads |
+After that point no identity header of the request is read. The Kotlin services continue the
+chain with `IdentityHeaderRequest`, which answers `X-Tenant-Id`, `X-User-*` and `X-Org-*` from the
+verified caller and hides the inbound values, so controllers keep their `@RequestHeader`
+parameters; the Python services pass a `VerifiedCaller`. An invalid identity token is refused
+even beside a valid service token. The log context (`tenantId`, `userId`) is `-` until
+verification succeeds.
+
+The signed coarse role decides how far a request reaches:
+
+| Role of the verified caller | Postgres (RLS via `TenantContextFilter` → `app.user_role`) | analytics `/analytics/*` reads |
 |---|---|---|
-| `platform_admin` | every policy lets it through: all tenants' rows | global aggregates |
-| anything else, or absent (service calls) | the `X-Tenant-Id` tenant only | the `X-Tenant-Id` tenant; none → 403 |
+| `platform_admin` (a GATEWAY caller only) | every policy lets it through: all tenants' rows | global aggregates |
+| anything else, and every SERVICE caller | the caller's tenant only | the caller's tenant; none → 403 |
 
 Because the gateway forwards the `role` claim, platform admins see global admin-service stats, the
 full tenant list and global analytics, not only their own tenant's. `default` is an ordinary tenant
@@ -225,17 +238,16 @@ is missing or wrong there must not open a backend, so each backend repeats the c
 | a tenant is present | Kotlin `TenantContextFilter` (after `InternalAuthFilter`, order in `FilterOrder`); Python `require_tenant` / `get_tenant_id` / `require_internal_token` | 403 `TENANT_IDENTITY_MISSING` |
 | path tenant = caller tenant, unless platform admin | admin-service `TenantScopeInterceptor`; rag-service `require_path_tenant_scope`; ingestion `authorise_vector_delete` | 403 `TENANT_SCOPE_VIOLATION` |
 | platform admin only | admin-service `@PlatformOnly` → `PlatformOnlyInterceptor` → `PlatformAccessPolicy`; rag-service `require_platform_scope` | 403 `PLATFORM_ADMIN_REQUIRED` |
-| a signed user is present | rag-service `require_user`; analytics feedback | 403 `USER_IDENTITY_MISSING` |
+| the caller has a user | rag-service `require_user`; analytics feedback; admin-service `/users/me/preferences` (`GlobalExceptionHandler.handleMissingHeader`) | 403 `USER_IDENTITY_MISSING` |
 | conversation belongs to the signed user | rag-service `src/db.py` `_find_owned`, used by every conversation function | 404, as for a missing id |
 
-The token form that verified is the caller kind: GATEWAY (a user) or SERVICE (another backend,
-which has a tenant but no user). admin-service refuses SERVICE callers on platform routes; the
-Python services drop a SERVICE caller's unsigned `X-User-Id` and run it as `tenant_user`.
+admin-service refuses SERVICE callers on platform routes; everywhere a SERVICE caller runs as
+`tenant_user` of the tenant it signed for, whatever role or user header it sends.
 A thread or task that serves no verified request has no tenant (`TenantContextHolder.NO_REQUEST`,
 the `ContextVar` defaults in rag-service `src/context.py`), which row-level security matches to no
-row; schedulers elevate to `platform_admin` explicitly. The role header is still unsigned, so
-these checks do not stop a holder of a valid internal token (open decision, §8). data-loader and analytics take the
-tenant of a write only from the verified `X-Tenant-Id`; a body `tenant_id` is ignored.
+row; schedulers elevate to `platform_admin` explicitly. data-loader and analytics take the
+tenant of a write only from the verified caller; a body `tenant_id` is ignored. What remains
+open: the service token is one shared secret without expiry or audience (open decision, §8).
 
 Per-tenant isolation behind the gateway:
 - PostgreSQL row-level security, with session variables set by `TenantAwareDataSource`;
@@ -330,14 +342,21 @@ collection.
 | `services/api-gateway/.../config/JwtDecoderConfig.kt` | the one `ReactiveJwtDecoder`: Nimbus with `exp`-required, timestamp, issuer and audience validators; JWKS fetch failure → `KeySetUnavailableException` |
 | `services/api-gateway/.../config/JwtProperties.kt` | `docintel.security.jwt.{issuer,audience,jwk-set-uri}`; blank → startup failure |
 | `services/api-gateway/.../config/CachingReactiveJwtDecoder.kt` | Caffeine cache of verified tokens keyed by hash; never serves one past `exp` |
-| `services/api-gateway/.../filter/RequestCorrelationFilter.kt` | `X-Request-Id` shape check or a fresh UUID; the one id for forwarding, signing, response header and envelopes |
+| `services/api-gateway/.../filter/RequestCorrelationFilter.kt` | `X-Request-Id` shape check or a fresh UUID; the one id for forwarding, the `rid` claim, response header and envelopes |
 | `services/api-gateway/.../filter/TenantFilter.kt` | header stripping by prefix; claims → identity headers; `TENANT_CLAIM_MISSING` |
 | `services/api-gateway/.../filter/CoarseRole.kt` | `role` claim → the three values forwarded as `X-User-Role` |
-| `services/api-gateway/.../filter/InternalAuthFilter.kt` | gateway-style token |
+| `services/api-gateway/.../filter/InternalIdentityFilter.kt`, `InternalIdentity.kt` | per-request identity token: claims from `TenantFilter`'s headers, audience from the route, `InternalIdentitySigner` |
+| `services/api-gateway/.../config/InternalIdentityProperties.kt`, `RouteAudienceCheck.kt` | private key parsed and checked at startup (P-256, never echoed); every route must name a known audience |
 | `services/api-gateway/.../error/ErrorEnvelope.kt` | `{"error":{"code","message","request_id"}}` for every gateway-emitted error |
-| `services/{document,admin}-service/.../filter/InternalAuthFilter.kt` | token required on every non-actuator, non-docs path |
-| `services/{document,admin}-service/.../tenant/TenantContextFilter.kt` | `X-Tenant-Id`, `X-User-Role`, `X-User-Id` → RLS session variables |
-| `services/data-loader/src/api/main.py`, `services/analytics-service-py/src/main.py`, `services/ingestion-service/src/api/main.py`, `services/rag-service/src/api/dependencies.py` | `require_internal_token`, a thin dependency over `verify_request_token` |
+| `services/{document,admin}-service/.../filter/InternalAuthFilter.kt` | identity token or service token required on every non-actuator, non-docs path; caller kind; verified log context |
+| `services/{document,admin}-service/.../filter/InternalIdentityVerifier.kt` | the checks of the identity token, each with a logged reason |
+| `services/{document,admin}-service/.../filter/IdentityHeaderRequest.kt` | identity header names answered from the verified caller only |
+| `services/{document,admin}-service/.../config/InternalIdentityProperties.kt` | public keys parsed at startup; the audience this service accepts |
+| `lib/docintel-common/docintel_common/internal_auth.py` | `authenticate_request`, `verify_identity_token`, `verify_service_token`, `load_identity_public_keys` for the Python services |
+| `lib/docintel-common/docintel_common/identity_testing.py` | `TestGateway`: the signer every Python service's tests use; not imported by service code |
+| `docs/contracts/internal-auth.vectors.json` + `scripts/check-identity-vector-copies.sh` | tokens the Kotlin signer and all verifiers are tested against; CI diffs the per-module copies |
+| `services/{document,admin}-service/.../tenant/TenantContextFilter.kt` | the verified tenant, role and user → RLS session variables |
+| `services/data-loader/src/api/main.py`, `services/analytics-service-py/src/main.py`, `services/ingestion-service/src/api/main.py`, `services/rag-service/src/api/dependencies.py` | `require_internal_token`, a thin dependency over `authenticate_request`; the audience constant |
 | `services/analytics-service-py/src/main.py` `_resolve_tenant` | tenant scope of aggregate reads |
 | `services/api-gateway/.../filter/OpaAuthorizationFilter.kt` | OPA call behind a circuit breaker; decision cache and its key |
 | `config/opa/policies/docintel.rego` | route → permission rules, internal-only backstop, `tenant_scope_satisfied` |

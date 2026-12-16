@@ -17,7 +17,11 @@ class Settings(BaseSettings):
     )
 
     # --- Internal auth ---
+    # HMAC key of the service token: verifies inbound, signs calls to document-service.
     internal_gateway_secret: str = Field(default="", alias="INTERNAL_GATEWAY_SECRET")
+    # Public keys the gateway's X-Internal-Identity token is verified with: comma-separated
+    # base64 SPKI DER, EC P-256. Required; the service does not start without a usable key.
+    internal_identity_public_keys: str = Field(default="", alias="INTERNAL_IDENTITY_PUBLIC_KEYS")
 
     # --- Redis Streams ---
     redis_host: str = Field(default="redis", alias="REDIS_HOST")

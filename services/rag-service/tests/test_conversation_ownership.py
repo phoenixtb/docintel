@@ -15,7 +15,8 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from docintel_common.internal_auth import compute_internal_token, compute_service_token
+from auth_headers import GATEWAY, gateway_headers
+from docintel_common.internal_auth import compute_service_token
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
@@ -127,7 +128,9 @@ def rag_sessions(
 
 @pytest.fixture
 def client(rag_sessions: None) -> Generator[TestClient, None, None]:
-    settings = Settings(internal_gateway_secret=SECRET)
+    settings = Settings(
+        internal_gateway_secret=SECRET, internal_identity_public_keys=GATEWAY.public_keys_value
+    )
     app.state.settings = settings
     app.state.llm_semaphore = asyncio.Semaphore(settings.llm_concurrency_limit)
     app.state.tracer = MagicMock()
@@ -144,13 +147,7 @@ def client(rag_sessions: None) -> Generator[TestClient, None, None]:
 
 def as_user(user: str, tenant: str = TENANT) -> dict[str, str]:
     """Headers as the gateway forwards them for this user."""
-    request_id = f"req-{user[-4:]}"
-    return {
-        "X-Request-Id": request_id,
-        "X-Tenant-Id": tenant,
-        "X-User-Id": user,
-        "X-Internal-Service-Token": compute_internal_token(request_id, tenant, user, SECRET),
-    }
+    return gateway_headers(tenant, user, request_id=f"req-{user[-4:]}")
 
 
 def as_service(tenant: str = TENANT) -> dict[str, str]:

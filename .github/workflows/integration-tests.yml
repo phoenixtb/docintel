@@ -101,6 +101,7 @@ jobs:
           sed -i "s/^INTERNAL_GATEWAY_SECRET=.*/INTERNAL_GATEWAY_SECRET=$(openssl rand -hex 32)/" .env
           sed -i "s/^QDRANT_API_KEY=.*/QDRANT_API_KEY=$(openssl rand -hex 32)/" .env
           sed -i "s/^LANGFUSE_REDIS_PASSWORD=.*/LANGFUSE_REDIS_PASSWORD=$(openssl rand -hex 32)/" .env
+          bash -c 'PROJECT_DIR="$PWD"; source scripts/lib/setup-common.sh; ensure_identity_key_pair .env'
 
       - name: Start infrastructure
         if: steps.probe.outputs.available == 'true'

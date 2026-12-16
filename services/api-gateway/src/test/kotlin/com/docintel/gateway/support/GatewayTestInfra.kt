@@ -10,7 +10,11 @@ import com.github.tomakehurst.wiremock.core.WireMockConfiguration
 import com.nimbusds.jose.JOSEObjectType
 import com.nimbusds.jose.JWSAlgorithm
 import com.nimbusds.jose.JWSHeader
+import com.nimbusds.jose.crypto.ECDSAVerifier
 import com.nimbusds.jose.crypto.RSASSASigner
+import com.nimbusds.jose.jwk.Curve
+import com.nimbusds.jose.jwk.ECKey
+import com.nimbusds.jose.jwk.gen.ECKeyGenerator
 import com.nimbusds.jose.jwk.JWKSet
 import com.nimbusds.jose.jwk.RSAKey
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator
@@ -25,6 +29,7 @@ import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry
 import java.net.ServerSocket
 import java.time.Duration
 import java.time.Instant
+import java.util.Base64
 import java.util.Date
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -41,7 +46,24 @@ import kotlin.test.assertNotNull
  */
 object GatewayTestInfra {
 
-    const val INTERNAL_SECRET = "test-internal-gateway-secret"
+    /** The gateway's identity-signing key for the test run; backends would hold the public half. */
+    val identityKey: ECKey = ECKeyGenerator(Curve.P_256).generate()
+
+    /** Base64 PKCS#8 DER, the form INTERNAL_IDENTITY_PRIVATE_KEY has. */
+    val identityPrivateKeyProperty: String =
+        Base64.getEncoder().encodeToString(identityKey.toECPrivateKey().encoded)
+
+    /**
+     * The claims of the `X-Internal-Identity` token on a request WireMock received, after
+     * checking its signature with the public half of [identityKey] as a backend does.
+     */
+    fun identityClaims(token: String?): JWTClaimsSet {
+        assertNotNull(token, "no X-Internal-Identity header was forwarded")
+        val jwt = SignedJWT.parse(token)
+        assertEquals(JWSAlgorithm.ES256, jwt.header.algorithm)
+        assertEquals(true, jwt.verify(ECDSAVerifier(identityKey.toECPublicKey())), "signature does not verify")
+        return jwt.jwtClaimsSet
+    }
 
     /** Issuer and audience the test profile requires (application-test.yml). */
     const val ISSUER = "http://idp.test"
@@ -84,7 +106,7 @@ object GatewayTestInfra {
         registry.add("spring.data.redis.port") { redis.getMappedPort(6379) }
         registry.add("docintel.security.jwt.jwk-set-uri") { "$wireMockUrl$JWKS_PATH" }
         registry.add("docintel.opa.url") { wireMockUrl }
-        registry.add("INTERNAL_GATEWAY_SECRET") { INTERNAL_SECRET }
+        registry.add("docintel.security.internal-identity.private-key") { identityPrivateKeyProperty }
         registry.add("DOCUMENT_SERVICE_URL") { wireMockUrl }
         registry.add("RAG_SERVICE_URL") { wireMockUrl }
         registry.add("ADMIN_SERVICE_URL") { wireMockUrl }

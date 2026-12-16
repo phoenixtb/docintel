@@ -20,12 +20,11 @@ class RequestContextFilter : OncePerRequestFilter() {
     ) {
         val requestId = request.getHeader("X-Request-Id")?.takeIf { it.isNotBlank() }
             ?: UUID.randomUUID().toString()
-        val tenantId  = request.getHeader("X-Tenant-Id")  ?: "-"
-        val userId    = request.getHeader("X-User-Id")    ?: "-"
 
         MDC.put("requestId", requestId)
-        MDC.put("tenantId",  tenantId)
-        MDC.put("userId",    userId)
+        // Tenant and user are unknown until InternalAuthFilter has verified them; it fills them in.
+        MDC.put("tenantId",  "-")
+        MDC.put("userId",    "-")
 
         response.setHeader("X-Request-Id", requestId)
 

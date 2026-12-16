@@ -92,7 +92,7 @@ if [ -z "${OBJECT_STORE_ACCESS_KEY:-}" ] || [ -z "${OBJECT_STORE_SECRET_KEY:-}" 
 fi
 
 # Secrets setup.sh generates into .env; an .env from before one existed lacks it.
-for _generated in QDRANT_API_KEY LANGFUSE_REDIS_PASSWORD; do
+for _generated in QDRANT_API_KEY LANGFUSE_REDIS_PASSWORD INTERNAL_IDENTITY_PRIVATE_KEY INTERNAL_IDENTITY_PUBLIC_KEYS; do
     if [ -z "${!_generated:-}" ]; then
         fail "$_generated missing from .env. Run ./scripts/setup.sh (or setup-lmforge.sh) to generate it."
     fi
