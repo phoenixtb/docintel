@@ -274,9 +274,13 @@ class RAGService:
         self,
         conversation_id: str,
         tenant_id: str,
+        user_id: str,
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         """
         Returns (history_messages, context_state).
+
+        Only the owner's conversation is read: for any other (tenant, user) the
+        repository finds nothing and the history is empty, as for an unknown id.
 
         history_messages: list sent to LLM —
             [optional system summary msg] + last VERBATIM_RECENT user/assistant turns
@@ -292,11 +296,15 @@ class RAGService:
         try:
             from ..db import get_conversation_summary_state, get_recent_messages
 
-            state = get_conversation_summary_state(conversation_id, tenant_id)
+            state = get_conversation_summary_state(
+                conversation_id, tenant_id=tenant_id, user_id=user_id
+            )
             session_summary = state["session_summary"]
             summary_upto_count = state["summary_upto_count"]
 
-            recent = get_recent_messages(conversation_id, tenant_id, limit=verbatim)
+            recent = get_recent_messages(
+                conversation_id, tenant_id=tenant_id, user_id=user_id, limit=verbatim
+            )
 
             history: list[dict[str, Any]] = []
             if session_summary:
@@ -330,14 +338,23 @@ class RAGService:
         question: str,
         answer: str,
         sources: list[dict[str, Any]],
-        tenant_id: str = "",
+        *,
+        tenant_id: str,
+        user_id: str,
         summarizer: "AnchoredSummarizer | None" = None,
     ) -> None:
         try:
             from ..db import add_message
 
-            add_message(conversation_id, "user", question, tenant_id=tenant_id)
-            add_message(conversation_id, "assistant", answer, sources=sources, tenant_id=tenant_id)
+            add_message(conversation_id, "user", question, tenant_id=tenant_id, user_id=user_id)
+            add_message(
+                conversation_id,
+                "assistant",
+                answer,
+                tenant_id=tenant_id,
+                user_id=user_id,
+                sources=sources,
+            )
         except Exception as e:
             logger.warning("Failed to persist conversation messages: %s", e)
             return
@@ -346,7 +363,7 @@ class RAGService:
             try:
                 loop = asyncio.get_running_loop()
                 asyncio.ensure_future(
-                    self._maybe_compress_history(conversation_id, tenant_id, summarizer),
+                    self._maybe_compress_history(conversation_id, tenant_id, user_id, summarizer),
                     loop=loop,
                 )
             except Exception as e:
@@ -356,6 +373,7 @@ class RAGService:
         self,
         conversation_id: str,
         tenant_id: str,
+        user_id: str,
         summarizer: "AnchoredSummarizer",
     ) -> None:
         """
@@ -376,7 +394,9 @@ class RAGService:
                 update_conversation_summary,
             )
 
-            state = get_conversation_summary_state(conversation_id, tenant_id)
+            state = get_conversation_summary_state(
+                conversation_id, tenant_id=tenant_id, user_id=user_id
+            )
             total = state["total_message_count"]
 
             if total <= threshold:
@@ -394,7 +414,8 @@ class RAGService:
 
             new_span = get_messages_slice(
                 conversation_id,
-                tenant_id,
+                tenant_id=tenant_id,
+                user_id=user_id,
                 offset=summary_upto,
                 limit=evictable_count,
             )
@@ -408,7 +429,13 @@ class RAGService:
             )
 
             new_upto = summary_upto + len(new_span)
-            update_conversation_summary(conversation_id, tenant_id, new_summary, new_upto)
+            update_conversation_summary(
+                conversation_id,
+                tenant_id=tenant_id,
+                user_id=user_id,
+                summary=new_summary,
+                upto_count=new_upto,
+            )
 
             compressed_turns = len(new_span) // 2
             add_message(
@@ -416,6 +443,7 @@ class RAGService:
                 "context_summary",
                 new_summary,
                 tenant_id=tenant_id,
+                user_id=user_id,
                 metadata={
                     "type": "context_compression",
                     "compressed_turns": compressed_turns,
@@ -858,6 +886,7 @@ class RAGService:
                 _cid_no_docs = conversation_id
                 _q_no_docs = question
                 _t_no_docs = tenant_id
+                _u_no_docs = user_id or ""
                 _txt_no_docs = no_docs_text
 
                 async def _persist_no_docs() -> None:
@@ -865,7 +894,13 @@ class RAGService:
 
                     try:
                         await _run_db(
-                            lambda: _add(_cid_no_docs, "user", _q_no_docs, tenant_id=_t_no_docs)
+                            lambda: _add(
+                                _cid_no_docs,
+                                "user",
+                                _q_no_docs,
+                                tenant_id=_t_no_docs,
+                                user_id=_u_no_docs,
+                            )
                         )
                         await _run_db(
                             lambda: _add(
@@ -873,6 +908,7 @@ class RAGService:
                                 "assistant",
                                 _txt_no_docs,
                                 tenant_id=_t_no_docs,
+                                user_id=_u_no_docs,
                                 sources=[],
                             )
                         )
@@ -1126,16 +1162,21 @@ class RAGService:
             _a = answer
             _s = sources
             _tid = tenant_id
+            _uid = user_id or ""
             _summ = summarizer
 
             async def _persist() -> None:
                 from ..db import add_message as _add
 
                 try:
-                    await _run_db(lambda: _add(_cid, "user", _q, tenant_id=_tid))
-                    await _run_db(lambda: _add(_cid, "assistant", _a, tenant_id=_tid, sources=_s))
+                    await _run_db(lambda: _add(_cid, "user", _q, tenant_id=_tid, user_id=_uid))
+                    await _run_db(
+                        lambda: _add(
+                            _cid, "assistant", _a, tenant_id=_tid, user_id=_uid, sources=_s
+                        )
+                    )
                     if _summ:
-                        await self._maybe_compress_history(_cid, _tid, _summ)
+                        await self._maybe_compress_history(_cid, _tid, _uid, _summ)
                 except Exception as e:
                     logger.warning("Failed to persist conversation: %s", e)
 
