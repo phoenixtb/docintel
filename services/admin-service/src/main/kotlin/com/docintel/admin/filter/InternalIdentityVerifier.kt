@@ -1,6 +1,5 @@
 package com.docintel.admin.filter
 
-import com.nimbusds.jose.JOSEObjectType
 import com.nimbusds.jose.JWSAlgorithm
 import com.nimbusds.jose.crypto.ECDSAVerifier
 import com.nimbusds.jwt.JWTClaimsSet
@@ -62,7 +61,8 @@ class InternalIdentityVerifier(
             return refused("not a signed JWT")
         }
         if (jwt.header.algorithm != JWSAlgorithm.ES256) return refused("algorithm is not ES256")
-        if (jwt.header.type != JOSEObjectType(TOKEN_TYPE)) return refused("token type is not $TOKEN_TYPE")
+        // Compared as a string: Nimbus compares token types without regard to case.
+        if (jwt.header.type?.type != TOKEN_TYPE) return refused("token type is not $TOKEN_TYPE")
         if (jwt.header.criticalParams?.isNotEmpty() == true) return refused("critical header parameters")
 
         val signed = verifiers.any {
@@ -74,16 +74,28 @@ class InternalIdentityVerifier(
         }
         if (!signed) return refused("signature matches no configured key")
 
-        val claims = try {
-            jwt.jwtClaimsSet
-        } catch (e: java.text.ParseException) {
-            return refused("claims are not a JSON object")
-        }
+        val payload = jwt.payload.toJSONObject() ?: return refused("claims are not a JSON object")
+        if (!hasContractTypes(payload)) return refused("a claim has the wrong type")
         return try {
-            checkClaims(claims)
+            checkClaims(jwt.jwtClaimsSet)
         } catch (e: java.text.ParseException) {
             refused("a claim has the wrong type")
         }
+    }
+
+    /**
+     * The JSON types the contract fixes, checked on the payload as it was signed. Nimbus's typed
+     * accessors are more lenient than the Python verifier (a numeric `sub` becomes a string, a
+     * fractional time is truncated, a null list is an empty one); both verifiers must refuse the
+     * same tokens, so the leniency is closed here.
+     */
+    private fun hasContractTypes(payload: Map<String, Any?>): Boolean {
+        fun wholeSeconds(name: String) = payload[name].let { it == null || it is Long || it is Int }
+        val subject = payload["sub"]
+        val roles = payload[CLAIM_ROLES]
+        return wholeSeconds("iat") && wholeSeconds("exp") &&
+            (subject == null || subject is String) &&
+            (!payload.containsKey(CLAIM_ROLES) || (roles is List<*> && roles.all { it is String }))
     }
 
     private fun checkClaims(claims: JWTClaimsSet): IdentityVerification {

@@ -172,16 +172,18 @@ class TestFeedbackEventIngestion:
         row = mock_clickhouse.insert.call_args.args[1][0]
         assert (row[1], row[2]) == ("alpha", "u1")
 
+    # Credentials are built inside the test: a token signed at collection time would have
+    # expired by the time a slow run reaches it.
     @pytest.mark.parametrize(
-        "headers",
-        [service_headers("alpha"), gateway_headers("alpha", user_id="")],
+        "credential",
+        [lambda: service_headers("alpha"), lambda: gateway_headers("alpha", user_id="")],
         ids=["service", "gateway-without-user"],
     )
-    def test_feedback_without_a_signed_user_is_refused(self, client, mock_clickhouse, headers):
+    def test_feedback_without_a_signed_user_is_refused(self, client, mock_clickhouse, credential):
         # The body names a user; only the signed identity counts.
         payload = {"query_id": "q1", "user_id": "u1", "liked": True}
 
-        resp = client.post("/events/feedback", json=payload, headers=headers)
+        resp = client.post("/events/feedback", json=payload, headers=credential())
 
         assert resp.status_code == 403
         assert resp.json()["error"]["code"] == "USER_IDENTITY_MISSING"
@@ -653,19 +655,17 @@ class TestInternalToken:
         assert mock_clickhouse.query.call_args.kwargs.get("parameters") == {"tenant_id": "alpha"}
 
     @pytest.mark.parametrize(
-        "headers",
-        [
-            gateway_headers("alpha", role="tenant_user") | {"X-User-Role": "platform_admin"},
-            service_headers("alpha") | {"X-User-Role": "platform_admin"},
-        ],
+        "credential",
+        [lambda: gateway_headers("alpha", role="tenant_user"), lambda: service_headers("alpha")],
         ids=["gateway-user", "service"],
     )
     def test_a_role_header_nobody_signed_does_not_widen_the_scope(
-        self, client, mock_clickhouse, headers
+        self, client, mock_clickhouse, credential
     ):
         result = MagicMock()
         result.first_row = (0, 0, 0.0)
         mock_clickhouse.query.return_value = result
+        headers = credential() | {"X-User-Role": "platform_admin"}
         resp = client.get("/analytics/queries/summary", headers=headers)
         assert resp.status_code == 200
         assert mock_clickhouse.query.call_args.kwargs.get("parameters") == {"tenant_id": "alpha"}

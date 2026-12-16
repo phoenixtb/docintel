@@ -56,14 +56,20 @@ token is refused unless every row holds, checked in this order:
 | size | longer than 8192 characters |
 | shape | not a three-part compact JWS |
 | `alg` | anything but `ES256` (so `none`, and HMAC keyed with the public key, never reach a key) |
-| `typ` | anything but `docintel-identity+jwt` (a user's access token is not an identity token) |
+| `typ` | anything but `docintel-identity+jwt`, compared exactly, case included (a user's access token is not an identity token) |
 | `crit` | present and non-empty |
 | signature | matches none of the configured public keys |
 | `iss` | not `docintel-gateway` |
 | `aud` | not exactly this backend: a string equal to its name, or a one-element array holding it |
-| `iat`, `exp` | missing or not a number; `exp` ≤ now − 5 s; `iat` > now + 5 s; `exp` − `iat` > 300 s |
+| payload | not a JSON object; a member name repeated; `NaN` or `Infinity` anywhere |
+| `iat`, `exp` | missing or not an integer (whole epoch seconds; a fraction is refused, not rounded); `exp` ≤ now − 5 s; `iat` > now + 5 s; `exp` − `iat` > 300 s |
 | `role` | missing or blank |
-| types | `tenant`, `sub`, `role`, `clearance`, `email`, `name`, `rid` not a string; `roles` not an array of strings |
+| types | `tenant`, `sub`, `role`, `clearance`, `email`, `name`, `rid` present and not a string; `roles` present and not an array of strings (`null` included) |
+
+The table holds for both implementations: where a library is more lenient than a row (Nimbus
+turns a numeric `sub` into a string and truncates a fractional time; `json.loads` keeps the last
+of two members and reads `NaN`), the verifier checks the signed payload itself. The payload row
+is checked after the signature and reported as the same refusal.
 
 A token without `tenant` verifies and yields an empty tenant, which the backend then refuses with
 `TENANT_IDENTITY_MISSING` (below), so the two failures keep different codes.
@@ -77,7 +83,7 @@ A token without `tenant` verifies and yields an empty tenant, which the backend 
 
 `scripts/setup.sh` generates the pair (`ensure_identity_key_pair`) and compose refuses to start
 without either. The gateway and every backend validate their key at startup and do not start
-with a missing or malformed one. The list holds more than one key only during a rotation
+with a missing or malformed one, or one on another curve (secp256k1 included). The list holds more than one key only during a rotation
 (runbook: `docs/dev/mental-model/gotchas-and-runbook.md`).
 
 ### Test vectors
@@ -157,9 +163,12 @@ records which request the token was issued for and is not compared with the head
   caller or a token without `sub`. In rag-service these are the conversation routes, a query that
   names a `conversation_id` and `DELETE /internal/user-settings-cache`; in analytics-service-py,
   `POST /events/feedback`; in admin-service, `/internal/users/me/preferences`.
-- **A SERVICE caller is the least privileged caller of its tenant.** It is refused on
-  admin-service platform routes, cannot name another tenant in a path, and cannot assign roles.
-  The one exception is a route written for services: rag-service
+- **A SERVICE caller has a tenant and nothing else**: wherever a backend decides on a role, a
+  permission, a clearance or a user, it gets the lowest answer. It is refused on admin-service
+  platform routes, cannot name another tenant in a path, and cannot assign roles. It is not
+  refused on tenant routes for its own tenant, whatever the operation: backends leave the
+  question of which role may perform an operation to OPA at the gateway, which a service call
+  does not pass (see Limitations). One route is written for services only: rag-service
   `DELETE /internal/conversations/tenant` accepts only a SERVICE caller (403
   `SERVICE_CALLER_REQUIRED`), and rag-service's path-tenant and platform checks let a SERVICE
   caller through because the calling backend has already authorised the operation.
@@ -210,10 +219,15 @@ and `code` only.
   `jti` and no replay cache.
 - **The service token is unchanged**: a constant bearer secret per tenant, without expiry or
   audience, computed from one secret that all six backends hold. Any backend, or anyone who
-  reads `INTERNAL_GATEWAY_SECRET`, can act as a service for any tenant at any backend. Since a
-  SERVICE caller is now the least privileged caller with no user, this no longer yields
-  `platform_admin`, but it still yields every tenant's data on tenant routes. Replacing it with
-  per-service signed tokens is the next change (ADR-0003, "Not decided here").
+  reads `INTERNAL_GATEWAY_SECRET`, can act as a service for any tenant at any backend. Such a
+  caller has no user and no platform role, so platform routes and user-owned data
+  (conversations, preferences) are closed to it. Tenant routes are not, and they include writes
+  a tenant user could not make through the gateway: admin-service tenant settings, model
+  profiles, the tenant's user list and its cache; document-service `DELETE
+  /internal/documents/all`; rag-service `DELETE /internal/conversations/tenant`. admin-service
+  has no service callers today and accepts them all the same. Replacing the token with
+  per-service signed tokens, so that each backend names the services it accepts, is the next
+  change (ADR-0003, "Not decided here").
 - **The private key sits in `.env` and in the gateway container's environment.** Anyone who can
   read either can sign any identity for any backend. A secret manager is a deployment decision
   outside this repository.

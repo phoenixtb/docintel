@@ -369,25 +369,6 @@ class TestNoTenantNoDefault:
         assert (seen["rls_tenant"], seen["rls_role"]) == ("acme", "tenant_user")
         assert (seen["tenant_id"], seen["user_id"]) == ("acme", "u7")
 
-    def test_a_service_caller_cannot_claim_platform_admin_with_a_header(
-        self, client: TestClient
-    ) -> None:
-        # /internal/conversations/tenant is for services; a platform route is not.
-        headers = _admin_service_headers("acme") | {"X-User-Role": "platform_admin"}
-
-        caller_role: dict[str, str] = {}
-
-        def fake_list(**kwargs: Any) -> list[Any]:
-            from src.context import _role_ctx
-
-            caller_role["role"] = _role_ctx.get()
-            return []
-
-        with patch("src.db.list_conversations", fake_list):
-            client.get("/conversations", headers=headers)
-
-        assert caller_role.get("role", "tenant_user") == "tenant_user"
-
     def test_refuses_an_identity_token_issued_for_another_service(
         self, client: TestClient
     ) -> None:

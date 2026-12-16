@@ -155,9 +155,4 @@ class InternalIdentityFilterTest {
     fun `toString never reveals the key`() {
         assertFalse(base64(key) in properties.toString())
     }
-
-    @Test
-    fun `runs after TenantFilter and before OPA`() {
-        assertEquals(-99, filter.order)
-    }
 }

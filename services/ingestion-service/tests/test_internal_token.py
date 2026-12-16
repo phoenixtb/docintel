@@ -177,18 +177,20 @@ def test_a_verified_request_without_a_tenant_is_refused(
     stores["document"].assert_not_called()
 
 
+# Credentials are built inside the test: a token signed at collection time would have
+# expired by the time a slow run reaches it.
 @pytest.mark.parametrize(
-    "headers",
-    [document_service_headers("default"), gateway_headers("default")],
+    "credential",
+    [lambda: document_service_headers("default"), lambda: gateway_headers("default")],
     ids=["service", "gateway"],
 )
 @pytest.mark.parametrize(
     "path", ["/vectors/acme", f"/vectors/acme/{uuid.uuid4()}"]
 )
 def test_a_caller_of_tenant_default_cannot_delete_another_tenants_vectors(
-    client: TestClient, stores, path: str, headers: dict[str, str]
+    client: TestClient, stores, path: str, credential
 ) -> None:
-    response = client.delete(path, headers=headers)
+    response = client.delete(path, headers=credential())
 
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "TENANT_SCOPE_VIOLATION"

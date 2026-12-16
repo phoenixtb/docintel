@@ -21,7 +21,7 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 | Identity headers | `X-Tenant-*`, `X-User-*`, `X-Org-*`: stripped from client requests and set only by the gateway's `TenantFilter` |
 | Identity token | `X-Internal-Identity`: the JWS (ES256) the gateway signs per forwarded request with the user's whole identity, for one backend, valid 60 s; see `contracts/internal-auth.md` |
 | Service token | `X-Internal-Service-Token`: HMAC over the tenant that one backend sends another; proves a tenant, no user and no role |
-| Caller kind | GATEWAY (authenticated by the identity token: a user) or SERVICE (by the service token: another backend, least privileged) |
+| Caller kind | GATEWAY (authenticated by the identity token: a user) or SERVICE (by the service token: another backend acting for a tenant: no user, no permissions, role `tenant_user`) |
 | Audience | the backend an identity token is for (`aud`); set per gateway route in `metadata.audience`, accepted only by that backend |
 | Coarse role | `platform_admin`, `tenant_admin` or `tenant_user`; the access token's `role` claim, signed into the identity token, used by RLS and analytics scoping |
 | Permission | fine-grained right such as `admin.tenants.settings:rw` that a coarse role expands to (`GROUP_ROLES`); the identity token's `roles` claim and OPA's `input.user.roles` |

@@ -1,6 +1,7 @@
 package com.docintel.document.config
 
 import com.docintel.document.filter.InternalIdentityVerifier
+import com.nimbusds.jose.jwk.Curve
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
@@ -34,13 +35,15 @@ class InternalIdentityProperties(publicKeys: String = "") {
 
     private fun parse(index: Int, encoded: String): ECPublicKey {
         val key = try {
-            KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(Base64.getDecoder().decode(encoded)))
+            KeyFactory.getInstance("EC")
+                .generatePublic(X509EncodedKeySpec(Base64.getDecoder().decode(encoded))) as ECPublicKey
         } catch (e: Exception) {
             throw IllegalArgumentException(
                 "internal.identity.public-keys[$index] is not a base64 SPKI DER EC public key", e,
             )
-        } as ECPublicKey
-        require(key.params.curve.field.fieldSize == 256) {
+        }
+        // The named curve, not its size: secp256k1 is 256 bits too and verifies no ES256 token.
+        require(Curve.forECParameterSpec(key.params) == Curve.P_256) {
             "internal.identity.public-keys[$index] is not a P-256 key"
         }
         return key

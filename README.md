@@ -170,7 +170,8 @@ someone deciding whether to reuse this code:
   a token the gateway signs per request with a key only it holds (one backend, 60 seconds), and
   backends ignore identity headers. Calls between backends, however, use one HMAC secret that
   all six hold, without expiry or audience: a compromised backend can act for any tenant at the
-  others, as its least privileged caller. The gateway's private key lives in `.env`
+  others: without a user or a platform role, but with every tenant-level operation, deletes
+  included. The gateway's private key lives in `.env`
   ([contract](docs/contracts/internal-auth.md), [ADR-0003](docs/adr/0003-gateway-signed-identity.md)).
 - **The semantic cache is tenant-scoped, not user-scoped.** An answer built from restricted chunks
   can be served from cache to another user of the same tenant with lower clearance.

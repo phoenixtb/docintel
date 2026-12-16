@@ -154,6 +154,9 @@ jobs:
       - name: Compose exposure tests (published ports, required secrets)
         run: uv run --no-project --with pytest --with pyyaml pytest -v tests/scripts/test_compose_exposure.py
 
+      - name: Internal identity wiring (who holds which key, route audiences)
+        run: uv run --no-project --with pytest --with pyyaml pytest -v tests/scripts/test_internal_identity_wiring.py
+
       - name: Compose network membership
         run: uv run --no-project --with pytest --with pyyaml pytest -v tests/scripts/test_compose_networks.py
 

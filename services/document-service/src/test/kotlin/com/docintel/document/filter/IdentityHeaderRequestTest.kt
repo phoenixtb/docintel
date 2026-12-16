@@ -56,6 +56,21 @@ class IdentityHeaderRequestTest {
     }
 
     @Test
+    fun `answers the typed header accessors from the verified identity too`() {
+        val inbound = MockHttpServletRequest().apply {
+            addHeader("X-User-Level", "9")
+            addHeader("X-Tenant-Since", "Wed, 16 Dec 2026 10:00:00 GMT")
+            addHeader("Content-Length", "12")
+        }
+
+        val request = IdentityHeaderRequest(inbound, mapOf("X-Tenant-Id" to "tenant-a"))
+
+        assertEquals(-1, request.getIntHeader("X-User-Level"))
+        assertEquals(-1L, request.getDateHeader("X-Tenant-Since"))
+        assertEquals(12, request.getIntHeader("Content-Length"))
+    }
+
+    @Test
     fun `passes every other header through`() {
         val request = IdentityHeaderRequest(inbound(), IdentityHeaderRequest.of(identity))
 

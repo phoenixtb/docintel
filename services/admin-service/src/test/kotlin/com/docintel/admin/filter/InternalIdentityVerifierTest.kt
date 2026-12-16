@@ -174,6 +174,33 @@ class InternalIdentityVerifierTest {
     }
 
     @Test
+    fun `refuses the JSON types the Python verifier refuses, which Nimbus would convert`() {
+        val base = claims().toJSONObject()
+
+        assertRefused(signedPayload(base + ("sub" to 123)), "a claim has the wrong type")
+        assertRefused(signedPayload(base + ("roles" to null)), "a claim has the wrong type")
+        assertRefused(signedPayload(base + ("roles" to listOf("documents:read", 7))), "a claim has the wrong type")
+        assertRefused(signedPayload(base + ("exp" to (base["exp"] as Long) + 0.5)), "a claim has the wrong type")
+        assertRefused(signedPayload(base + ("iat" to "now")), "a claim has the wrong type")
+    }
+
+    @Test
+    fun `refuses a token type that differs only in case`() {
+        assertRefused(
+            TestIdentity.sign(claims(), type = "DOCINTEL-IDENTITY+JWT"),
+            "token type is not docintel-identity+jwt",
+        )
+    }
+
+    /** A token over exactly this payload: JWTClaimsSet.Builder would normalise the odd types away. */
+    private fun signedPayload(payload: Map<String, Any?>): String {
+        val header = JWSHeader.Builder(JWSAlgorithm.ES256)
+            .type(com.nimbusds.jose.JOSEObjectType("docintel-identity+jwt")).build()
+        return JWSObject(header, Payload(ObjectMapper().writeValueAsString(payload)))
+            .apply { sign(ECDSASigner(TestIdentity.gatewayKey)) }.serialize()
+    }
+
+    @Test
     fun `refuses a JWT of another type, such as a user's access token`() {
         assertRefused(TestIdentity.sign(claims(), type = "JWT"), "token type is not docintel-identity+jwt")
         assertRefused(TestIdentity.sign(claims(), type = null), "token type is not docintel-identity+jwt")

@@ -28,6 +28,13 @@ class IdentityHeaderRequest(
         if (isIdentityHeader(name)) Collections.enumeration(listOfNotNull(identity[name.lowercase()]))
         else super.getHeaders(name)
 
+    override fun getIntHeader(name: String): Int =
+        if (isIdentityHeader(name)) identity[name.lowercase()]?.toInt() ?: -1 else super.getIntHeader(name)
+
+    /** No identity header is a date; the inbound value is hidden like any other. */
+    override fun getDateHeader(name: String): Long =
+        if (isIdentityHeader(name)) -1 else super.getDateHeader(name)
+
     override fun getHeaderNames(): Enumeration<String> {
         val passedThrough = super.getHeaderNames().asSequence().filterNot { isIdentityHeader(it) }
         return Collections.enumeration((passedThrough + identity.keys).toList())

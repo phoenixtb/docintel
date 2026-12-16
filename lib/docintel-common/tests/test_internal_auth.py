@@ -229,11 +229,38 @@ def test_refuses_a_token_without_a_role():
         {"sub": 7},
         {"exp": "tomorrow"},
         {"iat": True},
+        {"exp": NOW + 60.5},
+        {"roles": None},
         {"clearance": {"level": "secret"}},
     ],
 )
 def test_refuses_a_claim_of_the_wrong_type(wrong):
     assert refusal(GATEWAY.sign(claims() | wrong)) == "a claim has the wrong type"
+
+
+@pytest.mark.parametrize("never", [float("nan"), float("inf")])
+def test_refuses_an_expiry_that_is_not_a_json_number_and_would_never_pass(never):
+    # NaN compares false against every time: read as a number it would never expire.
+    assert refusal(GATEWAY.sign(claims() | {"exp": never})) == "claims are not a JSON object"
+
+
+def test_refuses_an_expiry_too_large_for_a_float_without_raising():
+    assert refusal(GATEWAY.sign(claims() | {"iat": 10**400, "exp": 10**400})) == (
+        "issued in the future"
+    )
+
+
+def test_refuses_a_payload_that_names_a_claim_twice():
+    # json.loads would keep the second role; the Kotlin verifiers refuse the token.
+    payload = json.dumps(claims())[:-1] + ', "role": "platform_admin"}'
+    token = jwt.PyJWS().encode(
+        payload.encode(),
+        GATEWAY.private_key,
+        algorithm="ES256",
+        headers={"typ": "docintel-identity+jwt"},
+    )
+
+    assert refusal(token) == "claims are not a JSON object"
 
 
 def test_uses_the_wall_clock_when_no_time_is_given():

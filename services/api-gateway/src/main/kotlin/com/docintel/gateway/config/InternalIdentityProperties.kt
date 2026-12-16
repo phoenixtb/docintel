@@ -1,5 +1,6 @@
 package com.docintel.gateway.config
 
+import com.nimbusds.jose.jwk.Curve
 import org.springframework.boot.context.properties.ConfigurationProperties
 import java.security.KeyFactory
 import java.security.interfaces.ECPrivateKey
@@ -41,7 +42,8 @@ data class InternalIdentityProperties(
                 "docintel.security.internal-identity.private-key is not a base64 PKCS#8 EC private key"
             )
         }
-        require(signingKey.params.curve.field.fieldSize == 256) {
+        // The named curve, not its size: secp256k1 is 256 bits too and cannot sign ES256.
+        require(Curve.forECParameterSpec(signingKey.params) == Curve.P_256) {
             "docintel.security.internal-identity.private-key must be a P-256 key"
         }
     }

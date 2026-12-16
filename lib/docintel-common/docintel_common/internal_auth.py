@@ -19,6 +19,7 @@ import base64
 import binascii
 import hashlib
 import hmac as _hmac
+import json
 import os
 import time
 from collections.abc import Mapping, Sequence
@@ -174,12 +175,41 @@ def _verified_claims(token: str, public_keys: Sequence[ec.EllipticCurvePublicKey
     }
     for key in public_keys:
         try:
-            return jwt.decode(token, key, algorithms=[ALGORITHM], options=signature_only)
+            jwt.decode(token, key, algorithms=[ALGORITHM], options=signature_only)
         except jwt.InvalidSignatureError:
             continue
         except jwt.InvalidTokenError as e:
             raise CallerRefused("claims are not a JSON object") from e
+        return _strict_claims(token)
     raise CallerRefused("signature matches no configured key")
+
+
+def _strict_claims(token: str) -> dict:
+    """
+    The signed payload, parsed without the leniency of json.loads: a repeated member
+    name and the non-JSON literals NaN and Infinity refuse the token. The Kotlin
+    verifiers' parser refuses both, and the two must refuse the same tokens; an `exp`
+    of NaN would also compare false against every time and so never expire.
+    """
+
+    def unique(pairs: list[tuple[str, object]]) -> dict:
+        members = dict(pairs)
+        if len(members) != len(pairs):
+            raise ValueError("repeated member name")
+        return members
+
+    def not_json(literal: str) -> float:
+        raise ValueError(f"{literal} is not JSON")
+
+    segment = token.split(".")[1]
+    try:
+        raw = base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4))
+        claims = json.loads(raw, object_pairs_hook=unique, parse_constant=not_json)
+    except (ValueError, RecursionError) as e:
+        raise CallerRefused("claims are not a JSON object") from e
+    if not isinstance(claims, dict):
+        raise CallerRefused("claims are not a JSON object")
+    return claims
 
 
 def _caller_from_claims(claims: dict, audience: str, now: float) -> VerifiedCaller:
@@ -220,13 +250,18 @@ def _caller_from_claims(claims: dict, audience: str, now: float) -> VerifiedCall
     )
 
 
-def _timestamp(claims: dict, name: str) -> float:
+def _timestamp(claims: dict, name: str) -> int:
+    """
+    Whole epoch seconds, as the gateway writes them. A fraction is refused instead of
+    rounded: the Kotlin verifiers would truncate it, and the two must agree at the
+    boundaries. An int has no upper bound here and compares exactly.
+    """
     value = claims.get(name)
     if value is None:
         raise CallerRefused(f"no {name}")
-    if isinstance(value, bool) or not isinstance(value, int | float):
+    if isinstance(value, bool) or not isinstance(value, int):
         raise CallerRefused("a claim has the wrong type")
-    return float(value)
+    return value
 
 
 def _optional_string(claims: dict, name: str) -> str | None:

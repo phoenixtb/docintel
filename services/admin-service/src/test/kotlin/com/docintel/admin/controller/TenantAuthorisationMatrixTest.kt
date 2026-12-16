@@ -123,8 +123,9 @@ enum class TestCaller(val tenantId: String, val role: String, val viaGateway: Bo
 
     /**
      * A service token for tenant A beside a role header that claims platform_admin. Nothing
-     * signs the header, so it is not read: the service is the least privileged caller of
-     * tenant A, and it has no user.
+     * signs the header, so it is not read: the service has tenant A, the role tenant_user
+     * and no user. Tenant routes of A stay open to it; which role may do what there is OPA's
+     * decision at the gateway, which a service call does not pass.
      */
     SERVICE_FOR_A("tenant-a", "platform_admin", viaGateway = false),
 }

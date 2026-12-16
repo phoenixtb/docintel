@@ -144,7 +144,7 @@ public_key_of() {
 
 @test "the identity private key does not leave .env readable by others" {
     setup_common_env > /dev/null
-    local mode; mode=$(stat -f '%Lp' "$PROJECT_DIR/.env" 2>/dev/null || stat -c '%a' "$PROJECT_DIR/.env")
+    local mode; mode=$(stat -c '%a' "$PROJECT_DIR/.env" 2>/dev/null || stat -f '%Lp' "$PROJECT_DIR/.env")
     [ "$mode" = "600" ]
 }
 

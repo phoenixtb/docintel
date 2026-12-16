@@ -63,6 +63,23 @@ class GatewayIntegrationTest {
     @Autowired
     private lateinit var circuitBreakers: CircuitBreakerRegistry
 
+    @Autowired
+    private lateinit var tenantFilter: com.docintel.gateway.filter.TenantFilter
+
+    @Autowired
+    private lateinit var identityFilter: com.docintel.gateway.filter.InternalIdentityFilter
+
+    @Autowired
+    private lateinit var opaFilter: com.docintel.gateway.filter.OpaAuthorizationFilter
+
+    @Test
+    fun `signs the identity after TenantFilter has set it and before OPA can refuse the request`() {
+        // TenantFilter strips client-sent x-internal-* and sets the identity headers the token is
+        // built from; a signer that ran first would sign what the client sent.
+        assertTrue(tenantFilter.order < identityFilter.order, "TenantFilter must run first")
+        assertTrue(identityFilter.order < opaFilter.order, "OPA runs after the signer")
+    }
+
     @BeforeEach
     fun setUp() {
         GatewayTestInfra.resetStubs()

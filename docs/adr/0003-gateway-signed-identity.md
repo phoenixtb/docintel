@@ -34,9 +34,12 @@ with the secret:
 5. **Backends take identity from the verified token and from nowhere else.** document-service
    and admin-service wrap the request so identity header names answer from the token; the Python
    services read a `VerifiedCaller`. Identity headers on the request are not read.
-6. **A service-to-service caller is the least privileged caller of the tenant it signed for**:
-   no user, role `tenant_user`, no permissions. Its token (the HMAC over the tenant) is unchanged
-   in this decision.
+6. **A service-to-service caller carries a tenant and nothing else**: no user, role
+   `tenant_user`, no permissions, so every backend decision on a role, a permission, a clearance
+   or a user gives it the lowest answer. It is not confined beyond that: which operations a role
+   may perform on a tenant route is decided by OPA at the gateway, which a service call does not
+   pass, so a backend's tenant routes are open to it for the tenant it signed. Its token (the
+   HMAC over the tenant) is unchanged in this decision.
 7. **The gateway-form HMAC is removed**, not kept as a fallback, and the gateway no longer holds
    the shared secret.
 8. **Signer and verifiers are tied by committed test vectors**, since the signer is Kotlin
@@ -60,7 +63,8 @@ with the secret:
 - **A forged or altered role, permission, clearance, tenant or user header has no effect**, at
   any backend, from any caller.
 - **A compromised backend can no longer impersonate users.** It can still send the service
-  token, which now yields only the least privileged caller of a tenant.
+  token, which yields no user, no permission and no platform role, but still every tenant
+  route of every backend for any tenant it names (contract, "Limitations").
 - **New required configuration.** `INTERNAL_IDENTITY_PRIVATE_KEY` (gateway) and
   `INTERNAL_IDENTITY_PUBLIC_KEYS` (backends); `scripts/setup.sh` generates both, and neither the
   gateway nor a backend starts without its key.

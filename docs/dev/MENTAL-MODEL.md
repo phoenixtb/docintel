@@ -96,7 +96,7 @@ later stages react to.** Every hop into an object (upload, ingest, delete) carri
 |---|---|
 | S3 API as the storage contract; VersityGW bundled; vendor names out of contracts | [ADR-0001](../adr/0001-object-storage-versitygw.md) |
 | Python images install exactly `uv.lock`; torch family from the hardware index | [ADR-0002](../adr/0002-python-images-from-lockfiles.md) |
-| The gateway signs the whole identity per request (ES256), for one backend, with a key only it holds; backends act on the verified identity only; a service caller is least privileged | [ADR-0003](../adr/0003-gateway-signed-identity.md), [contracts/internal-auth.md](../contracts/internal-auth.md) |
+| The gateway signs the whole identity per request (ES256), for one backend, with a key only it holds; backends act on the verified identity only; a service caller has a tenant and no user, role or permission | [ADR-0003](../adr/0003-gateway-signed-identity.md), [contracts/internal-auth.md](../contracts/internal-auth.md) |
 | admin-service writes to Zitadel with its own account (`IAM_ORG_MANAGER`); docintel-actions keeps the read-only one; each container loads only its env file | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#identity-provider-accounts), §3 Config and secrets |
 | A tenant's org is the one created with the org id admin-service reserved for it; any other org of that name is refused; public org and user sign-up are off | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#tenant-lifecycle-and-user-list), §3 Tenancy and internal auth |
 | Token roles come only from active grants on the DocIntel project; a role change on a deactivated grant is refused, not reactivated | `config/zitadel/actions-v2/main.py` docstring, [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#token-roles), §3 Tenancy and internal auth |
@@ -131,8 +131,10 @@ Open decisions:
   Generating every secret at setup, and how demo users then get their passwords, is undecided.
 - **The service-to-service token is one shared secret.** Backends authenticate each other with
   an HMAC over the tenant under `INTERNAL_GATEWAY_SECRET`, which all six hold: no expiry, no
-  audience, and any backend can act as a service for any tenant at any other. Such a caller is
-  the least privileged one of that tenant and has no user (§3 Tenancy and internal auth). A key
+  audience, and any backend can act as a service for any tenant at any other. Such a caller
+  has no user and no platform role, but every tenant route is open to it, tenant settings and
+  delete-all included, because the per-operation role check is OPA's at the gateway
+  ([contract](../contracts/internal-auth.md#limitations)). A key
   pair per service, with the token format the gateway already uses, is the candidate
   ([ADR-0003](../adr/0003-gateway-signed-identity.md), "Not decided here").
 - **Where the gateway's private key lives outside development.** It is a line in `.env` and an
