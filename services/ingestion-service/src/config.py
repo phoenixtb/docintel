@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings
 
 
@@ -67,7 +67,7 @@ class Settings(BaseSettings):
 
     # --- Ingestion pipeline ---
     # Maximum concurrent documents processed (asyncio.Semaphore + ProcessPoolExecutor size)
-    docling_max_workers: int = Field(default=2, alias="DOCLING_MAX_WORKERS")
+    docling_max_workers: int = Field(default=2, ge=1, alias="DOCLING_MAX_WORKERS")
 
     # Pages per shard for memory-bounded PDF processing (Phase 3)
     docling_shard_pages: int = Field(default=25, alias="DOCLING_SHARD_PAGES")
@@ -85,6 +85,28 @@ class Settings(BaseSettings):
     redis_host: str = Field(default="redis", alias="REDIS_HOST")
     redis_port: int = Field(default=6379, alias="REDIS_PORT")
     redis_password: str | None = Field(default=None, alias="REDIS_PASSWORD")
+
+    # documents.ready consumer (ADR-0006). An entry is delivered at most this many times;
+    # the last failure marks the document FAILED and moves the entry to documents.ready.dlq.
+    stream_max_deliveries: int = Field(default=3, ge=1, le=20, alias="STREAM_MAX_DELIVERIES")
+    # Entries in flight are refreshed this often; one not refreshed for
+    # stream_claim_idle_s belongs to a worker that stopped, or failed and is to be retried.
+    stream_heartbeat_s: float = Field(default=20.0, gt=0, alias="STREAM_HEARTBEAT_S")
+    stream_claim_idle_s: float = Field(default=120.0, gt=0, alias="STREAM_CLAIM_IDLE_S")
+    stream_claim_every_s: float = Field(default=30.0, gt=0, alias="STREAM_CLAIM_EVERY_S")
+    # A document still running after this long loses its heartbeat (hung parser): the entry is
+    # delivered again and, after the last delivery, the document is FAILED.
+    stream_document_deadline_s: float = Field(default=7200.0, gt=0, alias="STREAM_DOCUMENT_DEADLINE_S")
+
+    @model_validator(mode="after")
+    def _heartbeat_well_inside_claim_idle(self) -> "Settings":
+        # One missed heartbeat must not be enough to lose an entry that is being worked on.
+        if self.stream_heartbeat_s * 3 > self.stream_claim_idle_s:
+            raise ValueError("STREAM_CLAIM_IDLE_S must be at least three times STREAM_HEARTBEAT_S")
+        # Shorter than the claim time, every document would lose its entry while being worked on.
+        if self.stream_document_deadline_s <= self.stream_claim_idle_s:
+            raise ValueError("STREAM_DOCUMENT_DEADLINE_S must be longer than STREAM_CLAIM_IDLE_S")
+        return self
 
     # Disable stream consumer in local dev / tests
     stream_consumer_enabled: bool = Field(default=True, alias="STREAM_CONSUMER_ENABLED")

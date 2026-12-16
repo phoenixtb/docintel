@@ -43,9 +43,10 @@ sequenceDiagram
    and publishes `documents.progress` on the way and `ingestion.complete` at the end.
 7. `DocumentProgressConsumer` forwards progress to SSE and restarts the document's stale window
    (`touchProcessing`, at most one write per 30 s per document). `IngestionCompleteConsumer` moves
-   PROCESSING to COMPLETED or FAILED, and FAILED to COMPLETED (ingestion-service reports a
-   failure, leaves the message unacked, and the redelivery may succeed); any other current
-   status leaves the row alone.
+   PROCESSING to COMPLETED or FAILED, and FAILED to COMPLETED (a document failed by the
+   sweeper's attempt limit can still be completed by an ingestion that was running); any other
+   current status leaves the row alone. ingestion-service reports FAILED once, after its last
+   delivery (§3 Messaging).
 8. `PendingDocumentSweeper` (every 5 min) claims PENDING/PROCESSING documents untouched for
    `docintel.ingestion.stale-after` and queues them again (a new outbox row replaces a waiting
    one); after `max-attempts` queueings it fails the document instead.
@@ -56,8 +57,9 @@ sequenceDiagram
 | Redis down during upload | upload succeeds; the event waits in `document_outbox` and is published when Redis returns |
 | the registering transaction fails after the PUT | the object stays at its content-addressed key; the same upload overwrites it |
 | object missing at ingest | `FAILED` + ack, no retry (`ObjectNotFoundError`) |
-| other object-store / pipeline error at ingest | `FAILED`, not acked → redelivered up to the limit |
-| `files.available` without `objectPath` | logged, acked, skipped |
+| other object-store / pipeline error at ingest | not acked, not reported; retried after 120 s, three deliveries; then `FAILED` and `documents.ready.dlq` |
+| ingestion-service stops mid-document | its entries lose their heartbeat and are taken over after 120 s |
+| `files.available` without `objectPath` | moved to `files.available.dlq`, nothing registered |
 | document-service stops between commit and publish | the outbox row survives; the relay publishes it on the next poll after restart |
 | the relay stops between publish and delete | the event is published twice; ingestion overwrites its own result (at least once) |
 | ingestion worker dies mid-document | no progress events, so the sweeper queues it again; third time → `FAILED` |

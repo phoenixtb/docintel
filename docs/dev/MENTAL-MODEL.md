@@ -100,7 +100,7 @@ later stages react to.** Every hop into an object (upload, ingest, delete) carri
 | Each calling service signs its service token with its own key (ES256, one backend as audience, 60 s); each backend lists the services it accepts, admin-service none; no shared secret | [ADR-0004](../adr/0004-per-service-keys.md), [contracts/internal-auth.md](../contracts/internal-auth.md) |
 | Document status changes only through the lifecycle table, in the update's `WHERE`; schedulers claim rows with `SKIP LOCKED` and a lease instead of a lock library | [contracts/document-lifecycle.md](../contracts/document-lifecycle.md), §4 Document status, §3 Scheduling |
 | Events leave document-service through an outbox table and a polling relay with an after-commit wake-up; at least once, no dead letter | [ADR-0005](../adr/0005-document-outbox-polling-relay.md), §3 Outbox |
-| document-service redelivers unacknowledged stream entries by claiming them, 5 deliveries at most, then a dead-letter stream per stream; unreadable payloads are dead-lettered at once; an inbox makes each entry's effect happen once | [ADR-0006](../adr/0006-stream-redelivery-and-dead-letter.md), §3 Messaging |
+| Unacknowledged stream entries are redelivered a bounded number of times, then moved to a dead-letter stream per stream (document-service: 5, with an inbox so an entry's effect happens once; ingestion-service: 3, reading only what it has slots for, heartbeat conditional on ownership, FAILED reported once) | [ADR-0006](../adr/0006-stream-redelivery-and-dead-letter.md), §3 Messaging |
 | admin-service writes to Zitadel with its own account (`IAM_ORG_MANAGER`); docintel-actions keeps the read-only one; each container loads only its env file | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#identity-provider-accounts), §3 Config and secrets |
 | A tenant's org is the one created with the org id admin-service reserved for it; any other org of that name is refused; public org and user sign-up are off | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#tenant-lifecycle-and-user-list), §3 Tenancy and internal auth |
 | Token roles come only from active grants on the DocIntel project; a role change on a deactivated grant is refused, not reactivated | `config/zitadel/actions-v2/main.py` docstring, [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#token-roles), §3 Tenancy and internal auth |
@@ -454,3 +454,20 @@ Open decisions:
     `read-batch-size`, `dead-letter-max-length`, `inbox-retention`), counter
     `docintel.stream.dead_lettered`, ADR-0006, the dead-letter section of
     [contracts/events.md](../contracts/events.md).
+- **PR #26 — Python stream consumers: backpressure, one FAILED per document, dead letters (2026-12-16):**
+  - ingestion-service reads only what it has free slots for and heartbeats the entries in
+    flight; a burst no longer has queued entries claimed and ingested twice. The no-op
+    per-tenant round-robin is gone; entries are taken in stream order.
+  - A failed ingestion is retried silently (three deliveries); `FAILED` is published once, with
+    the entry moved to `documents.ready.dlq`.
+  - `docintel_common.messaging`: `read`, `heartbeat`, `dead_letter`, `forget_idle_consumers`,
+    `consumer_name`; `claim_idle` keeps its cursor; `claim_idle` and `delivery_count` raise
+    instead of hiding a Redis error; malformed entries are dead-lettered, not dropped.
+  - The heartbeat refreshes only entries the instance still owns; one that lost an entry
+    reports nothing. A retry is announced as progress, so the sweeper does not queue the
+    document again meanwhile. A document running past `STREAM_DOCUMENT_DEADLINE_S` loses its
+    heartbeat. The Redis client has socket timeouts.
+  - Consumer names carry the host (ingestion, analytics). `files.available`,
+    `ingestion.complete` and `documents.progress` are trimmed by their publishers.
+  - New settings: `STREAM_MAX_DELIVERIES`, `STREAM_HEARTBEAT_S`, `STREAM_CLAIM_IDLE_S`,
+    `STREAM_CLAIM_EVERY_S`, `STREAM_DOCUMENT_DEADLINE_S` (ingestion-service). ADR-0006 extended; events contract updated.

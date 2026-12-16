@@ -10,6 +10,7 @@ import json
 import logging
 
 import redis.asyncio as aioredis
+from docintel_common.messaging import DEFAULT_MAXLEN
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +66,9 @@ class StreamPublisher:
         msg_id: str = await self._redis.xadd(
             TOPIC_FILES_AVAILABLE,
             {"payload": json.dumps(payload)},
+            # Bounded like every pipeline stream; the consumer handles an entry in milliseconds.
+            maxlen=DEFAULT_MAXLEN[TOPIC_FILES_AVAILABLE],
+            approximate=True,
         )
         logger.debug(
             "Published files.available: file=%s tenant=%s id=%s",

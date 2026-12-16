@@ -12,6 +12,7 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 | Outbox (events) | `document_outbox`: an event stored in the transaction of the change it announces, published afterwards by `OutboxRelay`, at least once |
 | Pending list (PEL) | per consumer group: entries delivered and not yet acknowledged, with owner, idle time and delivery count |
 | Reclaim | claim a pending entry for another consumer (`XCLAIM`/`XAUTOCLAIM`) so it is processed again |
+| Heartbeat (stream) | `XCLAIM … JUSTID` on the entries a worker is processing: resets their idle time without counting a delivery |
 | Inbox | `stream_inbox`: ids of stream entries whose effect committed, written in that effect's transaction, so a redelivered entry is skipped |
 | Dead-letter stream | `<stream>.dlq`: where an entry goes that is unreadable or exceeded its delivery limit; read by operators only |
 | Tenant bucket | `docintel-{tenantId}` |

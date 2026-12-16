@@ -32,9 +32,8 @@ object DocumentLifecycle {
         // Queued for ingestion; PROCESSING → PROCESSING is the sweeper queueing it again.
         PROCESSING to setOf(PENDING, PROCESSING),
         // A completion says chunks and vectors are written, so it also overrules a failure
-        // reported earlier: ingestion-service reports FAILED and leaves the message to be
-        // redelivered, and the retry may succeed; likewise an attempt the sweeper gave up on
-        // may still finish. A duplicate completion is a no-op.
+        // reported earlier: an attempt the sweeper gave up on may still finish. (ingestion-service
+        // itself reports FAILED once, after its last delivery.) A duplicate completion is a no-op.
         COMPLETED to setOf(PROCESSING, FAILED),
         // Queueing failed, ingestion failed, or the sweeper gave up.
         FAILED to setOf(PENDING, PROCESSING),

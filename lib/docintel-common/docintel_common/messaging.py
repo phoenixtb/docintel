@@ -21,7 +21,10 @@ import asyncio
 import json
 import logging
 import os
+import socket
 from abc import ABC, abstractmethod
+from collections.abc import Callable
+from datetime import datetime, timezone
 from typing import AsyncIterator
 
 logger = logging.getLogger(__name__)
@@ -32,6 +35,30 @@ TOPIC_DOCUMENTS_READY    = "documents.ready"
 TOPIC_INGESTION_COMPLETE = "ingestion.complete"
 TOPIC_DOCUMENTS_PROGRESS = "documents.progress"   # per-shard SSE progress events
 TOPIC_ANALYTICS_QUERY    = "analytics.query"      # rag-service query telemetry (A7)
+
+# Entries a stream keeps (XADD MAXLEN ~). Redis trims by length whether or not an entry was
+# consumed, so each bound is far above the backlog its consumer can build up: these three are
+# consumed in milliseconds per entry. A stream not listed is not trimmed by publish().
+DEFAULT_MAXLEN: dict[str, int] = {
+    TOPIC_FILES_AVAILABLE:    20_000,
+    TOPIC_INGESTION_COMPLETE: 20_000,
+    TOPIC_DOCUMENTS_PROGRESS: 5_000,
+}
+DEAD_LETTER_MAXLEN = 10_000
+
+
+def dead_letter_topic(topic: str) -> str:
+    """Where entries of [topic] go that will never be processed."""
+    return f"{topic}.dlq"
+
+
+def consumer_name(service: str) -> str:
+    """
+    This process's name inside a consumer group: the service and the host (container id in
+    compose, pod name in Kubernetes), so two replicas never share a name and the pending list
+    says which instance holds an entry.
+    """
+    return f"{service}-{socket.gethostname()}"
 
 
 class MessageBus(ABC):
@@ -95,8 +122,22 @@ class RedisStreamBus(MessageBus):
     built into redis-py since v4.2).
     """
 
-    def __init__(self, host: str, port: int, password: str | None = None, db: int = 0) -> None:
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        password: str | None = None,
+        db: int = 0,
+        clock: Callable[[], datetime] | None = None,
+        socket_timeout_s: float = 15.0,
+        connect_timeout_s: float = 5.0,
+    ) -> None:
         import redis.asyncio as aioredis
+
+        self._clock = clock or (lambda: datetime.now(timezone.utc))
+        # Where XAUTOCLAIM continues, per (topic, group): starting at 0-0 every time would
+        # look at the same first entries for ever when they cannot be claimed.
+        self._claim_cursor: dict[tuple[str, str], str] = {}
 
         self._redis = aioredis.Redis(
             host=host,
@@ -104,6 +145,11 @@ class RedisStreamBus(MessageBus):
             password=password or None,
             db=db,
             decode_responses=True,
+            # Every command is bounded: without it a half-open connection holds a heartbeat or
+            # an acknowledgement for ever. Above the longest blocking read (block_ms).
+            socket_timeout=socket_timeout_s,
+            socket_connect_timeout=connect_timeout_s,
+            health_check_interval=30,
         )
 
     @classmethod
@@ -116,6 +162,8 @@ class RedisStreamBus(MessageBus):
 
     async def publish(self, topic: str, message: dict, *, maxlen: int | None = None) -> str:
         kwargs = {}
+        if maxlen is None:
+            maxlen = DEFAULT_MAXLEN.get(topic)
         if maxlen is not None:
             kwargs = {"maxlen": maxlen, "approximate": True}
         msg_id: str = await self._redis.xadd(topic, {"payload": json.dumps(message)}, **kwargs)
@@ -127,7 +175,9 @@ class RedisStreamBus(MessageBus):
             await self._redis.xgroup_create(
                 name=topic,
                 groupname=group,
-                id="$",          # only new messages after group creation
+                # Only what is published from now on: the streams keep history, and a group
+                # created at 0 on an existing stream would process all of it again.
+                id="$",
                 mkstream=True,   # create the stream if it doesn't exist
             )
             logger.info("Created consumer group '%s' on stream '%s'", group, topic)
@@ -154,13 +204,7 @@ class RedisStreamBus(MessageBus):
         """
         while True:
             try:
-                entries = await self._redis.xreadgroup(
-                    groupname=group,
-                    consumername=consumer,
-                    streams={topic: ">"},   # ">" = only undelivered messages
-                    count=batch_size,
-                    block=block_ms,
-                )
+                messages = await self.read(topic, group, consumer, count=batch_size, block_ms=block_ms)
             except asyncio.CancelledError:
                 return
             except Exception as e:
@@ -168,21 +212,64 @@ class RedisStreamBus(MessageBus):
                 await asyncio.sleep(2)
                 continue
 
-            if not entries:
+            if not messages:
                 # block_ms elapsed with no messages → yield control and loop
                 await asyncio.sleep(0)
                 continue
 
-            for _stream, messages in entries:
-                for msg_id, fields in messages:
-                    raw = fields.get("payload", "{}")
-                    try:
-                        payload = json.loads(raw)
-                    except json.JSONDecodeError:
-                        logger.error("Malformed payload on %s id=%s: %r", topic, msg_id, raw)
-                        await self.ack(topic, group, msg_id)
-                        continue
-                    yield msg_id, payload
+            for message in messages:
+                yield message
+
+    async def read(
+        self,
+        topic: str,
+        group: str,
+        consumer: str,
+        *,
+        count: int,
+        block_ms: int = 2000,
+    ) -> list[tuple[str, dict]]:
+        """
+        One read of at most [count] new entries; empty after [block_ms] without any.
+
+        For a consumer that must not take more than it can work on at once: an entry's idle
+        time starts when it is read, so entries read and left waiting look abandoned and are
+        claimed by someone else. Errors are raised. An entry whose payload is not JSON is
+        dead-lettered and left out.
+        """
+        entries = await self._redis.xreadgroup(
+            groupname=group,
+            consumername=consumer,
+            streams={topic: ">"},   # ">" = only undelivered messages
+            count=count,
+            block=block_ms,
+        )
+        messages: list[tuple[str, dict]] = []
+        for _stream, raw_messages in entries or []:
+            messages.extend(await self._decode(topic, group, raw_messages))
+        return messages
+
+    async def _decode(self, topic: str, group: str, raw_messages) -> list[tuple[str, dict]]:
+        decoded: list[tuple[str, dict]] = []
+        for msg_id, fields in raw_messages or []:
+            if fields is None:
+                continue   # claimed id whose entry was deleted from the stream
+            raw = fields.get("payload")
+            try:
+                payload = json.loads(raw) if raw is not None else None
+            except json.JSONDecodeError:
+                payload = None
+            if not isinstance(payload, dict):
+                reason = "no payload" if raw is None else "malformed payload"
+                try:
+                    await self.dead_letter(topic, group, msg_id, raw or "", reason)
+                except Exception as e:
+                    # Stays pending and comes back with a later claim; the readable entries
+                    # of this batch are already delivered and must not be lost with it.
+                    logger.error("Could not dead-letter %s entry %s (%s): %s", topic, msg_id, reason, e)
+                continue
+            decoded.append((msg_id, payload))
+        return decoded
 
     async def ack(self, topic: str, group: str, message_id: str) -> None:
         await self._redis.xack(topic, group, message_id)
@@ -197,36 +284,98 @@ class RedisStreamBus(MessageBus):
         batch_size: int = 10,
     ) -> list[tuple[str, dict]]:
         """
-        Claim idle messages from the PEL (pending-entry list) via XAUTOCLAIM.
+        Take over entries that were delivered and not acknowledged for [min_idle_ms]
+        (XAUTOCLAIM): their consumer stopped, or failed and left them to be retried.
 
-        Returns messages that have been pending for longer than [min_idle_ms] — these
-        are candidates for retry (worker crashed without acking). The caller checks the
-        delivery count and either reprocesses or moves to DLQ + acks.
+        Each call continues where the previous one stopped and wraps around at the end of the
+        pending list. The caller checks delivery_count() and either processes or dead-letters.
+        Errors are raised; malformed payloads are dead-lettered and left out.
         """
-        try:
-            result = await self._redis.xautoclaim(
-                name=topic,
-                groupname=group,
-                consumername=consumer,
-                min_idle_time=min_idle_ms,
-                start_id="0-0",
-                count=batch_size,
-            )
-            # xautoclaim returns (next_start_id, entries, deleted_ids) in redis-py 5.x
-            entries = result[1] if isinstance(result, (list, tuple)) and len(result) > 1 else result
-            claimed: list[tuple[str, dict]] = []
-            for msg_id, fields in (entries or []):
-                raw = fields.get("payload", "{}")
-                try:
-                    payload = json.loads(raw)
-                    claimed.append((msg_id, payload))
-                except json.JSONDecodeError:
-                    logger.error("Malformed PEL payload id=%s: %r", msg_id, raw)
-                    await self.ack(topic, group, msg_id)
-            return claimed
-        except Exception as e:
-            logger.warning("XAUTOCLAIM failed on %s/%s: %s", topic, group, e)
+        key = (topic, group)
+        result = await self._redis.xautoclaim(
+            name=topic,
+            groupname=group,
+            consumername=consumer,
+            min_idle_time=min_idle_ms,
+            start_id=self._claim_cursor.get(key, "0-0"),
+            count=batch_size,
+        )
+        # (next_start_id, entries, deleted_ids); next is 0-0 once the list has been walked.
+        self._claim_cursor[key] = result[0] or "0-0"
+        return await self._decode(topic, group, result[1])
+
+    # Refresh only what the consumer still owns: a plain XCLAIM would take an entry back from
+    # an instance that claimed it after an outage, and both would go on working on it.
+    _HEARTBEAT_SCRIPT = """
+    local owned = {}
+    for i = 3, #ARGV do
+        local pending = redis.call('XPENDING', KEYS[1], ARGV[1], ARGV[i], ARGV[i], 1)
+        if pending[1] and pending[1][2] == ARGV[2] then
+            redis.call('XCLAIM', KEYS[1], ARGV[1], ARGV[2], 0, ARGV[i], 'JUSTID')
+            owned[#owned + 1] = ARGV[i]
+        end
+    end
+    return owned
+    """
+
+    async def heartbeat(self, topic: str, group: str, consumer: str, message_ids: list[str]) -> list[str]:
+        """
+        Say that [consumer] is still working on these entries: the idle time of those it still
+        owns restarts, so claim_idle() elsewhere leaves them alone. The delivery count does not
+        change (XCLAIM … JUSTID).
+
+        Returns the ids it still owns. One that is missing was claimed by another consumer or
+        acknowledged: its outcome is no longer this consumer's to report.
+        """
+        if not message_ids:
             return []
+        return list(await self._redis.eval(self._HEARTBEAT_SCRIPT, 1, topic, group, consumer, *message_ids))
+
+    async def dead_letter(
+        self,
+        topic: str,
+        group: str,
+        message_id: str,
+        payload: dict | str,
+        reason: str,
+        deliveries: int = 1,
+    ) -> None:
+        """
+        Move an entry that will never be processed to `<topic>.dlq` and acknowledge it. Copy
+        first, then acknowledge: if the copy fails the entry stays pending; the reverse could
+        lose it. Same fields as document-service writes (docs/contracts/events.md).
+        """
+        dlq = dead_letter_topic(topic)
+        await self._redis.xadd(
+            dlq,
+            {
+                "payload": payload if isinstance(payload, str) else json.dumps(payload),
+                "stream": topic,
+                "group": group,
+                "originalId": message_id,
+                "reason": reason,
+                "deliveries": str(deliveries),
+                "deadAt": self._clock().isoformat().replace("+00:00", "Z"),
+            },
+            maxlen=DEAD_LETTER_MAXLEN,
+            approximate=True,
+        )
+        await self.ack(topic, group, message_id)
+        logger.error("Dead-lettered %s entry %s to %s: %s", topic, message_id, dlq, reason)
+
+    async def forget_idle_consumers(self, topic: str, group: str, *, keep: str, idle_ms: int) -> list[str]:
+        """
+        Remove consumers of the group that hold nothing and have not been seen for [idle_ms].
+        With a name per host every restarted container leaves one behind. A consumer that
+        still holds entries is never removed: deleting it would drop them from the pending list.
+        """
+        removed: list[str] = []
+        for info in await self._redis.xinfo_consumers(topic, group):
+            name = info.get("name")
+            if name != keep and int(info.get("pending") or 0) == 0 and int(info.get("idle") or 0) > idle_ms:
+                await self._redis.xgroup_delconsumer(topic, group, name)
+                removed.append(name)
+        return removed
 
     async def group_lag(self, topic: str, group: str) -> int:
         """
@@ -244,14 +393,15 @@ class RedisStreamBus(MessageBus):
         return 0
 
     async def delivery_count(self, topic: str, group: str, message_id: str) -> int:
-        """Return how many times a message has been delivered (from XPENDING)."""
-        try:
-            entries = await self._redis.xpending_range(topic, group, min=message_id, max=message_id, count=1)
-            if entries:
-                return entries[0].get("times_delivered", 1)
-        except Exception:
-            pass
-        return 1
+        """
+        How many times the entry has been delivered; 0 if it is no longer pending
+        (acknowledged meanwhile). Errors are raised: a caller that took a failed lookup for a
+        first delivery would never reach its retry limit.
+        """
+        entries = await self._redis.xpending_range(topic, group, min=message_id, max=message_id, count=1)
+        if not entries:
+            return 0
+        return int(entries[0].get("times_delivered") or 1)
 
     async def close(self) -> None:
         await self._redis.aclose()

@@ -23,7 +23,7 @@ consume loop's buffer append.
 import asyncio
 import logging
 
-from docintel_common.messaging import RedisStreamBus, TOPIC_ANALYTICS_QUERY
+from docintel_common.messaging import RedisStreamBus, TOPIC_ANALYTICS_QUERY, consumer_name
 
 from .config import Settings
 from .db import get_client
@@ -36,7 +36,7 @@ from .metrics import (
 logger = logging.getLogger(__name__)
 
 _CONSUMER_GROUP = "analytics-service"
-_CONSUMER_NAME = "analytics-service-1"
+_FORGET_CONSUMERS_IDLE_MS = 24 * 3600 * 1000
 _LAG_SAMPLE_INTERVAL_S = 15
 
 _COLUMNS = [
@@ -84,6 +84,8 @@ class AnalyticsStreamConsumer:
             port=settings.redis_port,
             password=settings.redis_password,
         )
+        # One name per host: two replicas must not share a pending list.
+        self._consumer = consumer_name(_CONSUMER_GROUP)
         self._buffer: list[tuple[str, dict]] = []
         self._lock = asyncio.Lock()
         self.batches_flushed = 0
@@ -91,6 +93,12 @@ class AnalyticsStreamConsumer:
 
     async def run(self) -> None:
         await self._bus.ensure_group(TOPIC_ANALYTICS_QUERY, _CONSUMER_GROUP)
+        try:
+            await self._bus.forget_idle_consumers(
+                TOPIC_ANALYTICS_QUERY, _CONSUMER_GROUP, keep=self._consumer, idle_ms=_FORGET_CONSUMERS_IDLE_MS
+            )
+        except Exception as e:
+            logger.warning("Could not tidy up old consumers: %s", e)
         logger.info(
             "Analytics stream consumer started — consuming '%s' as group '%s' "
             "(batch_size=%d, flush_interval_s=%.1f)",
@@ -106,7 +114,7 @@ class AnalyticsStreamConsumer:
         ]
         try:
             async for msg_id, payload in self._bus.consume(
-                TOPIC_ANALYTICS_QUERY, _CONSUMER_GROUP, _CONSUMER_NAME,
+                TOPIC_ANALYTICS_QUERY, _CONSUMER_GROUP, self._consumer,
                 block_ms=2000,
                 batch_size=self._settings.analytics_consumer_batch_size,
             ):
@@ -141,7 +149,7 @@ class AnalyticsStreamConsumer:
             try:
                 await asyncio.sleep(60)
                 claimed = await self._bus.claim_idle(
-                    TOPIC_ANALYTICS_QUERY, _CONSUMER_GROUP, _CONSUMER_NAME,
+                    TOPIC_ANALYTICS_QUERY, _CONSUMER_GROUP, self._consumer,
                     min_idle_ms=self._settings.analytics_consumer_claim_idle_ms,
                 )
                 if not claimed:

@@ -279,8 +279,18 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 - **A stream listener container without `batchSize` reads everything at once.** Redis starts
   an entry's idle time at the read, so entries queued in memory look abandoned after
   `redeliver-after` and are claimed. document-service reads `messaging.streams.read-batch-size`.
-- **`XGROUP CREATE … 0` on a stream with history replays the history.** The streams are not
-  trimmed. To move a group use `XGROUP SETID <stream> document-service '$'`; do not destroy and
+- **Reading ahead of capacity looks like a crash to Redis.** ingestion-service used to read
+  `2 × workers` entries and queue them behind a semaphore; the queued ones went idle and were
+  claimed again. Read only what starts now, or heartbeat everything held.
+- **`XAUTOCLAIM` looks at `COUNT × 10` entries per call.** Started at `0-0` each time it never
+  gets past a long run of entries that are held but not idle; `RedisStreamBus` keeps the cursor.
+- **A heartbeat by plain `XCLAIM` steals.** `XCLAIM` takes an entry whoever holds it. After a
+  Redis outage two instances would hand an entry back and forth and both ingest it;
+  `RedisStreamBus.heartbeat` checks the owner in the same script.
+- **A Redis client without a socket timeout waits for ever on a half-open connection.**
+  `RedisStreamBus` sets 15 s (above its longest blocking read) and a 5 s connect timeout.
+- **`XGROUP CREATE … 0` on a stream with history replays the history** (all of
+  `documents.ready`, up to 20 000 entries of the trimmed streams). To move a group use `XGROUP SETID <stream> document-service '$'`; do not destroy and
   re-create it.
 - **`redis-cli` exits 0 when authentication fails.** The Redis healthcheck used to pass a
   variable the container did not have and was healthy whatever happened. It now takes the
@@ -320,6 +330,8 @@ Runbook:
 | Upgrade an installation from before Qdrant had a key | run setup once: it generates the key into `.env`; `start.sh` and `docker compose` refuse to run until it is there |
 | Call Qdrant by hand | `PROJECT_DIR=$PWD bash -c 'source scripts/lib/qdrant.sh; qdrant_curl -s http://localhost:6333/collections'` keeps the key off the command line; the dashboard asks for the same key |
 | Shrink a ClickHouse volume that grew before `system-logs.xml` existed | for each of `metric_log`, `asynchronous_metric_log`, `trace_log`, `text_log`, `processors_profile_log`, `query_metric_log`, `opentelemetry_span_log`, `error_log`: `docker compose exec clickhouse clickhouse-client --user … --password … -q "DROP TABLE IF EXISTS system.<table> SYNC SETTINGS max_table_size_to_drop=0"`. Langfuse (`default.*`) and analytics (`docintel_analytics.*`) tables are not touched. `system.query_log_0` is the pre-TTL `query_log`, renamed by the server; it can be dropped the same way |
+| See what ingestion-service gave up on | `docker compose exec redis redis-cli XRANGE documents.ready.dlq - +`; the document is FAILED with the same reason. After fixing the cause, reprocess the document (`POST /documents/{id}/reprocess`) instead of replaying the entry |
+| See which ingestion instance holds what | `docker compose exec redis redis-cli XPENDING documents.ready ingestion-service - + 20`: consumer is `ingestion-service-<host>`, idle stays under 20 s while the worker lives. "has run for more than … s" in the ingestion log means a hung document still occupies a slot: restart the container to free it |
 | See what document-service could not process | `docker compose exec redis redis-cli XRANGE files.available.dlq - +` (or `ingestion.complete.dlq`); `reason` says why, `originalId` names the entry in the source stream. `docker compose exec redis redis-cli XPENDING ingestion.complete document-service` shows what is still being retried |
 | Replay a dead-lettered entry | fix the cause first, then publish its payload again: `docker compose exec redis redis-cli XADD <stream> '*' payload '<payload field of the dead letter>'`, and remove the dead letter with `XDEL <stream>.dlq <its id>`. A replay is a new entry with a fresh delivery count |
 | Browse objects | WebUI `http://localhost:19001`, S3 API `http://localhost:19000` (keys from `.env`) |

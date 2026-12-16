@@ -11,24 +11,34 @@ Stream:         documents.ready  (published by document-service FilesAvailableCo
                                   or DocumentService.processDocument after Phase 1)
 Publishes to:   ingestion.complete (consumed by document-service IngestionCompleteConsumer)
 
-Concurrency model (Phase 4):
-  - asyncio.Semaphore(DOCLING_MAX_WORKERS): up to N documents processed concurrently
-  - concurrent.futures.ThreadPoolExecutor(N): each worker runs in a thread
-    (page-sharding already bounds per-shard memory usage)
-  - Per-tenant round-robin dispatch: prevents one tenant's large PDF from starving others
-  - XAUTOCLAIM recovery: idle PEL messages (worker crashed) are reclaimed and retried
+Concurrency model:
+  - At most DOCLING_MAX_WORKERS documents at a time, each in a thread of the pool.
+  - Backpressure: the worker reads only as many entries as it has free slots. An entry's idle
+    time in Redis starts at the read, so an entry read and left waiting would look abandoned
+    and be claimed a second time.
+  - Heartbeat: entries in flight are refreshed every STREAM_HEARTBEAT_S, so a long ingestion
+    is never taken for a dead worker.
+  - Retry: a failed entry is not acknowledged; it is claimed again after STREAM_CLAIM_IDLE_S,
+    by this or another instance. The document is reported FAILED only when the last allowed
+    delivery fails; the entry then goes to documents.ready.dlq.
+  - Entries are taken in stream order. There is no per-tenant fairness.
 """
 
 import asyncio
 import logging
+import random
 import shutil
+import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from docintel_common.messaging import (
     RedisStreamBus,
+    TOPIC_DOCUMENTS_PROGRESS,
     TOPIC_DOCUMENTS_READY,
     TOPIC_INGESTION_COMPLETE,
+    consumer_name,
 )
 from docintel_common.object_store import ObjectNotFoundError
 from docintel_common.security import DocumentACL
@@ -41,115 +51,204 @@ from .pipeline import run_ingestion
 logger = logging.getLogger(__name__)
 
 _CONSUMER_GROUP = "ingestion-service"
-_CONSUMER_NAME  = "ingestion-service-1"
-_MAX_DELIVERY_COUNT = 3   # retries before DLQ
-_CLAIM_IDLE_MS      = 300_000   # 5 min idle → reclaim
+_READ_BLOCK_MS = 2000
+_FORGET_CONSUMERS_IDLE_MS = 24 * 3600 * 1000
 
 
 async def run_stream_worker(settings: Settings) -> None:
     """
-    Infinite loop consuming documents.ready events with bounded concurrency.
-
-    Designed to be launched as an asyncio Task during lifespan and cancelled on
-    shutdown. Reconnects automatically on transient Redis failures.
+    Consume documents.ready until cancelled. Launched as an asyncio Task during lifespan and
+    cancelled on shutdown; in-flight documents are waited for as long as the container's stop
+    grace period allows, and one cut short is taken over after STREAM_CLAIM_IDLE_S.
     """
     bus = RedisStreamBus(
         host=settings.redis_host,
         port=settings.redis_port,
         password=settings.redis_password,
     )
-
+    consumer = consumer_name(_CONSUMER_GROUP)
     await bus.ensure_group(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP)
-    logger.info(
-        "Stream worker started — consuming '%s' as group '%s' (max_workers=%d)",
-        TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, settings.docling_max_workers,
-    )
-
-    semaphore    = asyncio.Semaphore(settings.docling_max_workers)
-    process_pool = ThreadPoolExecutor(max_workers=settings.docling_max_workers)
-    pending_tasks: set[asyncio.Task] = set()
-
-    # Per-tenant pending queue for round-robin fairness
-    tenant_queues: dict[str, list[tuple[str, dict]]] = {}
-
-    def _dispatch_queued() -> None:
-        """Dispatch all messages currently sitting in tenant_queues (round-robin)."""
-        for t in list(tenant_queues.keys()):
-            if tenant_queues[t]:
-                mid, pld = tenant_queues[t].pop(0)
-                if not tenant_queues[t]:
-                    del tenant_queues[t]
-                # Fire-and-forget: semaphore.acquire is non-blocking if slot available,
-                # otherwise the task will await it internally.
-                task = asyncio.create_task(
-                    _handle_message_with_semaphore(bus, mid, pld, settings, process_pool, semaphore)
-                )
-                pending_tasks.add(task)
-                task.add_done_callback(pending_tasks.discard)
-
-    async def _claim_and_requeue() -> None:
-        """Background task: reclaim idle PEL messages, inject into tenant_queues, and dispatch."""
-        while True:
-            try:
-                await asyncio.sleep(60)
-                claimed = await bus.claim_idle(
-                    TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, _CONSUMER_NAME,
-                    min_idle_ms=_CLAIM_IDLE_MS,
-                )
-                for msg_id, payload in claimed:
-                    tenant = _message_tenant(payload)
-                    if tenant not in tenant_queues:
-                        tenant_queues[tenant] = []
-                    tenant_queues[tenant].append((msg_id, payload))
-                    logger.info(
-                        "XAUTOCLAIM: reclaimed idle message id=%s tenant=%s", msg_id, tenant
-                    )
-                if claimed:
-                    # Dispatch claimed messages immediately — don't wait for next XREADGROUP tick
-                    _dispatch_queued()
-            except asyncio.CancelledError:
-                return
-            except Exception as e:
-                logger.warning("XAUTOCLAIM loop error: %s", e)
-
-    claim_task = asyncio.create_task(_claim_and_requeue())
-
     try:
-        async for msg_id, payload in bus.consume(
-            TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, _CONSUMER_NAME,
-            batch_size=settings.docling_max_workers * 2,
-        ):
-            # A message without a tenant is queued under "" only for fairness;
-            # _handle_message drops it as a poison message.
-            tenant = _message_tenant(payload)
-            if tenant not in tenant_queues:
-                tenant_queues[tenant] = []
-            tenant_queues[tenant].append((msg_id, payload))
-            _dispatch_queued()
+        removed = await bus.forget_idle_consumers(
+            TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, keep=consumer, idle_ms=_FORGET_CONSUMERS_IDLE_MS
+        )
+        if removed:
+            logger.info("Forgot %d consumer(s) of earlier instances: %s", len(removed), removed)
+    except Exception as e:
+        logger.warning("Could not tidy up old consumers: %s", e)
 
-    except asyncio.CancelledError:
-        logger.info("Stream worker shutting down — waiting for in-flight tasks")
-        if pending_tasks:
-            await asyncio.gather(*pending_tasks, return_exceptions=True)
+    process_pool = ThreadPoolExecutor(max_workers=settings.docling_max_workers)
+    worker = StreamWorker(bus, settings, process_pool, consumer)
+    logger.info(
+        "Stream worker started — consuming '%s' as '%s' in group '%s' (max_workers=%d)",
+        TOPIC_DOCUMENTS_READY, consumer, _CONSUMER_GROUP, settings.docling_max_workers,
+    )
+    try:
+        await worker.run()
     finally:
-        claim_task.cancel()
         process_pool.shutdown(wait=False, cancel_futures=True)
         await bus.close()
 
 
-async def _handle_message_with_semaphore(
-    bus: RedisStreamBus,
-    msg_id: str,
-    payload: dict,
-    settings: Settings,
-    process_pool: ThreadPoolExecutor,
-    semaphore: asyncio.Semaphore,
-) -> None:
-    await semaphore.acquire()
-    try:
-        await _handle_message(bus, msg_id, payload, settings, process_pool)
-    finally:
-        semaphore.release()
+class StreamWorker:
+    """The consume loop: how many entries are taken, when, and who keeps them alive."""
+
+    def __init__(
+        self,
+        bus: RedisStreamBus,
+        settings: Settings,
+        process_pool: ThreadPoolExecutor,
+        consumer: str,
+        monotonic=time.monotonic,
+    ) -> None:
+        self._bus = bus
+        self._settings = settings
+        self._pool = process_pool
+        self._consumer = consumer
+        self._monotonic = monotonic
+        self._slots = settings.docling_max_workers
+        self._in_flight: dict[str, asyncio.Task] = {}
+        self._started_at: dict[str, float] = {}
+        # In flight, but no longer this instance's: claimed elsewhere, or past the deadline.
+        self._lost: set[str] = set()
+        self._next_claim_at = 0.0
+
+    @property
+    def in_flight(self) -> set[str]:
+        return set(self._in_flight)
+
+    async def run(self) -> None:
+        heartbeat = asyncio.create_task(self._heartbeat_loop())
+        try:
+            while True:
+                await self.fill_free_slots()
+        except asyncio.CancelledError:
+            logger.info("Stream worker shutting down — waiting for %d in-flight document(s)", len(self._in_flight))
+            if self._in_flight:
+                await asyncio.gather(*self._in_flight.values(), return_exceptions=True)
+            raise
+        finally:
+            heartbeat.cancel()
+            await asyncio.gather(heartbeat, return_exceptions=True)
+
+    async def fill_free_slots(self) -> None:
+        """
+        One turn of the loop: with no slot free, wait for a document to finish; otherwise take
+        at most as many entries as there are free slots and start them.
+        """
+        free = self._slots - len(self._in_flight)
+        if free <= 0:
+            await asyncio.wait(list(self._in_flight.values()), return_when=asyncio.FIRST_COMPLETED)
+            return
+        try:
+            messages = await self._take(free)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.warning("Could not read %s: %s — retrying", TOPIC_DOCUMENTS_READY, e)
+            await _pause(2)
+            return
+        for msg_id, payload in messages:
+            if msg_id in self._in_flight:
+                # Claimed back while a thread here still works on it (it ran past the deadline,
+                # or heartbeats failed for a while). Not started a second time; given up once
+                # its deliveries are used, or it would be claimed and skipped for ever.
+                await self._give_up_if_exhausted(msg_id, payload)
+                continue
+            self._lost.discard(msg_id)
+            self._started_at[msg_id] = self._monotonic()
+            self._in_flight[msg_id] = asyncio.create_task(self._run_one(msg_id, payload))
+
+    async def _give_up_if_exhausted(self, msg_id: str, payload: dict) -> None:
+        try:
+            deliveries = await self._bus.delivery_count(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, msg_id)
+            if deliveries <= self._settings.stream_max_deliveries:
+                return
+            self._lost.add(msg_id)   # whatever the thread still returns is not reported
+            reason = f"not processed after {self._settings.stream_max_deliveries} deliveries"
+            tenant_id = _message_tenant(payload)
+            if tenant_id:
+                await _publish_complete(
+                    self._bus, payload.get("documentId") or payload.get("document_id", ""),
+                    tenant_id, 0, "general", "FAILED", f"Ingestion {reason}.",
+                )
+            await self._bus.dead_letter(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, msg_id, payload, reason, deliveries)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.warning("Could not settle entry %s: %s", msg_id, e)
+
+    async def _take(self, free: int) -> list[tuple[str, dict]]:
+        """Entries to retry first (when it is time to look), else new ones."""
+        now = self._monotonic()
+        if now >= self._next_claim_at:
+            self._next_claim_at = now + self._settings.stream_claim_every_s
+            # First refresh what is in flight here: after a Redis outage these entries look
+            # abandoned, and the claim below would take this instance's own work.
+            await self.beat()
+            claimed = await self._bus.claim_idle(
+                TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, self._consumer,
+                min_idle_ms=int(self._settings.stream_claim_idle_s * 1000),
+                batch_size=free,
+            )
+            if claimed:
+                logger.info("Taking over %d unacknowledged entr(ies): %s", len(claimed), [m for m, _ in claimed])
+                return claimed
+        return await self._bus.read(
+            TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, self._consumer, count=free, block_ms=_READ_BLOCK_MS,
+        )
+
+    async def _run_one(self, msg_id: str, payload: dict) -> None:
+        try:
+            await _handle_message(
+                self._bus, msg_id, payload, self._settings, self._pool,
+                owned=lambda: msg_id not in self._lost,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # Redis failed around the processing (delivery count, publish, ack). The entry
+            # stays pending and is retried.
+            logger.exception("documents.ready entry %s left pending", msg_id)
+        finally:
+            self._in_flight.pop(msg_id, None)
+            self._started_at.pop(msg_id, None)
+            self._lost.discard(msg_id)
+
+    async def beat(self) -> None:
+        """
+        Tell Redis which entries are being worked on here. Two kinds are left out and lose
+        their claim to the outcome: one that has run longer than STREAM_DOCUMENT_DEADLINE_S
+        (a hung parser would otherwise hold its entry for ever), and one Redis says another
+        instance has taken.
+        """
+        now = self._monotonic()
+        for msg_id, started in self._started_at.items():
+            if msg_id not in self._lost and now - started > self._settings.stream_document_deadline_s:
+                self._lost.add(msg_id)
+                logger.error(
+                    "Entry %s has run for more than %.0f s; its heartbeat stops and whatever it returns is "
+                    "discarded. The thread still occupies a slot; the entry is failed once its deliveries are used.",
+                    msg_id, self._settings.stream_document_deadline_s,
+                )
+        mine = [msg_id for msg_id in self._in_flight if msg_id not in self._lost]
+        owned = set(await self._bus.heartbeat(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, self._consumer, mine))
+        for msg_id in mine:
+            # Still in flight: one that finished during the call above was acknowledged here,
+            # and marking it would outlive the task and discard a later delivery's result.
+            if msg_id not in owned and msg_id in self._in_flight:
+                self._lost.add(msg_id)
+                logger.warning("Entry %s was taken over by another instance; its result here will be discarded", msg_id)
+
+    async def _heartbeat_loop(self) -> None:
+        while True:
+            await asyncio.sleep(self._settings.stream_heartbeat_s)
+            try:
+                await self.beat()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.warning("Heartbeat for %d entr(ies) failed: %s", len(self._in_flight), e)
 
 
 async def _handle_message(
@@ -158,19 +257,27 @@ async def _handle_message(
     payload: dict,
     settings: Settings,
     process_pool: ThreadPoolExecutor,
+    owned: Callable[[], bool] = lambda: True,
 ) -> None:
-    """Process one documents.ready event end-to-end in a thread pool worker."""
+    """
+    Process one documents.ready event end-to-end in a thread pool worker. [owned] says whether
+    this instance still holds the entry when the work is done.
+    """
     document_id = payload.get("documentId") or payload.get("document_id", "")
     tenant_id   = _message_tenant(payload)
+    max_deliveries = settings.stream_max_deliveries
+
+    # Raises if Redis cannot answer: taking that for a first delivery would lift the limit.
+    deliveries = await bus.delivery_count(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, msg_id)
+    if deliveries == 0:
+        logger.debug("documents.ready entry %s is no longer pending; skipped", msg_id)
+        return
+
     if not tenant_id:
         # Poison message: there is no tenant to ingest under, to fail the document for
         # (ingestion.complete is applied under its tenant), or to retry with. Never
-        # processed under a substitute tenant; acked so it is not redelivered.
-        logger.error(
-            "documents.ready message without a tenant dropped: msg_id=%s document_id=%s",
-            msg_id, document_id,
-        )
-        await bus.ack(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, msg_id)
+        # processed under a substitute tenant; kept for inspection, not redelivered.
+        await bus.dead_letter(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, msg_id, payload, "no tenant", deliveries)
         return
     bucket      = payload.get("bucket", f"docintel-{tenant_id}")
     object_path = payload.get("objectPath") or payload.get("object_path", "")
@@ -183,38 +290,26 @@ async def _handle_message(
         document_id, tenant_id, filename, msg_id,
     )
 
-    # Check delivery count for max-retry enforcement
-    delivery_count = await bus.delivery_count(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, msg_id)
-    if delivery_count > _MAX_DELIVERY_COUNT:
-        logger.error(
-            "Message id=%s exceeded max retries (%d). Moving to DLQ. document_id=%s",
-            msg_id, _MAX_DELIVERY_COUNT, document_id,
-        )
-        await _publish_complete(bus, document_id, tenant_id, 0, "general", "FAILED",
-                                f"Exceeded max delivery count ({_MAX_DELIVERY_COUNT})")
-        await bus.ack(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, msg_id)
+    if deliveries > max_deliveries:
+        # Every allowed delivery ended without an outcome, not even a caught failure: the
+        # worker was stopped or killed each time. Not tried again.
+        reason = f"not processed after {max_deliveries} deliveries"
+        await _publish_complete(bus, document_id, tenant_id, 0, "general", "FAILED", f"Ingestion {reason}.")
+        await bus.dead_letter(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, msg_id, payload, reason, deliveries)
         return
 
     adapter    = ObjectStoreAdapter(default_object_store())
     tmp_paths: list[Path] = []
+    failure: Exception | None = None
+    missing = False
+    result: dict = {}
 
     try:
-        try:
-            tmp_paths = await adapter.fetch({
-                "bucket":      bucket,
-                "object_path": object_path,
-                "filename":    filename,
-            })
-        except ObjectNotFoundError:
-            # Missing bucket or key: redelivery would see the same answer, so ack now.
-            logger.warning(
-                "Source object missing (terminal): document_id=%s bucket=%s path=%s — acking and skipping",
-                document_id, bucket, object_path,
-            )
-            await _publish_complete(bus, document_id, tenant_id, 0, "general", "FAILED",
-                                    f"Source file missing from object store: {object_path}")
-            await bus.ack(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, msg_id)
-            return
+        tmp_paths = await adapter.fetch({
+            "bucket":      bucket,
+            "object_path": object_path,
+            "filename":    filename,
+        })
 
         loop   = asyncio.get_running_loop()
         result = await loop.run_in_executor(
@@ -249,30 +344,116 @@ async def _handle_message(
                 None, doc_client.persist_chunks, document_id, tenant_id, chunk_payloads
             )
 
-        await _publish_complete(
-            bus, document_id, tenant_id,
-            result["chunk_count"], result["domain"], "COMPLETED",
-        )
-
-        logger.info(
-            "Ingestion complete (stream): document_id=%s chunks=%d domain=%s",
-            document_id, result["chunk_count"], result["domain"],
-        )
-
-        # Only ack on confirmed terminal success
-        await bus.ack(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, msg_id)
-
+    except ObjectNotFoundError:
+        missing = True
     except Exception as e:
-        logger.exception("Stream ingestion failed for document %s", document_id)
-        await _publish_complete(bus, document_id, tenant_id, 0, "general", "FAILED", str(e))
-        # Do NOT ack — XAUTOCLAIM will redeliver for retry up to _MAX_DELIVERY_COUNT
-        # After max retries the message is acked and moved to DLQ above.
+        failure = e
     finally:
         for p in tmp_paths:
             try:
                 shutil.rmtree(p.parent, ignore_errors=True)
             except Exception:
                 pass
+
+    # The outcome is reported outside the block above: a Redis error while reporting is not an
+    # ingestion failure and must not turn a finished document into a retry-then-FAILED.
+    if not owned():
+        # Another instance claimed the entry (this one stopped answering Redis, or ran past
+        # the deadline). It reports the outcome; two reports could contradict each other.
+        logger.warning(
+            "Result for document %s discarded: entry %s is no longer held by this instance (%s)",
+            document_id, msg_id, "failed" if failure else "succeeded",
+        )
+        return
+
+    if missing:
+        # Missing bucket or key: a redelivery would see the same answer. Terminal at once.
+        logger.warning(
+            "Source object missing (terminal): document_id=%s bucket=%s path=%s",
+            document_id, bucket, object_path,
+        )
+        await _with_retries(lambda: _publish_complete(
+            bus, document_id, tenant_id, 0, "general", "FAILED",
+            f"Source file missing from object store: {object_path}",
+        ))
+        await _with_retries(lambda: bus.ack(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, msg_id))
+        return
+
+    if failure is None:
+        # Both calls a few times: losing either means the whole document is ingested again,
+        # and on the last delivery a finished document would end FAILED. A second COMPLETED
+        # changes nothing at document-service.
+        await _with_retries(lambda: _publish_complete(
+            bus, document_id, tenant_id,
+            result["chunk_count"], result["domain"], "COMPLETED",
+        ))
+        logger.info(
+            "Ingestion complete (stream): document_id=%s chunks=%d domain=%s",
+            document_id, result["chunk_count"], result["domain"],
+        )
+        await _with_retries(lambda: bus.ack(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, msg_id))
+        return
+
+    if deliveries < max_deliveries:
+        # Not acknowledged and not reported as failed: the entry is claimed again after
+        # STREAM_CLAIM_IDLE_S and the document stays PROCESSING. Reporting FAILED here would
+        # show a failure that the retry may turn into COMPLETED.
+        logger.warning(
+            "Ingestion of document %s failed on delivery %d of %d, will be retried: %s",
+            document_id, deliveries, max_deliveries, failure, exc_info=failure,
+        )
+        await _publish_retrying(bus, document_id, tenant_id, filename, deliveries + 1, max_deliveries)
+        return
+
+    logger.error(
+        "Ingestion of document %s failed on its last delivery (%d)", document_id, deliveries, exc_info=failure
+    )
+    await _publish_complete(bus, document_id, tenant_id, 0, "general", "FAILED", str(failure))
+    await _with_retries(lambda: bus.dead_letter(
+        TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, msg_id, payload,
+        f"failed on delivery {deliveries} of {max_deliveries}: {str(failure)[:300]}", deliveries,
+    ))
+
+
+async def _pause(seconds: float) -> None:
+    await asyncio.sleep(seconds)
+
+
+async def _with_retries(call, attempts: int = 3):
+    """
+    Run a Redis call that is safe to repeat, again after a short growing pause if it fails.
+    Repeating dead_letter can leave a second copy in the dead-letter stream, which is allowed.
+    """
+    for attempt in range(1, attempts + 1):
+        try:
+            return await call()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            if attempt == attempts:
+                raise
+            await _pause(0.2 * 2 ** (attempt - 1) + random.uniform(0, 0.1))
+
+
+async def _publish_retrying(
+    bus: RedisStreamBus, document_id: str, tenant_id: str, filename: str, next_delivery: int, max_deliveries: int
+) -> None:
+    """
+    Tell document-service the document is still being worked on. Progress restarts the
+    document's stale window; without it the sweeper would queue a second entry for a document
+    whose retries take longer than that window. Best effort.
+    """
+    try:
+        await bus.publish(TOPIC_DOCUMENTS_PROGRESS, {
+            "documentId":  document_id,
+            "tenantId":    tenant_id,
+            "filename":    filename,
+            "currentPage": 0,
+            "totalPages":  0,
+            "stage":       f"Retrying (attempt {next_delivery} of {max_deliveries})",
+        })
+    except Exception as e:
+        logger.debug("Retry notice for document %s not published: %s", document_id, e)
 
 
 def _message_tenant(payload: dict) -> str:

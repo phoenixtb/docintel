@@ -602,6 +602,7 @@ def _publish_progress_sync(
     import json as _json
     try:
         import redis as _redis
+        from docintel_common.messaging import DEFAULT_MAXLEN, TOPIC_DOCUMENTS_PROGRESS
         r = _redis.Redis(
             host=cfg.redis_host,
             port=cfg.redis_port,
@@ -616,7 +617,11 @@ def _publish_progress_sync(
             "totalPages":  total_pages,
             "stage":       stage,
         })
-        r.xadd("documents.progress", {"payload": payload})
+        # Raw client (this runs in a worker thread), same bound as RedisStreamBus.publish.
+        r.xadd(
+            TOPIC_DOCUMENTS_PROGRESS, {"payload": payload},
+            maxlen=DEFAULT_MAXLEN[TOPIC_DOCUMENTS_PROGRESS], approximate=True,
+        )
         r.close()
     except Exception as e:
         logger.debug("Progress publish failed (non-fatal): %s", e)
