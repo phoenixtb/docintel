@@ -20,8 +20,6 @@ import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.springframework.test.web.reactive.server.WebTestClient
 import java.time.Duration
-import javax.crypto.Mac
-import javax.crypto.spec.SecretKeySpec
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -87,11 +85,6 @@ class UpstreamResilienceTest {
 
     private fun statsCalls() = wireMock.findAll(getRequestedFor(urlPathEqualTo("/internal/documents/stats"))).size
 
-    private fun hmac(message: String): String {
-        val mac = Mac.getInstance("HmacSHA256")
-        mac.init(SecretKeySpec(GatewayTestInfra.INTERNAL_SECRET.toByteArray(), "HmacSHA256"))
-        return mac.doFinal(message.toByteArray()).joinToString("") { "%02x".format(it) }
-    }
 
     @Test
     fun `answers 504 UPSTREAM_TIMEOUT when a backend stalls beyond the response timeout`() {
@@ -118,7 +111,7 @@ class UpstreamResilienceTest {
 
         val forwarded = wireMock.findAll(getRequestedFor(urlPathEqualTo("/internal/documents/stats"))).single()
         assertEquals(requestId, forwarded.getHeader("X-Request-Id"))
-        assertEquals(hmac("$requestId:acme:user-1"), forwarded.getHeader("X-Internal-Service-Token"))
+        assertEquals(requestId, GatewayTestInfra.identityClaims(forwarded.getHeader("X-Internal-Identity")).getStringClaim("rid"))
     }
 
     @Test

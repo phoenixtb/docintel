@@ -31,7 +31,7 @@ import java.time.Duration
  * policy compares it with the caller's tenant, and a numeric or UUID-shaped tenant id would
  * otherwise let one tenant's decision answer for another's path.
  *
- * Execution order: after InternalAuthFilter (-99) → this (-98) → other filters.
+ * Execution order: after InternalIdentityFilter (-99) → this (-98) → other filters.
  */
 @Component
 class OpaAuthorizationFilter(

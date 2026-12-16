@@ -30,12 +30,13 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import com.github.tomakehurst.wiremock.verification.LoggedRequest
 import java.time.Duration
+import java.time.Instant
 import java.util.UUID
-import javax.crypto.Mac
-import javax.crypto.spec.SecretKeySpec
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * The gateway end to end, through the production security chain and route table:
@@ -80,11 +81,8 @@ class GatewayIntegrationTest {
         )
     }
 
-    private fun hmac(message: String): String {
-        val mac = Mac.getInstance("HmacSHA256")
-        mac.init(SecretKeySpec(GatewayTestInfra.INTERNAL_SECRET.toByteArray(), "HmacSHA256"))
-        return mac.doFinal(message.toByteArray()).joinToString("") { "%02x".format(it) }
-    }
+    private fun identityOf(forwarded: LoggedRequest) =
+        GatewayTestInfra.identityClaims(forwarded.getHeader("X-Internal-Identity"))
 
     @Test
     fun `routes a document list request to document-service`() {
@@ -247,15 +245,19 @@ class GatewayIntegrationTest {
         assertFalse(forwarded.containsHeader("X-User-Clearance-Override"))
         assertFalse(forwarded.containsHeader("X-Tenant-Plan"))
         assertFalse(forwarded.containsHeader("X-Internal-Caller"))
-        assertEquals(hmac("req-forged:acme:user-7"), forwarded.getHeader("X-Internal-Service-Token"))
+        assertFalse(forwarded.containsHeader("X-Internal-Service-Token"))
+        val identity = identityOf(forwarded)
+        assertEquals("tenant_user", identity.getStringClaim("role"))
+        assertEquals("acme", identity.getStringClaim("tenant"))
+        assertEquals("user-7", identity.subject)
+        assertEquals("req-forged", identity.getStringClaim("rid"))
     }
 
     @Test
-    fun `replaces a client request id containing a colon before signing`() {
+    fun `replaces a client request id outside the allowed shape before signing`() {
         stubDocumentList()
 
-        // "x:victim" + tenant "acme" + user "u7" would sign "x:victim:acme:u7", which also
-        // reads as request "x", tenant "victim", user "acme:u7".
+        // Only ids of [A-Za-z0-9._-]{1,64} reach backends, logs and the identity token.
         val response = webTestClient.get()
             .uri("/api/v1/documents")
             .headers {
@@ -270,7 +272,7 @@ class GatewayIntegrationTest {
         val requestId = forwarded.getHeader("X-Request-Id")
         assertEquals(requestId, UUID.fromString(requestId).toString())
         assertEquals(requestId, response.responseHeaders.getFirst("X-Request-Id"))
-        assertEquals(hmac("$requestId:acme:u7"), forwarded.getHeader("X-Internal-Service-Token"))
+        assertEquals(requestId, identityOf(forwarded).getStringClaim("rid"))
     }
 
     @ParameterizedTest
@@ -289,23 +291,56 @@ class GatewayIntegrationTest {
 
         val forwarded = wireMock.findAll(getRequestedFor(urlPathEqualTo("/internal/documents"))).single()
         assertEquals(listOf(role), forwarded.header("X-User-Role").values())
+        assertEquals(role, identityOf(forwarded).getStringClaim("role"))
     }
 
     @Test
-    fun `signs forwarded requests with an HMAC of request id, tenant and user`() {
+    fun `signs the whole identity for the backend the route forwards to`() {
         stubDocumentList()
+        val before = Instant.now().minusSeconds(1)
 
         webTestClient.get()
             .uri("/api/v1/documents")
             .headers {
-                it.setBearerAuth(GatewayTestInfra.token(tenantId = "acme", subject = "user-7"))
+                it.setBearerAuth(
+                    GatewayTestInfra.token(
+                        tenantId = "acme",
+                        subject = "user-7",
+                        extraClaims = mapOf("role" to "tenant_admin", "clearance" to "confidential"),
+                    )
+                )
                 it.set("X-Request-Id", "req-123")
             }
             .exchange()
             .expectStatus().isOk
 
         val forwarded = wireMock.findAll(getRequestedFor(urlPathEqualTo("/internal/documents"))).single()
-        assertEquals(hmac("req-123:acme:user-7"), forwarded.getHeader("X-Internal-Service-Token"))
+        val identity = identityOf(forwarded)
+        assertEquals("docintel-gateway", identity.issuer)
+        assertEquals(listOf("document-service"), identity.audience)
+        assertEquals("user-7", identity.subject)
+        assertEquals("acme", identity.getStringClaim("tenant"))
+        assertEquals("tenant_admin", identity.getStringClaim("role"))
+        assertEquals("confidential", identity.getStringClaim("clearance"))
+        assertEquals("req-123", identity.getStringClaim("rid"))
+        assertEquals(forwarded.getHeader("X-User-Roles").split(",").filter { it.isNotBlank() }, identity.getStringListClaim("roles"))
+        // Valid from now for one minute: long enough for the hop, too short to be worth stealing.
+        assertTrue(identity.issueTime.toInstant() >= before)
+        assertEquals(60, Duration.between(identity.issueTime.toInstant(), identity.expirationTime.toInstant()).seconds)
+    }
+
+    @Test
+    fun `issues the token for a different audience on a route to another backend`() {
+        wireMock.stubFor(get(urlPathEqualTo("/conversations")).willReturn(aResponse().withStatus(200).withBody("[]")))
+
+        webTestClient.get()
+            .uri("/api/v1/conversations")
+            .headers { it.setBearerAuth(GatewayTestInfra.token()) }
+            .exchange()
+            .expectStatus().isOk
+
+        val forwarded = wireMock.findAll(getRequestedFor(urlPathEqualTo("/conversations"))).single()
+        assertEquals(listOf("rag-service"), identityOf(forwarded).audience)
     }
 
     @Test

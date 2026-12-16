@@ -10,8 +10,9 @@ import reactor.core.publisher.Mono
 import java.util.UUID
 
 /**
- * Gives every inbound request one X-Request-Id: the id forwarded to backends, signed by
- * [InternalAuthFilter], echoed in the response header and written into every error envelope.
+ * Gives every inbound request one X-Request-Id: the id forwarded to backends, carried in the
+ * identity token ([InternalIdentityFilter], claim `rid`), echoed in the response header and
+ * written into every error envelope.
  *
  * A WebFilter ahead of everything else, including the security chain (order -100), so a 401
  * written by security, a 403 or 429 written by a gateway filter and a 503/504 written by
@@ -19,10 +20,7 @@ import java.util.UUID
  * [REQUEST_ID_ATTRIBUTE], which survives exchange mutation and reaches the exception handlers.
  *
  * A client-supplied id is kept only if it matches [REQUEST_ID_SHAPE]; anything else is
- * replaced with a UUID. The id is the first field of the HMAC message the gateway signs
- * ("{requestId}:{tenantId}:{userId}", see [InternalAuthFilter]), so a client able to put
- * a ':' in it could shift the field boundaries and obtain a token that verifies for
- * another tenant. The shape also bounds what reaches downstream logs.
+ * replaced with a UUID. The shape bounds what reaches downstream logs and error envelopes.
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)

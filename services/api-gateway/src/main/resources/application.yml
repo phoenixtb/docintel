@@ -51,6 +51,7 @@ spring:
           filters:
             - RewritePath=/api/v1/documents/events, /internal/documents/events
           metadata:
+            audience: document-service
             response-timeout: -1
             connect-timeout: 5000
 
@@ -63,11 +64,14 @@ spring:
           filters:
             - RewritePath=/api/v1/documents/cleanup/jobs/(?<jobId>[^/]+)/events, /internal/documents/cleanup/jobs/${jobId}/events
           metadata:
+            audience: document-service
             response-timeout: -1
             connect-timeout: 5000
 
         - id: document-service-cleanup-jobs-start
           uri: ${DOCUMENT_SERVICE_URL:http://localhost:8081}
+          metadata:
+            audience: document-service
           predicates:
             - Path=/api/v1/documents/cleanup/jobs
             - Method=POST
@@ -76,6 +80,8 @@ spring:
 
         - id: document-service-cleanup-jobs-cancel
           uri: ${DOCUMENT_SERVICE_URL:http://localhost:8081}
+          metadata:
+            audience: document-service
           predicates:
             - Path=/api/v1/documents/cleanup/jobs/*
             - Method=DELETE
@@ -84,6 +90,8 @@ spring:
 
         - id: document-service-cleanup-preview
           uri: ${DOCUMENT_SERVICE_URL:http://localhost:8081}
+          metadata:
+            audience: document-service
           predicates:
             - Path=/api/v1/documents/cleanup/preview
             - Method=POST
@@ -92,6 +100,8 @@ spring:
 
         - id: document-service-stats
           uri: ${DOCUMENT_SERVICE_URL:http://localhost:8081}
+          metadata:
+            audience: document-service
           predicates:
             - Path=/api/v1/documents/stats
             - Method=GET
@@ -107,6 +117,7 @@ spring:
           filters:
             - RewritePath=/api/v1/documents/all, /internal/documents/all
           metadata:
+            audience: document-service
             response-timeout: 300000
 
         # Upload (POST) + list (GET) at the collection root. The response timeout
@@ -119,12 +130,15 @@ spring:
           filters:
             - RewritePath=/api/v1/documents, /internal/documents
           metadata:
+            audience: document-service
             response-timeout: 300000
 
         # Get (GET) / delete (DELETE) a single document by id — must come
         # AFTER the literal single-segment routes above.
         - id: document-service-by-id
           uri: ${DOCUMENT_SERVICE_URL:http://localhost:8081}
+          metadata:
+            audience: document-service
           predicates:
             - Path=/api/v1/documents/*
             - Method=GET,DELETE
@@ -133,6 +147,8 @@ spring:
 
         - id: rag-service-settings-cache
           uri: ${RAG_SERVICE_URL:http://localhost:8000}
+          metadata:
+            audience: rag-service
           predicates:
             - Path=/api/v1/tenants/*/settings/invalidate-cache
             - Method=DELETE
@@ -141,6 +157,8 @@ spring:
 
         - id: user-preferences-cache
           uri: ${RAG_SERVICE_URL:http://localhost:8000}
+          metadata:
+            audience: rag-service
           predicates:
             - Path=/api/v1/users/me/preferences/invalidate-cache
             - Method=DELETE
@@ -149,6 +167,8 @@ spring:
 
         - id: user-preferences
           uri: ${ADMIN_SERVICE_URL:http://localhost:8082}
+          metadata:
+            audience: admin-service
           predicates:
             - Path=/api/v1/users/me/preferences
             - Method=GET,PATCH
@@ -169,6 +189,7 @@ spring:
                 rate-limiter: "#{@queryRedisRateLimiter}"
                 key-resolver: "#{@tenantRateLimitKeyResolver}"
           metadata:
+            audience: rag-service
             response-timeout: 400000
 
         # SSE — the chat answer stream. response-timeout=-1: no bound on the wait for the
@@ -184,11 +205,14 @@ spring:
                 rate-limiter: "#{@queryRedisRateLimiter}"
                 key-resolver: "#{@tenantRateLimitKeyResolver}"
           metadata:
+            audience: rag-service
             response-timeout: -1
             connect-timeout: 10000
 
         - id: ingestion-service-ingest
           uri: ${INGESTION_SERVICE_URL:http://localhost:8001}
+          metadata:
+            audience: ingestion-service
           predicates:
             - Path=/api/v1/ingest, /api/v1/ingest/**
           filters:
@@ -203,12 +227,15 @@ spring:
           filters:
             - RewritePath=/api/v1/datasets/load/(?<jobId>[^/]+)/progress, /datasets/load/${jobId}/progress
           metadata:
+            audience: data-loader
             response-timeout: -1
             connect-timeout: 5000
 
         # data-loader: dataset list + bulk load trigger
         - id: data-loader-datasets
           uri: ${DATA_LOADER_URL:http://localhost:8002}
+          metadata:
+            audience: data-loader
           predicates:
             - Path=/api/v1/datasets, /api/v1/datasets/**
           filters:
@@ -216,6 +243,8 @@ spring:
 
         - id: rag-service-conversations
           uri: ${RAG_SERVICE_URL:http://localhost:8000}
+          metadata:
+            audience: rag-service
           predicates:
             - Path=/api/v1/conversations, /api/v1/conversations/**
           filters:
@@ -223,6 +252,8 @@ spring:
 
         - id: rag-service-vector-stats
           uri: ${RAG_SERVICE_URL:http://localhost:8000}
+          metadata:
+            audience: rag-service
           predicates:
             - Path=/api/v1/vector-stats
           filters:
@@ -230,6 +261,8 @@ spring:
 
         - id: rag-service-models
           uri: ${RAG_SERVICE_URL:http://localhost:8000}
+          metadata:
+            audience: rag-service
           predicates:
             - Path=/api/v1/models
           filters:
@@ -239,6 +272,8 @@ spring:
         # admin-service and admin-tenants catch-alls to avoid wrong service routing).
         - id: rag-service-model-profiles-cache-global
           uri: ${RAG_SERVICE_URL:http://localhost:8000}
+          metadata:
+            audience: rag-service
           predicates:
             - Path=/api/v1/admin/model-profiles-cache
             - Method=DELETE
@@ -247,6 +282,8 @@ spring:
 
         - id: rag-service-model-profiles-cache-tenant
           uri: ${RAG_SERVICE_URL:http://localhost:8000}
+          metadata:
+            audience: rag-service
           predicates:
             - Path=/api/v1/tenants/{tenantId}/model-profiles-cache
             - Method=DELETE
@@ -257,6 +294,8 @@ spring:
         # Must come BEFORE admin-tenants catch-all.
         - id: rag-service-model-profiles-resolve
           uri: ${RAG_SERVICE_URL:http://localhost:8000}
+          metadata:
+            audience: rag-service
           predicates:
             - Path=/api/v1/tenants/{tenantId}/model-profiles/resolve
             - Method=GET
@@ -275,6 +314,7 @@ spring:
           filters:
             - RewritePath=/api/v1/admin/(?<segment>.*), /internal/${segment}
           metadata:
+            audience: admin-service
             response-timeout: 300000
 
         - id: admin-tenants-lifecycle
@@ -285,10 +325,13 @@ spring:
           filters:
             - RewritePath=/api/v1/tenants(?<segment>/?.*), /internal/tenants${segment}
           metadata:
+            audience: admin-service
             response-timeout: 300000
 
         - id: admin-service
           uri: ${ADMIN_SERVICE_URL:http://localhost:8082}
+          metadata:
+            audience: admin-service
           predicates:
             - Path=/api/v1/admin/**
           filters:
@@ -296,6 +339,8 @@ spring:
 
         - id: admin-tenants-settings
           uri: ${ADMIN_SERVICE_URL:http://localhost:8082}
+          metadata:
+            audience: admin-service
           predicates:
             - Path=/api/v1/tenants/*/settings
             - Method=GET,PATCH
@@ -304,6 +349,8 @@ spring:
 
         - id: admin-tenants-model-profiles
           uri: ${ADMIN_SERVICE_URL:http://localhost:8082}
+          metadata:
+            audience: admin-service
           predicates:
             - Path=/api/v1/tenants/*/model-profiles
             - Method=GET,POST
@@ -312,6 +359,8 @@ spring:
 
         - id: admin-tenants
           uri: ${ADMIN_SERVICE_URL:http://localhost:8082}
+          metadata:
+            audience: admin-service
           predicates:
             - Path=/api/v1/tenants, /api/v1/tenants/**
           filters:
@@ -319,6 +368,8 @@ spring:
 
         - id: analytics-service-feedback
           uri: ${ANALYTICS_SERVICE_URL:http://localhost:8001}
+          metadata:
+            audience: analytics-service
           predicates:
             - Path=/api/v1/feedback
           filters:
@@ -326,6 +377,8 @@ spring:
 
         - id: analytics-service-analytics
           uri: ${ANALYTICS_SERVICE_URL:http://localhost:8001}
+          metadata:
+            audience: analytics-service
           predicates:
             - Path=/api/v1/analytics/**
           filters:
@@ -346,6 +399,13 @@ docintel:
       audience: "${ZITADEL_PROJECT_ID:}"
       # Signing keys, fetched over the internal network (not derived from the issuer).
       jwk-set-uri: "${ZITADEL_JWK_SET_URI:}"
+    # The identity token every forwarded request carries (InternalIdentityProperties):
+    # startup fails without a usable key. Each route names the backend it forwards to in
+    # `metadata.audience`; the token is valid for that backend only.
+    internal-identity:
+      # EC P-256 private key, base64 of PKCS#8 DER. Generated by setup into .env.
+      private-key: "${INTERNAL_IDENTITY_PRIVATE_KEY:}"
+      ttl: 60s
 
 server:
   port: 8080
