@@ -16,12 +16,13 @@ import java.time.Duration
 import java.util.Locale
 
 /**
- * Calls the Zitadel Management REST API for org and user management.
+ * Calls the Zitadel REST API for tenant organisations, user listing and role grants.
  *
- * Authentication: service account PAT set via ZITADEL_SERVICE_ACCOUNT_PAT env var.
- * Tenant provisioning and user listing log and skip when the PAT is not configured; a role
- * change fails instead ([IdentityProviderException]), because skipping would report a change
- * that never happened.
+ * Authentication: the PAT of admin-service's own machine account (ZITADEL_SERVICE_ACCOUNT_PAT,
+ * from config/zitadel/admin-service.env; instance role IAM_ORG_MANAGER). Every public method
+ * fails with [IdentityProviderException] when the PAT is not configured or a Zitadel call fails
+ * (status, connection, timeout), so a caller never reports a change, or a list, that Zitadel
+ * did not confirm.
  *
  * Zitadel model mapping:
  *   tenant      → Zitadel organization; tenant_id is the org name lowercased (the claims
@@ -47,64 +48,72 @@ class ZitadelService(
             .build()
     }
 
-    private val configured get() = serviceAccountPat.isNotBlank()
-
     // ─── Tenant (org) management ──────────────────────────────────────────────
 
-    fun createTenantGroups(tenantId: String) {
-        if (!configured) { log.warn("Zitadel PAT not set; skipping org creation for tenant $tenantId"); return }
-        try {
-            val body = mapOf("name" to tenantId)
-            val resp = client.post().uri("/v2/organizations")
-                .bodyValue(body)
-                .retrieve()
-                .bodyToMono<Map<*, *>>()
-                .timeout(timeout)
-                .block()
-
-            val orgId = resp?.get("organizationId") as? String
-            if (orgId == null) {
-                log.warn("Zitadel did not return org ID for tenant $tenantId (may already exist)")
-                return
-            }
-
-            // Grant the DocIntel project to the new org
-            if (projectId.isNotBlank()) {
-                grantProjectToOrg(orgId, listOf("tenant_admin", "tenant_user"))
-            }
-
-            log.info("Created Zitadel org '{}' for tenant {}", tenantId, tenantId)
-        } catch (e: Exception) {
-            log.error("Failed to create Zitadel org for tenant $tenantId: ${e.message}")
+    /**
+     * Makes sure [tenantId] has an active organisation that holds the DocIntel project grant.
+     * An active organisation of that name is reused and a grant it already holds is not
+     * repeated, so a retry after a partial failure completes the missing step instead of
+     * failing on Zitadel's unique organisation name.
+     *
+     * @throws IdentityProviderException Zitadel not configured or failing, or an organisation
+     *   of that name exists but is not active (a deleted tenant's organisation is deactivated,
+     *   not removed, and keeps its name)
+     */
+    fun ensureTenantOrganisation(tenantId: String) {
+        requireConfigured("tenant provisioning")
+        if (projectId.isBlank()) throw IdentityProviderException("Zitadel project id not configured; cannot provision tenant $tenantId")
+        val existing = findOrg(tenantId)
+        val orgId = when {
+            existing == null -> createOrg(tenantId)
+            existing.state == ORG_ACTIVE -> existing.id
+            else -> throw IdentityProviderException("Zitadel organisation for tenant $tenantId is ${existing.state}, not active")
         }
+        if (findProjectGrantId(orgId) == null) {
+            grantProjectToOrg(orgId, listOf("tenant_admin", "tenant_user"))
+        }
+        log.info("Zitadel org {} for tenant {} is active and holds the project grant", orgId, tenantId)
     }
 
-    fun deleteTenantGroup(tenantId: String) {
-        if (!configured) { log.warn("Zitadel PAT not set; skipping org deletion for tenant $tenantId"); return }
-        val orgId = findOrgIdOrNullOnFailure(tenantId) ?: run {
-            log.warn("Zitadel org not found for tenant $tenantId; skipping deletion")
+    /**
+     * Deactivates the tenant's organisation, so its users can no longer sign in. A tenant
+     * without an organisation, or whose organisation is already inactive, needs no call.
+     *
+     * @throws IdentityProviderException Zitadel not configured or failing
+     */
+    fun deactivateTenantOrganisation(tenantId: String) {
+        requireConfigured("tenant deactivation")
+        val org = findOrg(tenantId) ?: run {
+            log.warn("No Zitadel org for tenant {}; nothing to deactivate", tenantId)
             return
         }
-        try {
-            client.post().uri("/v2/organizations/{orgId}/deactivate", orgId)
+        if (org.state == ORG_INACTIVE) {
+            log.info("Zitadel org {} for tenant {} is already inactive", org.id, tenantId)
+            return
+        }
+        remote("organisation deactivation for tenant $tenantId") {
+            client.post().uri("/v2/organizations/{orgId}/deactivate", org.id)
+                .bodyValue(emptyMap<String, Any>())
                 .retrieve()
-                .bodyToMono<Map<*, *>>()
+                .toBodilessEntity()
                 .timeout(timeout)
                 .block()
-            log.info("Deactivated Zitadel org for tenant $tenantId")
-        } catch (e: Exception) {
-            log.error("Failed to deactivate Zitadel org for tenant $tenantId: ${e.message}")
         }
+        log.info("Deactivated Zitadel org {} for tenant {}", org.id, tenantId)
     }
 
+    /**
+     * The users of the tenant's organisation with their coarse role; empty when the tenant has
+     * no organisation.
+     *
+     * @throws IdentityProviderException Zitadel not configured or failing, including a failed
+     *   grant lookup for any one user: a user listed with a guessed role would be wrong
+     */
     fun getUsersByTenant(tenantId: String): List<TenantUser> {
-        if (!configured) {
-            log.warn("Zitadel PAT not set; returning empty user list for tenant $tenantId")
-            return emptyList()
-        }
-        val orgId = findOrgIdOrNullOnFailure(tenantId) ?: return emptyList()
-        return try {
-            val resp = client.post()
+        requireConfigured("user listing")
+        val orgId = findOrg(tenantId)?.id ?: return emptyList()
+        val resp = remote("user search for tenant $tenantId") {
+            client.post()
                 .uri("/management/v1/users/_search")
                 .header(ORG_HEADER, orgId)
                 .bodyValue(mapOf("limit" to 250))
@@ -112,21 +121,16 @@ class ZitadelService(
                 .bodyToMono<ZitadelUserListResponse>()
                 .timeout(timeout)
                 .block()
-
-            resp?.result?.mapNotNull { user ->
-                val role = getUserRole(user.id, orgId)
-                TenantUser(
-                    id = user.id,
-                    email = user.human?.email?.email ?: "",
-                    username = user.userName,
-                    name = "${user.human?.profile?.firstName ?: ""} ${user.human?.profile?.lastName ?: ""}".trim(),
-                    role = role,
-                    tenantId = tenantId
-                )
-            } ?: emptyList()
-        } catch (e: Exception) {
-            log.error("Failed to fetch Zitadel users for tenant $tenantId: ${e.message}")
-            emptyList()
+        }
+        return resp?.result.orEmpty().map { user ->
+            TenantUser(
+                id = user.id,
+                email = user.human?.email?.email ?: "",
+                username = user.userName,
+                name = "${user.human?.profile?.firstName ?: ""} ${user.human?.profile?.lastName ?: ""}".trim(),
+                role = CoarseRole.highestOf(searchUserGrant(user.id, orgId)?.roleKeys.orEmpty()).wireName,
+                tenantId = tenantId
+            )
         }
     }
 
@@ -145,9 +149,9 @@ class ZitadelService(
      * @throws IdentityProviderException Zitadel not configured, unreachable, slow or failing
      */
     fun findRoleGrantTarget(tenantId: String, userId: String): RoleGrantTarget {
-        if (!configured) throw IdentityProviderException("Zitadel PAT not configured; cannot change roles")
+        requireConfigured("role change")
         if (projectId.isBlank()) throw IdentityProviderException("Zitadel project id not configured; cannot change roles")
-        val orgId = findOrgId(tenantId) ?: throw TenantOrganisationNotFoundException(tenantId)
+        val orgId = findOrg(tenantId)?.id ?: throw TenantOrganisationNotFoundException(tenantId)
         if (!userBelongsToOrg(userId, orgId)) throw TenantUserNotFoundException(tenantId)
         return RoleGrantTarget(orgId = orgId, userId = userId, grant = searchUserGrant(userId, orgId))
     }
@@ -190,13 +194,17 @@ class ZitadelService(
 
     // ─── Private helpers ──────────────────────────────────────────────────────
 
+    private fun requireConfigured(what: String) {
+        if (serviceAccountPat.isBlank()) throw IdentityProviderException("Zitadel PAT not configured; cannot complete $what")
+    }
+
     /**
      * The organisation whose lowercased name is [tenantId]; null if there is none.
      * Zitadel's EQUALS name query is case-sensitive, and the default org is named "DocIntel"
      * while its tenant id is "docintel", so the query ignores case and the result is filtered
      * to the exact lowercased match.
      */
-    private fun findOrgId(tenantId: String): String? {
+    private fun findOrg(tenantId: String): ZitadelOrg? {
         val resp = remote("organisation lookup for tenant $tenantId") {
             client.post().uri("/v2/organizations/_search")
                 .bodyValue(
@@ -214,19 +222,25 @@ class ZitadelService(
         val matches = resp?.result.orEmpty().filter { it.name.lowercase(Locale.ROOT) == tenantId }
         return when (matches.size) {
             0 -> null
-            1 -> matches.single().id
+            1 -> matches.single()
             else -> throw IdentityProviderException("${matches.size} Zitadel organisations match tenant $tenantId")
         }
     }
 
-    /** For best-effort callers (provisioning, user listing) that keep their log-and-skip behaviour. */
-    private fun findOrgIdOrNullOnFailure(tenantId: String): String? =
-        try {
-            findOrgId(tenantId)
-        } catch (e: IdentityProviderException) {
-            log.error("Failed to look up the Zitadel org for tenant {}: {}", tenantId, e.cause?.message ?: e.message)
-            null
+    private fun createOrg(tenantId: String): String {
+        val resp = remote("organisation creation for tenant $tenantId") {
+            client.post().uri("/v2/organizations")
+                .bodyValue(mapOf("name" to tenantId))
+                .retrieve()
+                .bodyToMono<ZitadelCreatedOrg>()
+                .timeout(timeout)
+                .block()
         }
+        val orgId = resp?.organizationId?.takeIf { it.isNotBlank() }
+            ?: throw IdentityProviderException("Zitadel returned no organisation id for tenant $tenantId")
+        log.info("Created Zitadel org {} for tenant {}", orgId, tenantId)
+        return orgId
+    }
 
     /** True when the user exists and its resource owner is [orgId]. Another org's user reads as absent. */
     private fun userBelongsToOrg(userId: String, orgId: String): Boolean {
@@ -263,7 +277,7 @@ class ZitadelService(
         return resp?.result.orEmpty().firstOrNull { it.projectId == projectId }
     }
 
-    /** The project grant through which [orgId] holds the DocIntel project; null if the org owns it. */
+    /** The project grant through which [orgId] holds the DocIntel project; null if it holds none or owns the project. */
     private fun findProjectGrantId(orgId: String): String? {
         val resp = remote("granted-project lookup for org $orgId") {
             client.post().uri("/management/v1/granted_projects/_search")
@@ -277,27 +291,17 @@ class ZitadelService(
         return resp?.result.orEmpty().firstOrNull { it.projectId == projectId }?.grantId
     }
 
+    /** Grants the DocIntel project to [orgId]. No org header: the call acts in the account's own org, which owns the project. */
     private fun grantProjectToOrg(orgId: String, roles: List<String>) {
-        try {
+        remote("project grant for org $orgId") {
             client.post().uri("/management/v1/projects/{projectId}/grants", projectId)
                 .bodyValue(mapOf("grantedOrgId" to orgId, "roleKeys" to roles))
                 .retrieve()
-                .bodyToMono<Map<*, *>>()
+                .toBodilessEntity()
                 .timeout(timeout)
                 .block()
-        } catch (e: Exception) {
-            log.warn("Failed to grant project to org $orgId: ${e.message}")
         }
-    }
-
-    private fun getUserRole(userId: String, orgId: String): String {
-        val grant = try {
-            searchUserGrant(userId, orgId)
-        } catch (e: IdentityProviderException) {
-            log.warn("Failed to fetch grants for user {} in org {}: {}", userId, orgId, e.cause?.message ?: e.message)
-            null
-        }
-        return CoarseRole.highestOf(grant?.roleKeys.orEmpty()).wireName
+        log.info("Granted project {} to Zitadel org {}", projectId, orgId)
     }
 
     /** Runs one Zitadel call; any failure of the call (status, connection, timeout) is an IdP failure. */
@@ -310,6 +314,8 @@ class ZitadelService(
 
     private companion object {
         const val ORG_HEADER = "x-zitadel-orgid"
+        const val ORG_ACTIVE = "ORGANIZATION_STATE_ACTIVE"
+        const val ORG_INACTIVE = "ORGANIZATION_STATE_INACTIVE"
     }
 
     // ─── Zitadel API response models ──────────────────────────────────────────
@@ -318,7 +324,10 @@ class ZitadelService(
     data class ZitadelOrgListResponse(val result: List<ZitadelOrg> = emptyList())
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    data class ZitadelOrg(val id: String = "", val name: String = "")
+    data class ZitadelOrg(val id: String = "", val name: String = "", val state: String = "")
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    data class ZitadelCreatedOrg(val organizationId: String = "")
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     data class ZitadelUserListResponse(val result: List<ZitadelUser> = emptyList())

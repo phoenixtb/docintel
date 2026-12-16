@@ -26,6 +26,13 @@ class TenantManagementService(
 ) {
     private val log = LoggerFactory.getLogger(TenantManagementService::class.java)
 
+    /**
+     * Inserts the tenant row, then makes sure its Zitadel organisation exists and holds the
+     * project grant. A Zitadel failure raises IdentityProviderException (502) and rolls the
+     * row back; an organisation created before the failure stays and is reused on retry.
+     * The transaction spanning the Zitadel, Qdrant and object-store calls predates this
+     * method's error handling and is left to the tenant lifecycle rework.
+     */
     @Transactional
     fun createTenant(req: CreateTenantRequest): TenantSummary {
         jdbcTemplate.update(
@@ -35,7 +42,7 @@ class TenantManagementService(
             """.trimIndent(),
             req.id, req.name, req.quotaDocuments, req.quotaQueriesPerDay, defaultLlmModel
         )
-        zitadelService.createTenantGroups(req.id)
+        zitadelService.ensureTenantOrganisation(req.id)
         // Provision per-tenant Qdrant collection and object-store bucket
         provisioningService.createQdrantCollection(req.id)
         provisioningService.createTenantBucket(req.id)
@@ -67,7 +74,15 @@ class TenantManagementService(
         return if (affected > 0) getTenantSummary(tenantId) else null
     }
 
+    /**
+     * Deactivates the tenant's Zitadel organisation first, so its users lose access before any
+     * data goes and a Zitadel failure (IdentityProviderException, 502) leaves the tenant intact.
+     * Deactivation is skipped when the organisation is absent or already inactive, so a retry
+     * after a later step failed starts over cleanly.
+     */
     fun deleteTenant(tenantId: String): DeleteTenantResponse {
+        zitadelService.deactivateTenantOrganisation(tenantId)
+
         // Step 1: Delete cross-schema data via service APIs (each service owns its schema)
         // document-service owns documents + chunks (cascade handles chunks)
         documentServiceClient.deleteAllDocuments(tenantId)
@@ -82,7 +97,6 @@ class TenantManagementService(
 
         // Step 3: Deprovision Qdrant + object-store resources
         cacheService.clearTenantCache(tenantId)
-        zitadelService.deleteTenantGroup(tenantId)
         provisioningService.deleteQdrantCollection(tenantId)
         provisioningService.deleteTenantBucket(tenantId)
 

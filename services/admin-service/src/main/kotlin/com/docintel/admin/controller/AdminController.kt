@@ -90,7 +90,7 @@ class AdminController(
     }
 
     /**
-     * Create a new tenant (provisions PostgreSQL record + Authentik group).
+     * Create a new tenant (tenant row + Zitadel organisation with the project grant).
      */
     @PostMapping("/tenants")
     fun createTenant(@Valid @RequestBody req: CreateTenantRequest): ResponseEntity<TenantSummary> {
@@ -122,7 +122,7 @@ class AdminController(
     }
 
     /**
-     * List users for a tenant (sourced from Authentik).
+     * List users for a tenant (sourced from Zitadel).
      */
     @GetMapping("/tenants/{tenantId}/users")
     fun getTenantUsers(@PathVariable tenantId: String): ResponseEntity<List<TenantUser>> {
