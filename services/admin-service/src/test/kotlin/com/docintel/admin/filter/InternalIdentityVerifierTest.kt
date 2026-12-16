@@ -1,6 +1,7 @@
 package com.docintel.admin.filter
 
 import com.docintel.admin.support.TestIdentity
+import com.fasterxml.jackson.databind.ObjectMapper
 import com.nimbusds.jose.JWSAlgorithm
 import com.nimbusds.jose.JWSHeader
 import com.nimbusds.jose.JWSObject
@@ -16,9 +17,15 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import java.security.KeyFactory
+import java.security.interfaces.ECPublicKey
+import java.security.spec.X509EncodedKeySpec
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.Base64
 
 class InternalIdentityVerifierTest {
 
@@ -26,7 +33,7 @@ class InternalIdentityVerifierTest {
     private val clock = Clock.fixed(now, ZoneOffset.UTC)
     private val verifier = verifierFor(TestIdentity.gatewayKey.toECPublicKey())
 
-    private fun verifierFor(vararg keys: java.security.interfaces.ECPublicKey) =
+    private fun verifierFor(vararg keys: ECPublicKey) =
         InternalIdentityVerifier(keys.toList(), TestIdentity.AUDIENCE, clock)
 
     private fun claims(
@@ -211,6 +218,46 @@ class InternalIdentityVerifierTest {
         assertRefused("not-a-token", "not a signed JWT")
         assertRefused("", "not a signed JWT")
         assertRefused("a".repeat(InternalIdentityVerifier.MAX_TOKEN_LENGTH + 1), "token too long")
+    }
+
+    // ---- Contract vectors: the same tokens every signer and verifier is tested against --------
+
+    private val vectors = ObjectMapper().readTree(javaClass.getResource("/internal-auth.vectors.json"))
+    private val vectorKey = KeyFactory.getInstance("EC").generatePublic(
+        X509EncodedKeySpec(Base64.getDecoder().decode(vectors["public_key"].asText()))
+    ) as ECPublicKey
+
+    private fun vectorVerifier(at: String, audience: String = vectors["audience"].asText()) = InternalIdentityVerifier(
+        listOf(vectorKey), audience, Clock.fixed(Instant.ofEpochSecond(vectors[at].asLong()), ZoneOffset.UTC),
+    )
+
+    @ParameterizedTest(name = "signed by {0}")
+    @ValueSource(strings = ["gateway", "python"])
+    fun `verifies the contract vector whichever library signed it`(signer: String) {
+        val expected = vectors["identity"]
+
+        assertEquals(
+            VerifiedIdentity(
+                tenantId = expected["tenant_id"].asText(),
+                userId = expected["user_id"].asText(),
+                role = expected["role"].asText(),
+                roles = expected["roles"].map { it.asText() },
+                clearance = expected["clearance"].asText(),
+                email = expected["email"].asText(),
+                name = expected["name"].asText(),
+                requestId = expected["request_id"].asText(),
+            ),
+            verified(vectors["tokens"][signer].asText(), vectorVerifier(at = "valid_at")),
+        )
+    }
+
+    @ParameterizedTest(name = "signed by {0}")
+    @ValueSource(strings = ["gateway", "python"])
+    fun `refuses the contract vector once expired and for another audience`(signer: String) {
+        val token = vectors["tokens"][signer].asText()
+
+        assertRefused(token, "expired", vectorVerifier(at = "expired_at"))
+        assertRefused(token, "audience is not rag-service", vectorVerifier(at = "valid_at", audience = "rag-service"))
     }
 
     @Test

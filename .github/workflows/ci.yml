@@ -189,6 +189,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Diff copies against config/postgres
         run: scripts/check-postgres-init-copies.sh
+      # Same rule, another file: the internal-auth test vectors each signer/verifier tests against.
+      - name: Diff internal-auth vector copies against docs/contracts
+        run: scripts/check-identity-vector-copies.sh
 
   # ===========================================================================
   # OPA policies — opa test with the OPA image compose runs (tag kept equal
