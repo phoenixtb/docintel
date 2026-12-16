@@ -177,9 +177,12 @@ someone deciding whether to reuse this code:
 - **The semantic cache is tenant-scoped, not user-scoped.** An answer built from restricted chunks
   can be served from cache to another user of the same tenant with lower clearance.
 - **Browser tokens live in `localStorage`** and the UI sets no Content-Security-Policy.
-- **Pipeline delivery is not exactly-once.** Document status changes are not guarded transitions,
-  some events are published outside the database transaction, and the Kotlin stream consumers do
-  not retry failed messages.
+- **Pipeline delivery is at least once, not exactly-once.** An event or stream entry can be
+  delivered twice. document-service applies a stream entry once, but an ingestion result
+  carries no attempt number, so a late result of an earlier attempt can still complete a
+  document queued again. Entries document-service cannot process end in a dead-letter stream
+  that nothing replays automatically
+  ([ADR-0006](docs/adr/0006-stream-redelivery-and-dead-letter.md)).
 - **Tenant creation and deletion are not atomic** across Zitadel, PostgreSQL, Qdrant and the
   object store. A Zitadel failure answers 502 and leaves the tenant row and data as they were,
   but other failures midway need manual cleanup. A deleted tenant's id is retired and never

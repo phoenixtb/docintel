@@ -23,6 +23,8 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
     check constraints, partial index for the stale sweep. V8 drops the `documents_updated_at`
     trigger of `config/postgres/init.sql`, which overwrote the application's timestamp.
   - V9: `document_outbox`, the events not yet published (rows are deleted on publish).
+  - V10: `stream_inbox`, the stream entries already processed (stream, entry id; no tenant
+    data, no row-level security; purged after 7 days).
   - The constraint names of the V1 baseline are an interface: `GlobalExceptionHandler` maps them
     to error codes.
 - admin-service schema: `config/postgres/init.sql` up to V6, Flyway

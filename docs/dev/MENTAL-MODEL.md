@@ -100,6 +100,7 @@ later stages react to.** Every hop into an object (upload, ingest, delete) carri
 | Each calling service signs its service token with its own key (ES256, one backend as audience, 60 s); each backend lists the services it accepts, admin-service none; no shared secret | [ADR-0004](../adr/0004-per-service-keys.md), [contracts/internal-auth.md](../contracts/internal-auth.md) |
 | Document status changes only through the lifecycle table, in the update's `WHERE`; schedulers claim rows with `SKIP LOCKED` and a lease instead of a lock library | [contracts/document-lifecycle.md](../contracts/document-lifecycle.md), §4 Document status, §3 Scheduling |
 | Events leave document-service through an outbox table and a polling relay with an after-commit wake-up; at least once, no dead letter | [ADR-0005](../adr/0005-document-outbox-polling-relay.md), §3 Outbox |
+| document-service redelivers unacknowledged stream entries by claiming them, 5 deliveries at most, then a dead-letter stream per stream; unreadable payloads are dead-lettered at once; an inbox makes each entry's effect happen once | [ADR-0006](../adr/0006-stream-redelivery-and-dead-letter.md), §3 Messaging |
 | admin-service writes to Zitadel with its own account (`IAM_ORG_MANAGER`); docintel-actions keeps the read-only one; each container loads only its env file | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#identity-provider-accounts), §3 Config and secrets |
 | A tenant's org is the one created with the org id admin-service reserved for it; any other org of that name is refused; public org and user sign-up are off | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#tenant-lifecycle-and-user-list), §3 Tenancy and internal auth |
 | Token roles come only from active grants on the DocIntel project; a role change on a deactivated grant is refused, not reactivated | `config/zitadel/actions-v2/main.py` docstring, [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#token-roles), §3 Tenancy and internal auth |
@@ -439,4 +440,17 @@ Open decisions:
   - New: Flyway V9 `document_outbox`, `docintel.outbox.*`, Redis command timeout 5 s, metrics
     `docintel.outbox.pending`, `docintel.outbox.oldest.age.seconds` and
     `docintel.outbox.publish.failures`, ADR-0005.
-
+- **PR #25 — redelivery and dead letters for document-service's stream consumers (2026-12-16):**
+  - `PendingEntryReclaimer` claims entries left unacknowledged for 60 s and gives them to their
+    listener again; after 5 deliveries they go to `<stream>.dlq`. Before, an unacknowledged
+    entry stayed in the pending list for ever.
+  - An unreadable `files.available` or `ingestion.complete` payload is dead-lettered instead of
+    logged and acknowledged.
+  - `StreamInbox` records each processed entry in the transaction of its effect; a repeat is
+    acknowledged without the effect. The listener container reads ten entries at a time.
+  - Stale `documents.progress` entries are dropped, not replayed.
+  - New: Flyway V10 `stream_inbox`; `messaging.streams.*` as typed properties
+    (`redeliver-after`, `max-deliveries`, `reclaim-interval`, `reclaim-batch-size`,
+    `read-batch-size`, `dead-letter-max-length`, `inbox-retention`), counter
+    `docintel.stream.dead_lettered`, ADR-0006, the dead-letter section of
+    [contracts/events.md](../contracts/events.md).

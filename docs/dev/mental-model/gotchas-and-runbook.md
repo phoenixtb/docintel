@@ -273,6 +273,15 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   wrap the key in `Secret.from_token`.
 - **qdrant-client warns "Api key is used with an insecure connection".** True and expected: the
   compose network is plain HTTP. Python shows it once per place a client is built, per process.
+- **Not acknowledging a stream entry is not a retry.** A consumer group never hands a pending
+  entry out again by itself, and Spring's listener container only reads new entries (`>`).
+  Something must claim the pending list; in document-service that is `PendingEntryReclaimer`.
+- **A stream listener container without `batchSize` reads everything at once.** Redis starts
+  an entry's idle time at the read, so entries queued in memory look abandoned after
+  `redeliver-after` and are claimed. document-service reads `messaging.streams.read-batch-size`.
+- **`XGROUP CREATE … 0` on a stream with history replays the history.** The streams are not
+  trimmed. To move a group use `XGROUP SETID <stream> document-service '$'`; do not destroy and
+  re-create it.
 - **`redis-cli` exits 0 when authentication fails.** The Redis healthcheck used to pass a
   variable the container did not have and was healthy whatever happened. It now takes the
   password from `REDISCLI_AUTH` and greps for `PONG`.
@@ -311,6 +320,8 @@ Runbook:
 | Upgrade an installation from before Qdrant had a key | run setup once: it generates the key into `.env`; `start.sh` and `docker compose` refuse to run until it is there |
 | Call Qdrant by hand | `PROJECT_DIR=$PWD bash -c 'source scripts/lib/qdrant.sh; qdrant_curl -s http://localhost:6333/collections'` keeps the key off the command line; the dashboard asks for the same key |
 | Shrink a ClickHouse volume that grew before `system-logs.xml` existed | for each of `metric_log`, `asynchronous_metric_log`, `trace_log`, `text_log`, `processors_profile_log`, `query_metric_log`, `opentelemetry_span_log`, `error_log`: `docker compose exec clickhouse clickhouse-client --user … --password … -q "DROP TABLE IF EXISTS system.<table> SYNC SETTINGS max_table_size_to_drop=0"`. Langfuse (`default.*`) and analytics (`docintel_analytics.*`) tables are not touched. `system.query_log_0` is the pre-TTL `query_log`, renamed by the server; it can be dropped the same way |
+| See what document-service could not process | `docker compose exec redis redis-cli XRANGE files.available.dlq - +` (or `ingestion.complete.dlq`); `reason` says why, `originalId` names the entry in the source stream. `docker compose exec redis redis-cli XPENDING ingestion.complete document-service` shows what is still being retried |
+| Replay a dead-lettered entry | fix the cause first, then publish its payload again: `docker compose exec redis redis-cli XADD <stream> '*' payload '<payload field of the dead letter>'`, and remove the dead letter with `XDEL <stream>.dlq <its id>`. A replay is a new entry with a fresh delivery count |
 | Browse objects | WebUI `http://localhost:19001`, S3 API `http://localhost:19000` (keys from `.env`) |
 | See the admin schema version | `docker exec docintel-postgres-1 psql -U docintel docintel -c "SELECT version, type, success FROM admin.flyway_schema_history ORDER BY installed_rank"`; a volume migrated by this rule shows `6 BASELINE`, then `7 SQL`, `8 SQL` |
 | admin-service stops with "Schema admin has neither Flyway history nor a tenants table" | the database was not initialised from `config/postgres`; point it at one that was, or start from an empty volume so `00-roles.sh` and `init.sql` run |

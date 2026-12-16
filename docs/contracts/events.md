@@ -20,14 +20,14 @@ three topics that carry document and object-store references. `documents.progres
 | `metadata` | object of strings | no (`{}`) | free-form |
 
 A payload without `objectPath`, including the retired `minioPath` shape, is malformed: the consumer
-logs it and acks it without registering anything.
+registers nothing and moves the entry to `files.available.dlq` ([dead letters](#redelivery-and-dead-letters-document-service-consumers)).
 
 Producer: `services/data-loader/src/api/main.py` (`_load_dataset_background`).
 Consumer: `FilesAvailableConsumer` → `FilesAvailableEvent`.
 Proved by:
 - `test_publishes_object_path_of_the_uploaded_file` (producer);
 - `StreamConsumerTest` "FilesAvailableConsumer carries the data-loader objectPath and domain hint into registration"
-  and "FilesAvailableConsumer should ack and skip a payload still using the retired minioPath field" (consumer).
+  and "FilesAvailableConsumer dead-letters a payload still using the retired minioPath field" (consumer).
 
 ## `documents.ready` — document-service → ingestion-service
 
@@ -64,5 +64,38 @@ entry is redelivered up to the retry limit. Proved by:
 | `domain` | string | yes | classified domain |
 | `status` | `COMPLETED` \| `FAILED` | yes | outcome |
 | `errorMessage` | string | no | failure reason |
+
+## Redelivery and dead letters (document-service consumers)
+
+Applies to `files.available` and `ingestion.complete` as consumed by document-service
+([ADR-0006](../adr/0006-stream-redelivery-and-dead-letter.md)). `documents.progress` is
+acknowledged whatever happens and never redelivered.
+
+| Outcome at the consumer | What happens to the entry |
+|---|---|
+| processed | acknowledged |
+| the same entry delivered again after its effect committed | acknowledged; the effect is not repeated (`stream_inbox`) |
+| `payload` field missing, or not JSON of the contract's shape | copied to `<stream>.dlq`, acknowledged; never retried |
+| any other failure (including a parsed payload with an invalid value), or the instance stopped | stays pending; delivered again after 60 s idle, at most 5 deliveries in all, then copied to `<stream>.dlq` and acknowledged |
+
+"The same entry" is the same stream entry id. The same payload published twice is two entries
+and is processed twice; producers that may publish twice rely on the consumer's own rules
+([document lifecycle](document-lifecycle.md)).
+
+Dead-letter entry (`files.available.dlq`, `ingestion.complete.dlq`; flat string fields, trimmed
+to about 10 000 entries):
+
+| Field | Meaning |
+|---|---|
+| `payload` | the original `payload` field, unchanged (empty if there was none) |
+| `stream`, `group` | where it was consumed |
+| `originalId` | the entry's id in `stream`; the original is not deleted |
+| `reason` | `no payload`, `malformed payload: …`, or `not processed after N deliveries` |
+| `deliveries` | deliveries counted by Redis when it was given up; `1` for an unreadable payload |
+| `deadAt` | ISO-8601 UTC instant |
+
+Nothing consumes the dead-letter streams; replay is manual (mental model, §9). A dead-letter
+stream can hold the same `originalId` twice. Proved by `PendingEntryReclaimerIntegrationTest`,
+`StreamInboxIntegrationTest` and the "dead-letters" tests of `StreamConsumerTest`.
 
 Shape checks for all three topics: `tests/contract/test_contracts.py` (`TestStreamEventContracts`).
