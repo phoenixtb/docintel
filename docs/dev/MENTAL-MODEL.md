@@ -778,6 +778,11 @@ Open decisions:
   whose env-file contents changed. start.sh's Phase 6 used `restart`, so on first boot
   docintel-actions stayed key-pending until Phase 7 recreated it. A missing `env_file` stops every
   compose command, `config` and `stop` included (§3 Config and secrets).
+- **A role change reaches the user's tokens with a delay.** docintel-actions caches a user's
+  grants for 30 s (`_CACHE_TTL` in `config/zitadel/actions-v2/main.py`; Zitadel calls the webhook
+  three times per login) and an access token lives 15 minutes, so a demoted user keeps the old
+  role for up to 15 minutes and 30 seconds. A failed grant lookup is not cached. There is no
+  token revocation.
 - **A bats negative assertion mid-test (`! grep …`) never fails the test**: bash exempts `!` from
   errexit. `tests/scripts/test_zitadel_env_files.bats` uses a `refute_match` helper instead.
 - **A custom `ReactiveJwtDecoder` drops Boot's issuer and audience checks.**
@@ -983,6 +988,8 @@ Runbook:
   - start.sh recreates docintel-actions with `up -d` after writing its env file (`restart` kept
     the old environment); every script that runs compose stubs missing env files first and strips
     secrets from an old `generated.env`.
+  - docintel-actions caches a user's grants for 30 s instead of 15 minutes and no longer caches
+    a failed lookup, so a role change shows in the next token (`test_actions_grant_cache.py`).
   - Tenant create, tenant delete and the user list answer 502 `IDENTITY_PROVIDER_ERROR` on a
     Zitadel failure instead of 200. Create reuses an active org of the tenant's name and skips a
     project grant the org holds; delete deactivates the org before deleting data and skips an

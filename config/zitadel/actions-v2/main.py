@@ -117,19 +117,23 @@ _ROLE_RANK: dict[str, int] = {"platform_admin": 2, "tenant_admin": 1, "tenant_us
 _CLEARANCE_ORDER = ["public", "internal", "confidential", "restricted"]
 
 # ---------------------------------------------------------------------------
-# Simple in-process cache: user_id → (roles_list, expires_at)
-# TTL matches access token lifetime (15 min) so role changes take effect on
-# the next token issuance after the cache expires.
+# In-process cache: user_id → (roles_list, expires_at)
+#
+# Zitadel calls this webhook several times within one login (userinfo, access
+# token, id token); the cache turns that burst into one Management API call.
+# It is kept short on purpose: a role change, a demotion in particular, reaches
+# the user's next token after at most this long. A failed lookup is never
+# cached, so one Zitadel hiccup does not strip a user's roles for the TTL.
 # ---------------------------------------------------------------------------
 
 _GRANT_CACHE: dict[str, tuple[list[str], float]] = {}
-_CACHE_TTL = 900  # seconds
+_CACHE_TTL = 30  # seconds
 
 
-def _fetch_grants_from_api(user_id: str, org_id: str) -> list[str]:
-    """Call Zitadel Management API to get coarse roles for a user in an org."""
+def _fetch_grants_from_api(user_id: str, org_id: str) -> list[str] | None:
+    """Coarse roles of a user in an org from the Management API; None when the call fails."""
     if not _SA_PAT:
-        return []
+        return None
     url = f"{ZITADEL_URL}/management/v1/users/grants/_search"
     payload = json.dumps({
         "queries": [{"userIdQuery": {"userId": user_id}}]
@@ -146,17 +150,19 @@ def _fetch_grants_from_api(user_id: str, org_id: str) -> list[str]:
             for grant in data.get("result") or []:
                 roles.extend(grant.get("roleKeys") or [])
             return roles
-    except urllib.error.URLError as exc:
+    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
         log.warning("Management API call failed: %s", exc)
-        return []
+        return None
 
 
 def get_coarse_roles(user_id: str, org_id: str) -> list[str]:
-    """Return coarse roles, using cache when fresh."""
+    """Coarse roles, from the cache when fresh; empty (and not cached) when the lookup fails."""
     cached = _GRANT_CACHE.get(user_id)
     if cached and time.monotonic() < cached[1]:
         return cached[0]
     roles = _fetch_grants_from_api(user_id, org_id)
+    if roles is None:
+        return []
     _GRANT_CACHE[user_id] = (roles, time.monotonic() + _CACHE_TTL)
     return roles
 
