@@ -65,6 +65,37 @@ class GlobalExceptionHandler {
         ResponseEntity.status(HttpStatus.NOT_FOUND)
             .body(errorEnvelope("TENANT_USER_NOT_FOUND", e.message!!))
 
+    @ExceptionHandler(TenantNotFoundException::class)
+    fun handleTenantNotFound(e: TenantNotFoundException): ResponseEntity<ErrorEnvelope> =
+        ResponseEntity.status(HttpStatus.NOT_FOUND)
+            .body(errorEnvelope("TENANT_NOT_FOUND", e.message!!))
+
+    @ExceptionHandler(TenantAlreadyExistsException::class)
+    fun handleTenantAlreadyExists(e: TenantAlreadyExistsException): ResponseEntity<ErrorEnvelope> =
+        ResponseEntity.status(HttpStatus.CONFLICT)
+            .body(errorEnvelope("TENANT_ALREADY_EXISTS", e.message!!))
+
+    @ExceptionHandler(ProtectedTenantException::class)
+    fun handleProtectedTenant(e: ProtectedTenantException): ResponseEntity<ErrorEnvelope> {
+        log.warn("Refused to delete protected tenant={}", e.tenantId)
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+            .body(errorEnvelope("TENANT_PROTECTED", e.message!!))
+    }
+
+    @ExceptionHandler(TenantOrganisationConflictException::class)
+    fun handleTenantOrganisationConflict(e: TenantOrganisationConflictException): ResponseEntity<ErrorEnvelope> {
+        log.warn("Refused to adopt an existing identity-provider organisation for tenant={}", e.tenantId)
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+            .body(errorEnvelope("TENANT_ORG_CONFLICT", e.message!!))
+    }
+
+    @ExceptionHandler(TenantOrganisationProtectedException::class)
+    fun handleTenantOrganisationProtected(e: TenantOrganisationProtectedException): ResponseEntity<ErrorEnvelope> {
+        log.warn("Refused to deactivate a non-tenant identity-provider organisation for tenant={}", e.tenantId)
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+            .body(errorEnvelope("TENANT_ORG_PROTECTED", e.message!!))
+    }
+
     @ExceptionHandler(Exception::class)
     fun handleUnexpected(e: Exception): ResponseEntity<ErrorEnvelope> {
         log.error("Unhandled exception", e)

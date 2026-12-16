@@ -52,7 +52,7 @@ class ZitadelServiceTest {
     fun `without a PAT tenant provisioning, deactivation and user listing fail and Zitadel is not called`() {
         val unconfigured = service(pat = "")
 
-        assertThrows<IdentityProviderException> { unconfigured.ensureTenantOrganisation("alpha") }
+        assertThrows<IdentityProviderException> { unconfigured.ensureTenantOrganisation("alpha", "org-alpha") }
         assertThrows<IdentityProviderException> { unconfigured.deactivateTenantOrganisation("alpha") }
         assertThrows<IdentityProviderException> { unconfigured.getUsersByTenant("alpha") }
 
@@ -60,8 +60,9 @@ class ZitadelServiceTest {
     }
 
     @Test
-    fun `without a project id tenant provisioning fails before creating an organisation`() {
-        assertThrows<IdentityProviderException> { service(projectId = "").ensureTenantOrganisation("alpha") }
+    fun `without a project id tenant provisioning and deactivation fail before any Zitadel call`() {
+        assertThrows<IdentityProviderException> { service(projectId = "").ensureTenantOrganisation("alpha", "org-alpha") }
+        assertThrows<IdentityProviderException> { service(projectId = "").deactivateTenantOrganisation("alpha") }
 
         zitadel.verify(0, anyRequestedFor(anyUrl()))
     }

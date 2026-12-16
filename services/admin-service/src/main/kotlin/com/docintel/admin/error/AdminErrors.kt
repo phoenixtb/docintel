@@ -27,3 +27,33 @@ class TenantOrganisationNotFoundException(val tenantId: String) :
  */
 class TenantUserNotFoundException(val tenantId: String) :
     RuntimeException("No user with that id in tenant '$tenantId'.")
+
+/** A tenant with this id already exists. */
+class TenantAlreadyExistsException(val tenantId: String) :
+    RuntimeException("Tenant '$tenantId' already exists.")
+
+/** No tenant with this id exists. */
+class TenantNotFoundException(val tenantId: String) :
+    RuntimeException("No tenant '$tenantId'.")
+
+/** The tenant may not be deleted: other parts of the platform fall back to it. */
+class ProtectedTenantException(val tenantId: String) :
+    RuntimeException("Tenant '$tenantId' is part of the platform and cannot be deleted.")
+
+/**
+ * An identity-provider organisation with the tenant's name exists that admin-service did not
+ * create for this tenant, or that is deactivated. It is never adopted: adopting it would grant
+ * the DocIntel project to an organisation someone else controls.
+ */
+class TenantOrganisationConflictException(val tenantId: String) :
+    RuntimeException(
+        "An identity-provider organisation named '$tenantId' already exists and cannot be used for this tenant " +
+            "(it was not created for it, or it is deactivated). Choose another tenant id or remove that organisation."
+    )
+
+/**
+ * The tenant's identity-provider organisation is one admin-service must not deactivate: the
+ * organisation that owns the DocIntel project, or one that holds no grant of the project.
+ */
+class TenantOrganisationProtectedException(val tenantId: String) :
+    RuntimeException("The identity-provider organisation of tenant '$tenantId' is not a tenant organisation; it is not deactivated.")

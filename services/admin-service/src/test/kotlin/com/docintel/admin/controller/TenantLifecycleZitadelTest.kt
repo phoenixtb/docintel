@@ -16,12 +16,14 @@ import com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor
 import com.github.tomakehurst.wiremock.client.WireMock.anyUrl
 import com.github.tomakehurst.wiremock.client.WireMock.equalTo
 import com.github.tomakehurst.wiremock.client.WireMock.equalToJson
+import com.github.tomakehurst.wiremock.client.WireMock.get
 import com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath
 import com.github.tomakehurst.wiremock.client.WireMock.okJson
 import com.github.tomakehurst.wiremock.client.WireMock.post
 import com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor
 import com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration
+import com.github.tomakehurst.wiremock.stubbing.Scenario
 import com.ninjasquad.springmockk.MockkBean
 import io.mockk.every
 import io.mockk.just
@@ -42,19 +44,25 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 
 private const val PROJECT = "project-1"
 private const val GAMMA_ORG = "org-gamma"
+private const val PLATFORM_ORG = "org-platform"
+private const val FOREIGN_ORG = "org-someone-else"
 private const val ACTIVE = "ORGANIZATION_STATE_ACTIVE"
 private const val INACTIVE = "ORGANIZATION_STATE_INACTIVE"
 
 /**
  * Tenant creation, deletion and user listing against a stub Zitadel at the HTTP boundary (real
  * ZitadelService and WebClient, WireMock answering in the shapes of the Zitadel v4 API). The
- * other services the lifecycle calls are mocks; the tenant row is real Postgres.
+ * other services the lifecycle calls are mocks; the tenant row and the organisation-id
+ * reservation are real Postgres.
  *
- * The rule under test: when Zitadel fails, the API answers 502 IDENTITY_PROVIDER_ERROR, never
- * success and never an empty or guessed answer.
+ * The rules under test: when Zitadel fails, the API answers 502 IDENTITY_PROVIDER_ERROR, never
+ * success and never an empty or guessed answer; an organisation admin-service did not create
+ * is never adopted or granted the project; a non-tenant organisation is never deactivated.
  */
 @AutoConfigureMockMvc
 class TenantLifecycleZitadelTest : BaseIntegrationTest() {
@@ -92,6 +100,7 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
         jdbcTemplate.execute("DELETE FROM admin.users")
         jdbcTemplate.execute("DELETE FROM admin.user_preferences")
         jdbcTemplate.execute("DELETE FROM admin.tenants")
+        jdbcTemplate.execute("DELETE FROM admin.tenant_zitadel_orgs")
 
         every { provisioningService.createQdrantCollection(any()) } just runs
         every { provisioningService.createTenantBucket(any()) } just runs
@@ -107,41 +116,61 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
     // ---- Tenant creation ---------------------------------------------------------------------
 
     @Test
-    fun `creating a tenant creates its organisation and grants it the project`() {
+    fun `creating a tenant reserves an organisation id, creates the organisation with it and grants it the project`() {
         stubOrgSearch("[]")
-        zitadel.stubFor(post(urlPathEqualTo("/v2/organizations")).willReturn(okJson("""{"organizationId": "$GAMMA_ORG"}""")))
-        stubGrantedProjects("[]")
+        stubOrgCreationEchoingTheRequestedId()
+        stubGrantedProjects("[]", orgId = null)
         stubProjectGrant(okJson("""{"grantId": "pg-1"}"""))
 
         createGamma().andExpect(status().isOk)
 
+        val reserved = assertNotNull(reservedOrgId("gamma"))
         zitadel.verify(
             postRequestedFor(urlPathEqualTo("/v2/organizations"))
                 .withHeader("Authorization", equalTo("Bearer writer-pat"))
-                .withRequestBody(equalToJson("""{"name": "gamma"}"""))
+                .withRequestBody(equalToJson("""{"name": "gamma", "organizationId": "$reserved"}"""))
         )
         zitadel.verify(
             postRequestedFor(urlPathEqualTo("/management/v1/projects/$PROJECT/grants"))
-                .withRequestBody(equalToJson("""{"grantedOrgId": "$GAMMA_ORG", "roleKeys": ["tenant_admin", "tenant_user"]}"""))
+                .withRequestBody(equalToJson("""{"grantedOrgId": "$reserved", "roleKeys": ["tenant_admin", "tenant_user"]}"""))
         )
         assertEquals(1, tenantRows("gamma"))
     }
 
     @Test
-    fun `an active organisation of the same name is reused and only the missing project grant is added`() {
-        stubOrgSearch("""[{"id": "$GAMMA_ORG", "name": "gamma", "state": "$ACTIVE"}]""")
-        stubGrantedProjects("[]")
+    fun `a retry after a failed project grant finds its own organisation and adds only the grant`() {
+        stubOrgSearch("[]")
+        stubOrgCreationEchoingTheRequestedId()
+        stubGrantedProjects("[]", orgId = null)
+        stubProjectGrant(aResponse().withStatus(500))
+
+        createGamma()
+            .andExpect(status().isBadGateway)
+            .andExpect(jsonPath("$.error.code").value("IDENTITY_PROVIDER_ERROR"))
+        assertEquals(0, tenantRows("gamma"))
+        val reserved = assertNotNull(reservedOrgId("gamma"))
+
+        // Zitadel now has the organisation the first attempt created.
+        zitadel.resetMappings()
+        stubOrgSearch("""[{"id": "$reserved", "name": "gamma", "state": "$ACTIVE"}]""")
+        stubGrantedProjects("[]", orgId = reserved)
         stubProjectGrant(okJson("""{"grantId": "pg-1"}"""))
 
         createGamma().andExpect(status().isOk)
 
-        zitadel.verify(0, postRequestedFor(urlPathEqualTo("/v2/organizations")))
-        zitadel.verify(postRequestedFor(urlPathEqualTo("/management/v1/projects/$PROJECT/grants")))
+        zitadel.verify(1, postRequestedFor(urlPathEqualTo("/v2/organizations")))
+        zitadel.verify(
+            2,
+            postRequestedFor(urlPathEqualTo("/management/v1/projects/$PROJECT/grants"))
+                .withRequestBody(matchingJsonPath("$.grantedOrgId", equalTo(reserved)))
+        )
+        assertEquals(reserved, reservedOrgId("gamma"))
         assertEquals(1, tenantRows("gamma"))
     }
 
     @Test
-    fun `an organisation that already holds the project grant needs no Zitadel write`() {
+    fun `an own organisation that already holds the project grant needs no Zitadel write`() {
+        reserveGammaOrg()
         stubOrgSearch("""[{"id": "$GAMMA_ORG", "name": "gamma", "state": "$ACTIVE"}]""")
         stubGrantedProjects("""[{"projectId": "$PROJECT", "grantId": "pg-1"}]""")
 
@@ -152,7 +181,74 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
     }
 
     @Test
-    fun `a failed organisation creation is 502 and the tenant row is rolled back`() {
+    fun `an active organisation of the tenant's name that admin-service did not create is 409 and is never granted the project`() {
+        stubOrgSearch("""[{"id": "$FOREIGN_ORG", "name": "Gamma", "state": "$ACTIVE"}]""")
+
+        createGamma()
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.error.code").value("TENANT_ORG_CONFLICT"))
+
+        zitadel.verify(0, postRequestedFor(urlPathEqualTo("/v2/organizations")))
+        zitadel.verify(0, postRequestedFor(urlPathEqualTo("/management/v1/granted_projects/_search")))
+        zitadel.verify(0, postRequestedFor(urlPathEqualTo("/management/v1/projects/$PROJECT/grants")))
+        assertEquals(0, tenantRows("gamma"))
+        verify(exactly = 0) { provisioningService.createQdrantCollection(any()) }
+        verify(exactly = 0) { modelProfileService.seedTenantProfiles(any()) }
+    }
+
+    @Test
+    fun `a deactivated organisation of the tenant's name is 409 even when admin-service created it`() {
+        reserveGammaOrg()
+        stubOrgSearch("""[{"id": "$GAMMA_ORG", "name": "gamma", "state": "$INACTIVE"}]""")
+
+        createGamma()
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.error.code").value("TENANT_ORG_CONFLICT"))
+
+        zitadel.verify(0, postRequestedFor(urlPathEqualTo("/v2/organizations")))
+        zitadel.verify(0, postRequestedFor(urlPathEqualTo("/management/v1/projects/$PROJECT/grants")))
+        assertEquals(0, tenantRows("gamma"))
+    }
+
+    @Test
+    fun `an organisation of the tenant's name created by someone else between lookup and creation is 409, not adopted`() {
+        stubOrgSearchSequence(first = "[]", then = """[{"id": "$FOREIGN_ORG", "name": "gamma", "state": "$ACTIVE"}]""")
+        zitadel.stubFor(post(urlPathEqualTo("/v2/organizations")).willReturn(aResponse().withStatus(409)))
+
+        createGamma()
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.error.code").value("TENANT_ORG_CONFLICT"))
+
+        zitadel.verify(0, postRequestedFor(urlPathEqualTo("/management/v1/projects/$PROJECT/grants")))
+        assertEquals(0, tenantRows("gamma"))
+    }
+
+    @Test
+    fun `a concurrent creation of the same tenant that won the race is followed, not refused`() {
+        reserveGammaOrg()
+        stubOrgSearchSequence(first = "[]", then = """[{"id": "$GAMMA_ORG", "name": "gamma", "state": "$ACTIVE"}]""")
+        zitadel.stubFor(post(urlPathEqualTo("/v2/organizations")).willReturn(aResponse().withStatus(409)))
+        stubGrantedProjects("""[{"projectId": "$PROJECT", "grantId": "pg-1"}]""")
+
+        createGamma().andExpect(status().isOk)
+
+        assertEquals(1, tenantRows("gamma"))
+    }
+
+    @Test
+    fun `an existing tenant id is 409 before any Zitadel call`() {
+        insertGamma()
+
+        createGamma()
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.error.code").value("TENANT_ALREADY_EXISTS"))
+
+        zitadel.verify(0, anyRequestedFor(anyUrl()))
+        assertNull(reservedOrgId("gamma"))
+    }
+
+    @Test
+    fun `a failed organisation creation is 502 and no tenant row is written`() {
         stubOrgSearch("[]")
         zitadel.stubFor(post(urlPathEqualTo("/v2/organizations")).willReturn(aResponse().withStatus(403)))
 
@@ -166,7 +262,7 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
     }
 
     @Test
-    fun `an organisation creation answer without an id is 502, not success`() {
+    fun `an organisation creation answer without the requested id is 502, not success`() {
         stubOrgSearch("[]")
         zitadel.stubFor(post(urlPathEqualTo("/v2/organizations")).willReturn(okJson("{}")))
 
@@ -175,43 +271,16 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
             .andExpect(jsonPath("$.error.code").value("IDENTITY_PROVIDER_ERROR"))
 
         assertEquals(0, tenantRows("gamma"))
-    }
-
-    @Test
-    fun `a failed project grant is 502 and the tenant row is rolled back while the new organisation stays`() {
-        stubOrgSearch("[]")
-        zitadel.stubFor(post(urlPathEqualTo("/v2/organizations")).willReturn(okJson("""{"organizationId": "$GAMMA_ORG"}""")))
-        stubGrantedProjects("[]")
-        stubProjectGrant(aResponse().withStatus(500))
-
-        createGamma()
-            .andExpect(status().isBadGateway)
-            .andExpect(jsonPath("$.error.code").value("IDENTITY_PROVIDER_ERROR"))
-
-        assertEquals(0, tenantRows("gamma"))
-        zitadel.verify(postRequestedFor(urlPathEqualTo("/v2/organizations")))
-        verify(exactly = 0) { provisioningService.createQdrantCollection(any()) }
-    }
-
-    @Test
-    fun `a deactivated organisation of the same name is 502 and nothing is written`() {
-        stubOrgSearch("""[{"id": "$GAMMA_ORG", "name": "gamma", "state": "$INACTIVE"}]""")
-
-        createGamma()
-            .andExpect(status().isBadGateway)
-            .andExpect(jsonPath("$.error.code").value("IDENTITY_PROVIDER_ERROR"))
-
-        assertEquals(0, tenantRows("gamma"))
-        zitadel.verify(0, postRequestedFor(urlPathEqualTo("/v2/organizations")))
         zitadel.verify(0, postRequestedFor(urlPathEqualTo("/management/v1/projects/$PROJECT/grants")))
     }
 
     // ---- Tenant deletion ---------------------------------------------------------------------
 
     @Test
-    fun `deleting a tenant deactivates its organisation and deletes its data`() {
+    fun `deleting a tenant deactivates its organisation, deletes its data and releases the organisation id`() {
         insertGamma()
-        stubOrgSearch("""[{"id": "$GAMMA_ORG", "name": "gamma", "state": "$ACTIVE"}]""")
+        reserveGammaOrg()
+        stubTenantOrgForDeletion()
         stubDeactivate(okJson("""{"changeDate": "2026-12-16T00:00:00Z"}"""))
 
         deleteGamma()
@@ -221,12 +290,66 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
         zitadel.verify(postRequestedFor(urlPathEqualTo("/v2/organizations/$GAMMA_ORG/deactivate")))
         verify(exactly = 1) { documentServiceClient.deleteAllDocuments("gamma") }
         assertEquals(0, tenantRows("gamma"))
+        assertNull(reservedOrgId("gamma"))
+    }
+
+    @Test
+    fun `deleting an unknown tenant is 404 before any Zitadel call`() {
+        deleteGamma()
+            .andExpect(status().isNotFound)
+            .andExpect(jsonPath("$.error.code").value("TENANT_NOT_FOUND"))
+
+        zitadel.verify(0, anyRequestedFor(anyUrl()))
+        verify(exactly = 0) { documentServiceClient.deleteAllDocuments(any()) }
+    }
+
+    @Test
+    fun `the default tenant is never deleted`() {
+        jdbcTemplate.update("INSERT INTO admin.tenants (id, name) VALUES (?, ?)", "default", "Default")
+
+        mockMvc.perform(asPlatformAdmin(MockMvcRequestBuilders.delete("/internal/tenants/default")))
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.error.code").value("TENANT_PROTECTED"))
+
+        zitadel.verify(0, anyRequestedFor(anyUrl()))
+        assertEquals(1, tenantRows("default"))
+        verify(exactly = 0) { documentServiceClient.deleteAllDocuments(any()) }
+    }
+
+    @Test
+    fun `the organisation that owns the DocIntel project is never deactivated`() {
+        insertGamma()
+        stubOrgSearch("""[{"id": "$PLATFORM_ORG", "name": "gamma", "state": "$ACTIVE"}]""")
+        stubProjectOwner(PLATFORM_ORG)
+
+        deleteGamma()
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.error.code").value("TENANT_ORG_PROTECTED"))
+
+        zitadel.verify(0, postRequestedFor(urlPathEqualTo("/v2/organizations/$PLATFORM_ORG/deactivate")))
+        assertEquals(1, tenantRows("gamma"))
+        verify(exactly = 0) { documentServiceClient.deleteAllDocuments(any()) }
+    }
+
+    @Test
+    fun `an organisation that holds no grant of the DocIntel project is never deactivated`() {
+        insertGamma()
+        stubOrgSearch("""[{"id": "$GAMMA_ORG", "name": "gamma", "state": "$ACTIVE"}]""")
+        stubProjectOwner(PLATFORM_ORG)
+        stubGrantedProjects("[]")
+
+        deleteGamma()
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.error.code").value("TENANT_ORG_PROTECTED"))
+
+        zitadel.verify(0, postRequestedFor(urlPathEqualTo("/v2/organizations/$GAMMA_ORG/deactivate")))
+        assertEquals(1, tenantRows("gamma"))
     }
 
     @Test
     fun `a failed deactivation is 502 and no tenant data is deleted`() {
         insertGamma()
-        stubOrgSearch("""[{"id": "$GAMMA_ORG", "name": "gamma", "state": "$ACTIVE"}]""")
+        stubTenantOrgForDeletion()
         stubDeactivate(aResponse().withStatus(500))
 
         deleteGamma()
@@ -281,7 +404,7 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
         stubOrgSearch("""[{"id": "$GAMMA_ORG", "name": "gamma", "state": "$ACTIVE"}]""")
         stubUserSearch(
             okJson(
-                """{"result": [{"id": "u1", "userName": "ann", "human": {"profile": {"firstName": "Ann", "lastName": "Lee"}, "email": {"email": "ann@gamma.local"}}}]}"""
+                """{"details": {"totalResult": "1"}, "result": [{"id": "u1", "userName": "ann", "human": {"profile": {"firstName": "Ann", "lastName": "Lee"}, "email": {"email": "ann@gamma.local"}}}]}"""
             )
         )
         stubUserGrants("u1", okJson("""{"result": [{"id": "g1", "projectId": "$PROJECT", "roleKeys": ["tenant_admin"]}]}"""))
@@ -295,6 +418,26 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
 
         zitadel.verify(
             postRequestedFor(urlPathEqualTo("/management/v1/users/_search")).withHeader("x-zitadel-orgid", equalTo(GAMMA_ORG))
+        )
+    }
+
+    @Test
+    fun `listing users reads every page of the user search`() {
+        stubOrgSearch("""[{"id": "$GAMMA_ORG", "name": "gamma", "state": "$ACTIVE"}]""")
+        val firstPage = (1..100).joinToString(",") { """{"id": "u$it", "userName": "user$it"}""" }
+        stubUserSearchPage(offset = 0, okJson("""{"details": {"totalResult": "101"}, "result": [$firstPage]}"""))
+        stubUserSearchPage(offset = 100, okJson("""{"details": {"totalResult": "101"}, "result": [{"id": "u101", "userName": "user101"}]}"""))
+        zitadel.stubFor(post(urlPathEqualTo("/management/v1/users/grants/_search")).willReturn(okJson("""{"result": []}""")))
+
+        listGammaUsers()
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.length()").value(101))
+            .andExpect(jsonPath("$[100].id").value("u101"))
+
+        zitadel.verify(2, postRequestedFor(urlPathEqualTo("/management/v1/users/_search")))
+        zitadel.verify(
+            postRequestedFor(urlPathEqualTo("/management/v1/users/_search"))
+                .withRequestBody(equalToJson("""{"query": {"offset": 100, "limit": 100, "asc": true}, "sortingColumn": "USER_FIELD_NAME_CREATION_DATE"}"""))
         )
     }
 
@@ -342,8 +485,17 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
     private fun tenantRows(id: String): Int =
         jdbcTemplate.queryForObject("SELECT COUNT(*) FROM admin.tenants WHERE id = ?", Int::class.java, id)!!
 
+    private fun reservedOrgId(tenantId: String): String? =
+        jdbcTemplate.queryForList("SELECT zitadel_org_id FROM admin.tenant_zitadel_orgs WHERE tenant_id = ?", String::class.java, tenantId)
+            .singleOrNull()
+
     private fun insertGamma() {
         jdbcTemplate.update("INSERT INTO admin.tenants (id, name) VALUES (?, ?)", "gamma", "Gamma")
+    }
+
+    /** As if an earlier attempt to create gamma had reserved GAMMA_ORG. */
+    private fun reserveGammaOrg() {
+        jdbcTemplate.update("INSERT INTO admin.tenant_zitadel_orgs (tenant_id, zitadel_org_id) VALUES (?, ?)", "gamma", GAMMA_ORG)
     }
 
     private fun stubOrgSearch(resultJson: String) {
@@ -354,16 +506,53 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
         )
     }
 
-    private fun stubGrantedProjects(resultJson: String) {
+    /** The first organisation search answers [first], every later one [then]. */
+    private fun stubOrgSearchSequence(first: String, then: String) {
         zitadel.stubFor(
-            post(urlPathEqualTo("/management/v1/granted_projects/_search"))
-                .withHeader("x-zitadel-orgid", equalTo(GAMMA_ORG))
-                .willReturn(okJson("""{"result": $resultJson}"""))
+            post(urlPathEqualTo("/v2/organizations/_search"))
+                .inScenario("org search").whenScenarioStateIs(Scenario.STARTED)
+                .willReturn(okJson("""{"result": $first}""")).willSetStateTo("searched")
         )
+        zitadel.stubFor(
+            post(urlPathEqualTo("/v2/organizations/_search"))
+                .inScenario("org search").whenScenarioStateIs("searched")
+                .willReturn(okJson("""{"result": $then}"""))
+        )
+    }
+
+    /** Zitadel's AddOrganization answers with the id it was asked to use. */
+    private fun stubOrgCreationEchoingTheRequestedId() {
+        zitadel.stubFor(
+            post(urlPathEqualTo("/v2/organizations"))
+                .willReturn(
+                    okJson("""{"organizationId": "{{jsonPath request.body '$.organizationId'}}"}""")
+                        .withTransformers("response-template")
+                )
+        )
+    }
+
+    private fun stubGrantedProjects(resultJson: String, orgId: String? = GAMMA_ORG) {
+        val request = post(urlPathEqualTo("/management/v1/granted_projects/_search"))
+        if (orgId != null) request.withHeader("x-zitadel-orgid", equalTo(orgId))
+        zitadel.stubFor(request.willReturn(okJson("""{"result": $resultJson}""")))
     }
 
     private fun stubProjectGrant(response: ResponseDefinitionBuilder) {
         zitadel.stubFor(post(urlPathEqualTo("/management/v1/projects/$PROJECT/grants")).willReturn(response))
+    }
+
+    private fun stubProjectOwner(orgId: String) {
+        zitadel.stubFor(
+            get(urlPathEqualTo("/management/v1/projects/$PROJECT"))
+                .willReturn(okJson("""{"project": {"id": "$PROJECT", "details": {"resourceOwner": "$orgId"}}}"""))
+        )
+    }
+
+    /** gamma's organisation is active, holds the project grant, and the platform org owns the project. */
+    private fun stubTenantOrgForDeletion() {
+        stubOrgSearch("""[{"id": "$GAMMA_ORG", "name": "gamma", "state": "$ACTIVE"}]""")
+        stubProjectOwner(PLATFORM_ORG)
+        stubGrantedProjects("""[{"projectId": "$PROJECT", "grantId": "pg-1"}]""")
     }
 
     private fun stubDeactivate(response: ResponseDefinitionBuilder) {
@@ -372,6 +561,15 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
 
     private fun stubUserSearch(response: ResponseDefinitionBuilder) {
         zitadel.stubFor(post(urlPathEqualTo("/management/v1/users/_search")).willReturn(response))
+    }
+
+    private fun stubUserSearchPage(offset: Int, response: ResponseDefinitionBuilder) {
+        zitadel.stubFor(
+            post(urlPathEqualTo("/management/v1/users/_search"))
+                .withHeader("x-zitadel-orgid", equalTo(GAMMA_ORG))
+                .withRequestBody(matchingJsonPath("$.query.offset", equalTo(offset.toString())))
+                .willReturn(response)
+        )
     }
 
     private fun stubUserGrants(userId: String, response: ResponseDefinitionBuilder) {

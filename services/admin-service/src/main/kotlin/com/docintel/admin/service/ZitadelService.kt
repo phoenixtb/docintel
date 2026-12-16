@@ -3,7 +3,9 @@ package com.docintel.admin.service
 import com.docintel.admin.domain.CoarseRole
 import com.docintel.admin.dto.TenantUser
 import com.docintel.admin.error.IdentityProviderException
+import com.docintel.admin.error.TenantOrganisationConflictException
 import com.docintel.admin.error.TenantOrganisationNotFoundException
+import com.docintel.admin.error.TenantOrganisationProtectedException
 import com.docintel.admin.error.TenantUserNotFoundException
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import org.slf4j.LoggerFactory
@@ -27,7 +29,9 @@ import java.util.Locale
  * Zitadel model mapping:
  *   tenant      → Zitadel organization; tenant_id is the org name lowercased (the claims
  *                 action in config/zitadel/actions-v2 derives it that way), so org lookups
- *                 ignore case
+ *                 ignore case. Zitadel keeps org names unique per instance ignoring case, so
+ *                 the name finds at most one org; whether admin-service may use that org is
+ *                 decided by its id (tenant creation) or its project grant (tenant deletion).
  *   coarse role → Zitadel project role grant on the user, owned by the user's org
  */
 @Service
@@ -51,38 +55,44 @@ class ZitadelService(
     // ─── Tenant (org) management ──────────────────────────────────────────────
 
     /**
-     * Makes sure [tenantId] has an active organisation that holds the DocIntel project grant.
-     * An active organisation of that name is reused and a grant it already holds is not
-     * repeated, so a retry after a partial failure completes the missing step instead of
-     * failing on Zitadel's unique organisation name.
+     * Makes sure [tenantId] has an active organisation with id [reservedOrgId] that holds the
+     * DocIntel project grant. The organisation is created with that id when no organisation has
+     * the tenant's name; an existing one is used only when its id is [reservedOrgId], which only
+     * admin-service knows before it creates the organisation (see TenantOrganisationRepository).
+     * A retry after a partial failure therefore finds its own organisation and adds only the
+     * missing grant, while any other organisation of that name is refused, never granted.
      *
-     * @throws IdentityProviderException Zitadel not configured or failing, or an organisation
-     *   of that name exists but is not active (a deleted tenant's organisation is deactivated,
-     *   not removed, and keeps its name)
+     * @throws TenantOrganisationConflictException an organisation of that name exists with
+     *   another id, or it is not active (a deleted tenant's organisation is deactivated, not
+     *   removed, and keeps its name)
+     * @throws IdentityProviderException Zitadel not configured or failing
      */
-    fun ensureTenantOrganisation(tenantId: String) {
+    fun ensureTenantOrganisation(tenantId: String, reservedOrgId: String) {
         requireConfigured("tenant provisioning")
         if (projectId.isBlank()) throw IdentityProviderException("Zitadel project id not configured; cannot provision tenant $tenantId")
-        val existing = findOrg(tenantId)
-        val orgId = when {
-            existing == null -> createOrg(tenantId)
-            existing.state == ORG_ACTIVE -> existing.id
-            else -> throw IdentityProviderException("Zitadel organisation for tenant $tenantId is ${existing.state}, not active")
+        val org = findOrg(tenantId) ?: createOrg(tenantId, reservedOrgId)
+        if (org.id != reservedOrgId || org.state != ORG_ACTIVE) {
+            throw TenantOrganisationConflictException(tenantId)
         }
-        if (findProjectGrantId(orgId) == null) {
-            grantProjectToOrg(orgId, listOf("tenant_admin", "tenant_user"))
+        if (findProjectGrantId(org.id) == null) {
+            grantProjectToOrg(org.id, listOf("tenant_admin", "tenant_user"))
         }
-        log.info("Zitadel org {} for tenant {} is active and holds the project grant", orgId, tenantId)
+        log.info("Zitadel org {} for tenant {} is active and holds the project grant", org.id, tenantId)
     }
 
     /**
-     * Deactivates the tenant's organisation, so its users can no longer sign in. A tenant
-     * without an organisation, or whose organisation is already inactive, needs no call.
+     * Deactivates the tenant's organisation, so its users can no longer sign in or refresh a
+     * token. A tenant without an organisation, or whose organisation is already inactive, needs
+     * no call. Only a tenant organisation is deactivated: one that holds the DocIntel project
+     * through a project grant and does not own the project.
      *
+     * @throws TenantOrganisationProtectedException the organisation owns the DocIntel project
+     *   (read from Zitadel: the project's resource owner) or holds no grant of it
      * @throws IdentityProviderException Zitadel not configured or failing
      */
     fun deactivateTenantOrganisation(tenantId: String) {
         requireConfigured("tenant deactivation")
+        if (projectId.isBlank()) throw IdentityProviderException("Zitadel project id not configured; cannot deactivate tenant $tenantId")
         val org = findOrg(tenantId) ?: run {
             log.warn("No Zitadel org for tenant {}; nothing to deactivate", tenantId)
             return
@@ -90,6 +100,9 @@ class ZitadelService(
         if (org.state == ORG_INACTIVE) {
             log.info("Zitadel org {} for tenant {} is already inactive", org.id, tenantId)
             return
+        }
+        if (org.id == projectOwnerOrgId() || findProjectGrantId(org.id) == null) {
+            throw TenantOrganisationProtectedException(tenantId)
         }
         remote("organisation deactivation for tenant $tenantId") {
             client.post().uri("/v2/organizations/{orgId}/deactivate", org.id)
@@ -104,7 +117,8 @@ class ZitadelService(
 
     /**
      * The users of the tenant's organisation with their coarse role; empty when the tenant has
-     * no organisation.
+     * no organisation. Users are read in pages of [USER_PAGE_SIZE]; each user's role costs one
+     * grant search, so the list takes 1 + pages + users calls.
      *
      * @throws IdentityProviderException Zitadel not configured or failing, including a failed
      *   grant lookup for any one user: a user listed with a guessed role would be wrong
@@ -112,17 +126,7 @@ class ZitadelService(
     fun getUsersByTenant(tenantId: String): List<TenantUser> {
         requireConfigured("user listing")
         val orgId = findOrg(tenantId)?.id ?: return emptyList()
-        val resp = remote("user search for tenant $tenantId") {
-            client.post()
-                .uri("/management/v1/users/_search")
-                .header(ORG_HEADER, orgId)
-                .bodyValue(mapOf("limit" to 250))
-                .retrieve()
-                .bodyToMono<ZitadelUserListResponse>()
-                .timeout(timeout)
-                .block()
-        }
-        return resp?.result.orEmpty().map { user ->
+        return searchUsers(tenantId, orgId).map { user ->
             TenantUser(
                 id = user.id,
                 email = user.human?.email?.email ?: "",
@@ -227,19 +231,80 @@ class ZitadelService(
         }
     }
 
-    private fun createOrg(tenantId: String): String {
+    /**
+     * Creates the tenant's organisation with the caller-chosen id [orgId] (v2 AddOrganization,
+     * field `organizationId`). Zitadel answers 409 when an organisation of that name or id
+     * already exists; that happens when another organisation of the name appeared after
+     * [findOrg] looked, or a concurrent creation of the same tenant won. The organisation then
+     * found under the name is returned for the caller to check, and none found is a failure.
+     */
+    private fun createOrg(tenantId: String, orgId: String): ZitadelOrg {
         val resp = remote("organisation creation for tenant $tenantId") {
-            client.post().uri("/v2/organizations")
-                .bodyValue(mapOf("name" to tenantId))
+            try {
+                client.post().uri("/v2/organizations")
+                    .bodyValue(mapOf("name" to tenantId, "organizationId" to orgId))
+                    .retrieve()
+                    .bodyToMono<ZitadelCreatedOrg>()
+                    .timeout(timeout)
+                    .block()
+            } catch (e: WebClientResponseException.Conflict) {
+                null
+            }
+        }
+        if (resp == null) {
+            log.info("Zitadel already has an org named {} or with id {}; looking it up again", tenantId, orgId)
+            return findOrg(tenantId)
+                ?: throw IdentityProviderException("Zitadel refused to create org $orgId for tenant $tenantId as existing, but none has its name")
+        }
+        if (resp.organizationId != orgId) {
+            throw IdentityProviderException("Zitadel created org '${resp.organizationId}' for tenant $tenantId, not the requested $orgId")
+        }
+        log.info("Created Zitadel org {} for tenant {}", orgId, tenantId)
+        return ZitadelOrg(id = orgId, name = tenantId, state = ORG_ACTIVE)
+    }
+
+    /** The id of the organisation that owns the DocIntel project: the project's resource owner. */
+    private fun projectOwnerOrgId(): String {
+        val resp = remote("project lookup") {
+            client.get().uri("/management/v1/projects/{projectId}", projectId)
                 .retrieve()
-                .bodyToMono<ZitadelCreatedOrg>()
+                .bodyToMono<ZitadelProjectResponse>()
                 .timeout(timeout)
                 .block()
         }
-        val orgId = resp?.organizationId?.takeIf { it.isNotBlank() }
-            ?: throw IdentityProviderException("Zitadel returned no organisation id for tenant $tenantId")
-        log.info("Created Zitadel org {} for tenant {}", orgId, tenantId)
-        return orgId
+        return resp?.project?.details?.resourceOwner?.takeIf { it.isNotBlank() }
+            ?: throw IdentityProviderException("Zitadel returned no owner for project $projectId")
+    }
+
+    /**
+     * Every user of [orgId], read page by page: Zitadel caps one search at its configured
+     * limit (1000 by default), and an unpaged search would silently drop the rest. Pages are
+     * ordered by creation date so that a user created during the listing does not shift the
+     * users already read.
+     */
+    private fun searchUsers(tenantId: String, orgId: String): List<ZitadelUser> {
+        val users = mutableListOf<ZitadelUser>()
+        while (true) {
+            val offset = users.size
+            val page = remote("user search for tenant $tenantId") {
+                client.post()
+                    .uri("/management/v1/users/_search")
+                    .header(ORG_HEADER, orgId)
+                    .bodyValue(
+                        mapOf(
+                            "query" to mapOf("offset" to offset, "limit" to USER_PAGE_SIZE, "asc" to true),
+                            "sortingColumn" to "USER_FIELD_NAME_CREATION_DATE",
+                        )
+                    )
+                    .retrieve()
+                    .bodyToMono<ZitadelUserListResponse>()
+                    .timeout(timeout)
+                    .block()
+            }
+            val result = page?.result.orEmpty()
+            users += result
+            if (result.isEmpty() || users.size >= (page?.details?.totalResult ?: 0L)) return users
+        }
     }
 
     /** True when the user exists and its resource owner is [orgId]. Another org's user reads as absent. */
@@ -316,6 +381,7 @@ class ZitadelService(
         const val ORG_HEADER = "x-zitadel-orgid"
         const val ORG_ACTIVE = "ORGANIZATION_STATE_ACTIVE"
         const val ORG_INACTIVE = "ORGANIZATION_STATE_INACTIVE"
+        const val USER_PAGE_SIZE = 100
     }
 
     // ─── Zitadel API response models ──────────────────────────────────────────
@@ -330,7 +396,17 @@ class ZitadelService(
     data class ZitadelCreatedOrg(val organizationId: String = "")
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    data class ZitadelUserListResponse(val result: List<ZitadelUser> = emptyList())
+    data class ZitadelProjectResponse(val project: ZitadelProject? = null)
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    data class ZitadelProject(val id: String = "", val details: ZitadelDetails? = null)
+
+    /** `details.totalResult` is a uint64, which Zitadel's JSON writes as a string; Jackson reads it as a number. */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    data class ZitadelUserListResponse(val result: List<ZitadelUser> = emptyList(), val details: ZitadelListDetails? = null)
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    data class ZitadelListDetails(val totalResult: Long = 0)
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     data class ZitadelUserResponse(val user: ZitadelUser? = null)

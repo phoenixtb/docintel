@@ -33,6 +33,14 @@ CREATE TABLE IF NOT EXISTS admin.users (
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Mirrors db/migration/V7__tenant_zitadel_orgs.sql (without the role grant).
+CREATE TABLE IF NOT EXISTS admin.tenant_zitadel_orgs (
+    tenant_id      VARCHAR(64)  PRIMARY KEY,
+    zitadel_org_id VARCHAR(200) NOT NULL,
+    reserved_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    CONSTRAINT tenant_zitadel_orgs_org_id_key UNIQUE (zitadel_org_id)
+);
+
 -- Unqualified alias — admin-service sets search_path = admin, ... so plain
 -- "tenants" resolves here in the test container as well.
 SET search_path = admin, documents, public;
