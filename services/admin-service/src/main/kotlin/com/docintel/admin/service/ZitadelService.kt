@@ -293,7 +293,9 @@ class ZitadelService(
      * Every user of [orgId], read page by page: Zitadel caps one search at its configured
      * limit (1000 by default), and an unpaged search would silently drop the rest. Pages are
      * ordered by creation date so that a user created during the listing does not shift the
-     * users already read.
+     * users already read. Reading stops at the first page shorter than [USER_PAGE_SIZE];
+     * `details.totalResult` is not consulted, because an answer without it would end the
+     * listing after one page.
      */
     private fun searchUsers(tenantId: String, orgId: String): List<ZitadelUser> {
         val users = mutableListOf<ZitadelUser>()
@@ -316,7 +318,7 @@ class ZitadelService(
             }
             val result = page?.result.orEmpty()
             users += result
-            if (result.isEmpty() || users.size >= (page?.details?.totalResult ?: 0L)) return users
+            if (result.size < USER_PAGE_SIZE) return users
         }
     }
 
@@ -421,12 +423,8 @@ class ZitadelService(
     @JsonIgnoreProperties(ignoreUnknown = true)
     data class ZitadelProject(val id: String = "", val details: ZitadelDetails? = null)
 
-    /** `details.totalResult` is a uint64, which Zitadel's JSON writes as a string; Jackson reads it as a number. */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    data class ZitadelUserListResponse(val result: List<ZitadelUser> = emptyList(), val details: ZitadelListDetails? = null)
-
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    data class ZitadelListDetails(val totalResult: Long = 0)
+    data class ZitadelUserListResponse(val result: List<ZitadelUser> = emptyList())
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     data class ZitadelUserResponse(val user: ZitadelUser? = null)

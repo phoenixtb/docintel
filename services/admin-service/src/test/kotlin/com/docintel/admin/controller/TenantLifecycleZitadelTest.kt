@@ -486,6 +486,36 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
     }
 
     @Test
+    fun `listing users pages on until a short page when Zitadel omits the total`() {
+        stubOrgSearch("""[{"id": "$GAMMA_ORG", "name": "gamma", "state": "$ACTIVE"}]""")
+        val fullPage = (1..100).joinToString(",") { """{"id": "u$it", "userName": "user$it"}""" }
+        stubUserSearchPage(offset = 0, okJson("""{"result": [$fullPage]}"""))
+        stubUserSearchPage(offset = 100, okJson("""{"result": [{"id": "u101", "userName": "user101"}]}"""))
+        zitadel.stubFor(post(urlPathEqualTo("/management/v1/users/grants/_search")).willReturn(okJson("""{"result": []}""")))
+
+        listGammaUsers()
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.length()").value(101))
+
+        zitadel.verify(2, postRequestedFor(urlPathEqualTo("/management/v1/users/_search")))
+    }
+
+    @Test
+    fun `listing users ends on an empty page after an exactly full one`() {
+        stubOrgSearch("""[{"id": "$GAMMA_ORG", "name": "gamma", "state": "$ACTIVE"}]""")
+        val fullPage = (1..100).joinToString(",") { """{"id": "u$it", "userName": "user$it"}""" }
+        stubUserSearchPage(offset = 0, okJson("""{"details": {"totalResult": "100"}, "result": [$fullPage]}"""))
+        stubUserSearchPage(offset = 100, okJson("""{"details": {"totalResult": "100"}}"""))
+        zitadel.stubFor(post(urlPathEqualTo("/management/v1/users/grants/_search")).willReturn(okJson("""{"result": []}""")))
+
+        listGammaUsers()
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.length()").value(100))
+
+        zitadel.verify(2, postRequestedFor(urlPathEqualTo("/management/v1/users/_search")))
+    }
+
+    @Test
     fun `a failed grant lookup for one user is 502, not that user listed with the lowest role`() {
         stubOrgSearch("""[{"id": "$GAMMA_ORG", "name": "gamma", "state": "$ACTIVE"}]""")
         stubUserSearch(okJson("""{"result": [{"id": "u1", "userName": "ann"}]}"""))
