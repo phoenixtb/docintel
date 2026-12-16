@@ -17,21 +17,26 @@ Every error the gateway emits on purpose has this body, `Content-Type: applicati
 |---|---|
 | `code` | stable, upper snake case; clients branch on it |
 | `message` | for humans; may change |
-| `request_id` | the request's `X-Request-Id` as the client sent it, `-` when it sent none |
+| `request_id` | equal to the response's `X-Request-Id` header: the client's `X-Request-Id` if it matches `^[A-Za-z0-9._-]{1,64}$`, otherwise a UUID the gateway generated. It is also the id forwarded to (and signed for) the backend |
 
 ## Codes
 
 | Status | `code` | Emitted by | Cause |
 |---|---|---|---|
-| 401 | `UNAUTHORIZED` | `config/SecurityConfig.kt` (both entry points) | no bearer token, or a token whose signature, `exp`/`nbf` (60 s skew), `iss` or `aud` fails; also any non-actuator request on the management port without a token |
+| 401 | `UNAUTHORIZED` | `config/SecurityConfig.kt` (both entry points) | no bearer token, or a token that is malformed, has no `exp`, or whose signature, `exp`/`nbf` (60 s skew), `iss` or `aud` fails; also any non-actuator request on the management port without a token |
 | 401 | `UNAUTHORIZED` | `filter/TenantFilter.kt` | a routed request without a JWT security context; unreachable while every route requires a token (defence in depth) |
 | 403 | `FORBIDDEN` | `config/SecurityConfig.kt` (access-denied handler) | a valid token on the management port for anything but `/actuator/**` |
 | 403 | `FORBIDDEN` | `filter/OpaAuthorizationFilter.kt` | OPA denied the method and path for the caller's permissions or tenant, OPA failed or its breaker is open (fail closed), or the request carries no tenant |
 | 403 | `TENANT_CLAIM_MISSING` | `filter/TenantFilter.kt` | the validated JWT has no non-blank `tenant_id` claim |
 | 429 | `TOO_MANY_REQUESTS` | `filter/QuotaEnforcementFilter.kt` | the tenant's document or daily query quota (Redis) is used up; also sets `X-Quota-Exceeded` |
 | 503 | `SERVICE_UNAVAILABLE` | `filter/InternalAuthFilter.kt` | `INTERNAL_GATEWAY_SECRET` is not set; every routed request fails until it is |
-| 503 | `UPSTREAM_UNAVAILABLE` | `error/UpstreamErrorHandler.kt` | the backend refused the connection, its host did not resolve, the connect timeout passed, or the backend's circuit breaker is open (the request was not sent) |
+| 503 | `SERVICE_UNAVAILABLE` | `config/SecurityConfig.kt` (token failure handler) | the token's signing key is not cached and the IdP's JWKS could not be fetched, so the token could not be checked; clears once the JWKS answers |
+| 503 | `UPSTREAM_UNAVAILABLE` | `error/UpstreamErrorHandler.kt` | the proxied call failed to connect: the backend refused the connection, its host did not resolve, or the connect timeout passed; or the backend's circuit breaker is open (the request was not sent). SSE routes included |
 | 504 | `UPSTREAM_TIMEOUT` | `error/UpstreamErrorHandler.kt` | the backend sent no response headers within the route's response timeout |
+
+`UPSTREAM_*` codes describe the proxied call only: `filter/UpstreamCallFilter.kt` marks the errors
+of that call, and nothing else is answered with them. A failure of the gateway's own dependencies
+(Redis, OPA) is never reported as an upstream one, even when it is a refused connection too.
 
 ## Timeouts and circuit breakers
 
@@ -41,14 +46,26 @@ Every error the gateway emits on purpose has this body, `Content-Type: applicati
 | Response timeout | 60 s (`GATEWAY_RESPONSE_TIMEOUT`) | `spring.cloud.gateway.httpclient.response-timeout` |
 | Response timeout, `POST /api/v1/query` | 400 s | route `rag-service-query` |
 | Response timeout, `GET,POST /api/v1/documents`, `DELETE /api/v1/documents/all` | 300 s | routes `document-service-root`, `document-service-delete-all` |
-| Response timeout, SSE routes | none (`-1`) | `document-service-events`, `document-service-cleanup-jobs-events`, `rag-service-query-stream`, `data-loader-dataset-progress` |
-| Circuit breaker | one per backend host; opens at 50 % failures over the last 20 calls (at least 10); open 15 s; 3 trial calls | `resilience4j.circuitbreaker.configs.upstream`, `filter/UpstreamCircuitBreakerFilter.kt` |
+| Response timeout, tenant creation and deletion: `POST /api/v1/tenants`, `DELETE /api/v1/tenants/{id}`, `POST /api/v1/admin/tenants`, `DELETE /api/v1/admin/tenants/{id}` | 300 s | routes `admin-tenants-lifecycle`, `admin-service-tenant-lifecycle` |
+| Response timeout, SSE routes | none (`-1`): no bound on the wait for the response headers | `document-service-events`, `document-service-cleanup-jobs-events`, `rag-service-query-stream`, `data-loader-dataset-progress` |
+| Circuit breaker | one per backend, named `host:port` of the route URI; opens at 50 % failures over the last 20 calls (at least 10); open 15 s; 3 trial calls | `resilience4j.circuitbreaker.configs.upstream`, `filter/UpstreamCallFilter.kt` |
 
 The response timeout runs from the start of the request until the backend's response headers
-arrive, so it includes sending the request body; it does not limit how long a response body
-streams. Only timeouts and connection-level I/O failures count against a breaker; a backend's own
-4xx or 5xx answer does not. SSE routes are not behind a breaker. The gateway retries no request.
-All values are in `services/api-gateway/src/main/resources/application.yml`.
+arrive, so it includes sending the request body; neither it nor the breaker limits how long a
+response body streams. The gateway retries no request. All values are in
+`services/api-gateway/src/main/resources/application.yml`.
+
+What counts as a failure against a backend's breaker:
+
+| Failure of the proxied call | GET, HEAD, DELETE, OPTIONS | POST, PUT, PATCH |
+|---|---|---|
+| connection refused, reset or closed; unknown host; connect timeout | counts | counts |
+| response timeout | counts | does not count: the timeout includes the upload, so a slow client could otherwise open the breaker |
+| the backend's own 4xx/5xx answer | does not count | does not count |
+
+SSE routes are not behind a breaker. **Residual risk:** the breaker is per backend, not per
+tenant. Requests without a body that stall the backend (for example one tenant's expensive
+`GET`s) still open it for every tenant of that backend for 15 s.
 
 ## Responses outside the envelope
 
@@ -58,4 +75,6 @@ All values are in `services/api-gateway/src/main/resources/application.yml`.
 | 429 | the per-tenant rate limiter (`RequestRateLimiter`: 100 req/s, burst 150; queries 20 req/s, burst 30) | empty; `X-RateLimit-*` headers |
 | 404 | no route matches the path | Boot's default error JSON |
 | 500 | an upstream failure not listed above (for example the backend resets the connection mid-request) | Boot's default error JSON |
+| 500 | a gateway dependency fails before the request is routed, for example Redis is down while the quota filter reads its counters (the rate limiter lets requests through when Redis is down); no backend is called | Boot's default error JSON |
+| 500 | the JWT decoder fails for a reason other than the token or the JWKS fetch | Boot's default error JSON |
 | any | a backend's own response | the backend's body, unchanged |
