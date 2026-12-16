@@ -352,10 +352,11 @@ server:
 
 # Actuator lives on its own port, which docker-compose.yml does not publish: Prometheus
 # scrapes it over the compose network, the container healthcheck polls it inside the
-# container. The public health check is the gateway's GET /health on server.port.
+# container. The public health check is the gateway's GET /health on server.port. Fixed, not
+# configurable: Prometheus, the Dockerfile healthcheck and EXPOSE all name 9080.
 management:
   server:
-    port: ${MANAGEMENT_PORT:9080}
+    port: 9080
   endpoints:
     web:
       exposure:
