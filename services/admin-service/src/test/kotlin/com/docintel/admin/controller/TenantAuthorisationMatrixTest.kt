@@ -289,7 +289,10 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
             .filter { (_, handler) -> handler.beanType.packageName.startsWith("com.docintel.admin") }
             .flatMap { (info, handler) ->
                 info.patternValues.flatMap { pattern ->
-                    info.methodsCondition.methods.map { "${it.name} $pattern" to handler.hasMethodAnnotation(PlatformOnly::class.java) }
+                    // A mapping without an HTTP method answers every method: give it a key no
+                    // AdminRoute has, so it fails the comparison below instead of escaping it.
+                    val methods = info.methodsCondition.methods.map { it.name }.ifEmpty { listOf("ANY") }
+                    methods.map { "$it $pattern" to handler.hasMethodAnnotation(PlatformOnly::class.java) }
                 }
             }
             .toMap()

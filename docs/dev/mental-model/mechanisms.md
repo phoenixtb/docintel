@@ -146,7 +146,27 @@ paths and limitations are in [contracts/internal-auth.md](../../contracts/intern
 
 Because the gateway forwards the `role` claim, platform admins see global admin-service stats, the
 full tenant list and global analytics, not only their own tenant's. `default` is an ordinary tenant
-id everywhere. data-loader and analytics take the
+id everywhere: no backend substitutes it for a missing tenant.
+
+**What a backend checks itself.** OPA decides which role may call a route; a route or policy that
+is missing or wrong there must not open a backend, so each backend repeats the coarse checks
+([contract](../../contracts/internal-auth.md), Caller kind):
+
+| Check | Where | Refusal |
+|---|---|---|
+| a tenant is present | Kotlin `TenantContextFilter` (after `InternalAuthFilter`, order in `FilterOrder`); Python `require_tenant` / `get_tenant_id` / `require_internal_token` | 403 `TENANT_IDENTITY_MISSING` |
+| path tenant = caller tenant, unless platform admin | admin-service `TenantScopeInterceptor`; rag-service `require_path_tenant_scope`; ingestion `authorise_vector_delete` | 403 `TENANT_SCOPE_VIOLATION` |
+| platform admin only | admin-service `@PlatformOnly` → `PlatformOnlyInterceptor` → `PlatformAccessPolicy`; rag-service `require_platform_scope` | 403 `PLATFORM_ADMIN_REQUIRED` |
+| a signed user is present | rag-service `require_user`; analytics feedback | 403 `USER_IDENTITY_MISSING` |
+| conversation belongs to the signed user | rag-service `src/db.py` `_find_owned`, used by every conversation function | 404, as for a missing id |
+
+The token form that verified is the caller kind: GATEWAY (a user) or SERVICE (another backend,
+which has a tenant but no user). admin-service refuses SERVICE callers on platform routes; the
+Python services drop a SERVICE caller's unsigned `X-User-Id` and run it as `tenant_user`.
+A thread or task that serves no verified request has no tenant (`TenantContextHolder.NO_REQUEST`,
+the `ContextVar` defaults in rag-service `src/context.py`), which row-level security matches to no
+row; schedulers elevate to `platform_admin` explicitly. The role header is still unsigned, so
+these checks do not stop a holder of a valid internal token (open decision, §8). data-loader and analytics take the
 tenant of a write only from the verified `X-Tenant-Id`; a body `tenant_id` is ignored.
 
 Per-tenant isolation behind the gateway:

@@ -39,29 +39,55 @@ tenant path verbatim (`TENANT_PATH_PREFIXES` in `OpaAuthorizationFilter.kt`, kep
 
 ## Which route has which check
 
-"Service scope" means `TenantScopeInterceptor` runs. No backend repeats the route-permission
-check, so where the service scope is "—" or the route is platform-only, OPA is the only layer
-that refuses a caller with the wrong role.
+OPA decides which role may call a route. Behind it, the backend repeats two checks so that a
+missing or wrong gateway route or policy does not open the route:
 
-| Gateway route | Backend | OPA permission | OPA tenant scope | Service scope |
+- **tenant**: the path tenant must be the caller's own unless the caller is a platform admin
+  (`TenantScopeInterceptor` in admin-service, `require_path_tenant_scope` in rag-service) → 403
+  `TENANT_SCOPE_VIOLATION`;
+- **platform**: the caller must be a platform admin (`@PlatformOnly` + `PlatformAccessPolicy` in
+  admin-service, `require_platform_scope` in rag-service) → 403 `PLATFORM_ADMIN_REQUIRED`.
+
+Both read `X-User-Role`, which the internal token does not sign (`internal-auth.md`,
+Limitations): they stop a routing or policy gap, not a holder of a valid internal token. The
+finer permission (for example `admin.tenants.settings:rw` against `tenant_user`) is checked by
+OPA only.
+
+A backend also knows which token form authenticated the request (`internal-auth.md`, Caller
+kind). admin-service refuses every service-style caller on platform routes, whatever role header
+it sends: no backend calls them. rag-service lets a service-style caller through both checks,
+because it signs for the tenant it acts on.
+
+| Gateway route | Backend | OPA permission | OPA tenant scope | Backend check |
 |---|---|---|---|---|
-| `GET,PATCH /api/v1/tenants/{t}/settings` | admin-service | `admin.tenants.settings:rw` | yes | yes |
-| `GET /api/v1/tenants/{t}/users`, `GET .../usage` | admin-service | `admin.tenants.settings:rw` | yes | yes |
-| `PUT /api/v1/tenants/{t}/users/{u}/role` | admin-service | `admin.tenants.settings:rw` | yes | yes, plus `RoleAssignmentPolicy` |
-| `GET,POST /api/v1/tenants/{t}/model-profiles[/seed]`, `PUT,DELETE .../model-profiles/{id}` | admin-service | `admin.tenants.settings:rw` | yes | yes |
-| `POST /api/v1/admin/cache/clear/{t}` | admin-service | `admin.cache:rw` | yes | yes |
-| `DELETE /api/v1/tenants/{t}/settings/invalidate-cache` | rag-service | `admin.tenants.settings:rw` | yes | — |
-| `DELETE /api/v1/tenants/{t}/model-profiles-cache` | rag-service | `admin.tenants.settings:rw` | yes | — |
-| `GET /api/v1/tenants/{t}/model-profiles/resolve` | rag-service | `admin.tenants.settings:rw` | yes | — |
-| `PUT,DELETE /api/v1/tenants/{t}` | admin-service | `admin:rw` | yes | yes (a tenant admin's own tenant passes it) |
-| `GET,POST /api/v1/tenants` | admin-service | `admin:rw` | — | — |
-| `POST /api/v1/admin/cache/clear` (every tenant) | admin-service | `admin:rw` | — | — |
-| `GET,PUT /api/v1/admin/platform/settings` | admin-service | `admin:rw` | — | — |
-| `GET,POST /api/v1/admin/model-profiles`, `PUT,DELETE /api/v1/admin/model-profiles/{id}` | admin-service | `admin:rw` | — | — |
-| `GET /api/v1/admin/cache/stats` (every tenant) | admin-service | `admin.cache:rw` | — | — |
+| `GET,PATCH /api/v1/tenants/{t}/settings` | admin-service | `admin.tenants.settings:rw` | yes | tenant |
+| `GET /api/v1/tenants/{t}/users`, `GET .../usage` | admin-service | `admin.tenants.settings:rw` | yes | tenant |
+| `PUT /api/v1/tenants/{t}/users/{u}/role` | admin-service | `admin.tenants.settings:rw` | yes | tenant, plus `RoleAssignmentPolicy` |
+| `GET,POST /api/v1/tenants/{t}/model-profiles[/seed]`, `PUT,DELETE .../model-profiles/{id}` | admin-service | `admin.tenants.settings:rw` | yes | tenant |
+| `POST /api/v1/admin/cache/clear/{t}` | admin-service | `admin.cache:rw` | yes | tenant |
+| `DELETE /api/v1/tenants/{t}/settings/invalidate-cache` | rag-service | `admin.tenants.settings:rw` | yes | tenant |
+| `DELETE /api/v1/tenants/{t}/model-profiles-cache` | rag-service | `admin.tenants.settings:rw` | yes | tenant |
+| `GET /api/v1/tenants/{t}/model-profiles/resolve` | rag-service | `admin.tenants.settings:rw` | yes | tenant |
+| `PUT,DELETE /api/v1/tenants/{t}` | admin-service | `admin:rw` | yes | platform, then tenant |
+| `GET,POST /api/v1/tenants` | admin-service | `admin:rw` | — | platform |
+| `POST /api/v1/admin/cache/clear` (every tenant) | admin-service | `admin:rw` | — | platform |
+| `GET /api/v1/admin/stats` | admin-service | `admin:rw` | — | platform |
+| `GET,PUT /api/v1/admin/platform/settings` | admin-service | `admin:rw` | — | platform |
+| `GET,POST /api/v1/admin/model-profiles`, `PUT,DELETE /api/v1/admin/model-profiles/{id}` | admin-service | `admin:rw` | — | platform; `{id}` of a tenant profile is 404 |
+| `DELETE /api/v1/admin/model-profiles-cache` (every tenant) | rag-service | `admin:rw` | — | platform |
+| `GET /api/v1/admin/cache/stats` | admin-service | `admin.cache:rw` | — | none needed: the answer is scoped (below) |
 
 `/api/v1/admin/**` maps to admin-service `/internal/**`, so `/api/v1/admin/tenants/{t}/...`
 reaches the same handlers as `/api/v1/tenants/{t}/...` but needs `admin:rw` at OPA.
+
+`GET /api/v1/admin/cache/stats` answers `{totalEntries, avgLatencySavedMs, oldestEntry,
+newestEntry}`. `totalEntries` counts the whole response cache for a platform admin and the
+caller's own tenant's entries for everyone else (`CacheStatsScope`); the `cacheStats` object in
+`GET /api/v1/admin/stats` follows the same rule. `hitRate` is no longer returned: it was a
+constant, not a measurement.
+
+Every admin-service and document-service route refuses a verified request without `X-Tenant-Id`
+with 403 `TENANT_IDENTITY_MISSING`; no request is placed in a fallback tenant.
 
 ## Role assignment — `PUT /api/v1/tenants/{tenant}/users/{userId}/role`
 
@@ -176,7 +202,11 @@ Envelope: `{"error": {"code", "message", "request_id"}}`.
 |---|---|---|---|
 | 400 | (Spring Security default) | api-gateway | the path is rejected by the firewall (see Tenant scope) |
 | 403 | `FORBIDDEN` | api-gateway | OPA denied the request (any rule, including tenant scope) |
-| 403 | `TENANT_SCOPE_VIOLATION` | admin-service | path tenant ≠ caller tenant and caller is not a platform admin |
+| 403 | `TENANT_SCOPE_VIOLATION` | admin-service, rag-service, ingestion-service | path tenant ≠ caller tenant and caller is not a platform admin |
+| 403 | `PLATFORM_ADMIN_REQUIRED` | admin-service, rag-service | a platform route called by anyone but a platform admin (admin-service: also by any service-style caller) |
+| 403 | `TENANT_IDENTITY_MISSING` | every backend but data-loader | the verified request carries no `X-Tenant-Id` |
+| 403 | `USER_IDENTITY_MISSING` | rag-service, analytics-service-py | a route that acts for a user (conversations, a query naming a conversation, user settings cache, feedback) reached without a signed user id |
+| 403 | `SERVICE_CALLER_REQUIRED` | rag-service | `DELETE /internal/conversations/tenant` called with a gateway-style token |
 | 403 | `ROLE_ASSIGNMENT_FORBIDDEN` | admin-service | role assignment refused by the table above |
 | 400 | `UNKNOWN_ROLE` | admin-service | `role` is not one of the three coarse roles (exact, lowercase) |
 | 400 | `MALFORMED_REQUEST` | admin-service | body missing, not JSON, or without a required field such as `role` (any admin-service endpoint) |

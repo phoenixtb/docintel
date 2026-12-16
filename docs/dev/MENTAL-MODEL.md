@@ -118,13 +118,14 @@ Open decisions:
   Svelte security checklist forbids. Moving to memory plus refresh (or a BFF) is undecided.
 - **Colour contrast.** The glass theme's muted text fails WCAG AA contrast on every page; the
   e2e axe gate excludes only that rule until the palette is revisited.
-- **Single-layer admin routes.** OPA is the only check on: the rag-service tenant routes
-  (`DELETE /tenants/{t}/settings/invalidate-cache`, `DELETE /tenants/{t}/model-profiles-cache`,
-  `GET /tenants/{t}/model-profiles/resolve`), which have no service-side tenant guard; and the
-  platform-only admin-service handlers (`POST /tenants`, `PUT,DELETE /tenants/{id}`, platform
-  settings, `/admin/model-profiles[/{id}]`, the all-tenants cache clear), where admin-service
-  checks no role. Adding a service-side role and tenant check, or accepting OPA alone, is
-  undecided. Per-route list: [contracts/admin-authorisation.md](../contracts/admin-authorisation.md).
+- **Backend role checks read an unsigned header.** The backends repeat the tenant and
+  platform-admin checks (§3), but `X-User-Role` is outside the internal token's signature, so
+  they stop a gateway routing or policy gap, not a holder of a valid internal token. Kotlin
+  services also keep a service caller's unsigned `X-User-Id`, which the Python services drop.
+  Signing the whole identity is undecided in form (JWS per request is the candidate).
+- **Conversation ownership is enforced in rag-service code only.** The row-level-security
+  policies on `conversations` match the tenant, not the user; a user-level policy needs a
+  migration path that rag-service does not have.
 - **Upstream failures without a gateway code.** A backend that resets the connection or closes it
   before answering gets Boot's default 500 JSON, not the envelope; it does count against the
   breaker. A 502 code for these, or leaving them to the default, is undecided.
@@ -312,3 +313,19 @@ Open decisions:
   - Sections 3, 4, 5, 6, 7, 9 and 10 moved, unchanged, to `docs/dev/mental-model/<area>.md`; this
     file keeps §1, §2, §8, §11 and a table of where each section lives. §3 and §9 had each
     passed 150 lines.
+- **PR #16 — service-side authorisation (2026-12-16):**
+  - Backends record the caller kind (GATEWAY or SERVICE) from the token form that verified, and
+    refuse a verified request without a tenant (403 `TENANT_IDENTITY_MISSING`); no code path
+    substitutes tenant `default`. Kotlin authentication now runs strictly before the tenant
+    context (both filters had the same order).
+  - admin-service: `@PlatformOnly` handlers need a platform admin (403
+    `PLATFORM_ADMIN_REQUIRED`); platform model-profile update and delete no longer reach tenant
+    rows; cache stats are scoped to the caller's tenant and lose the constant `hitRate`.
+  - rag-service: tenant-path routes compare the path with the signed tenant; `/models` needs the
+    token; row-level-security variables are bound from the verified identity, not in middleware;
+    conversations are matched on tenant and signed user everywhere (404 for anyone else).
+  - analytics stores events under the signed user; ingestion drops the `default` bypass on
+    vector deletion and a stream message without a tenant; the Zitadel action emits no
+    `tenant_id` for an org without a name.
+  - Contracts: [internal-auth](../contracts/internal-auth.md) (Caller kind),
+    [admin-authorisation](../contracts/admin-authorisation.md) (backend checks, error codes).

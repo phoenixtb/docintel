@@ -77,14 +77,25 @@ keeps it out of the circuit breaker. Add the path's rule to `docintel.rego`.
 **Add a tenant-scoped admin endpoint:**
 1. Name the path variable `tenantId` in `AdminController`; `TenantScopeInterceptor` then guards
    it with no further code.
-2. Add it to `TenantEndpoint` and a row to `matrix()` in `TenantAuthorisationMatrixTest`; the
-   test "the matrix covers every handler that has a tenantId path variable" fails until you do.
+2. Add it to `AdminRoute` with the tenant access kind in `TenantAuthorisationMatrixTest`; the
+   test "the matrix classifies every admin-service route, and exactly the platform routes are
+   @PlatformOnly" fails until you do.
 3. Add the gateway route rule to `docintel.rego`; `tenant_scope_satisfied` applies to every
    path under `tenant_path_prefixes` by itself. Add the route to `tenant_admin_routes` or
    `platform_only_routes` in `config/opa/tests/docintel_tenant_scope_test.rego`.
 4. A tenant path outside `/api/v1/tenants/` needs its prefix in both `tenant_path_prefixes`
    (`docintel.rego`) and `TENANT_PATH_PREFIXES` (`OpaAuthorizationFilter.kt`), plus a test in
    `OpaAuthorizationFilterTest` that a numeric tenant's decision is not reused for another.
+
+**Add a platform-wide admin endpoint:** annotate the handler `@PlatformOnly` in
+`AdminController` and add it to `AdminRoute` with `Access.PLATFORM` in
+`TenantAuthorisationMatrixTest`; "the matrix classifies every admin-service route, and exactly
+the platform routes are @PlatformOnly" fails until both agree. Add the OPA rule (`admin:rw`).
+
+**Add a rag-service route:** take the identity from a dependency in `src/api/dependencies.py`,
+never from a header or the body: `UserContextDep` (tenant), `OwnerContextDep` (tenant and signed
+user), `PathTenantDep` (a `{tenant_id}` path), `PLATFORM_SCOPE`, `ServiceCallerDep`. Each runs
+`require_tenant`, which binds the row-level-security variables.
 
 **Write a web-ui e2e test:** import `test`/`expect` from `tests/support/fixtures.ts`. Then:
 - `await signIn('/path')` drives the real OIDC login against the fake IdP;

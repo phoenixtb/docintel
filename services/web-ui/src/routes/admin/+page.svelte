@@ -640,14 +640,10 @@
         </div>
         
         {#if cacheStats}
-          <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div class="grid grid-cols-3 gap-4">
             <div>
               <p class="text-sm text-gray-500 dark:text-gray-400">Entries</p>
               <p class="text-xl font-bold text-gray-900 dark:text-white">{cacheStats.totalEntries ?? 0}</p>
-            </div>
-            <div>
-              <p class="text-sm text-gray-500 dark:text-gray-400">Hit Rate</p>
-              <p class="text-xl font-bold text-gray-900 dark:text-white">{cacheStats.hitRate ? `${(cacheStats.hitRate * 100).toFixed(1)}%` : 'N/A'}</p>
             </div>
             <div>
               <p class="text-sm text-gray-500 dark:text-gray-400">Avg Latency Saved</p>

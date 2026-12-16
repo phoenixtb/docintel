@@ -172,9 +172,10 @@ someone deciding whether to reuse this code:
 - **Pipeline delivery is not exactly-once.** Document status changes are not guarded transitions,
   some events are published outside the database transaction, and the Kotlin stream consumers do
   not retry failed messages.
-- **Some admin routes are checked by the gateway policy alone.** The services do not repeat the
-  role check on platform-only handlers or on three rag-service tenant routes
-  ([contract](docs/contracts/admin-authorisation.md)).
+- **Backend role checks trust an unsigned header.** The services repeat the tenant and
+  platform-admin checks behind the gateway, but the role header is outside the internal token's
+  signature, so the checks stop a routing or policy mistake, not someone holding a valid internal
+  token ([contract](docs/contracts/internal-auth.md)).
 - **Tenant creation and deletion are not atomic** across Zitadel, PostgreSQL, Qdrant and the
   object store. A Zitadel failure answers 502 and leaves the tenant row and data as they were,
   but other failures midway need manual cleanup. A deleted tenant's id is retired and never
