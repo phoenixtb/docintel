@@ -142,7 +142,7 @@ ensure_generated_secret() {
 # 1. Creates .env from .env.example if missing; if .env already exists,
 #    backfills any KEY= present in .env.example but missing from .env
 #    (never overwrites existing values).
-# 2. Generates INTERNAL_GATEWAY_SECRET and QDRANT_API_KEY if not set.
+# 2. Generates INTERNAL_GATEWAY_SECRET, QDRANT_API_KEY and LANGFUSE_REDIS_PASSWORD if not set.
 # 3. Creates stub Zitadel env files (generated.env, actions.env, admin-service.env)
 #    so `docker compose` can load the full project config before start.sh writes
 #    the real Terraform values on first boot.
@@ -195,7 +195,8 @@ setup_common_env() {
     fi
 
     # Generated secrets ----------------------------------------------------------
-    # Neither value is stored inside any data volume, so generating one for an existing
+    # None of these is stored inside a data volume (each server takes it from its
+    # environment or command line at start), so generating one for an existing
     # installation is safe: the next start hands the same value to both sides.
     echo ""
     echo "================================================"
@@ -204,6 +205,7 @@ setup_common_env() {
 
     ensure_generated_secret "$env_file" INTERNAL_GATEWAY_SECRET
     ensure_generated_secret "$env_file" QDRANT_API_KEY
+    ensure_generated_secret "$env_file" LANGFUSE_REDIS_PASSWORD
 
     # ZITADEL_MASTERKEY (must be EXACTLY 32 chars) -------------------------------
     # Auto-generated like INTERNAL_GATEWAY_SECRET so a fresh .env boots Zitadel

@@ -165,7 +165,7 @@ if [ "$DATA_ONLY" = true ]; then
     if [[ "$confirm" =~ ^[Yy]$ ]]; then
         echo "Removing data volumes..."
         # minio-data: volume of the retired MinIO service, removed if still present.
-        for vol in qdrant-data postgres-data redis-data object-store-data minio-data clickhouse-data clickhouse-logs huggingface-cache docling-cache prometheus-data grafana-data; do
+        for vol in qdrant-data postgres-data redis-data langfuse-redis-data object-store-data minio-data clickhouse-data clickhouse-logs huggingface-cache docling-cache prometheus-data grafana-data; do
             docker volume rm "docintel_${vol}" 2>/dev/null && echo "  removed docintel_${vol}" || echo "  skipped docintel_${vol} (not found / bind mount)"
         done
         echo "Data volumes removed."

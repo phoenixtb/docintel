@@ -68,7 +68,8 @@ services:
         limits:
           memory: 768M
     networks:
-      - docintel-network
+      - edge
+      - backend
 
   document-service:
     build: ./services/document-service
@@ -111,7 +112,7 @@ services:
         limits:
           memory: 1G
     networks:
-      - docintel-network
+      - backend
 
   rag-service:
     build:
@@ -202,7 +203,8 @@ services:
       redis:
         condition: service_healthy
     networks:
-      - docintel-network
+      - backend
+      - langfuse
     # Allow container to reach host's LMForge/Ollama/vLLM (works on macOS by default, needed for Linux)
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -247,7 +249,7 @@ services:
     volumes:
       - huggingface-cache:/opt/hf-cache
     networks:
-      - docintel-network
+      - backend
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://localhost:8002/health || exit 1"]
       interval: 30s
@@ -322,7 +324,7 @@ services:
       # The image is now self-contained — no volume needed for docling artifacts.
       - huggingface-cache:/opt/hf-cache
     networks:
-      - docintel-network
+      - backend
     extra_hosts:
       - "host.docker.internal:host-gateway"
     healthcheck:
@@ -371,7 +373,7 @@ services:
         limits:
           memory: 256M
     networks:
-      - docintel-network
+      - backend
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
       interval: 15s
@@ -436,7 +438,7 @@ services:
         limits:
           memory: 768M
     networks:
-      - docintel-network
+      - backend
 
   # Web UI - Static SPA served by nginx
   web-ui:
@@ -455,7 +457,7 @@ services:
       api-gateway:
         condition: service_started
     networks:
-      - docintel-network
+      - edge
     deploy:
       resources:
         limits:
@@ -471,7 +473,7 @@ services:
     volumes:
       - ./config/opa/policies:/policies:ro
     networks:
-      - docintel-network
+      - backend
     deploy:
       resources:
         limits:
@@ -511,7 +513,7 @@ services:
       retries: 5
       start_period: 10s
     networks:
-      - docintel-network
+      - backend
     deploy:
       resources:
         limits:
@@ -539,7 +541,9 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - docintel-network
+      - backend
+      - identity
+      - langfuse
     deploy:
       resources:
         limits:
@@ -554,13 +558,44 @@ services:
       --appendonly yes
       --maxmemory 200mb
       --maxmemory-policy noeviction
+    environment:
+      # redis-cli reads its password from here, so the healthcheck authenticates without
+      # the password on its command line.
+      - REDISCLI_AUTH=${REDIS_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a $${REDIS_PASSWORD} ping"]
+      # PONG is matched: redis-cli exits 0 on an authentication error too.
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
       interval: 3s
       timeout: 10s
       retries: 10
     networks:
-      - docintel-network
+      - backend
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  # Langfuse's queues (BullMQ) live in a Redis of their own: Langfuse holds no credential
+  # for the Redis that carries DocIntel's streams and caches, and neither side's memory
+  # limit or key space affects the other.
+  langfuse-redis:
+    image: redis:7.4.0-alpine
+    volumes:
+      - langfuse-redis-data:/data
+    command: >
+      --requirepass ${LANGFUSE_REDIS_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
+      --appendonly yes
+      --maxmemory 200mb
+      --maxmemory-policy noeviction
+    environment:
+      - REDISCLI_AUTH=${LANGFUSE_REDIS_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 3s
+      timeout: 10s
+      retries: 10
+    networks:
+      - langfuse
     deploy:
       resources:
         limits:
@@ -590,7 +625,8 @@ services:
       retries: 5
       start_period: 5s
     networks:
-      - docintel-network
+      - backend
+      - langfuse
     deploy:
       resources:
         limits:
@@ -625,7 +661,7 @@ services:
         done
     restart: "no"
     networks:
-      - docintel-network
+      - backend
 
   # ============================================================================
   # AI Infrastructure
@@ -660,13 +696,17 @@ services:
       CLICKHOUSE_USER: "${CLICKHOUSE_USER}"
       CLICKHOUSE_PASSWORD: "${CLICKHOUSE_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}"
     healthcheck:
-      test: ["CMD-SHELL", "clickhouse-client --user ${CLICKHOUSE_USER:-clickhouse} --password ${CLICKHOUSE_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh} --query 'SELECT 1' || exit 1"]
+      # clickhouse-client takes the user and password from the container's own
+      # CLICKHOUSE_USER / CLICKHOUSE_PASSWORD, so neither is written into the healthcheck.
+      test: ["CMD-SHELL", "clickhouse-client --query 'SELECT 1' || exit 1"]
       interval: 5s
       timeout: 5s
       retries: 10
       start_period: 10s
     networks:
-      - docintel-network
+      - backend
+      - langfuse
+      - monitoring
     deploy:
       resources:
         limits:
@@ -683,7 +723,7 @@ services:
         condition: service_healthy
       object-store-init:
         condition: service_completed_successfully
-      redis:
+      langfuse-redis:
         condition: service_healthy
       clickhouse:
         condition: service_healthy
@@ -701,9 +741,9 @@ services:
       CLICKHOUSE_PASSWORD: "${CLICKHOUSE_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}"
       CLICKHOUSE_CLUSTER_ENABLED: "false"
       # Redis
-      REDIS_HOST: redis
+      REDIS_HOST: langfuse-redis
       REDIS_PORT: "6379"
-      REDIS_AUTH: "${REDIS_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}"
+      REDIS_AUTH: "${LANGFUSE_REDIS_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}"
       # S3-compatible blob storage (bucket created by object-store-init)
       LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
       LANGFUSE_S3_EVENT_UPLOAD_REGION: "${OBJECT_STORE_REGION:-us-east-1}"
@@ -723,7 +763,7 @@ services:
       NEXTAUTH_URL: http://localhost:3000
       TELEMETRY_ENABLED: "false"
     networks:
-      - docintel-network
+      - langfuse
 
   # Langfuse Web - UI and API
   # Using :3 tag as recommended by Langfuse (rolling v3.x updates)
@@ -737,7 +777,7 @@ services:
         condition: service_healthy
       object-store-init:
         condition: service_completed_successfully
-      redis:
+      langfuse-redis:
         condition: service_healthy
       clickhouse:
         condition: service_healthy
@@ -765,7 +805,7 @@ services:
       LANGFUSE_INIT_USER_NAME: Admin
       LANGFUSE_INIT_USER_PASSWORD: "${LANGFUSE_INIT_USER_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}"
     networks:
-      - docintel-network
+      - langfuse
 
   # ============================================================================
   # Identity Provider (Zitadel - AGPL v3.0, self-hosted, no modification)
@@ -786,7 +826,8 @@ services:
     volumes:
       - ./config/nginx/zitadel-oidc.conf:/etc/nginx/conf.d/default.conf:ro
     networks:
-      - docintel-network
+      - backend
+      - identity
     depends_on:
       - zitadel-api
     deploy:
@@ -799,7 +840,6 @@ services:
     command:
       - --providers.docker=true
       - --providers.docker.exposedbydefault=false
-      - --providers.docker.network=docintel-network
       - --entrypoints.web.address=:80
       - --ping=true
       - --ping.entrypoint=web
@@ -819,7 +859,8 @@ services:
       retries: 5
       start_period: 10s
     networks:
-      - docintel-network
+      - edge
+      - identity
     deploy:
       resources:
         limits:
@@ -891,10 +932,9 @@ services:
       postgres:
         condition: service_healthy
     networks:
-      - docintel-network
+      - identity
     labels:
       - traefik.enable=true
-      - traefik.docker.network=docintel-network
       - traefik.http.services.zitadel-api.loadbalancer.server.port=8080
       - traefik.http.services.zitadel-api.loadbalancer.server.scheme=h2c
       - "traefik.http.routers.zitadel-api.rule=Host(`localhost`) && !PathPrefix(`/ui/v2/login`) && !Path(`/`)"
@@ -928,10 +968,9 @@ services:
       zitadel-api:
         condition: service_healthy
     networks:
-      - docintel-network
+      - identity
     labels:
       - traefik.enable=true
-      - traefik.docker.network=docintel-network
       - traefik.http.services.zitadel-login.loadbalancer.server.port=3000
       - traefik.http.middlewares.zitadel-root-rewrite.replacepath.path=/ui/v2/login/
       - "traefik.http.routers.zitadel-root.rule=Host(`localhost`) && Path(`/`)"
@@ -978,7 +1017,7 @@ services:
       retries: 3
       start_period: 5s
     networks:
-      - docintel-network
+      - identity
     deploy:
       resources:
         limits:
@@ -997,7 +1036,7 @@ services:
       redis:
         condition: service_healthy
     networks:
-      - docintel-network
+      - backend
     deploy:
       resources:
         limits:
@@ -1012,7 +1051,7 @@ services:
       postgres:
         condition: service_healthy
     networks:
-      - docintel-network
+      - backend
     deploy:
       resources:
         limits:
@@ -1039,7 +1078,8 @@ services:
       - "--storage.tsdb.retention.time=15d"
       - "--web.enable-lifecycle"
     networks:
-      - docintel-network
+      - backend
+      - monitoring
     healthcheck:
       test: ["CMD-SHELL", "wget -q --spider http://localhost:9090/-/ready || exit 1"]
       interval: 10s
@@ -1070,14 +1110,33 @@ services:
       prometheus:
         condition: service_healthy
     networks:
-      - docintel-network
+      - monitoring
     deploy:
       resources:
         limits:
           memory: 256M
 
+# One network per group of services that work with each other; a service joins only the
+# groups it talks to. This removes the direct route between groups (the web UI to a
+# database, Langfuse to a DocIntel service). It is not a security boundary on its own:
+# stores shared by several groups and ports published on the host remain routes between
+# them (docs/dev/mental-model/mechanisms.md, Config and secrets).
+# tests/scripts/test_compose_networks.py holds the membership.
 networks:
-  docintel-network:
+  # Published to other machines: the gateway, the web UI, the Zitadel proxy.
+  edge:
+    driver: bridge
+  # The gateway, the DocIntel services and the stores they use.
+  backend:
+    driver: bridge
+  # Zitadel, its login UI, proxy and claims webhook, and their database.
+  identity:
+    driver: bridge
+  # Langfuse, its own Redis, and the stores it shares (Postgres, ClickHouse, object store).
+  langfuse:
+    driver: bridge
+  # Grafana and its two data sources.
+  monitoring:
     driver: bridge
 
 secrets:
@@ -1088,6 +1147,7 @@ volumes:
   qdrant-data:
   postgres-data:
   redis-data:
+  langfuse-redis-data:
   object-store-data:
   clickhouse-data:
   clickhouse-logs:
