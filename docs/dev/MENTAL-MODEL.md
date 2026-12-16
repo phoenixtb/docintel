@@ -14,7 +14,7 @@ Sections 1, 2, 8 and 11 are in this file. The others each have their own file, n
 | 1 | Start here | this file | |
 | 2 | System map | this file | |
 | 3 | Cross-cutting mechanisms | [mental-model/mechanisms.md](mental-model/mechanisms.md) | object storage, messaging, config and secrets, tenancy and internal auth, the gateway edge |
-| 4 | Flows | [mental-model/flows.md](mental-model/flows.md) | one per capability: upload and ingestion, document deletion, tenant bucket lifecycle |
+| 4 | Flows | [mental-model/flows.md](mental-model/flows.md) | one per capability: upload and ingestion, document status, document deletion, tenant bucket lifecycle |
 | 5 | Data and contracts | [mental-model/data-and-contracts.md](mental-model/data-and-contracts.md) | tables, streams and schemas in brief, linking to the contracts |
 | 6 | Recipes | [mental-model/recipes.md](mental-model/recipes.md) | checklists for adding an endpoint, a consumer, a migration, a test, a config knob |
 | 7 | What proves what | [mental-model/what-proves-what.md](mental-model/what-proves-what.md) | claim → test name |
@@ -98,6 +98,7 @@ later stages react to.** Every hop into an object (upload, ingest, delete) carri
 | Python images install exactly `uv.lock`; torch family from the hardware index | [ADR-0002](../adr/0002-python-images-from-lockfiles.md) |
 | The gateway signs the whole identity per request (ES256), for one backend, with a key only it holds; backends act on the verified identity only; a service caller has a tenant and no user, role or permission | [ADR-0003](../adr/0003-gateway-signed-identity.md), [contracts/internal-auth.md](../contracts/internal-auth.md) |
 | Each calling service signs its service token with its own key (ES256, one backend as audience, 60 s); each backend lists the services it accepts, admin-service none; no shared secret | [ADR-0004](../adr/0004-per-service-keys.md), [contracts/internal-auth.md](../contracts/internal-auth.md) |
+| Document status changes only through the lifecycle table, in the update's `WHERE`; schedulers claim rows with `SKIP LOCKED` and a lease instead of a lock library | [contracts/document-lifecycle.md](../contracts/document-lifecycle.md), §4 Document status, §3 Scheduling |
 | admin-service writes to Zitadel with its own account (`IAM_ORG_MANAGER`); docintel-actions keeps the read-only one; each container loads only its env file | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#identity-provider-accounts), §3 Config and secrets |
 | A tenant's org is the one created with the org id admin-service reserved for it; any other org of that name is refused; public org and user sign-up are off | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#tenant-lifecycle-and-user-list), §3 Tenancy and internal auth |
 | Token roles come only from active grants on the DocIntel project; a role change on a deactivated grant is refused, not reactivated | `config/zitadel/actions-v2/main.py` docstring, [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#token-roles), §3 Tenancy and internal auth |
@@ -105,15 +106,15 @@ later stages react to.** Every hop into an object (upload, ingest, delete) carri
 
 Open decisions:
 - **Upload transaction.** `DocumentService.uploadDocument` is `@Transactional` and performs the
-  S3 PUT inside it, holding a DB transaction across a remote call. Moving the PUT before the
-  transaction, or using an outbox, is undecided.
+  S3 PUT inside it, holding a DB transaction (and now the document's row lock) across a remote
+  call; `documents.ready` is published directly, not through an outbox. Both are the next change
+  to this flow.
+- **Tests do not run the Flyway schema.** document-service tests use Hibernate `create-drop`, so
+  row-level security, foreign keys and check constraints are absent there; constraint-name
+  mappings are proven against a constructed exception, not the database.
 - **Tenant deletion leaks buckets.** `deleteTenantBucket` runs before asynchronous document
   deletion finishes, so the bucket is usually non-empty and is kept. The options are a final
   sweep, a prefix purge, or a deletion task per tenant.
-- **Delete racing a fresh upload.** Upload launches `processDocument` in a background coroutine.
-  Its `markDocumentProcessing` can overwrite a `DELETING` set by an immediate DELETE with
-  `PROCESSING`. `DeletionTaskWorker` then treats the document as resurrected and cancels the task,
-  so the document survives. A guarded status transition (only `PENDING → PROCESSING`) would fix it.
 - **Shared Kotlin config.** `ObjectStoreProperties`/`ObjectStoreConfig` are duplicated in
   document-service and admin-service because there is no shared Kotlin module yet.
 - **Web UI tokens in `localStorage`.** `auth.ts` stores OIDC tokens in `localStorage`, which the
@@ -407,3 +408,19 @@ Open decisions:
   - New: `SERVICE_KEY_<NAME>` / `SERVICE_PUBKEYS_<NAME>` in `.env` (setup generates them; an
     installation from before this change needs setup run once), `INTERNAL_SERVICE_PUBLIC_KEYS`
     and `INTERNAL_SERVICE_PRIVATE_KEY` per container, service-token vectors, ADR-0004.
+- **PR #22 — document state machine (2026-12-16):**
+  - Document status moves go through `DocumentLifecycle` and guarded updates; uploads and deletes
+    lock the row; documents carry a version; a new document always INSERTs.
+  - Closed by this: a late PROCESSING or `ingestion.complete` revived a deleted document;
+    delete-all marked nothing (a `suspend` function lost the tenant thread-local); two replicas
+    could queue or delete the same row; a stuck document was re-queued for ever and a long
+    ingestion was queued twice; an unknown tenant or data source was a 500.
+  - The stale-document sweeper and the deletion worker claim with `SKIP LOCKED`; deletion tasks
+    have a lease; progress events are the ingestion heartbeat; after
+    `docintel.ingestion.max-attempts` queueings a document is `FAILED`.
+  - A from-path registration that names another tenant's content hash is 409
+    `DOCUMENT_CONFLICT`; it used to be merged onto that tenant's row.
+  - New: Flyway V7, `docintel.ingestion.*`, `spring.task.scheduling.pool.size`, error codes
+    `TENANT_NOT_FOUND`, `DATA_SOURCE_NOT_FOUND`, `DOCUMENT_NOT_FOUND`, `DOCUMENT_CONFLICT`,
+    [contracts/document-lifecycle.md](../contracts/document-lifecycle.md). All time in
+    document-service comes from the injected `Clock`.

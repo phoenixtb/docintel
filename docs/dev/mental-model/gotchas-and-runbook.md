@@ -86,6 +86,19 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 - **Retired MinIO OpenTofu state.** `removed {}` blocks cannot drop `minio_s3_bucket` entries,
   because OpenTofu still configures the provider. `forget_retired_minio_state` in `start.sh` runs
   `tofu state rm` once instead.
+- **A `suspend` controller or service function loses thread-locals.** After the first suspension
+  it resumes on another thread, without `TenantContextHolder`; under row-level security every
+  query then sees zero rows and reports success. Delete-all did this. Keep tenant-scoped database
+  work in non-suspending functions (wrap the one remote call in `runBlocking`), or carry
+  `TenantCoroutineContext`.
+- **`repository.save` of a new entity with an assigned id is a merge.** Spring Data calls
+  `merge` when the id is set, which SELECTs first and UPDATEs a row that already exists.
+  `Document` implements `Persistable` so a new one always INSERTs and a clash is a
+  `documents_pkey` violation.
+- **`@Transactional` on a method called from the same class does nothing.** The proxy is
+  bypassed. `DocumentService` and the schedulers use `TransactionTemplate` for inner units.
+- **A `@Modifying` query does not update entities already loaded.** The guarded updates use
+  `clearAutomatically` and `flushAutomatically`; read the row again after one.
 - **A secret read with `System.getenv` cannot be set by a test.** A gateway filter once did this,
   so every routed request in tests got its fail-secure 503. Read secrets through
   `@Value("\${NAME:}")` or `@ConfigurationProperties`; the env var still feeds it in deployments.

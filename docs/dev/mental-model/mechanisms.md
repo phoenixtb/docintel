@@ -36,6 +36,26 @@ Redis Streams with consumer groups. Topic names live in `docintel_common.messagi
 (`XAUTOCLAIM`) and retried up to a delivery limit. Payload contracts:
 [contracts/events.md](../../contracts/events.md).
 
+### Scheduling
+
+Spring `@Scheduled` on a pool of 4 threads (`spring.task.scheduling.pool.size`), so a slow job
+does not delay the others. Every job that changes rows must be correct with several replicas
+running it at once; the database serialises them, there is no lock library.
+
+| Job (document-service) | Every | Safe in parallel because |
+|---|---|---|
+| `PendingDocumentSweeper.sweep` | 5 min | `claimStale`: `FOR UPDATE SKIP LOCKED` + `updated_at` bumped in the claiming transaction |
+| `DeletionTaskWorker.process` | 30 s | `claimDue`: `SKIP LOCKED` + lease `claimed_until`; final delete guarded by status |
+| `ReconciliationSweeper.reconcile` | daily 02:00 | read-mostly; repairs are idempotent |
+| `SseEmitterRegistry.sendHeartbeat`, `RedisStreamConfig.healthCheck` | 20 s / 30 s | per-instance state only |
+
+Rules the jobs follow:
+- claim in a short transaction, commit, then do remote work (no transaction across a remote call);
+- a scheduled thread has no request, so row-level security hides every row: claim as
+  `platform_admin`, work on each row under its own tenant, clear the thread-local in `finally`;
+- time comes from the injected `Clock` bean, also for SQL (`:now` parameters), so tests
+  move time instead of sleeping.
+
 ### Config and secrets
 
 Settings come from the environment. `.env.example` holds labelled dev defaults, and `setup.sh` /

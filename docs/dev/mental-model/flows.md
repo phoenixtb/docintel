@@ -26,15 +26,24 @@ sequenceDiagram
   R->>DOC: ingestion.complete → COMPLETED / FAILED
 ```
 
-1. document-service hashes tenant id + bytes. A known hash returns the existing document
-   (dedup); FAILED or DELETING ones are re-processed.
+1. document-service hashes tenant id + bytes; the hash is the document id. It then locks that row
+   (`findForUpdate`): a known document is returned as is (dedup), a FAILED or DELETING one is
+   reset to PENDING on the same row and a queued deletion is cancelled.
 2. `StorageService.storeFile` ensures the tenant bucket and PUTs at the content-addressable key.
-3. The document row is saved PENDING. `processDocument` publishes `documents.ready`.
+3. A new document is inserted PENDING (`Persistable.isNew`: never a merge onto an existing id).
+   `processDocument` moves it to PROCESSING and publishes `documents.ready`; if the move is
+   refused (deleted meanwhile) nothing is published.
 4. The data-loader path is the same from step 3:
    - data-loader uploads with `docintel_common.object_store`, then publishes `files.available`;
    - `FilesAvailableConsumer` registers the document and publishes `documents.ready`.
 5. ingestion-service downloads through `ObjectStoreAdapter`, runs the pipeline, persists chunks
-   and publishes `ingestion.complete`.
+   and publishes `documents.progress` on the way and `ingestion.complete` at the end.
+6. `DocumentProgressConsumer` forwards progress to SSE and restarts the document's stale window
+   (`touchProcessing`, at most one write per 30 s per document). `IngestionCompleteConsumer` moves
+   PROCESSING to COMPLETED or FAILED; any other current status leaves the row alone.
+7. `PendingDocumentSweeper` (every 5 min) claims PENDING/PROCESSING documents untouched for
+   `docintel.ingestion.stale-after` and queues them again; after `max-attempts` queueings it
+   fails the document instead.
 
 | When things go wrong | Effect |
 |---|---|
@@ -42,24 +51,72 @@ sequenceDiagram
 | object missing at ingest | `FAILED` + ack, no retry (`ObjectNotFoundError`) |
 | other object-store / pipeline error at ingest | `FAILED`, not acked → redelivered up to the limit |
 | `files.available` without `objectPath` | logged, acked, skipped |
+| document-service stops between insert and publish | row stays PENDING; the sweeper queues it after the stale window |
+| ingestion worker dies mid-document | no progress events, so the sweeper queues it again; third time → `FAILED` |
+| `ingestion.complete` arrives after a DELETE | refused by the transition guard; the document stays `DELETING` |
+| two uploads of the same new content at once | one inserts, the other gets 409 `DOCUMENT_CONFLICT` (`documents_pkey`) |
+| tenant row missing | 404 `TENANT_NOT_FOUND` (constraint name mapping in `GlobalExceptionHandler`) |
 
 Demo: upload in the UI, then find the object in the WebUI at `http://localhost:19001`.
 
+### Document status
+
+Every status write goes through one table, `domain/DocumentLifecycle`, applied in the `WHERE`
+clause of the update, so a writer that lost a race changes nothing instead of overwriting.
+Contract: [contracts/document-lifecycle.md](../../contracts/document-lifecycle.md).
+
+```mermaid
+stateDiagram-v2
+  [*] --> PENDING: upload / files.available
+  PENDING --> PROCESSING: queued
+  PROCESSING --> PROCESSING: queued again (sweeper)
+  PROCESSING --> COMPLETED: ingestion.complete
+  PROCESSING --> FAILED: ingestion.complete / attempts used up
+  PENDING --> FAILED: could not be queued
+  FAILED --> PENDING: uploaded again
+  DELETING --> PENDING: uploaded again (deletion cancelled)
+  PENDING --> DELETING: DELETE
+  PROCESSING --> DELETING: DELETE
+  COMPLETED --> DELETING: DELETE
+  FAILED --> DELETING: DELETE
+  DELETING --> [*]: stores cleaned, row removed
+```
+
+| File | Role |
+|---|---|
+| `domain/DocumentLifecycle.kt` | the table: `allowedFrom(target)`, `UNFINISHED` |
+| `repository/DocumentRepository.kt` | `markProcessing/Completed/Failed` (guarded updates), `findForUpdate` (row lock), `claimStale`, `touchProcessing`, `deleteIfDeleting` |
+| `service/DocumentService.kt` | `register` (upload and re-upload), `mark*` returning whether the move happened, `markForDeletion`, `deleteAllDocuments` |
+| `entity/Document.kt` | `@Version`, `ingestAttempts`, `Persistable` so a new document always INSERTs |
+
+Which protection applies where: a status move that needs no prior read is a guarded UPDATE; a
+read-modify-write of one document (upload, delete) takes the row lock; `@Version` catches any
+`save` from a stale read that slipped past both.
+
 ### Document deletion
 
-Trigger: `DELETE /internal/documents/{id}`, which returns 202.
+Trigger: `DELETE /internal/documents/{id}` (202), or `DELETE /internal/documents/all`.
 
-1. `markForDeletion` sets the document to `DELETING` and inserts a `deletion_tasks` row (outbox) in
-   one transaction.
-2. `DeletionTaskWorker` polls every 30 s:
+1. `markForDeletion` locks the row, sets `DELETING` and inserts a `deletion_tasks` row in one
+   transaction. Delete-all drops the tenant's vectors, then marks its documents page by page
+   (200 per transaction), each with a task.
+2. `DeletionTaskWorker` runs every 30 s. It claims due tasks with `FOR UPDATE SKIP LOCKED` and
+   sets a 5-minute lease (`claimed_until`), commits, then works outside any transaction:
    - deletes the Qdrant vectors (`qdrant_done`);
    - calls `StorageService.deleteDocumentFiles`, which lists `docs/{hash}/` and runs batched
      `DeleteObjects` (`object_store_done`);
-   - when both flags are set, deletes the chunk and document rows.
-3. A failed step retries with exponential backoff (2^attempts min, capped at 60). After 10
-   attempts the task is `DEAD`.
+   - when both flags are set, deletes chunks and the row only if it is still `DELETING`
+     (`deleteIfDeleting`); a document uploaded again meanwhile is kept and the task `CANCELLED`.
+3. A failed step releases the lease and retries after a backoff (2^attempts min, capped at 60).
+   After 10 attempts the task is `DEAD`.
 4. A missing tenant bucket counts as deleted. A per-key failure throws `ObjectDeletionException`
    and is retried.
+
+| When things go wrong | Effect |
+|---|---|
+| the worker dies holding a task | the lease runs out after 5 min; any replica picks the task up |
+| two replicas poll at once | each claims different tasks; neither waits |
+| the same content is uploaded during deletion | deletion cancelled, document re-ingested under the same id |
 
 ### Tenant bucket lifecycle
 
