@@ -88,6 +88,8 @@ services:
       - OBJECT_STORE_SECRET_KEY=${OBJECT_STORE_SECRET_KEY:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - RAG_SERVICE_URL=http://rag-service:8000
       - INGESTION_SERVICE_URL=http://ingestion-service:8001
+      - QDRANT_URL=http://qdrant:6333
+      - QDRANT_API_KEY=${QDRANT_API_KEY:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - SPRING_DATA_REDIS_PASSWORD=${REDIS_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
@@ -122,6 +124,7 @@ services:
     pull_policy: never
     environment:
       - QDRANT_URL=http://qdrant:6333
+      - QDRANT_API_KEY=${QDRANT_API_KEY:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       # LLM Engine — OpenAI-compatible chat completions endpoint.
       # Switch engine by overriding LLM_CHAT_URL in .env:
       #   LMForge  (macOS/Apple Silicon): http://host.docker.internal:11430/v1
@@ -276,6 +279,7 @@ services:
       - OBJECT_STORE_ACCESS_KEY=${OBJECT_STORE_ACCESS_KEY:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - OBJECT_STORE_SECRET_KEY=${OBJECT_STORE_SECRET_KEY:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - QDRANT_URL=http://qdrant:6333
+      - QDRANT_API_KEY=${QDRANT_API_KEY:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       # Embeddings via OpenAI-compatible endpoint (LMForge by default)
       - LLM_EMBED_URL=${LLM_EMBED_URL:-http://host.docker.internal:11430/v1}
       - LLM_EMBED_MODEL=${LLM_EMBED_MODEL:-qwen3-embed:0.6b:8bit}
@@ -394,6 +398,7 @@ services:
       - FLYWAY_DDL_USERNAME=docintel
       - FLYWAY_DDL_PASSWORD=${POSTGRES_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - QDRANT_URL=http://qdrant:6333
+      - QDRANT_API_KEY=${QDRANT_API_KEY:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - REDIS_URL=redis://redis:6379
       - ZITADEL_URL=http://zitadel-oidc
       - OBJECT_STORE_ENDPOINT=${OBJECT_STORE_ENDPOINT:-http://object-store:7070}
@@ -489,15 +494,16 @@ services:
   qdrant:
     image: qdrant/qdrant:v1.16.3
     ports:
-      # Loopback by default: Qdrant has no API key, so a LAN-visible port exposes every
-      # tenant's chunks. DATA_PLANE_BIND in .env widens it (see .env.example).
+      # Loopback by default, like every port but the three edge ones (DATA_PLANE_BIND).
       - "${DATA_PLANE_BIND:-127.0.0.1}:6333:6333"
       # gRPC port (6334) not exposed — only HTTP REST (6333) is accessed from host (backup.sh, scripts)
     volumes:
       - qdrant-data:/qdrant/storage
-      - ./config/qdrant:/qdrant/config:ro
     environment:
       - QDRANT__SERVICE__GRPC_PORT=6334
+      # Every REST and gRPC call must carry this key (api-key header or Bearer); only
+      # /healthz, /livez and /readyz answer without it.
+      - QDRANT__SERVICE__API_KEY=${QDRANT_API_KEY:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
     healthcheck:
       test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/6333' || exit 1"]
       interval: 10s
@@ -1025,6 +1031,9 @@ services:
     volumes:
       - ./config/prometheus:/etc/prometheus:ro
       - prometheus-data:/prometheus
+    # Qdrant's /metrics needs the API key; Prometheus reads it from a file, not its config.
+    secrets:
+      - qdrant_api_key
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
       - "--storage.tsdb.retention.time=15d"
@@ -1070,6 +1079,10 @@ services:
 networks:
   docintel-network:
     driver: bridge
+
+secrets:
+  qdrant_api_key:
+    environment: QDRANT_API_KEY
 
 volumes:
   qdrant-data:

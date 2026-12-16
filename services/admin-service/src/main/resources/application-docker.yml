@@ -19,7 +19,7 @@ flyway:
       port: 6379
 
 qdrant:
-  url: http://qdrant:6333
+  url: ${QDRANT_URL:http://qdrant:6333}
 
 
 zitadel:

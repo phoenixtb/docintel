@@ -62,7 +62,7 @@ class TestHealthEndpoint:
 
     def test_health_check(self, client: TestClient, monkeypatch):
         """Health endpoint returns 200 OK without requiring a live Qdrant/LLM."""
-        import qdrant_client as qdrant_client_module
+        from src import stores
 
         class FakeQdrantClient:
             def __init__(self, *args, **kwargs):
@@ -71,7 +71,7 @@ class TestHealthEndpoint:
             def get_collections(self):
                 return None
 
-        monkeypatch.setattr(qdrant_client_module, "QdrantClient", FakeQdrantClient)
+        monkeypatch.setattr(stores, "QdrantClient", FakeQdrantClient)
 
         response = client.get("/health")
 

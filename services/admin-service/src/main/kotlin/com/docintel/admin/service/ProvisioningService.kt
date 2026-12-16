@@ -1,11 +1,9 @@
 package com.docintel.admin.service
 
 import com.docintel.admin.config.ObjectStoreProperties
+import com.docintel.admin.config.QdrantProperties
 import org.slf4j.LoggerFactory
-import org.springframework.beans.factory.annotation.Value
-import org.springframework.http.client.SimpleClientHttpRequestFactory
 import org.springframework.stereotype.Service
-import org.springframework.web.client.RestTemplate
 import org.springframework.http.HttpEntity
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
@@ -23,14 +21,12 @@ import software.amazon.awssdk.services.s3.model.S3Exception
 class ProvisioningService(
     private val s3: S3Client,
     private val objectStore: ObjectStoreProperties,
-    @Value("\${qdrant.url:http://localhost:6333}") private val qdrantUrl: String,
-    @Value("\${qdrant.embedding-dim:768}") private val embeddingDim: Int,
+    qdrant: QdrantProperties,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
-    private val restTemplate = RestTemplate(SimpleClientHttpRequestFactory().apply {
-        setConnectTimeout(5000)
-        setReadTimeout(10000)
-    })
+    private val qdrantUrl = qdrant.url
+    private val embeddingDim = qdrant.embeddingDim
+    private val restTemplate = qdrant.restTemplate()
 
     // -------------------------------------------------------------------------
     // Qdrant

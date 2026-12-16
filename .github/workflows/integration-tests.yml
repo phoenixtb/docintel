@@ -93,12 +93,13 @@ jobs:
         run: bash -c 'PROJECT_DIR="$PWD"; source scripts/lib/zitadel_env.sh; ensure_zitadel_env_files'
 
       # compose refuses to interpolate a missing secret: start from the labelled dev
-      # defaults and generate the one value .env.example leaves empty.
+      # defaults and generate the values .env.example leaves empty.
       - name: Create .env
         if: steps.probe.outputs.available == 'true'
         run: |
           cp .env.example .env
           sed -i "s/^INTERNAL_GATEWAY_SECRET=.*/INTERNAL_GATEWAY_SECRET=$(openssl rand -hex 32)/" .env
+          sed -i "s/^QDRANT_API_KEY=.*/QDRANT_API_KEY=$(openssl rand -hex 32)/" .env
 
       - name: Start infrastructure
         if: steps.probe.outputs.available == 'true'

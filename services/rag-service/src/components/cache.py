@@ -39,9 +39,12 @@ class SemanticCacheChecker:
         qdrant_url: str | None = None,
         collection: str = "response_cache",
         threshold: float = 0.92,
+        qdrant_api_key: str | None = None,
     ):
         self.qdrant_url = qdrant_url or os.getenv("QDRANT_URL", "http://localhost:6333")
-        self.client = QdrantClient(url=self.qdrant_url)
+        self.client = QdrantClient(
+            url=self.qdrant_url, api_key=qdrant_api_key or os.getenv("QDRANT_API_KEY")
+        )
         self.collection = collection
         self.threshold = threshold
         self._ensure_collection()
@@ -140,9 +143,12 @@ class SemanticCacheWriter:
         self,
         qdrant_url: str | None = None,
         collection: str = "response_cache",
+        qdrant_api_key: str | None = None,
     ):
         self.qdrant_url = qdrant_url or os.getenv("QDRANT_URL", "http://localhost:6333")
-        self.client = QdrantClient(url=self.qdrant_url)
+        self.client = QdrantClient(
+            url=self.qdrant_url, api_key=qdrant_api_key or os.getenv("QDRANT_API_KEY")
+        )
         self.collection = collection
 
     @component.output_types(cached=bool)
@@ -189,6 +195,7 @@ def invalidate_cache_for_tenant(
     tenant_id: str,
     qdrant_url: str | None = None,
     collection: str = "response_cache",
+    qdrant_api_key: str | None = None,
 ) -> dict[str, Any]:
     """
     Invalidate (delete) all cached responses for a tenant.
@@ -197,7 +204,7 @@ def invalidate_cache_for_tenant(
     that reference deleted content.
     """
     url = qdrant_url or os.getenv("QDRANT_URL", "http://localhost:6333")
-    client = QdrantClient(url=url)
+    client = QdrantClient(url=url, api_key=qdrant_api_key or os.getenv("QDRANT_API_KEY"))
 
     collections = client.get_collections().collections
     if not any(c.name == collection for c in collections):

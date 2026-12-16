@@ -38,6 +38,7 @@ from ..events import (
     TokenEvent,
 )
 from ..pipelines import RAGService
+from ..stores import create_qdrant_client
 from ..tracing import LangfuseTracer
 from ..utils.asyncio import _run_db
 from .dependencies import (
@@ -360,9 +361,7 @@ def _ensure_qdrant_ready(settings: Settings) -> None:
     on first index for each tenant, or eagerly by admin-service on tenant creation.
     No single shared collection is created here.
     """
-    from qdrant_client import QdrantClient
-
-    client = QdrantClient(url=settings.qdrant_url)
+    client = create_qdrant_client(settings)
     try:
         client.get_collections()
         logger.info(
@@ -526,9 +525,7 @@ async def health_check(settings: SettingsDep, http_request: Request) -> Any:
     llm_status = "unknown"
 
     try:
-        from qdrant_client import QdrantClient
-
-        QdrantClient(url=settings.qdrant_url).get_collections()
+        create_qdrant_client(settings).get_collections()
         qdrant_status = "connected"
     except Exception as e:
         qdrant_status = f"error: {str(e)[:50]}"
@@ -738,12 +735,11 @@ async def invalidate_model_profiles_cache_tenant(
 
 @app.get("/vector-stats", response_model=VectorStatsResponse)
 async def get_vector_stats(settings: SettingsDep, user_ctx: UserContextDep) -> Any:
-    from qdrant_client import QdrantClient
     from qdrant_client.http import models
 
     tenant_id = user_ctx.tenant_id
     collection = f"documents_{tenant_id}"
-    client = QdrantClient(url=settings.qdrant_url)
+    client = create_qdrant_client(settings)
     collections: dict[str, int] = {}
     tenant_stats: dict[str, int] = {}
 

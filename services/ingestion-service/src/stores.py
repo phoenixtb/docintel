@@ -8,6 +8,7 @@ chunk-level ABAC filtering by OpaChunkValidator and SecureRetriever.
 
 import logging
 
+from haystack.utils import Secret
 from haystack_integrations.document_stores.qdrant import QdrantDocumentStore
 from qdrant_client import QdrantClient
 from qdrant_client import models as qmodels
@@ -70,7 +71,8 @@ def get_document_store(tenant_id: str, settings: Settings | None = None) -> Qdra
 
     store = QdrantDocumentStore(
         url=cfg.qdrant_url,
-        api_key=cfg.qdrant_api_key,
+        # The store takes a Secret, not a string: it calls resolve_value() on it.
+        api_key=Secret.from_token(cfg.qdrant_api_key) if cfg.qdrant_api_key else None,
         index=collection_name,
         embedding_dim=cfg.llm_embed_dim,
         use_sparse_embeddings=True,

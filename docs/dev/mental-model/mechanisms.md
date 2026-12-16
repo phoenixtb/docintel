@@ -45,8 +45,9 @@ Settings come from the environment. `.env.example` holds labelled dev defaults, 
 
 No secret has a default in the compose files: each is `${NAME:?…}`, so `docker compose` stops at
 interpolation when `.env` lacks one. The dev values live in `.env.example` only; setup generates
-the internal gateway secret and the Zitadel master key and copies the rest, so a fresh install
-still runs on passwords that are in the repository until `.env` is edited (open decision, §8).
+the internal gateway secret, the Qdrant API key and the Zitadel master key and copies the rest, so
+a fresh install still runs on passwords that are in the repository until `.env` is edited (open
+decision, §8).
 `cleanup.sh` checks that compose can load the project before it removes anything, and setup keeps
 the placeholder master key when the identity stack's state shows Zitadel already holds data
 encrypted with it.
@@ -55,6 +56,25 @@ Published ports follow one rule: the gateway (8080), the web UI (3001) and the Z
 (9095) publish on every interface; every other published port is a developer convenience bound to
 `DATA_PLANE_BIND` (loopback unless `.env` widens it). `tests/scripts/test_compose_exposure.py`
 holds both rules.
+
+Qdrant runs with `QDRANT__SERVICE__API_KEY` and answers 401 to every call without the key, on the
+compose network as on the host port; only `/healthz`, `/livez` and `/readyz` stay open, which is
+what `start.sh`'s wait loop and admin-service's health page use (the compose healthcheck only
+opens the TCP port). One key
+(`QDRANT_API_KEY`) has full access; each caller receives it in the way that keeps it out of a
+config file or a process list:
+
+| Caller | Gets the key from | Sends it through |
+|---|---|---|
+| admin-service, document-service | `qdrant.api-key` ← `QDRANT_API_KEY`; blank fails startup | `QdrantProperties.restTemplate()` (an interceptor sets the `api-key` header) |
+| rag-service | `Settings.qdrant_api_key` | `create_qdrant_client` and `create_document_store` in `src/stores.py`; the cache components take it as an argument |
+| ingestion-service | `Settings.qdrant_api_key` | `src/stores.py` |
+| `start.sh` (drift pre-check), `backup.sh` | the environment, else `.env` | `qdrant_curl` in `scripts/lib/qdrant.sh`: the header reaches curl as a config on stdin |
+| tofu `infra` stack | `TF_VAR_qdrant_api_key`, exported by `start.sh`; not in state or tfvars | each provisioner's environment, then curl's stdin |
+| Prometheus | compose secret `qdrant_api_key` (from the same variable), mounted at `/run/secrets/` | `authorization.credentials_file` of the `qdrant` scrape job |
+
+The Python services do not refuse to start without the key: their settings default it to none,
+which only works against a Qdrant that has no key. In the compose stack the variable is required.
 
 Zitadel values are not in `.env`: `start.sh` Phase 6 writes them from the identity stack's outputs
 into one file per secret holder, because a container that loads a file gets every secret in it.
@@ -265,8 +285,9 @@ platform-only handlers (`POST /tenants`, `PUT,DELETE /tenants/{id}`, platform se
 `/admin/model-profiles/{id}`, the all-tenants cache clear) rely on OPA's `admin:rw` alone. The
 per-route list is in the contract.
 
-Qdrant has no API key; its host port, like every port but the three edge ones, is published on
-`DATA_PLANE_BIND` (Config and secrets, above).
+Qdrant has one API key shared by every caller (Config and secrets, above): it stops a process
+that merely reaches port 6333, not a service that holds the key from reading another tenant's
+collection.
 
 | File | Role |
 |---|---|

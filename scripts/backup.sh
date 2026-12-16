@@ -24,6 +24,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 # shellcheck source=lib/zitadel_env.sh
 source "$SCRIPT_DIR/lib/zitadel_env.sh"
+# shellcheck source=lib/qdrant.sh
+source "$SCRIPT_DIR/lib/qdrant.sh"
 ensure_zitadel_env_files
 
 mkdir -p "${BACKUP_DIR}"
@@ -62,21 +64,26 @@ echo "[2/3] Backing up Qdrant vector collections..."
 
 QDRANT_URL="${QDRANT_URL:-http://localhost:6333}"
 
-# List all collections
-COLLECTIONS=$(curl -sf "${QDRANT_URL}/collections" | python3 -c "
+# List all collections. A missing or refused key, or an unreachable Qdrant, stops the
+# backup here: a run that skipped the vectors must not report success or prune older backups.
+if ! COLLECTIONS_JSON=$(qdrant_curl -sf "${QDRANT_URL}/collections"); then
+    echo "      ERROR: could not list Qdrant collections at ${QDRANT_URL} (unreachable, or QDRANT_API_KEY missing or refused). No vector backup taken; stopping." >&2
+    exit 1
+fi
+COLLECTIONS=$(printf '%s' "${COLLECTIONS_JSON}" | python3 -c "
 import sys, json
 data = json.load(sys.stdin)
 for c in data.get('result', {}).get('collections', []):
     print(c['name'])
-" 2>/dev/null || echo "")
+")
 
 if [ -z "${COLLECTIONS}" ]; then
-    echo "      No Qdrant collections found or Qdrant unreachable — skipping."
+    echo "      Qdrant holds no collections — nothing to snapshot."
 else
     mkdir -p "${BACKUP_DIR}/qdrant"
     for COLLECTION in ${COLLECTIONS}; do
         echo "      Snapshotting collection: ${COLLECTION}"
-        SNAPSHOT_RESPONSE=$(curl -sf -X POST "${QDRANT_URL}/collections/${COLLECTION}/snapshots" \
+        SNAPSHOT_RESPONSE=$(qdrant_curl -sf -X POST "${QDRANT_URL}/collections/${COLLECTION}/snapshots" \
             -H "Content-Type: application/json" || echo "{}")
         SNAPSHOT_NAME=$(echo "${SNAPSHOT_RESPONSE}" | python3 -c "
 import sys, json
@@ -85,7 +92,7 @@ print(data.get('result', {}).get('name', ''))
 " 2>/dev/null || echo "")
 
         if [ -n "${SNAPSHOT_NAME}" ]; then
-            curl -sf "${QDRANT_URL}/collections/${COLLECTION}/snapshots/${SNAPSHOT_NAME}" \
+            qdrant_curl -sf "${QDRANT_URL}/collections/${COLLECTION}/snapshots/${SNAPSHOT_NAME}" \
                 -o "${BACKUP_DIR}/qdrant/${COLLECTION}_${TIMESTAMP}.snapshot"
             echo "      Saved: ${BACKUP_DIR}/qdrant/${COLLECTION}_${TIMESTAMP}.snapshot"
         fi

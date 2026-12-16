@@ -231,6 +231,19 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   `user`/`password` with a regex that also eats the `?` when other parameters follow them.
   `BaseIntegrationTest` appends credentials after the container's own parameters for this reason.
 
+- **`QdrantDocumentStore` wants a `Secret`, `QdrantClient` a string.** The Haystack store calls
+  `api_key.resolve_value()` when it builds its client, so a plain string passes construction and
+  fails on first use; ingestion-service did exactly that while no key was ever set. Both stores
+  wrap the key in `Secret.from_token`.
+- **qdrant-client warns "Api key is used with an insecure connection".** True and expected: the
+  compose network is plain HTTP. Python shows it once per place a client is built, per process.
+- **Compose secrets from the environment need Docker Compose 2.23.1 or newer.** The
+  `qdrant_api_key` secret uses `environment:`; an older Compose rejects the whole file.
+- **A sensitive tofu variable hides provisioner output.** The `infra` stack's curl calls run with
+  the Qdrant key in their environment, so tofu prints `(output suppressed due to sensitive value
+  in config)`. The scripts have no `set -e`, so a refused call fails the apply (`exit status 22`)
+  only when it is the last one of its provisioner.
+
 Runbook:
 
 | Task | Procedure |
@@ -239,6 +252,9 @@ Runbook:
 | Back up the object store | `./scripts/backup.sh` → `backups/<ts>/object-store.tar.gz` |
 | Restore it | stop `object-store`; `docker run --rm -v <volume>:/data -v <dir>:/backup:ro debian:13-slim tar --xattrs --xattrs-include='user.*' -xzf /backup/object-store.tar.gz -C /data`; start it |
 | Rotate object-store keys | change both keys in `.env`; `docker compose up -d` recreates the gateway and every client |
+| Rotate the Qdrant API key | empty `QDRANT_API_KEY=` in `.env`, run `./scripts/setup.sh` (or `setup-lmforge.sh`), then `./scripts/start.sh`, which recreates Qdrant and its four client services, and `docker compose up -d --force-recreate prometheus`: compose does not see a changed secret file as a change to Prometheus, which would keep scraping with the old key (401). Qdrant stores no copy of the key, so no data changes |
+| Upgrade an installation from before Qdrant had a key | run setup once: it generates the key into `.env`; `start.sh` and `docker compose` refuse to run until it is there |
+| Call Qdrant by hand | `PROJECT_DIR=$PWD bash -c 'source scripts/lib/qdrant.sh; qdrant_curl -s http://localhost:6333/collections'` keeps the key off the command line; the dashboard asks for the same key |
 | Shrink a ClickHouse volume that grew before `system-logs.xml` existed | for each of `metric_log`, `asynchronous_metric_log`, `trace_log`, `text_log`, `processors_profile_log`, `query_metric_log`, `opentelemetry_span_log`, `error_log`: `docker compose exec clickhouse clickhouse-client --user … --password … -q "DROP TABLE IF EXISTS system.<table> SYNC SETTINGS max_table_size_to_drop=0"`. Langfuse (`default.*`) and analytics (`docintel_analytics.*`) tables are not touched. `system.query_log_0` is the pre-TTL `query_log`, renamed by the server; it can be dropped the same way |
 | Browse objects | WebUI `http://localhost:19001`, S3 API `http://localhost:19000` (keys from `.env`) |
 | See the admin schema version | `docker exec docintel-postgres-1 psql -U docintel docintel -c "SELECT version, type, success FROM admin.flyway_schema_history ORDER BY installed_rank"`; a volume migrated by this rule shows `6 BASELINE`, then `7 SQL`, `8 SQL` |

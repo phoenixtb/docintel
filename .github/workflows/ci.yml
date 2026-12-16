@@ -154,11 +154,14 @@ jobs:
       - name: Compose exposure tests (published ports, required secrets)
         run: uv run --no-project --with pytest --with pyyaml pytest -v tests/scripts/test_compose_exposure.py
 
+      - name: Qdrant API key wiring (compose, Prometheus, tofu, scripts)
+        run: uv run --no-project --with pytest --with pyyaml pytest -v tests/scripts/test_qdrant_api_key.py
+
       - name: Claims webhook role cache and project filter
         run: uv run --no-project --with pytest pytest -v tests/scripts/test_actions_grant_cache.py tests/scripts/test_actions_project_filter.py
 
       - name: Start-helper tests (bats)
-        run: npx --yes bats@1.12.0 tests/scripts/test_start_helpers_minio_state.bats tests/scripts/test_zitadel_env_files.bats tests/scripts/test_secret_file_modes.bats tests/scripts/test_setup_env.bats
+        run: npx --yes bats@1.12.0 tests/scripts/test_start_helpers_minio_state.bats tests/scripts/test_zitadel_env_files.bats tests/scripts/test_secret_file_modes.bats tests/scripts/test_setup_env.bats tests/scripts/test_qdrant_lib.bats
 
   # ===========================================================================
   # Image pins — compose and every test container use one tag per image

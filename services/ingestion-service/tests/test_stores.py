@@ -128,3 +128,43 @@ def test_get_document_store_uses_store_client_not_new_qdrant_client() -> None:
     mock_qdrant_client_cls.assert_not_called()
     # store.client (the internal one) must have been used for index creation
     mock_internal_client.get_collection.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# Qdrant API key
+# ---------------------------------------------------------------------------
+
+
+def _store_kwargs_for(api_key: str | None) -> dict:
+    """The keyword arguments get_document_store() passes to QdrantDocumentStore."""
+    mock_store = MagicMock()
+    mock_store._client = _make_mock_client([])
+    settings = MagicMock(qdrant_url="http://qdrant:6333", qdrant_api_key=api_key, llm_embed_dim=8)
+
+    with patch("src.stores.QdrantDocumentStore", return_value=mock_store) as store_cls, \
+         patch("src.stores._store_cache", {}):
+        from src.stores import get_document_store
+        get_document_store("key-tenant", settings)
+
+    return store_cls.call_args.kwargs
+
+
+def test_document_store_gets_the_api_key_as_a_secret() -> None:
+    """QdrantDocumentStore calls api_key.resolve_value(); a plain string would crash it."""
+    api_key = _store_kwargs_for("the-qdrant-key")["api_key"]
+
+    assert api_key.resolve_value() == "the-qdrant-key"
+
+
+def test_document_store_gets_no_api_key_when_none_is_configured() -> None:
+    assert _store_kwargs_for(None)["api_key"] is None
+
+
+def test_real_document_store_resolves_the_secret_into_its_client_parameters() -> None:
+    """The real store, no network: the key reaches the parameters its QdrantClient is built from."""
+    from haystack.utils import Secret
+    from haystack_integrations.document_stores.qdrant import QdrantDocumentStore
+
+    store = QdrantDocumentStore(url="http://qdrant:6333", api_key=Secret.from_token("the-qdrant-key"))
+
+    assert store._prepare_client_params()["api_key"] == "the-qdrant-key"

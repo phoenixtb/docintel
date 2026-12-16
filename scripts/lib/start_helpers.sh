@@ -14,6 +14,8 @@ _START_HELPERS_LOADED=1
 
 # shellcheck source=zitadel_env.sh
 source "$(dirname "${BASH_SOURCE[0]}")/zitadel_env.sh"
+# shellcheck source=qdrant.sh
+source "$(dirname "${BASH_SOURCE[0]}")/qdrant.sh"
 
 : "${TOFU_BIN:=tofu}"
 : "${DOCKER_BIN:=docker}"
@@ -343,10 +345,10 @@ qdrant_drift_precheck() {
 
     local qurl docs_ok=false cache_ok=false
     qurl=$(read_qdrant_url)
-    if curl -sf "$qurl/collections/documents" >/dev/null 2>&1; then
+    if qdrant_curl -sf "$qurl/collections/documents" >/dev/null 2>&1; then
         docs_ok=true
     fi
-    if curl -sf "$qurl/collections/response_cache" >/dev/null 2>&1; then
+    if qdrant_curl -sf "$qurl/collections/response_cache" >/dev/null 2>&1; then
         cache_ok=true
     fi
 

@@ -233,7 +233,7 @@ async def test_stream_no_docs_yields_terminal_text_then_sources():
     svc = _make_service()
     svc._opa_validator.run.return_value = {"documents": []}
     with _patch_llm(svc, []):
-        with patch("qdrant_client.QdrantClient", side_effect=Exception("no qdrant")):
+        with patch("src.stores.QdrantClient", side_effect=Exception("no qdrant")):
             events = await _collect(svc.stream(**_make_stream_kwargs(svc)))
     token_events = [e for e in events if isinstance(e, TokenEvent)]
     sources_events = [e for e in events if isinstance(e, SourcesEvent)]

@@ -31,6 +31,10 @@ object-store:
   access-key: test-access
   secret-key: test-secret-key
 
+# No test calls Qdrant through the Spring context; it only needs a key to start.
+qdrant:
+  api-key: test-qdrant-key
+
 # RAG Service mock URL
 rag-service:
   url: http://localhost:8000
