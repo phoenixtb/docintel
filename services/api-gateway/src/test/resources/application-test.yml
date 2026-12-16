@@ -2,14 +2,28 @@
 # their *_SERVICE_URL placeholders, the OPA URL, the JWKS URI, Redis and
 # INTERNAL_GATEWAY_SECRET at WireMock / Testcontainers via @DynamicPropertySource
 # (see support/GatewayTestInfra.kt).
-spring:
+docintel:
   security:
-    oauth2:
-      resourceserver:
-        jwt:
-          # Overridden per test class; the JWT-chain beans read jwk-set-uri at startup.
-          issuer-uri: http://localhost:9999
-          jwk-set-uri: http://localhost:9999/oauth/v2/keys
+    jwt:
+      # GatewayTestInfra.token() signs with these by default; jwk-set-uri is overridden per run.
+      issuer: http://idp.test
+      audience: docintel-project-test
+      jwk-set-uri: http://localhost:9999/oauth/v2/keys
+
+spring:
+  cloud:
+    gateway:
+      httpclient:
+        # Short, so a stalled-backend test stays fast; WireMock answers in milliseconds.
+        response-timeout: 2s
+
+resilience4j:
+  circuitbreaker:
+    configs:
+      upstream:
+        sliding-window-size: 3
+        minimum-number-of-calls: 3
+        wait-duration-in-open-state: 60s
 
 management:
   health:

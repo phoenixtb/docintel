@@ -25,8 +25,8 @@ A header without a source claim is absent, never client-controlled.
 
 The Zitadel action `config/zitadel/actions-v2/main.py` emits `tenant_id`, `role`, `roles` and
 `clearance`. The gateway sets no `X-Org-*`, `X-User-Department` or `X-User-Region` header, so
-those are always absent behind the gateway. Under the `dev` profile (no JWT) the gateway sends
-tenant `default`, role `tenant_user` and no user headers.
+those are always absent behind the gateway. A request without a valid JWT is never forwarded,
+in any profile.
 
 ## The token
 

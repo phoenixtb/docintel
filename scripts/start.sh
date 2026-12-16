@@ -551,7 +551,7 @@ docker compose $COMPOSE_FILES up -d
 echo ""
 printf "  API Gateway: "
 for i in $(seq 1 30); do
-    if curl -s http://localhost:8080/actuator/health > /dev/null 2>&1; then
+    if curl -sf http://localhost:8080/health > /dev/null 2>&1; then
         echo "ready"; break
     fi
     [ $i -eq 30 ] && echo "starting... (check logs: docker compose logs api-gateway)" && break

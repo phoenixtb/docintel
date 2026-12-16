@@ -4,13 +4,16 @@ import com.docintel.gateway.support.GatewayTestInfra
 import com.github.tomakehurst.wiremock.client.WireMock.aResponse
 import com.github.tomakehurst.wiremock.client.WireMock.absent
 import com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor
+import com.github.tomakehurst.wiremock.client.WireMock.deleteRequestedFor
 import com.github.tomakehurst.wiremock.client.WireMock.equalTo
+import com.github.tomakehurst.wiremock.client.WireMock.request
 import com.github.tomakehurst.wiremock.client.WireMock.get
 import com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor
 import com.github.tomakehurst.wiremock.client.WireMock.post
 import com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor
 import com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo
 import com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -27,6 +30,7 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.time.Duration
 import java.util.UUID
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -55,9 +59,14 @@ class GatewayIntegrationTest {
         }
     }
 
+    @Autowired
+    private lateinit var circuitBreakers: CircuitBreakerRegistry
+
     @BeforeEach
     fun setUp() {
         GatewayTestInfra.resetStubs()
+        // Every WireMock-backed route shares one breaker; a failing test must not open it for the rest.
+        GatewayTestInfra.resetCircuitBreakers(circuitBreakers)
     }
 
     private fun stubDocumentList() {
@@ -320,6 +329,86 @@ class GatewayIntegrationTest {
             .expectStatus().isUnauthorized
 
         wireMock.verify(0, anyRequestedFor(urlPathMatching("/internal/.*")))
+    }
+
+    @Test
+    fun `writes the request id it returns into the 401 envelope of a request without a token`() {
+        val response = webTestClient.get().uri("/api/v1/documents").exchange().expectStatus().isUnauthorized
+
+        val requestId = GatewayTestInfra.assertEnvelopeRequestIdMatchesHeader(response)
+        assertEquals(requestId, UUID.fromString(requestId).toString())
+    }
+
+    @Test
+    fun `writes the request id it returns into the 401 envelope of a refused token`() {
+        val response = webTestClient.get()
+            .uri("/api/v1/documents")
+            .headers { it.setBearerAuth(GatewayTestInfra.token(signedBy = GatewayTestInfra.foreignKey)) }
+            .exchange()
+            .expectStatus().isUnauthorized
+
+        GatewayTestInfra.assertEnvelopeRequestIdMatchesHeader(response)
+    }
+
+    @Test
+    fun `keeps a well-formed client request id in a 401 envelope and replaces a malformed one`() {
+        val kept = webTestClient.get()
+            .uri("/api/v1/documents")
+            .header("X-Request-Id", "req-401")
+            .exchange()
+            .expectStatus().isUnauthorized
+        assertEquals("req-401", GatewayTestInfra.assertEnvelopeRequestIdMatchesHeader(kept))
+
+        val replaced = webTestClient.get()
+            .uri("/api/v1/documents")
+            .header("X-Request-Id", "x:victim")
+            .exchange()
+            .expectStatus().isUnauthorized
+        val requestId = GatewayTestInfra.assertEnvelopeRequestIdMatchesHeader(replaced)
+        assertEquals(requestId, UUID.fromString(requestId).toString())
+    }
+
+    // ---- Tenant lifecycle: long-running admin-service calls ---------------------------------
+    // Each is delayed beyond the test profile's 2 s global response timeout; the routes'
+    // 300 s timeout lets them through to the same backend path the catch-alls rewrite to.
+
+    private val slowClient: WebTestClient
+        get() = webTestClient.mutate().responseTimeout(Duration.ofSeconds(15)).build()
+
+    private fun stubSlowAdmin(method: String, path: String) {
+        wireMock.stubFor(
+            request(method, urlPathEqualTo(path)).willReturn(aResponse().withStatus(200).withFixedDelay(3_000))
+        )
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["/api/v1/tenants/acme", "/api/v1/admin/tenants/acme"])
+    fun `routes tenant deletion to admin-service's tenant path without the global response timeout`(path: String) {
+        stubSlowAdmin("DELETE", "/internal/tenants/acme")
+
+        slowClient.delete()
+            .uri(path)
+            .headers { it.setBearerAuth(GatewayTestInfra.token(tenantId = "acme")) }
+            .exchange()
+            .expectStatus().isOk
+
+        wireMock.verify(1, deleteRequestedFor(urlPathEqualTo("/internal/tenants/acme")))
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["/api/v1/tenants", "/api/v1/admin/tenants"])
+    fun `routes tenant creation to admin-service's tenant path without the global response timeout`(path: String) {
+        stubSlowAdmin("POST", "/internal/tenants")
+
+        slowClient.post()
+            .uri(path)
+            .headers { it.setBearerAuth(GatewayTestInfra.token(tenantId = "acme")) }
+            .contentType(MediaType.APPLICATION_JSON)
+            .bodyValue("""{"id": "beta"}""")
+            .exchange()
+            .expectStatus().isOk
+
+        wireMock.verify(1, postRequestedFor(urlPathEqualTo("/internal/tenants")))
     }
 
     @Test

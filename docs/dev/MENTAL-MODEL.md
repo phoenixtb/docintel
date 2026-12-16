@@ -120,11 +120,21 @@ The idea to own: **identity is decided once, at the gateway, from the validated 
 trusts identity headers only on a request that carries a valid internal token.**
 
 Gateway filter chain for a routed request (order values in brackets):
-1. Spring Security verifies the bearer JWT against the IdP's JWKS (`jwk-set-uri`); none or
-   invalid → 401 `UNAUTHORIZED`.
-2. `RequestCorrelationFilter` [`HIGHEST_PRECEDENCE`] keeps a client `X-Request-Id` only if it is
-   1–64 characters of `[A-Za-z0-9._-]`, else sets a UUID: the id is signed (step 4), and a `:` in
-   it would shift the signed fields.
+1. `RequestCorrelationFilter` [WebFilter, `HIGHEST_PRECEDENCE`, ahead of the security chain's
+   -100] keeps a client `X-Request-Id` only if it is 1–64 characters of `[A-Za-z0-9._-]`, else
+   sets a UUID: the id is signed (step 4), and a `:` in it would shift the signed fields. It runs
+   first so that every error, a 401 from security included, carries the same id: it is stored in
+   the exchange attribute `REQUEST_ID_ATTRIBUTE`, which `writeErrorEnvelope` reads, and set as the
+   response header at commit.
+2. Spring Security verifies the bearer JWT: signature against the IdP's JWKS
+   (`ZITADEL_JWK_SET_URI`, the in-network address), `exp` (required)/`nbf`, `iss` equal to
+   `ZITADEL_ISSUER_URI` (the public URL, `http://localhost:9095` in compose) and
+   `ZITADEL_PROJECT_ID` among the `aud` values. None or invalid → 401 `UNAUTHORIZED`; JWKS
+   unreachable for a key not yet cached → 503 `SERVICE_UNAVAILABLE`, since the token was never
+   checked. A blank issuer, audience or key-set URI stops the gateway at startup
+   (`JwtProperties`): a blank value would switch its check off. A verified token is cached by hash
+   and served from the cache only while its `exp` is after the injected `Clock`. There is one
+   security chain for every profile.
 3. `TenantFilter` [-100] removes every inbound header named `X-User-*`, `X-Tenant-*`, `X-Org-*`
    or `X-Internal-*` (any case), then sets `X-Tenant-Id`, `X-User-Id/-Email/-Name`,
    `X-User-Role`, `X-User-Roles` and `X-User-Clearance` from the claims. Prefix stripping, not a
@@ -144,6 +154,8 @@ Gateway filter chain for a routed request (order values in brackets):
    it can, because Spring Security's firewall has already answered 400 to `//`, `/./`, `/../`,
    `;` and encoded `/` or `.`.
 6. `QuotaEnforcementFilter` [-97] checks Redis quotas on uploads and queries → 429.
+7. Route filters (rate limiter), then `UpstreamCallFilter` [10001] and the proxied call
+   ([Gateway edge](#gateway-edge-timeouts-breakers-actuator)).
 
 Service-to-service calls sign the tenant alone: HMAC of `:{tenantId}:`. Every backend accepts
 either form (`verify_request_token` in Python, the same pair of checks in the Kotlin
@@ -167,8 +179,7 @@ full tenant list and global analytics, not only their own tenant's. `default` is
 id everywhere. data-loader and analytics take the
 tenant of a write only from the verified `X-Tenant-Id`; a body `tenant_id` is ignored.
 
-The `dev` profile permits every request without a JWT; requests then carry tenant `default`, role
-`tenant_user` and no user identity. Per-tenant isolation behind the gateway:
+Per-tenant isolation behind the gateway:
 - PostgreSQL row-level security, with session variables set by `TenantAwareDataSource`;
 - per-tenant Qdrant collections (`documents_{tenant}`);
 - per-tenant buckets.
@@ -201,9 +212,11 @@ default (`docker-compose.yml`, `docker-compose.override.yml`).
 
 | File | Role |
 |---|---|
-| `services/api-gateway/.../config/SecurityConfig.kt` | JWT resource-server chain (`!dev`), permit-all chain (`dev`), CORS |
-| `services/api-gateway/.../config/JwtDecoderConfig.kt` | Nimbus decoder with a Caffeine cache keyed by token hash |
-| `services/api-gateway/.../filter/RequestCorrelationFilter.kt` | `X-Request-Id` shape check or a fresh UUID |
+| `services/api-gateway/.../config/SecurityConfig.kt` | the one security chain: JWT everywhere on 8080 but `/health` and `/openapi.json`; actuator only on the management port; 401/403 envelopes, 503 when the JWKS is unreachable; CORS |
+| `services/api-gateway/.../config/JwtDecoderConfig.kt` | the one `ReactiveJwtDecoder`: Nimbus with `exp`-required, timestamp, issuer and audience validators; JWKS fetch failure → `KeySetUnavailableException` |
+| `services/api-gateway/.../config/JwtProperties.kt` | `docintel.security.jwt.{issuer,audience,jwk-set-uri}`; blank → startup failure |
+| `services/api-gateway/.../config/CachingReactiveJwtDecoder.kt` | Caffeine cache of verified tokens keyed by hash; never serves one past `exp` |
+| `services/api-gateway/.../filter/RequestCorrelationFilter.kt` | `X-Request-Id` shape check or a fresh UUID; the one id for forwarding, signing, response header and envelopes |
 | `services/api-gateway/.../filter/TenantFilter.kt` | header stripping by prefix; claims → identity headers; `TENANT_CLAIM_MISSING` |
 | `services/api-gateway/.../filter/CoarseRole.kt` | `role` claim → the three values forwarded as `X-User-Role` |
 | `services/api-gateway/.../filter/InternalAuthFilter.kt` | gateway-style token |
@@ -221,6 +234,51 @@ default (`docker-compose.yml`, `docker-compose.override.yml`).
 | `services/admin-service/.../error/GlobalExceptionHandler.kt` | maps the typed denials and failures to 403/400/404/502 codes |
 | `lib/docintel-common/docintel_common/internal_auth.py` | Python token compute; one-form and either-form verify; the `:` rule |
 | `config/zitadel/actions-v2/main.py` | Zitadel action that puts `tenant_id`, `role`, `roles`, `clearance` into every token; `GROUP_ROLES` maps roles to permissions |
+
+### Gateway edge: timeouts, breakers, actuator
+
+The idea to own: **a slow or dead backend costs the caller a bounded wait and a stable error
+code, never a hang, and a backend that keeps failing is not called at all until it recovers.**
+
+A proxied call, after the filters above:
+1. `UpstreamCallFilter` [10001] wraps what follows it, the routing filters and nothing else. It
+   takes the breaker named after the route URI's `host:port` (`document-service:8081`, …): all
+   routes to one backend share it, and it cannot collide with the `opa` breaker. Open →
+   `CallNotPermittedException`, nothing is sent. SSE routes (metadata `response-timeout: -1`)
+   skip the breaker.
+2. `NettyRoutingFilter` connects (2 s) and waits for the response headers (60 s by default;
+   400 s for `POST /api/v1/query`, 300 s for uploads, delete-all and tenant creation/deletion;
+   no bound for SSE). The wait starts with the request, so it includes the upload body; once
+   the headers arrive, neither the timeout nor the breaker limits the body.
+3. `UpstreamCallFilter` classifies an error of that call (`UpstreamFailure`) and rethrows it as
+   `UpstreamCallException`, on SSE routes too. A connection failure counts against the breaker
+   for every method; a response timeout only for GET, HEAD, DELETE and OPTIONS, because for a
+   request with a body it also measures the client's upload. A backend's own 4xx/5xx never
+   counts. Nothing is retried.
+4. `UpstreamErrorHandler` (a `WebExceptionHandler` ahead of Boot's) answers only an
+   `UpstreamCallException`: 504 `UPSTREAM_TIMEOUT`, or 503 `UPSTREAM_UNAVAILABLE` for a refused or
+   unresolvable backend or an open breaker. A failure raised before routing (Redis in the quota
+   filter, OPA) never passes through `UpstreamCallFilter`, so it keeps Boot's 500 even when it is
+   a refused connection; so does a connection reset mid-call.
+
+Accepted trade-off: the breaker is per backend, not per tenant. One tenant's bodiless requests
+that stall a backend open its breaker for every tenant for 15 s; slow uploads cannot.
+
+Codes, values and the responses outside the envelope:
+[contracts/gateway-errors.md](../contracts/gateway-errors.md).
+
+Actuator is on the management port 9080, which compose does not publish: Prometheus scrapes
+`api-gateway:9080/actuator/prometheus`, the image healthcheck polls `localhost:9080/actuator/health`.
+The public health check is `GET /health` on 8080 (OPA and Redis status, no token); `start.sh`,
+`test.sh`, the integration harness and `integration-tests.yml` poll it.
+
+| File | Role |
+|---|---|
+| `services/api-gateway/src/main/resources/application.yml` | the one route table (every profile), timeouts, `resilience4j.circuitbreaker.configs.upstream`, management port |
+| `services/api-gateway/.../filter/UpstreamCallFilter.kt` | marks errors of the proxied call; per-backend breaker around it (SSE routes excluded); breaker name |
+| `services/api-gateway/.../error/UpstreamFailure.kt` | which error is a timeout, an unreachable backend, a lost connection or an open breaker; which counts against the breaker, by method; `UpstreamCallException` |
+| `services/api-gateway/.../error/UpstreamErrorHandler.kt` | 504/503 envelopes for `UpstreamCallException` only |
+| `services/api-gateway/Dockerfile`, `config/prometheus/prometheus.yml` | healthcheck and scrape on 9080 |
 
 ## 4. Flows
 
@@ -303,6 +361,8 @@ Trigger: `DELETE /internal/documents/{id}`, which returns 202.
   which check guards which admin route, role-assignment table, admin authorisation error codes.
 - [contracts/internal-auth.md](../contracts/internal-auth.md): identity headers, the internal
   token's two forms, open paths, rejection, limitations.
+- [contracts/gateway-errors.md](../contracts/gateway-errors.md): every code the gateway's error
+  envelope carries, timeouts and breakers, responses outside the envelope.
 - REST: `docs/api/openapi.json` (generated by `scripts/generate-openapi.py`).
 - document-service schema: Flyway `services/document-service/src/main/resources/db/migration/`.
   - `deletion_tasks.object_store_done` comes from V6.
@@ -355,11 +415,31 @@ Qdrant and clears the per-tenant retriever cache. Size vectors with
 **Write an api-gateway integration test:** annotate `@SpringBootTest(RANDOM_PORT)`,
 `@ActiveProfiles("test")`, and call `GatewayTestInfra.registerProperties` from a
 `@DynamicPropertySource`. Then:
-- sign tokens with `GatewayTestInfra.token(tenantId = …)`;
+- sign tokens with `GatewayTestInfra.token(tenantId = …)`; its defaults carry the test profile's
+  issuer and audience, and `issuer`, `audience`, `issuedAt`, `lifetime` override them (`null`
+  leaves the claim out);
 - stub the backend path on `GatewayTestInfra.wireMock`, which also serves the JWKS and OPA;
-- call `resetStubs()` in `@BeforeEach`.
+  analytics routes point at a closed port (`closedPort`); `publishKeys`, `failKeySet` and
+  `rotatedKey` simulate key rotation and an IdP outage;
+- check an error envelope with `assertEnvelopeRequestIdMatchesHeader(response, code)`;
+- call `resetStubs()` in `@BeforeEach`, and `resetCircuitBreakers(registry)` if the test makes
+  backends fail;
+- to move time, `@Import(MutableClock.Config::class)` and inject `MutableClock`;
+- reach the management port over real HTTP (`WebTestClient.bindToServer()` with
+  `@LocalManagementPort`), never through `@AutoConfigureWebTestClient`.
 
-The routes are the real ones from `application.yml`. Example: `GatewayIntegrationTest`.
+The routes are the real ones from `application.yml`; the test profile shortens the response
+timeout to 2 s and opens a breaker after 3 failures; every WireMock-backed route shares one
+breaker (`localhost:<port>`). A test that needs a dependency down overrides its property after
+`registerProperties` (`UpstreamFailureAttributionTest`). Examples: `GatewayIntegrationTest`,
+`UpstreamResilienceTest`, `JwtValidationTest`.
+
+**Add a gateway route:** add it to the one table in `application.yml`, before any glob route that
+would also match it. A synchronous call that can outlast 60 s (large upload, LLM generation,
+tenant provisioning) gets metadata `response-timeout: <ms>`; to give one method of a catch-all a
+longer timeout, add a route ahead of it with the same URI and rewrite (`admin-tenants-lifecycle`).
+An SSE stream gets `response-timeout: -1` (no bound on the wait for its headers), which also
+keeps it out of the circuit breaker. Add the path's rule to `docintel.rego`.
 
 **Add a tenant-scoped admin endpoint:**
 1. Name the path variable `tenantId` in `AdminController`; `TenantScopeInterceptor` then guards
@@ -401,6 +481,22 @@ Examples: `tests/chat.spec.ts`, `tests/auth.spec.ts`.
 | Every long-running service has a memory limit, reservations stay below limits (with the GPU overlay), JVM heaps follow the limit | `tests/scripts/test_compose_memory_limits.py` |
 | ClickHouse mounts the config that bounds its system log tables | `test_clickhouse_bounds_its_own_system_logs` in `tests/scripts/test_compose_memory_limits.py` |
 | The gateway verifies JWT signatures against the JWKS; no token or a forged one gets 401 | `GatewayIntegrationTest` "rejects a request without a bearer token with 401", "rejects a token whose signature does not match the published key with 401" |
+| The gateway accepts only unexpired tokens from the configured issuer that name the project in `aud` | `JwtValidationTest` "accepts a token with the configured issuer and the project id among its audiences", "refuses a token from another issuer with 401", "refuses a token whose audience does not include the project id with 401", "refuses a token without an audience with 401", "refuses an expired token with 401" |
+| The verification cache never serves a token past its `exp` | `JwtValidationTest` "refuses a token the cache has already verified once it has expired"; `CachingReactiveJwtDecoderTest` "verifies a cached token again once the clock passes its expiry" |
+| A verified token is checked once, then served from the cache; a refused one is never cached | `CachingReactiveJwtDecoderTest` "verifies a token once and serves it from the cache afterwards", "never caches a refused token", "keys the cache by the whole token" |
+| A token without `exp` gets 401 | `JwtValidationTest` "refuses a token without an expiry with 401" |
+| An unreachable JWKS answers 503 `SERVICE_UNAVAILABLE`, not 500, and recovers when the JWKS does; an unknown key with a reachable JWKS stays 401 | `JwtValidationTest` "answers 503 SERVICE_UNAVAILABLE while the signing keys cannot be fetched, then accepts the token once they can", "still refuses an unknown signing key with 401 when the signing keys can be fetched" |
+| Every gateway error envelope carries the response's `X-Request-Id`, which is the id forwarded and signed for the backend | `GatewayIntegrationTest` "writes the request id it returns into the 401 envelope of a request without a token", "writes the request id it returns into the 401 envelope of a refused token", "keeps a well-formed client request id in a 401 envelope and replaces a malformed one"; `UpstreamResilienceTest` "writes into a 504 envelope the request id it forwarded and signed for the backend", "writes the request id it returns into a 503 envelope"; `RequestCorrelationFilterTest` "exposes the forwarded id to error handlers and the response header" |
+| A blank issuer, audience or key-set URI stops the gateway at startup | `JwtPropertiesStartupTest` "fails to start when a JWT check is not configured" (five cases), "fails to start when the JWT properties are absent" |
+| The `dev` profile opens nothing; a routed request without a JWT is never given a default tenant | `DevProfileSecurityTest` "still refuses an unauthenticated request with 401 when the dev profile is active"; `TenantFilterTest` "refuses a request without a security context with 401 instead of routing it under a default tenant" |
+| A stalled backend answers 504 `UPSTREAM_TIMEOUT` at the timeout, not later; SSE is not cut | `UpstreamResilienceTest` "answers 504 UPSTREAM_TIMEOUT when a backend stalls beyond the response timeout", "does not cut a server-sent event stream that outlasts the global response timeout" |
+| A refused connection or an open breaker answers 503 `UPSTREAM_UNAVAILABLE`; an open breaker sends nothing; backend 5xx answers do not open it; SSE routes bypass it | `UpstreamResilienceTest` "answers 503 UPSTREAM_UNAVAILABLE when a backend refuses the connection", "opens the breaker after repeated connection failures and answers 503 without calling the backend", "does not count a backend's own error responses against its breaker", "keeps streaming routes out of the breaker" |
+| Timed-out POSTs never open a breaker (each is sent); timed-out GETs do; connection failures count for every method | `UpstreamResilienceTest` "never counts a timed-out POST against the backend's breaker, so it sends every one", "opens the breaker after repeated GET timeouts and answers 503 without calling the backend", "counts refused connections against the breaker whatever the method"; `UpstreamFailureTest` |
+| Only the proxied call's failures get `UPSTREAM_*`: Redis down before routing is Boot's 500 with no backend call; an unreachable SSE backend gets the envelope | `UpstreamFailureAttributionTest` "answers a Redis outage in the quota filter with Boot's 500, not UPSTREAM_UNAVAILABLE, and calls no backend", "answers an unreachable streaming backend with the 503 UPSTREAM_UNAVAILABLE envelope" |
+| A backend's breaker is named `host:port` and can never be the `opa` breaker | `UpstreamCallFilterTest` "names a backend's breaker after the host and port of its route URI"; `UpstreamResilienceTest` "names each backend's breaker after the host and port of its route URI" |
+| Tenant creation and deletion reach admin-service's usual paths under the 300 s timeout | `GatewayIntegrationTest` "routes tenant deletion to admin-service's tenant path without the global response timeout", "routes tenant creation to admin-service's tenant path without the global response timeout" (both public paths each) |
+| Metrics and actuator are only on the management port, which routes no API request; `/health` is public on 8080 | `HealthControllerTest` "does not serve actuator endpoints on the application port", "serves prometheus metrics and actuator health on the management port without a token", "refuses API requests on the management port even with a valid token", "serves health on the application port without a token" |
+| The harness's service-account token asks for the project audience | `tests/integration/test_harness.py` `test_service_account_token_request_asks_for_the_project_audience` |
 | A JWT without `tenant_id` never reaches a backend | `GatewayIntegrationTest` "rejects a token without a tenant_id claim with 403 before reaching any backend"; `TenantFilterTest` "rejects a JWT …" (two) |
 | Client-supplied identity headers never reach a backend | `TenantFilterTest` "overwrites a client-supplied X-Tenant-Id …", "drops client-supplied identity headers …", "replaces every client-supplied identity header …", "removes every inbound X-User, X-Tenant, X-Org and X-Internal header whatever its case"; `GatewayIntegrationTest` "does not forward a client-supplied X-User-Email …", "never forwards client-supplied role, department, org or internal-token headers" |
 | The backend receives the token's coarse role, never the client's | `GatewayIntegrationTest` "forwards the role claim of the token as X-User-Role" (all three roles); `TenantFilterTest` "sets X-User-Role …" (two); `CoarseRoleTest` |
@@ -471,6 +567,16 @@ Open decisions:
   settings, `/admin/model-profiles[/{id}]`, the all-tenants cache clear), where admin-service
   checks no role. Adding a service-side role and tenant check, or accepting OPA alone, is
   undecided. Per-route list: [contracts/admin-authorisation.md](../contracts/admin-authorisation.md).
+- **Upstream failures without a gateway code.** A backend that resets the connection or closes it
+  before answering gets Boot's default 500 JSON, not the envelope; it does count against the
+  breaker. A 502 code for these, or leaving them to the default, is undecided.
+- **Breaker scope: per backend, not per tenant** (accepted for now). A response timeout counts only
+  for requests without a body, so slow uploads cannot open a breaker; one tenant's stalling
+  GETs still open it for every tenant of that backend for 15 s. A per-tenant bulkhead or
+  tenant-keyed breaker would remove that and is undecided.
+- **Gateway dependencies down before routing.** With Redis down the quota filter fails the request
+  with Boot's 500, while the rate limiter on the same Redis lets requests through. Failing open,
+  or a code of its own (503), is undecided.
 - **Write access for admin-service in Zitadel.** The one service account is read-only
   (`IAM_OWNER_VIEWER`) and its token reaches api-gateway, admin-service, web-ui and
   docintel-actions through `config/zitadel/generated.env`. Role changes therefore fail with 502
@@ -615,6 +721,47 @@ Open decisions:
   - the provisioned service account (`admin_sa` in `terraform/modules/zitadel/users/main.tf`) is
     an instance member with `IAM_OWNER_VIEWER` only, so Zitadel answers 403 to every grant write
     and a permitted role change ends in 502 `IDENTITY_PROVIDER_ERROR` (see §8, open decisions).
+- **A custom `ReactiveJwtDecoder` drops Boot's issuer and audience checks.**
+  `spring.security.oauth2.resourceserver.jwt.issuer-uri`/`audiences` configure only the decoder
+  Boot builds itself; `NimbusReactiveJwtDecoder.withJwkSetUri(...).build()` validates timestamps
+  only. The gateway accepted any token signed by the Zitadel instance until its validators were
+  set explicitly (`JwtDecoderConfig`).
+- **Zitadel puts the project in `aud` only for app clients.** A web-client token's `aud` holds
+  the client id and its project id. A machine user's JWT bearer grant has no client, so its token
+  names the project only if the request asks for
+  `urn:zitadel:iam:org:project:id:<projectId>:aud` (`token_scopes` in
+  `tests/integration/run_tests.py`). Any new service-account caller needs the same scope.
+- **A WebFlux management port is not isolated.** With `management.server.port` set, the
+  management server's handler sees the parent context's handler mappings and the security
+  chain: it proxied gateway routes and demanded a JWT for `/actuator/prometheus`.
+  `SecurityConfig` opens `/actuator/**` on that server only (by its `management` server
+  namespace) and denies everything else there.
+- **Boot disables metrics export in tests.** `/actuator/prometheus` is 404 under
+  `@SpringBootTest` unless the class has `@AutoConfigureObservability`.
+- **`@AutoConfigureWebTestClient` never opens a socket.** Its client is bound to the application
+  context, so "requests to the management port" through it are served by the main context.
+- **The gateway's response timeout includes the upload.** It runs from the start of the request
+  to the response headers, so a 100 MB upload over a slow link needs the 300 s of
+  `document-service-root`, not the 60 s default. For the same reason a POST, PUT or PATCH
+  timeout does not count against the breaker.
+- **Key rotation window.** A token already verified stays valid in `CachingReactiveJwtDecoder`
+  for up to 5 minutes, capped at its `exp`, even if the IdP has since removed its key. Nimbus
+  caches the JWKS and refetches it only when a token names a `kid` it does not hold: a new key is
+  picked up on first use, a removed key is not noticed. Revoking a key therefore takes effect
+  for the gateway only on restart or when the old tokens expire.
+- **A JWKS outage is a 500 by default.** Nimbus reports a failed key fetch as
+  `IllegalStateException`, which Spring Security passes through, and its default failure handler
+  rethrows `AuthenticationServiceException`. `JwtDecoderConfig` turns the first into
+  `KeySetUnavailableException` and `SecurityConfig`'s failure handler answers it 503.
+- **Request mutations do not reach a `WebExceptionHandler`.** It receives the exchange as it was
+  before the WebFilters mutated it, so a header set by `RequestCorrelationFilter` is absent there;
+  exchange attributes are shared, which is why the request id travels as one.
+- **Gateway filters before routing can fail with the same exceptions as the proxied call.** Redis
+  (quota) and OPA raise `ConnectException` too; matching the cause chain globally labelled a Redis
+  outage `UPSTREAM_UNAVAILABLE`. Only `UpstreamCallFilter` may classify.
+- **Profile files replace lists.** A `routes:` list in `application-docker.yml` replaced the whole
+  base table, and the two copies drifted (order, rate limiters). The table lives only in
+  `application.yml`.
 - **document-service tests and the JDBC URL.** `TenantDataSourceConfig.flyway()` strips
   `user`/`password` with a regex that also eats the `?` when other parameters follow them.
   `BaseIntegrationTest` appends credentials after the container's own parameters for this reason.
@@ -642,6 +789,11 @@ Runbook:
 | Tenant bucket | `docintel-{tenantId}` |
 | PKCE | Proof Key for Code Exchange: the SPA sends `S256(code_verifier)` with the authorization request and the verifier with the code exchange |
 | JWKS | the IdP's published public keys; the gateway verifies JWT signatures against it |
+| Issuer (`iss`), audience (`aud`) | who minted a token, and whom it is for; the gateway requires `ZITADEL_ISSUER_URI` and the Zitadel project id |
+| Management port | the gateway's second server (9080) for actuator endpoints; unpublished |
+| Circuit breaker | per-backend (`host:port`) Resilience4j state machine: after enough failures it answers 503 without calling the backend, then lets trial calls through |
+| SSE | server-sent events: a long-lived streamed response (chat answers, progress); no bound on the wait for its headers, no breaker |
+| `kid` | key id in a JWT header; names the JWKS key that signed it |
 | OPA | Open Policy Agent; answers the gateway's per-request allow/deny question |
 | Identity headers | `X-Tenant-*`, `X-User-*`, `X-Org-*`: stripped from client requests and set only by the gateway's `TenantFilter` |
 | Internal token | `X-Internal-Service-Token`: HMAC over request id, tenant and user (gateway) or tenant alone (service); see `contracts/internal-auth.md` |
@@ -739,3 +891,23 @@ Runbook:
   - `README.md` describes the system as built: architecture, first run, the five-minute demo,
     demo accounts, tests, and known limitations taken from the open decisions in §8.
   - §1 names `setup-lmforge.sh`, the default engine's setup script.
+- **PR #13 — gateway edge (2026-12-16):**
+  - The gateway checks `iss` and `aud` (the Zitadel project id) besides signature and expiry, with
+    one decoder; `exp` is required; blank settings stop startup. The verification cache follows
+    an injected clock. An unreachable JWKS answers 503 `SERVICE_UNAVAILABLE` instead of 500.
+  - The `dev` permit-all chain and the default-tenant fallback are removed: one security chain
+    for every profile.
+  - Connect and response timeouts on every proxied call (longer for query, upload, delete-all,
+    tenant creation and deletion; no header bound for SSE) and a circuit breaker per backend
+    (`host:port`); response timeouts of POST, PUT and PATCH do not count against it. New codes
+    `UPSTREAM_TIMEOUT` (504) and `UPSTREAM_UNAVAILABLE` (503), given only to failures of the
+    proxied call itself.
+  - `X-Request-Id` is chosen before the security chain; every error envelope carries it, equal to
+    the response header and to the id signed for the backend.
+  - Actuator moved to the unpublished management port, fixed at 9080; Prometheus scrapes it there,
+    so the `api-gateway` target is up. The public health check is `GET /health` on 8080, now
+    open, and every script polls it.
+  - The route table exists once, in `application.yml`; the docker profile result is unchanged
+    apart from the timeouts.
+  - The integration harness asks Zitadel for the project audience scope.
+  - Contract: [gateway-errors](../contracts/gateway-errors.md).

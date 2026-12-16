@@ -1,5 +1,6 @@
 package com.docintel.gateway.support
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import com.github.tomakehurst.wiremock.WireMockServer
 import com.github.tomakehurst.wiremock.client.WireMock.aResponse
 import com.github.tomakehurst.wiremock.client.WireMock.get
@@ -16,11 +17,18 @@ import com.nimbusds.jose.jwk.gen.RSAKeyGenerator
 import com.nimbusds.jwt.JWTClaimsSet
 import com.nimbusds.jwt.SignedJWT
 import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.web.reactive.server.WebTestClient
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.containers.wait.strategy.Wait
 import org.testcontainers.utility.DockerImageName
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry
+import java.net.ServerSocket
+import java.time.Duration
 import java.time.Instant
 import java.util.Date
+import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 
 /**
  * Shared, JVM-wide test infrastructure for gateway integration tests:
@@ -34,6 +42,11 @@ import java.util.Date
 object GatewayTestInfra {
 
     const val INTERNAL_SECRET = "test-internal-gateway-secret"
+
+    /** Issuer and audience the test profile requires (application-test.yml). */
+    const val ISSUER = "http://idp.test"
+    const val AUDIENCE = "docintel-project-test"
+    const val WEB_CLIENT_ID = "web-client-test"
     private const val JWKS_PATH = "/oauth/v2/keys"
     const val OPA_ALLOW_PATH = "/v1/data/docintel/authz/allow"
 
@@ -51,30 +64,78 @@ object GatewayTestInfra {
     /** Same key id as the published key but different key material: signatures must not verify. */
     val foreignKey: RSAKey = RSAKeyGenerator(2048).keyID("test-key").generate()
 
+    /**
+     * A key with an id the JWKS does not publish until a test calls [publishKeys] with it: a
+     * token it signs makes the decoder refetch the JWKS, as after a key rotation at the IdP.
+     */
+    val rotatedKey: RSAKey = RSAKeyGenerator(2048).keyID("rotated-key").generate()
+
     val wireMockUrl: String get() = "http://localhost:${wireMock.port()}"
+
+    /**
+     * A port nothing listens on: analytics-service routes point here, so a request to them is
+     * refused at connect. Its authority (127.0.0.1:port) differs from WireMock's
+     * (localhost:port), so it has a circuit breaker of its own.
+     */
+    val closedPort: Int = ServerSocket(0).use { it.localPort }
 
     fun registerProperties(registry: DynamicPropertyRegistry) {
         registry.add("spring.data.redis.host") { redis.host }
         registry.add("spring.data.redis.port") { redis.getMappedPort(6379) }
-        registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri") { "$wireMockUrl$JWKS_PATH" }
+        registry.add("docintel.security.jwt.jwk-set-uri") { "$wireMockUrl$JWKS_PATH" }
         registry.add("docintel.opa.url") { wireMockUrl }
         registry.add("INTERNAL_GATEWAY_SECRET") { INTERNAL_SECRET }
         registry.add("DOCUMENT_SERVICE_URL") { wireMockUrl }
         registry.add("RAG_SERVICE_URL") { wireMockUrl }
         registry.add("ADMIN_SERVICE_URL") { wireMockUrl }
+        registry.add("INGESTION_SERVICE_URL") { wireMockUrl }
+        registry.add("DATA_LOADER_URL") { wireMockUrl }
+        registry.add("ANALYTICS_SERVICE_URL") { "http://127.0.0.1:$closedPort" }
+    }
+
+    /** Closes every upstream circuit breaker, so failures provoked by one test do not leak into the next. */
+    fun resetCircuitBreakers(registry: CircuitBreakerRegistry) {
+        registry.allCircuitBreakers.forEach { it.reset() }
     }
 
     /** Clears every stub and request log, then re-adds the JWKS and OPA-allow stubs. */
     fun resetStubs() {
         wireMock.resetAll()
+        publishKeys(signingKey)
+        stubOpa(allow = true)
+    }
+
+    /** Serves the public halves of [keys] as the IdP's JWKS. */
+    fun publishKeys(vararg keys: RSAKey) {
         wireMock.stubFor(
             get(urlPathEqualTo(JWKS_PATH)).willReturn(
                 aResponse()
                     .withHeader("Content-Type", "application/json")
-                    .withBody(JWKSet(signingKey.toPublicJWK()).toString())
+                    .withBody(JWKSet(keys.map { it.toPublicJWK() }).toString())
             )
         )
-        stubOpa(allow = true)
+    }
+
+    /** Makes the IdP's JWKS endpoint answer [status], as during an IdP outage. */
+    fun failKeySet(status: Int) {
+        wireMock.stubFor(get(urlPathEqualTo(JWKS_PATH)).willReturn(aResponse().withStatus(status)))
+    }
+
+    /**
+     * Asserts that a gateway error envelope carries the same request id as the response's
+     * X-Request-Id header, and that it is a real id ("-" means none was found); with [code],
+     * also the envelope's code. Returns the id.
+     */
+    fun assertEnvelopeRequestIdMatchesHeader(response: WebTestClient.ResponseSpec, code: String? = null): String {
+        val result = response.expectBody().returnResult()
+        val header = result.responseHeaders.getFirst("X-Request-Id")
+        val error = ObjectMapper().readTree(result.responseBody)["error"]
+        if (code != null) assertEquals(code, error["code"].asText())
+        val body = error["request_id"].asText()
+        assertNotNull(header, "X-Request-Id response header")
+        assertNotEquals("-", body)
+        assertEquals(header, body)
+        return body
     }
 
     fun stubOpa(allow: Boolean) {
@@ -87,20 +148,29 @@ object GatewayTestInfra {
         )
     }
 
-    /** A JWT signed with the key behind the stubbed JWKS. Omit tenantId to leave the claim out. */
+    /**
+     * A JWT signed with the key behind the stubbed JWKS, accepted by the test profile's issuer and
+     * audience checks unless told otherwise. Pass null for tenantId or audience to leave that
+     * claim out, and null for lifetime to leave out `exp`. Like a Zitadel token, `aud` lists the
+     * client id next to the project id.
+     */
     fun token(
         tenantId: String? = "acme",
         subject: String = "user-1",
         extraClaims: Map<String, Any> = emptyMap(),
         signedBy: RSAKey = signingKey,
+        issuer: String = ISSUER,
+        audience: List<String>? = listOf(WEB_CLIENT_ID, AUDIENCE),
+        issuedAt: Instant = Instant.now(),
+        lifetime: Duration? = Duration.ofMinutes(5),
     ): String {
-        val now = Instant.now()
         val claims = JWTClaimsSet.Builder()
             .subject(subject)
-            .issuer("http://idp.test")
-            .issueTime(Date.from(now))
-            .expirationTime(Date.from(now.plusSeconds(300)))
+            .issuer(issuer)
+            .issueTime(Date.from(issuedAt))
+            .apply { if (lifetime != null) expirationTime(Date.from(issuedAt.plus(lifetime))) }
             .claim("roles", listOf("documents:r", "query:execute"))
+            .apply { if (audience != null) audience(audience) }
             .apply { if (tenantId != null) claim("tenant_id", tenantId) }
             .apply { extraClaims.forEach { (name, value) -> claim(name, value) } }
             .build()

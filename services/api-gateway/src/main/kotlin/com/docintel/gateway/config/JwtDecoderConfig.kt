@@ -1,74 +1,75 @@
 package com.docintel.gateway.config
 
-import com.github.benmanes.caffeine.cache.Cache
-import com.github.benmanes.caffeine.cache.Caffeine
-import org.slf4j.LoggerFactory
-import org.springframework.beans.factory.annotation.Value
+import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
-import org.springframework.context.annotation.Profile
+import org.springframework.security.oauth2.core.OAuth2Error
+import org.springframework.security.oauth2.core.OAuth2ErrorCodes
+import org.springframework.security.oauth2.core.OAuth2TokenValidator
+import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult
 import org.springframework.security.oauth2.jwt.Jwt
+import org.springframework.security.oauth2.jwt.JwtClaimNames
+import org.springframework.security.oauth2.jwt.JwtClaimValidator
+import org.springframework.security.oauth2.jwt.JwtException
+import org.springframework.security.oauth2.jwt.JwtIssuerValidator
+import org.springframework.security.oauth2.jwt.JwtTimestampValidator
+import org.springframework.security.oauth2.jwt.JwtValidators
 import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder
-import reactor.core.publisher.Mono
-import java.security.MessageDigest
-import java.time.Duration
+import java.time.Clock
 import java.time.Instant
-import java.util.Base64
 
 /**
- * Caffeine-cached JWT decoder.
+ * The one JWT decoder of the gateway: signature against the IdP's JWKS, then `exp` (required),
+ * `nbf`, `iss` and `aud`, behind a verification cache ([CachingReactiveJwtDecoder]).
  *
- * NimbusReactiveJwtDecoder already caches the JWKS keyset (re-fetches only on unknown kid).
- * But it still parses + verifies the RSA signature on every single request.
- * The same access token is typically reused for the duration of its validity window
- * (oidc-client-ts sends it on every API call), making repeated RSA verifications redundant.
+ * `NimbusReactiveJwtDecoder.withJwkSetUri(...).build()` alone checks timestamps only, and only
+ * when present; Boot's `issuer-uri`/`audiences` properties apply only to the decoder Boot
+ * creates itself, which a custom bean replaces. The validators are therefore set here explicitly.
  *
- * This bean wraps Nimbus with a Caffeine cache keyed by the SHA-256 hash of the raw token:
- *  - Cache hit:  return cached Jwt (no crypto)  — sub-millisecond
- *  - Cache miss: delegate to Nimbus (RSA verify) — then cache the result
- *
- * Eviction:
- *  - max 10,000 entries (covers typical concurrent user sessions)
- *  - 5-minute write expiry (short-circuits even within longer-lived tokens)
- *  - exp check on every read: expired tokens are never served from cache
+ * When the JWKS cannot be fetched, Nimbus raises an `IllegalStateException` that Spring Security
+ * passes through as a 500. It is turned into [KeySetUnavailableException] here, so that
+ * `SecurityConfig` can answer 503 instead; a token that is malformed or fails a check remains a
+ * `BadJwtException`, answered 401.
  */
 @Configuration
-@Profile("!dev")
+@EnableConfigurationProperties(JwtProperties::class)
 class JwtDecoderConfig {
 
-    private val log = LoggerFactory.getLogger(javaClass)
-
     @Bean
-    fun jwtDecoder(
-        @Value("\${spring.security.oauth2.resourceserver.jwt.jwk-set-uri}") jwkSetUri: String
-    ): ReactiveJwtDecoder {
-        val delegate = NimbusReactiveJwtDecoder.withJwkSetUri(jwkSetUri).build()
-
-        val cache: Cache<String, Jwt> = Caffeine.newBuilder()
-            .maximumSize(10_000)
-            .expireAfterWrite(Duration.ofMinutes(5))
-            .recordStats()
-            .build()
-
-        return ReactiveJwtDecoder { token ->
-            val key = token.sha256()
-            val cached = cache.getIfPresent(key)
-
-            if (cached != null && cached.expiresAt?.isAfter(Instant.now()) == true) {
-                log.trace("JWT cache hit")
-                Mono.just(cached)
-            } else {
-                delegate.decode(token).doOnNext { jwt ->
-                    cache.put(key, jwt)
-                    log.trace("JWT cache miss — verified and cached")
-                }
-            }
+    fun jwtDecoder(properties: JwtProperties, clock: Clock): ReactiveJwtDecoder {
+        val nimbus = NimbusReactiveJwtDecoder.withJwkSetUri(properties.jwkSetUri).build()
+        nimbus.setJwtValidator(validator(properties, clock))
+        val verifying = ReactiveJwtDecoder { token ->
+            nimbus.decode(token).onErrorMap(IllegalStateException::class.java) { KeySetUnavailableException(it) }
         }
+        return CachingReactiveJwtDecoder(verifying, clock)
     }
 
-    private fun String.sha256(): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(toByteArray(Charsets.UTF_8))
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
+    private fun validator(properties: JwtProperties, clock: Clock): OAuth2TokenValidator<Jwt> =
+        JwtValidators.createDefaultWithValidators(
+            JwtClaimValidator<Instant?>(JwtClaimNames.EXP) { it != null },
+            JwtTimestampValidator().apply { setClock(clock) },
+            JwtIssuerValidator(properties.issuer),
+            AudienceValidator(properties.audience),
+        )
+
+    /** Requires [audience] among the token's `aud` values; a token without `aud` fails. */
+    private class AudienceValidator(private val audience: String) : OAuth2TokenValidator<Jwt> {
+        override fun validate(token: Jwt): OAuth2TokenValidatorResult =
+            if (token.audience?.contains(audience) == true) {
+                OAuth2TokenValidatorResult.success()
+            } else {
+                OAuth2TokenValidatorResult.failure(
+                    OAuth2Error(OAuth2ErrorCodes.INVALID_TOKEN, "The required audience is missing", null)
+                )
+            }
     }
 }
+
+/**
+ * The IdP's signing keys could not be fetched, so the token could not be checked either way.
+ * Deliberately not a `BadJwtException`: it says nothing about the token.
+ */
+class KeySetUnavailableException(cause: Throwable) :
+    JwtException("The identity provider's signing keys could not be fetched", cause)

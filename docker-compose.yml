@@ -19,6 +19,8 @@ services:
   api-gateway:
     build: ./services/api-gateway
     ports:
+      # API only. Actuator (health for the image healthcheck, /actuator/prometheus for
+      # Prometheus) is on the management port 9080, deliberately not published.
       - "8080:8080"
     env_file:
       - ./config/zitadel/generated.env
