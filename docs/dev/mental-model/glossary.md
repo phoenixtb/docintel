@@ -1,0 +1,29 @@
+# 10. Glossary
+
+Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N) refer to its outline.
+
+| Term | Meaning |
+|---|---|
+| Object store | the S3-compatible blob store; `object-store` compose service locally |
+| VersityGW | Versity S3 Gateway: an S3 server over a POSIX filesystem (Apache-2.0) |
+| Content hash | SHA-256 of tenant id + file bytes; names the object key and derives the document id |
+| Path-style addressing | `http://host/bucket/key` rather than `http://bucket.host/key` |
+| Outbox (deletion task) | `deletion_tasks` row written with the state change and driven later by a worker |
+| Tenant bucket | `docintel-{tenantId}` |
+| PKCE | Proof Key for Code Exchange: the SPA sends `S256(code_verifier)` with the authorization request and the verifier with the code exchange |
+| JWKS | the IdP's published public keys; the gateway verifies JWT signatures against it |
+| Issuer (`iss`), audience (`aud`) | who minted a token, and whom it is for; the gateway requires `ZITADEL_ISSUER_URI` and the Zitadel project id |
+| Management port | the gateway's second server (9080) for actuator endpoints; unpublished |
+| Circuit breaker | per-backend (`host:port`) Resilience4j state machine: after enough failures it answers 503 without calling the backend, then lets trial calls through |
+| SSE | server-sent events: a long-lived streamed response (chat answers, progress); no bound on the wait for its headers, no breaker |
+| `kid` | key id in a JWT header; names the JWKS key that signed it |
+| OPA | Open Policy Agent; answers the gateway's per-request allow/deny question |
+| Identity headers | `X-Tenant-*`, `X-User-*`, `X-Org-*`: stripped from client requests and set only by the gateway's `TenantFilter` |
+| Internal token | `X-Internal-Service-Token`: HMAC over request id, tenant and user (gateway) or tenant alone (service); see `contracts/internal-auth.md` |
+| Coarse role | `platform_admin`, `tenant_admin` or `tenant_user`; the `role` claim, forwarded as `X-User-Role`, used by RLS and analytics scoping |
+| Permission | fine-grained right such as `admin.tenants.settings:rw` that a coarse role expands to (`GROUP_ROLES`); `X-User-Roles` and OPA's `input.user.roles` |
+| Tenant scope | the rule that a request may name only the caller's own tenant unless the caller is a platform admin |
+| Project grant | Zitadel's share of the DocIntel project with a tenant's organisation; it limits which role keys users of that organisation can be granted |
+| Instance member | a Zitadel user holding an `IAM_*` role on the whole instance, so its permissions apply in every organisation, including ones created later; both DocIntel machine accounts are instance members |
+| PAT | Zitadel personal access token: a long-lived, opaque bearer token of a machine user, usable against the Zitadel API but not at the gateway, which accepts only JWTs |
+| Org-id reservation | the Zitadel org id admin-service picks for a tenant and stores before creating the org (`admin.tenant_zitadel_orgs`); the proof that an org of the tenant's name is the tenant's |
