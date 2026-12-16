@@ -1,0 +1,66 @@
+#!/usr/bin/env bats
+# ==============================================================================
+# test_qdrant_lib.bats — scripts/lib/qdrant.sh: where the API key comes from and
+# how it reaches curl. A stub curl records its arguments and stdin. No Docker.
+# ==============================================================================
+
+REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
+
+setup() {
+    export PROJECT_DIR="$(mktemp -d)"
+    STUB_DIR="$(mktemp -d)"
+    cat > "$STUB_DIR/curl" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$@" > "$CURL_ARGS_FILE"
+cat > "$CURL_STDIN_FILE"
+STUB
+    chmod +x "$STUB_DIR/curl"
+    export CURL_ARGS_FILE="$STUB_DIR/args" CURL_STDIN_FILE="$STUB_DIR/stdin"
+    PATH="$STUB_DIR:$PATH"
+    unset QDRANT_API_KEY _QDRANT_LIB_LOADED
+    # shellcheck source=../../scripts/lib/qdrant.sh
+    source "$REPO_ROOT/scripts/lib/qdrant.sh"
+}
+
+teardown() {
+    rm -rf "$PROJECT_DIR" "$STUB_DIR"
+}
+
+@test "the key comes from the environment when it is set there" {
+    echo "QDRANT_API_KEY=from-file" > "$PROJECT_DIR/.env"
+    QDRANT_API_KEY=from-env run qdrant_api_key
+    [ "$status" -eq 0 ]
+    [ "$output" = "from-env" ]
+}
+
+@test "the key comes from .env when the environment has none" {
+    printf 'POSTGRES_PASSWORD=x\nQDRANT_API_KEY=from-file\n' > "$PROJECT_DIR/.env"
+    run qdrant_api_key
+    [ "$status" -eq 0 ]
+    [ "$output" = "from-file" ]
+}
+
+@test "a missing key fails and names the setup scripts" {
+    echo "QDRANT_API_KEY=" > "$PROJECT_DIR/.env"
+    run qdrant_api_key
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"QDRANT_API_KEY is missing"* ]]
+    [[ "$output" == *"setup.sh"* ]]
+}
+
+@test "qdrant_curl hands the key to curl on stdin and never as an argument" {
+    QDRANT_API_KEY=s3cr3t-key qdrant_curl -sf "http://localhost:6333/collections"
+
+    [ "$(cat "$CURL_STDIN_FILE")" = 'header = "api-key: s3cr3t-key"' ]
+    # A bare `! cmd` cannot fail a bats test; `run` + status can.
+    run grep -c "s3cr3t-key" "$CURL_ARGS_FILE"
+    [ "$output" = "0" ]
+    grep -qx -- "-K" "$CURL_ARGS_FILE"
+    grep -qx -- "http://localhost:6333/collections" "$CURL_ARGS_FILE"
+}
+
+@test "qdrant_curl does not call curl without a key" {
+    run qdrant_curl -sf "http://localhost:6333/collections"
+    [ "$status" -eq 1 ]
+    [ ! -e "$CURL_ARGS_FILE" ]
+}

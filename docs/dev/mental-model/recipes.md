@@ -67,6 +67,13 @@ breaker (`localhost:<port>`). A test that needs a dependency down overrides its 
 `registerProperties` (`UpstreamFailureAttributionTest`). Examples: `GatewayIntegrationTest`,
 `UpstreamResilienceTest`, `JwtValidationTest`.
 
+**Call Qdrant from a new place:** never build a client without the key. Kotlin: inject
+`QdrantProperties` and use `restTemplate()` (example: `QdrantRestClient` in document-service).
+rag-service: `create_qdrant_client(settings)` or `create_document_store` from `src/stores.py`.
+Shell: source `scripts/lib/qdrant.sh` and call `qdrant_curl` (example: `scripts/backup.sh`). A
+new compose service that gets `QDRANT_URL` must get `QDRANT_API_KEY` too, and
+`tests/scripts/test_qdrant_api_key.py` lists the services that do.
+
 **Add a gateway route:** add it to the one table in `application.yml`, before any glob route that
 would also match it. A synchronous call that can outlast 60 s (large upload, LLM generation,
 tenant provisioning) gets metadata `response-timeout: <ms>`; to give one method of a catch-all a

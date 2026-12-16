@@ -233,8 +233,11 @@ class RAGService:
                 self._cache_checker = SemanticCacheChecker(
                     qdrant_url=cfg.qdrant_url,
                     threshold=cfg.rag_cache_similarity_threshold,
+                    qdrant_api_key=cfg.qdrant_api_key,
                 )
-                self._cache_writer = SemanticCacheWriter(qdrant_url=cfg.qdrant_url)
+                self._cache_writer = SemanticCacheWriter(
+                    qdrant_url=cfg.qdrant_url, qdrant_api_key=cfg.qdrant_api_key
+                )
 
             if cfg.rag_use_domain_routing:
                 try:
@@ -870,9 +873,9 @@ class RAGService:
             from ..prompts import NO_DOCUMENTS_RESPONSE, NO_RELEVANT_DOCUMENTS_RESPONSE
 
             try:
-                from qdrant_client import QdrantClient
+                from ..stores import create_qdrant_client
 
-                _qc = QdrantClient(url=cfg.qdrant_url)
+                _qc = create_qdrant_client(cfg)
                 _count = _qc.count(collection_name=f"documents_{tenant_id}", exact=False).count
                 no_docs_text = (
                     NO_RELEVANT_DOCUMENTS_RESPONSE.format(query=question)

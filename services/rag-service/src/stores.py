@@ -3,9 +3,17 @@ Shared Qdrant document store factory.
 Single source of truth for QdrantDocumentStore configuration.
 """
 
+from haystack.utils import Secret
 from haystack_integrations.document_stores.qdrant import QdrantDocumentStore
+from qdrant_client import QdrantClient
 
 from .config import Settings, get_settings
+
+
+def create_qdrant_client(settings: Settings | None = None) -> QdrantClient:
+    """The one place a plain QdrantClient is built, so every call carries the API key."""
+    cfg = settings or get_settings()
+    return QdrantClient(url=cfg.qdrant_url, api_key=cfg.qdrant_api_key)
 
 
 def create_document_store(
@@ -25,6 +33,8 @@ def create_document_store(
     cfg = settings or get_settings()
     return QdrantDocumentStore(
         url=cfg.qdrant_url,
+        # The store takes a Secret, not a string: it calls resolve_value() on it.
+        api_key=Secret.from_token(cfg.qdrant_api_key) if cfg.qdrant_api_key else None,
         index=collection,
         embedding_dim=cfg.qdrant_embedding_dim,
         similarity="cosine",

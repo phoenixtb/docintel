@@ -101,8 +101,12 @@ scrape_configs:
 
   # Qdrant has a built-in /metrics endpoint on the same REST port (6333).
   # Key metrics: qdrant_collections_total, qdrant_points_count, REST latency.
+  # /metrics is behind Qdrant's API key: compose mounts QDRANT_API_KEY as a secret file.
   - job_name: qdrant
     metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials_file: /run/secrets/qdrant_api_key
     static_configs:
       - targets: ["qdrant:6333"]
         labels:

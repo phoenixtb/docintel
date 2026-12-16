@@ -50,8 +50,10 @@ object-store:
 rag-service:
   url: ${RAG_SERVICE_URL:http://localhost:8000}
 
+# No default for the key: a missing QDRANT_API_KEY fails startup.
 qdrant:
   url: ${QDRANT_URL:http://localhost:6333}
+  api-key: ${QDRANT_API_KEY:}
 
 # Actuator Configuration
 management:

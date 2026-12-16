@@ -2,6 +2,7 @@ package com.docintel.admin.service
 
 import com.docintel.admin.config.ObjectStoreConfig
 import com.docintel.admin.config.ObjectStoreProperties
+import com.docintel.admin.config.QdrantProperties
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertDoesNotThrow
@@ -47,7 +48,7 @@ class ProvisioningServiceObjectStoreTest {
         }
     }
 
-    private val service = ProvisioningService(s3, props, qdrantUrl = "http://localhost:1", embeddingDim = 8)
+    private val service = ProvisioningService(s3, props, QdrantProperties("http://localhost:1", "unused", embeddingDim = 8))
 
     @Test
     fun `createTenantBucket creates the tenant bucket`() {
@@ -98,7 +99,7 @@ class ProvisioningServiceObjectStoreTest {
             apiCallTimeout = Duration.ofSeconds(5),
         )
         ObjectStoreConfig().s3Client(unreachable).use { client ->
-            val offline = ProvisioningService(client, unreachable, qdrantUrl = "http://localhost:1", embeddingDim = 8)
+            val offline = ProvisioningService(client, unreachable, QdrantProperties("http://localhost:1", "unused", embeddingDim = 8))
 
             assertDoesNotThrow { offline.createTenantBucket("t-offline") }
         }

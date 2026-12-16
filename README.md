@@ -117,7 +117,7 @@ Demo accounts (created by `start.sh`, for local use only):
 | Langfuse | <http://localhost:3000> (`admin@docintel.local`, password from `.env`) |
 | Grafana / Prometheus | <http://localhost:3002> / <http://localhost:9091> |
 | Object store browser | <http://localhost:19001> (keys from `.env`) |
-| Qdrant dashboard | <http://localhost:6333/dashboard> |
+| Qdrant dashboard | <http://localhost:6333/dashboard> (asks for `QDRANT_API_KEY` from `.env`) |
 
 The first three are published on every interface. The rest bind to loopback, so they answer
 only on the machine that runs the stack; `DATA_PLANE_BIND` in `.env` widens that. Every secret
@@ -192,8 +192,9 @@ someone deciding whether to reuse this code:
   instance role (`IAM_ORG_MANAGER`) can change any user's credentials and roles in every
   organisation, so a leak of its token compromises every organisation of the instance
   ([contract](docs/contracts/admin-authorisation.md#identity-provider-accounts)).
-- **Data stores are unauthenticated inside the network.** Qdrant has no API key and is published on
-  loopback only; do not change `DATA_PLANE_BIND` on an untrusted network.
+- **One Qdrant key opens every tenant's vectors.** All four services that call Qdrant, and the
+  scripts, share one API key with full access; which tenant's collection a call touches is decided
+  by the calling service. The key travels over plain HTTP inside the compose network.
 - **Platform versions lag.** Spring Boot, Kotlin and a few libraries are a major behind
   ([versions](docs/versions.md)).
 - **Evaluated on small local models.** Answer quality figures come from 4B-class models on one Mac

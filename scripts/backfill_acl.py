@@ -7,10 +7,13 @@ that has null / missing classification metadata. Run once after deploying
 the ABAC ingestion changes to bring existing data up to the new schema.
 
 Usage:
-    python scripts/backfill_acl.py [--qdrant-url http://localhost:6333] [--dry-run]
+    (set -a; . ./.env; python scripts/backfill_acl.py [--qdrant-url http://localhost:6333] [--dry-run])
+
+QDRANT_API_KEY is read from the environment; sourcing .env keeps it out of shell history.
 """
 
 import argparse
+import os
 import logging
 import sys
 
@@ -93,7 +96,8 @@ def main():
     )
     args = parser.parse_args()
 
-    client = QdrantClient(url=args.qdrant_url)
+    # The compose stack's Qdrant requires its API key (QDRANT_API_KEY in .env).
+    client = QdrantClient(url=args.qdrant_url, api_key=os.environ.get("QDRANT_API_KEY"))
 
     collections = [
         c.name

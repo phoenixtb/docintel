@@ -368,8 +368,7 @@ docintel/
 │
 ├── config/                         # Infrastructure configs
 │   ├── langfuse/init.sh            # Langfuse initialization
-│   ├── postgres/init.sql           # Database schema
-│   └── qdrant/init-collections.sh  # Qdrant setup
+│   └── postgres/init.sql           # Database schema
 │
 ├── docs/                           # Documentation
 │   ├── TECHNICAL.md                # This file

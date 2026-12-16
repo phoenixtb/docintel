@@ -169,6 +169,9 @@ def test_document_id() -> str:
 # Keep in sync with the qdrant service in docker-compose.yml
 # (enforced by scripts/check-image-pins.sh).
 QDRANT_IMAGE = "qdrant/qdrant:v1.16.3"
+# The test Qdrant runs with an API key, as the compose stack does, so a client that
+# forgets the key fails here and not in a deployment.
+QDRANT_TEST_API_KEY = "test-qdrant-api-key"
 
 
 @pytest.fixture(scope="session")
@@ -184,6 +187,7 @@ def qdrant_url() -> Generator[str, None, None]:
     container = (
         DockerContainer(QDRANT_IMAGE)
         .with_exposed_ports(6333)
+        .with_env("QDRANT__SERVICE__API_KEY", QDRANT_TEST_API_KEY)
         .waiting_for(HttpWaitStrategy(6333, "/readyz").for_status_code(200))
     )
     with container:
@@ -201,7 +205,9 @@ def qdrant_settings(qdrant_url: str):
     from src.config import get_settings
 
     retrieval._retriever_cache.clear()
-    yield get_settings().model_copy(update={"qdrant_url": qdrant_url})
+    yield get_settings().model_copy(
+        update={"qdrant_url": qdrant_url, "qdrant_api_key": QDRANT_TEST_API_KEY}
+    )
     retrieval._retriever_cache.clear()
 
 

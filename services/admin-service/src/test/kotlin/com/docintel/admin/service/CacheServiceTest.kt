@@ -1,5 +1,6 @@
 package com.docintel.admin.service
 
+import com.docintel.admin.config.QdrantProperties
 import com.docintel.admin.domain.CacheStatsScope
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.github.tomakehurst.wiremock.WireMockServer
@@ -23,7 +24,7 @@ import kotlin.test.assertTrue
 class CacheServiceTest {
 
     private val qdrant = WireMockServer(WireMockConfiguration.options().dynamicPort()).apply { start() }
-    private val service = CacheService("http://localhost:${qdrant.port()}", ObjectMapper())
+    private val service = CacheService(QdrantProperties("http://localhost:${qdrant.port()}", "test-key"), ObjectMapper())
 
     private val countPath = "/collections/response_cache/points/count"
 
@@ -68,6 +69,13 @@ class CacheServiceTest {
         service.getCacheStats(CacheStatsScope.OneTenant("tenant-a"))
 
         qdrant.verify(postRequestedFor(urlPathEqualTo(countPath)).withRequestBody(matchingJsonPath("$.exact", equalTo("true"))))
+    }
+
+    @Test
+    fun `sends the Qdrant api key with the count`() {
+        service.getCacheStats(CacheStatsScope.AllTenants)
+
+        qdrant.verify(postRequestedFor(urlPathEqualTo(countPath)).withHeader("api-key", equalTo("test-key")))
     }
 
     @Test

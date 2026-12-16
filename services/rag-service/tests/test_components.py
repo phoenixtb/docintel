@@ -330,6 +330,54 @@ class TestSecureRetrieverFiltering:
 # TenantModelResolver unit tests (no real DB needed — psycopg2 is mocked)
 # ---------------------------------------------------------------------------
 
+@pytest.mark.integration
+class TestQdrantApiKey:
+    """Every Qdrant client rag-service builds sends the API key (the test Qdrant requires one)."""
+
+    def test_qdrant_refuses_a_client_without_the_key(self, qdrant_settings):
+        from qdrant_client import QdrantClient
+        from qdrant_client.http.exceptions import UnexpectedResponse
+
+        with pytest.raises(UnexpectedResponse) as refused:
+            QdrantClient(url=qdrant_settings.qdrant_url).get_collections()
+
+        assert refused.value.status_code == 401
+
+    def test_client_factory_sends_the_key(self, qdrant_settings):
+        from src.stores import create_qdrant_client
+
+        assert create_qdrant_client(qdrant_settings).get_collections() is not None
+
+    def test_document_store_sends_the_key(self, qdrant_settings):
+        from src.stores import create_document_store
+
+        store = create_document_store(qdrant_settings, collection="documents_api_key_check")
+
+        assert store.count_documents() == 0
+
+    def test_cache_components_send_the_key(self, qdrant_settings):
+        from src.components.cache import (
+            SemanticCacheChecker,
+            SemanticCacheWriter,
+            invalidate_cache_for_tenant,
+        )
+
+        url, key = qdrant_settings.qdrant_url, qdrant_settings.qdrant_api_key
+        checker = SemanticCacheChecker(
+            qdrant_url=url, collection="cache_api_key_check", qdrant_api_key=key
+        )
+        writer = SemanticCacheWriter(
+            qdrant_url=url, collection="cache_api_key_check", qdrant_api_key=key
+        )
+
+        assert checker.client.collection_exists("cache_api_key_check")
+        assert writer.client.collection_exists("cache_api_key_check")
+        result = invalidate_cache_for_tenant(
+            "tenant-a", qdrant_url=url, collection="cache_api_key_check", qdrant_api_key=key
+        )
+        assert result.get("reason") != "collection_not_exists"
+
+
 @pytest.mark.unit
 class TestTenantModelResolver:
     """Unit tests for TenantModelResolver with mocked psycopg2."""

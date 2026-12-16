@@ -64,7 +64,13 @@ def test_no_secret_has_a_default_or_may_be_empty():
 def test_the_secret_pattern_sees_the_references_it_guards():
     text = (REPO_ROOT / "docker-compose.yml").read_text()
     names = {name for name, _ in REFERENCE.findall(text) if SECRET_NAME.search(name)}
-    assert {"POSTGRES_PASSWORD", "REDIS_PASSWORD", "INTERNAL_GATEWAY_SECRET", "ZITADEL_MASTERKEY"} <= names
+    assert {
+        "POSTGRES_PASSWORD",
+        "REDIS_PASSWORD",
+        "INTERNAL_GATEWAY_SECRET",
+        "ZITADEL_MASTERKEY",
+        "QDRANT_API_KEY",
+    } <= names
 
 
 def test_container_side_references_are_left_to_the_container_shell():

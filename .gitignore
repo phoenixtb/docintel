@@ -60,6 +60,8 @@ config/zitadel/actions-signing-key
 # Terraform state and cache (local backend — do not commit)
 terraform/stacks/*/terraform.tfstate
 terraform/stacks/*/terraform.tfstate.backup
+# `tofu state rm` and `import` leave timestamped copies of the state
+terraform/stacks/*/terraform.tfstate.*.backup
 terraform/stacks/*/.terraform/
 terraform/stacks/*/.terraform.lock.hcl
 terraform/stacks/infra/.volume-fingerprint

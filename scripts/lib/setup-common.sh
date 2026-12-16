@@ -9,7 +9,7 @@
 # Then call the functions you need:
 #   setup_common_prereqs        — check docker, compose, tofu, jq, openssl, curl
 #   setup_common_zitadel_keys   — generate RSA key pair for Zitadel System API
-#   setup_common_env            — create .env, INTERNAL_GATEWAY_SECRET, Zitadel env-file stubs
+#   setup_common_env            — create .env, generated secrets, Zitadel env-file stubs
 #   setup_common_docker_pull    — docker compose pull
 #
 # Requires: PROJECT_DIR to be set by the caller before sourcing.
@@ -119,11 +119,30 @@ setup_common_zitadel_keys() {
     fi
 }
 
+# ── ensure_generated_secret ───────────────────────────────────────────────────
+# ensure_generated_secret <env-file> <NAME>: keeps a non-empty NAME= as it is, otherwise
+# writes a fresh 32-byte hex value (replacing an empty NAME= line or appending one).
+
+ensure_generated_secret() {
+    local env_file="$1" name="$2" secret
+    if grep -q "^${name}=.\+" "$env_file" 2>/dev/null; then
+        ok "$name already set — skipping."
+        return 0
+    fi
+    secret=$(openssl rand -hex 32)
+    if grep -q "^${name}=" "$env_file" 2>/dev/null; then
+        sed -i.bak "s/^${name}=.*/${name}=${secret}/" "$env_file" && rm -f "$env_file.bak"
+    else
+        echo "${name}=${secret}" >> "$env_file"
+    fi
+    ok "Generated $name (32-byte hex) → .env"
+}
+
 # ── setup_common_env ──────────────────────────────────────────────────────────
 # 1. Creates .env from .env.example if missing; if .env already exists,
 #    backfills any KEY= present in .env.example but missing from .env
 #    (never overwrites existing values).
-# 2. Generates INTERNAL_GATEWAY_SECRET if not set.
+# 2. Generates INTERNAL_GATEWAY_SECRET and QDRANT_API_KEY if not set.
 # 3. Creates stub Zitadel env files (generated.env, actions.env, admin-service.env)
 #    so `docker compose` can load the full project config before start.sh writes
 #    the real Terraform values on first boot.
@@ -175,25 +194,16 @@ setup_common_env() {
         fi
     fi
 
-    # INTERNAL_GATEWAY_SECRET ----------------------------------------------------
+    # Generated secrets ----------------------------------------------------------
+    # Neither value is stored inside any data volume, so generating one for an existing
+    # installation is safe: the next start hands the same value to both sides.
     echo ""
     echo "================================================"
-    echo "Internal Gateway Secret"
+    echo "Generated Secrets"
     echo "================================================"
 
-    if grep -q "^INTERNAL_GATEWAY_SECRET=.\+" "$env_file" 2>/dev/null; then
-        ok "INTERNAL_GATEWAY_SECRET already set — skipping."
-    else
-        local secret
-        secret=$(openssl rand -hex 32)
-        if grep -q "^INTERNAL_GATEWAY_SECRET=" "$env_file" 2>/dev/null; then
-            sed -i.bak "s/^INTERNAL_GATEWAY_SECRET=.*/INTERNAL_GATEWAY_SECRET=$secret/" "$env_file" \
-                && rm -f "$env_file.bak"
-        else
-            echo "INTERNAL_GATEWAY_SECRET=$secret" >> "$env_file"
-        fi
-        ok "Generated INTERNAL_GATEWAY_SECRET (32-byte hex) → .env"
-    fi
+    ensure_generated_secret "$env_file" INTERNAL_GATEWAY_SECRET
+    ensure_generated_secret "$env_file" QDRANT_API_KEY
 
     # ZITADEL_MASTERKEY (must be EXACTLY 32 chars) -------------------------------
     # Auto-generated like INTERNAL_GATEWAY_SECRET so a fresh .env boots Zitadel

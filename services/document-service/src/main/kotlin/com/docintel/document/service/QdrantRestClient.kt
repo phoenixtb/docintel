@@ -1,10 +1,9 @@
 package com.docintel.document.service
 
+import com.docintel.document.config.QdrantProperties
 import org.slf4j.LoggerFactory
-import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
 import org.springframework.web.client.HttpClientErrorException
-import org.springframework.web.client.RestTemplate
 import java.util.UUID
 
 /**
@@ -16,10 +15,11 @@ import java.util.UUID
  */
 @Service
 class QdrantRestClient(
-    @Value("\${qdrant.url:http://qdrant:6333}") private val qdrantUrl: String,
+    qdrant: QdrantProperties,
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
-    private val rest = RestTemplate()
+    private val qdrantUrl = qdrant.url
+    private val rest = qdrant.restTemplate()
 
     /** Returns all unique document_ids present in the tenant's Qdrant collection. */
     fun scrollDocumentIds(tenantId: String): Set<UUID> {

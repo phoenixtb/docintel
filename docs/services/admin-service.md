@@ -188,5 +188,6 @@ Input validation via `jakarta.validation` (`@NotBlank`, `@Size`, `@Pattern`). Co
 | `OBJECT_STORE_ACCESS_KEY` | — (required) | S3 credentials |
 | `OBJECT_STORE_SECRET_KEY` | — (required) | S3 credentials |
 | `QDRANT_URL` | `http://qdrant:6333` | Qdrant URL |
+| `QDRANT_API_KEY` | — (required) | Qdrant API key, sent as the `api-key` header |
 | `REDIS_HOST` | `redis` | Redis host |
 | `REDIS_PORT` | `6379` | Redis port |

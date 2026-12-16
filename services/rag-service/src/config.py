@@ -37,6 +37,9 @@ class Settings(BaseSettings):
 
     # ── Qdrant ───────────────────────────────────────────────────────────────
     qdrant_url: str = "http://localhost:6333"
+    # Sent with every Qdrant call. The compose stack always sets it (QDRANT_API_KEY);
+    # None only suits a Qdrant that runs without a key, such as a local scratch instance.
+    qdrant_api_key: str | None = None
     # Must match llm_embed_dim. Update both together when switching embed model.
     qdrant_embedding_dim: int = 1024
     # Set QDRANT_QUANTIZATION=false to disable INT8 scalar quantization (e.g. during benchmarking).

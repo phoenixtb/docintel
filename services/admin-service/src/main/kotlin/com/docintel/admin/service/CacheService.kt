@@ -1,18 +1,16 @@
 package com.docintel.admin.service
 
+import com.docintel.admin.config.QdrantProperties
 import com.docintel.admin.domain.CacheStatsScope
 import com.docintel.admin.dto.CacheStats
 import com.docintel.admin.dto.ClearCacheResponse
 import com.fasterxml.jackson.databind.ObjectMapper
 import org.slf4j.LoggerFactory
-import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.HttpEntity
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
-import org.springframework.http.client.SimpleClientHttpRequestFactory
 import org.springframework.stereotype.Service
 import org.springframework.web.client.HttpClientErrorException
-import org.springframework.web.client.RestTemplate
 
 /**
  * The response cache rag-service keeps in Qdrant: one collection shared by every tenant, each
@@ -23,16 +21,13 @@ import org.springframework.web.client.RestTemplate
  */
 @Service
 class CacheService(
-    @Value("\${qdrant.url:http://localhost:6333}")
-    private val qdrantUrl: String,
+    qdrant: QdrantProperties,
     private val objectMapper: ObjectMapper,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
-    private val restTemplate = RestTemplate(SimpleClientHttpRequestFactory().apply {
-        setConnectTimeout(5000)
-        setReadTimeout(10000)
-    })
+    private val qdrantUrl = qdrant.url
+    private val restTemplate = qdrant.restTemplate()
 
     /**
      * The number of cached responses in [scope]: the whole collection, or the points of one
