@@ -31,10 +31,6 @@ management:
 analytics-service:
   url: http://localhost:9999  # unreachable in tests — mocked via @MockkBean
 
-internal:
-  gateway:
-    secret: test-internal-secret
-
 # Object store: ProvisioningServiceObjectStoreTest builds its own client against a
 # VersityGW Testcontainer; the Spring context only needs valid settings to start.
 object-store:

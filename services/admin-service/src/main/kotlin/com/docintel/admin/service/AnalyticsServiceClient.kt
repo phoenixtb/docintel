@@ -1,7 +1,7 @@
 package com.docintel.admin.service
 
 import com.docintel.admin.dto.TenantQueryStats
-import com.docintel.admin.filter.HmacUtils
+import com.docintel.admin.filter.ServiceTokenSigner
 import org.slf4j.LoggerFactory
 import org.slf4j.MDC
 import org.springframework.beans.factory.annotation.Value
@@ -21,7 +21,7 @@ import org.springframework.web.client.RestTemplate
 @Service
 class AnalyticsServiceClient(
     @Value("\${analytics-service.url:http://analytics-service:8001}") private val analyticsUrl: String,
-    @Value("\${internal.gateway.secret:}") private val internalSecret: String,
+    private val serviceTokenSigner: ServiceTokenSigner,
 ) {
     private val log = LoggerFactory.getLogger(AnalyticsServiceClient::class.java)
     private val rest = RestTemplate(SimpleClientHttpRequestFactory().apply {
@@ -29,16 +29,15 @@ class AnalyticsServiceClient(
         setReadTimeout(10_000)
     })
 
-    private fun headers(tenantId: String): HttpHeaders {
-        if (internalSecret.isBlank()) {
-            error("INTERNAL_GATEWAY_SECRET not configured — refusing unauthenticated internal call (fail-secure)")
-        }
-        val token = HmacUtils.compute(":$tenantId:", internalSecret)
-        return HttpHeaders().apply {
-            set("X-Tenant-Id", tenantId)
-            set("X-Internal-Service-Token", token)
-            MDC.get("requestId")?.let { set("X-Request-Id", it) }
-        }
+    /** Headers of one call: a service token signed for this request, this tenant and analytics-service. */
+    private fun headers(tenantId: String): HttpHeaders = HttpHeaders().apply {
+        set("X-Internal-Service-Token", serviceTokenSigner.sign(ANALYTICS_SERVICE, tenantId))
+        MDC.get("requestId")?.let { set("X-Request-Id", it) }
+    }
+
+    private companion object {
+        /** The audience of the tokens this client signs. */
+        const val ANALYTICS_SERVICE = "analytics-service"
     }
 
     fun getTenantStats(tenantId: String): TenantQueryStats {

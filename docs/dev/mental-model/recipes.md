@@ -102,18 +102,33 @@ the URI.
 - A route that needs a user refuses a caller without one with 403 `USER_IDENTITY_MISSING`.
 
 **Write a backend test that needs an authenticated request:**
-- Kotlin: `asGatewayUser(tenantId, role, …)` and `asService(tenantId)` from
-  `support/TestIdentity.kt`; the integration base class configures `TestIdentity`'s public key.
-  `TestIdentity.sign(TestIdentity.claims(…))` builds a token to be refused.
-- Python: `TestGateway` from `docintel_common.identity_testing` (`headers(audience=…, …)`,
-  `claims`, `sign`); set `INTERNAL_IDENTITY_PUBLIC_KEYS` to its `public_keys_value`, as each
-  service's `tests/auth_headers.py` or fixture does.
+- Kotlin: `asGatewayUser(tenantId, role, …)` and `asService(tenantId, service)` from
+  `support/TestIdentity.kt`; the integration base class configures `TestIdentity`'s public key
+  and `TestServices`' trust list. `TestIdentity.sign(TestIdentity.claims(…))` builds a token to
+  be refused.
+- Python: `TestGateway` and `TestService` from `docintel_common.identity_testing`
+  (`headers(audience=…, …)`, `claims`, `sign`); set `INTERNAL_IDENTITY_PUBLIC_KEYS` to the
+  gateway's `public_keys_value` and `INTERNAL_SERVICE_PUBLIC_KEYS` to each trusted service's
+  `public_keys_entry`, as each service's `tests/auth_headers.py` or fixture does.
 
 **Add a backend the gateway routes to:** add its name to `InternalIdentityFilter.AUDIENCES`, fix
 the same name as the audience it accepts, pass it `INTERNAL_IDENTITY_PUBLIC_KEYS` (never the
 private key) in compose, and add it to `AUDIENCE_SOURCES` in
 `tests/scripts/test_internal_identity_wiring.py` and to the audience table in
 `docs/contracts/internal-auth.md`.
+
+**Let one backend call another:**
+- Caller already signs (it has `INTERNAL_SERVICE_PRIVATE_KEY`): add `<issuer>=${SERVICE_PUBKEYS_<NAME>…}`
+  to the callee's `INTERNAL_SERVICE_PUBLIC_KEYS` in `docker-compose.yml`, add the pair to
+  `ACCEPTED_CALLERS` in `tests/scripts/test_internal_identity_wiring.py` and to the trust table in
+  `docs/contracts/internal-auth.md`.
+- Caller signs for the first time: also add its name to `SERVICE_KEY_NAMES`
+  (`scripts/lib/setup-common.sh`), to `.env.example` and to the required list in `scripts/start.sh`, and give its container
+  `INTERNAL_SERVICE_PRIVATE_KEY`.
+- In the caller, sign per call: `ServiceTokenSigner.sign(audience, tenantId)` (Kotlin, as
+  `VectorStoreClient` does) or `sign_service_token` (Python, as
+  `services/ingestion-service/src/document_client.py` does). Never cache a token: it lives 60 s.
+- A route meant for one caller checks the issuer, as rag-service `require_service_caller` does.
 
 **Change the identity token's claims or header:** change `InternalIdentitySigner`, both
 `InternalIdentityVerifier`s and `internal_auth.py` together, regenerate

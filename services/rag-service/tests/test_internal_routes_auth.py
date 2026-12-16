@@ -13,22 +13,20 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from auth_headers import AUDIENCE, GATEWAY, gateway_headers
-from docintel_common.identity_testing import TestGateway
-from docintel_common.internal_auth import compute_service_token
+from auth_headers import ADMIN_SERVICE, AUDIENCE, GATEWAY, gateway_headers, service_headers
+from docintel_common.identity_testing import TestGateway, TestService
 from fastapi.testclient import TestClient
 
 from src.api.main import app
 from src.components.model_resolver import TenantResolved
 from src.config import Settings
 
-SECRET = "rag-internal-auth-test-secret"
-
 
 @pytest.fixture
 def client() -> Generator[TestClient, None, None]:
     settings = Settings(
-        internal_gateway_secret=SECRET, internal_identity_public_keys=GATEWAY.public_keys_value
+        internal_identity_public_keys=GATEWAY.public_keys_value,
+        internal_service_public_keys=ADMIN_SERVICE.public_keys_entry,
     )
     app.state.settings = settings
     app.state.llm_semaphore = asyncio.Semaphore(settings.llm_concurrency_limit)
@@ -55,11 +53,7 @@ def _gateway_headers(
 
 def _admin_service_headers(tenant: str = "acme") -> dict[str, str]:
     """What admin-service's RagServiceClient sends: a service token plus the MDC request id."""
-    return {
-        "X-Request-Id": "admin-req-9",
-        "X-Tenant-Id": tenant,
-        "X-Internal-Service-Token": compute_service_token(tenant, SECRET),
-    }
+    return service_headers(tenant) | {"X-Request-Id": "admin-req-9"}
 
 
 def _internal_operations() -> list[tuple[str, str]]:
@@ -97,10 +91,18 @@ class TestInternalRoutesRequireToken:
         assert response.status_code == 403
 
     @pytest.mark.parametrize(("method", "path"), _internal_operations())
-    def test_refuses_a_service_token_signed_for_another_tenant(
+    def test_refuses_a_service_token_signed_for_another_backend(
         self, client: TestClient, method: str, path: str
     ) -> None:
-        headers = _admin_service_headers("victim") | {"X-Tenant-Id": "acme"}
+        headers = ADMIN_SERVICE.headers(audience="document-service", tenant_id="acme")
+        response = client.request(method, _concrete(path), headers=headers)
+        assert response.status_code == 403
+
+    @pytest.mark.parametrize(("method", "path"), _internal_operations())
+    def test_refuses_a_service_this_backend_was_not_given_a_key_for(
+        self, client: TestClient, method: str, path: str
+    ) -> None:
+        headers = TestService("data-loader").headers(audience=AUDIENCE, tenant_id="acme")
         response = client.request(method, _concrete(path), headers=headers)
         assert response.status_code == 403
 
@@ -127,24 +129,48 @@ class TestDeleteTenantConversations:
         assert response.status_code == 200
         assert response.json() == {"deleted": 3, "tenant_id": "acme"}
 
-    def test_refuses_the_raw_secret_as_a_token(self, client: TestClient) -> None:
+    def test_refuses_text_that_is_not_a_token(self, client: TestClient) -> None:
         session_factory = self._patched_session(rowcount=3)
         with patch("src.db.SessionLocal", session_factory):
             response = client.delete(
                 "/internal/conversations/tenant",
-                headers={"X-Tenant-Id": "acme", "X-Internal-Service-Token": SECRET},
+                headers={"X-Tenant-Id": "acme", "X-Internal-Service-Token": "admin-service"},
             )
 
         assert response.status_code == 403
         session_factory.assert_not_called()
 
-    def test_refuses_a_service_token_for_another_tenant(self, client: TestClient) -> None:
-        session_factory = self._patched_session(rowcount=3)
-        headers = _admin_service_headers("victim") | {"X-Tenant-Id": "acme"}
-        with patch("src.db.SessionLocal", session_factory):
+    def test_deletes_for_the_signed_tenant_whatever_the_tenant_header_says(
+        self, client: TestClient
+    ) -> None:
+        headers = _admin_service_headers("acme") | {"X-Tenant-Id": "victim"}
+        with patch("src.db.SessionLocal", self._patched_session(rowcount=1)):
             response = client.delete("/internal/conversations/tenant", headers=headers)
 
+        assert response.status_code == 200
+        assert response.json() == {"deleted": 1, "tenant_id": "acme"}
+
+    def test_refuses_another_backend_even_when_its_key_is_trusted(
+        self, client: TestClient
+    ) -> None:
+        # A later change that lets another service call rag-service must not open this route.
+        loader = TestService("data-loader")
+        app.state.settings = app.state.settings.model_copy(
+            update={
+                "internal_service_public_keys": (
+                    f"{ADMIN_SERVICE.public_keys_entry};{loader.public_keys_entry}"
+                )
+            }
+        )
+        session_factory = self._patched_session(rowcount=3)
+        with patch("src.db.SessionLocal", session_factory):
+            response = client.delete(
+                "/internal/conversations/tenant",
+                headers=loader.headers(audience=AUDIENCE, tenant_id="acme"),
+            )
+
         assert response.status_code == 403
+        assert response.json()["error"]["code"] == "SERVICE_CALLER_REQUIRED"
         session_factory.assert_not_called()
 
     @pytest.mark.parametrize("role", ["tenant_user", "tenant_admin", "platform_admin"])
@@ -273,8 +299,8 @@ class TestGlobalModelProfilesCache:
 
 
 def _no_tenant_service_headers() -> dict[str, str]:
-    """A valid service token over an empty tenant, and no X-Tenant-Id."""
-    return {"X-Internal-Service-Token": compute_service_token("", SECRET)}
+    """A valid service token that names no tenant."""
+    return service_headers("")
 
 
 _TENANT_ROUTES = [
@@ -395,8 +421,8 @@ class TestNoTenantNoDefault:
 
         assert client.get("/conversations", headers=headers).status_code == 403
 
-    def test_refuses_the_retired_gateway_form_hmac(self, client: TestClient) -> None:
-        token = hmac.new(SECRET.encode(), b"req-1:acme:u7", hashlib.sha256).hexdigest()
+    def test_refuses_the_retired_hmac_tokens(self, client: TestClient) -> None:
+        token = hmac.new(b"the-retired-shared-secret", b":acme:", hashlib.sha256).hexdigest()
         headers = {
             "X-Request-Id": "req-1",
             "X-Tenant-Id": "acme",

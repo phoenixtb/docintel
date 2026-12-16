@@ -50,7 +50,6 @@ def _make_settings(**overrides) -> Settings:
         "LLM_API_KEY": "none",
         "LLM_MODEL": "test-model",
         "LLM_EMBED_MODEL": "test-embed",
-        "INTERNAL_GATEWAY_SECRET": "test-secret",
         "RAG_CACHE_REPLAY_CHUNK_CHARS": "24",
         "RAG_CACHE_REPLAY_CHUNK_DELAY_MS": "0",  # instant in tests
         **{k.upper(): str(v) for k, v in overrides.items()},

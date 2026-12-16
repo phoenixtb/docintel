@@ -244,7 +244,7 @@ class InternalIdentityVerifierTest {
     fun `refuses text that is not a token, and an oversized header`() {
         assertRefused("not-a-token", "not a signed JWT")
         assertRefused("", "not a signed JWT")
-        assertRefused("a".repeat(InternalIdentityVerifier.MAX_TOKEN_LENGTH + 1), "token too long")
+        assertRefused("a".repeat(SignedTokenChecks.MAX_TOKEN_LENGTH + 1), "token too long")
     }
 
     // ---- Contract vectors: the same tokens every signer and verifier is tested against --------

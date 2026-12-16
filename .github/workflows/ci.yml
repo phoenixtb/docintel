@@ -157,6 +157,9 @@ jobs:
       - name: Internal identity wiring (who holds which key, route audiences)
         run: uv run --no-project --with pytest --with pyyaml pytest -v tests/scripts/test_internal_identity_wiring.py
 
+      - name: Operator service token (seed script, integration harness)
+        run: uv run --no-project --with pytest --with 'pyjwt[crypto]' pytest -v tests/scripts/test_service_token.py
+
       - name: Compose network membership
         run: uv run --no-project --with pytest --with pyyaml pytest -v tests/scripts/test_compose_networks.py
 

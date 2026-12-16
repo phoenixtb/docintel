@@ -14,7 +14,6 @@ import com.docintel.admin.dto.SystemStats
 import com.docintel.admin.dto.TenantSettings
 import com.docintel.admin.dto.TenantUsage
 import com.docintel.admin.dto.UserPreferences
-import com.docintel.admin.filter.HmacUtils
 import com.docintel.admin.service.ActiveModelsService
 import com.docintel.admin.service.AnalyticsServiceClient
 import com.docintel.admin.service.CacheService
@@ -28,7 +27,7 @@ import com.docintel.admin.service.RoleGrantTarget
 import com.docintel.admin.service.StatsService
 import com.docintel.admin.service.UserPreferencesService
 import com.docintel.admin.service.ZitadelService
-import com.docintel.admin.support.TEST_SECRET
+import com.docintel.admin.support.TestServices
 import com.docintel.admin.support.asGatewayUser
 import com.docintel.admin.support.asService
 import com.docintel.admin.tenant.PlatformOnly
@@ -122,10 +121,9 @@ enum class TestCaller(val tenantId: String, val role: String, val viaGateway: Bo
     TENANT_USER_OF_A("tenant-a", "tenant_user", viaGateway = true),
 
     /**
-     * A service token for tenant A beside a role header that claims platform_admin. Nothing
-     * signs the header, so it is not read: the service has tenant A, the role tenant_user
-     * and no user. Tenant routes of A stay open to it; which role may do what there is OPA's
-     * decision at the gateway, which a service call does not pass.
+     * Another backend with a well-formed service token for tenant A, beside headers that
+     * claim platform_admin. No backend calls admin-service, so it holds no backend's key and
+     * refuses the token on every route.
      */
     SERVICE_FOR_A("tenant-a", "platform_admin", viaGateway = false),
 }
@@ -137,8 +135,8 @@ enum class Expectation(val status: Int?, val code: String?) {
     SCOPE(403, "TENANT_SCOPE_VIOLATION"),
     ROLE(403, "ROLE_ASSIGNMENT_FORBIDDEN"),
 
-    /** The route acts for a user and the caller has none. */
-    NO_USER(403, "USER_IDENTITY_MISSING"),
+    /** The credential itself is refused; no handler runs. */
+    REFUSED(403, "FORBIDDEN"),
 }
 
 /**
@@ -177,37 +175,37 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
             val platform = Expectation.PLATFORM
             val scope = Expectation.SCOPE
             val role = Expectation.ROLE
-            val noUser = Expectation.NO_USER
+            val refused = Expectation.REFUSED
             // route                                   platform_admin  tenant_admin A  tenant_admin B  tenant_user A  service A
             val rows = listOf(
-                row(AdminRoute.HEALTH,                   ok,            ok,             ok,             ok,            ok),
-                row(AdminRoute.SYSTEM_STATS,             ok,            platform,       platform,       platform,      platform),
-                row(AdminRoute.CACHE_STATS,              ok,            ok,             ok,             ok,            ok),
-                row(AdminRoute.CLEAR_ALL_CACHE,          ok,            platform,       platform,       platform,      platform),
-                row(AdminRoute.CLEAR_TENANT_CACHE,       ok,            ok,             scope,          ok,            ok),
-                row(AdminRoute.LIST_TENANTS,             ok,            platform,       platform,       platform,      platform),
-                row(AdminRoute.CREATE_TENANT,            ok,            platform,       platform,       platform,      platform),
-                row(AdminRoute.GET_USAGE,                ok,            ok,             scope,          ok,            ok),
-                row(AdminRoute.UPDATE_TENANT,            ok,            platform,       platform,       platform,      platform),
-                row(AdminRoute.DELETE_TENANT,            ok,            platform,       platform,       platform,      platform),
-                row(AdminRoute.LIST_USERS,               ok,            ok,             scope,          ok,            ok),
-                row(AdminRoute.ASSIGN_ROLE,              ok,            ok,             scope,          role,          role),
-                row(AdminRoute.GET_PLATFORM_SETTINGS,    ok,            platform,       platform,       platform,      platform),
-                row(AdminRoute.UPDATE_PLATFORM_SETTINGS, ok,            platform,       platform,       platform,      platform),
-                row(AdminRoute.GET_TENANT_SETTINGS,      ok,            ok,             scope,          ok,            ok),
-                row(AdminRoute.UPDATE_TENANT_SETTINGS,   ok,            ok,             scope,          ok,            ok),
-                row(AdminRoute.GET_PREFERENCES,          ok,            ok,             ok,             ok,            noUser),
-                row(AdminRoute.UPDATE_PREFERENCES,       ok,            ok,             ok,             ok,            noUser),
-                row(AdminRoute.LIST_PLATFORM_PROFILES,   ok,            platform,       platform,       platform,      platform),
-                row(AdminRoute.CREATE_PLATFORM_PROFILE,  ok,            platform,       platform,       platform,      platform),
-                row(AdminRoute.UPDATE_PLATFORM_PROFILE,  ok,            platform,       platform,       platform,      platform),
-                row(AdminRoute.DELETE_PLATFORM_PROFILE,  ok,            platform,       platform,       platform,      platform),
-                row(AdminRoute.LIST_TENANT_PROFILES,     ok,            ok,             scope,          ok,            ok),
-                row(AdminRoute.CREATE_TENANT_PROFILE,    ok,            ok,             scope,          ok,            ok),
-                row(AdminRoute.UPDATE_TENANT_PROFILE,    ok,            ok,             scope,          ok,            ok),
-                row(AdminRoute.DELETE_TENANT_PROFILE,    ok,            ok,             scope,          ok,            ok),
-                row(AdminRoute.SEED_TENANT_PROFILES,     ok,            ok,             scope,          ok,            ok),
-                row(AdminRoute.ACTIVE_MODELS,            ok,            ok,             ok,             ok,            ok),
+                row(AdminRoute.HEALTH,                   ok,            ok,             ok,             ok,            refused),
+                row(AdminRoute.SYSTEM_STATS,             ok,            platform,       platform,       platform,      refused),
+                row(AdminRoute.CACHE_STATS,              ok,            ok,             ok,             ok,            refused),
+                row(AdminRoute.CLEAR_ALL_CACHE,          ok,            platform,       platform,       platform,      refused),
+                row(AdminRoute.CLEAR_TENANT_CACHE,       ok,            ok,             scope,          ok,            refused),
+                row(AdminRoute.LIST_TENANTS,             ok,            platform,       platform,       platform,      refused),
+                row(AdminRoute.CREATE_TENANT,            ok,            platform,       platform,       platform,      refused),
+                row(AdminRoute.GET_USAGE,                ok,            ok,             scope,          ok,            refused),
+                row(AdminRoute.UPDATE_TENANT,            ok,            platform,       platform,       platform,      refused),
+                row(AdminRoute.DELETE_TENANT,            ok,            platform,       platform,       platform,      refused),
+                row(AdminRoute.LIST_USERS,               ok,            ok,             scope,          ok,            refused),
+                row(AdminRoute.ASSIGN_ROLE,              ok,            ok,             scope,          role,          refused),
+                row(AdminRoute.GET_PLATFORM_SETTINGS,    ok,            platform,       platform,       platform,      refused),
+                row(AdminRoute.UPDATE_PLATFORM_SETTINGS, ok,            platform,       platform,       platform,      refused),
+                row(AdminRoute.GET_TENANT_SETTINGS,      ok,            ok,             scope,          ok,            refused),
+                row(AdminRoute.UPDATE_TENANT_SETTINGS,   ok,            ok,             scope,          ok,            refused),
+                row(AdminRoute.GET_PREFERENCES,          ok,            ok,             ok,             ok,            refused),
+                row(AdminRoute.UPDATE_PREFERENCES,       ok,            ok,             ok,             ok,            refused),
+                row(AdminRoute.LIST_PLATFORM_PROFILES,   ok,            platform,       platform,       platform,      refused),
+                row(AdminRoute.CREATE_PLATFORM_PROFILE,  ok,            platform,       platform,       platform,      refused),
+                row(AdminRoute.UPDATE_PLATFORM_PROFILE,  ok,            platform,       platform,       platform,      refused),
+                row(AdminRoute.DELETE_PLATFORM_PROFILE,  ok,            platform,       platform,       platform,      refused),
+                row(AdminRoute.LIST_TENANT_PROFILES,     ok,            ok,             scope,          ok,            refused),
+                row(AdminRoute.CREATE_TENANT_PROFILE,    ok,            ok,             scope,          ok,            refused),
+                row(AdminRoute.UPDATE_TENANT_PROFILE,    ok,            ok,             scope,          ok,            refused),
+                row(AdminRoute.DELETE_TENANT_PROFILE,    ok,            ok,             scope,          ok,            refused),
+                row(AdminRoute.SEED_TENANT_PROFILES,     ok,            ok,             scope,          ok,            refused),
+                row(AdminRoute.ACTIVE_MODELS,            ok,            ok,             ok,             ok,            refused),
             )
             return rows.flatten()
         }
@@ -284,7 +282,7 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
         when (expected) {
             Expectation.PLATFORM, Expectation.SCOPE -> verify { serviceCollaborators() wasNot Called }
             Expectation.ROLE -> verify { zitadelService wasNot Called }
-            Expectation.NO_USER -> verify { userPreferencesService wasNot Called }
+            Expectation.REFUSED -> verify { serviceCollaborators() wasNot Called }
             Expectation.OK -> Unit
         }
     }
@@ -327,6 +325,21 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
 
     // ---- Tenant identity -------------------------------------------------------------------
 
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = ["GET", "PATCH"])
+    fun `a gateway token without a user cannot read or change preferences`(method: String) {
+        // A machine token has no `sub`; preferences belong to a user.
+        mockMvc.perform(
+            MockMvcRequestBuilders.request(HttpMethod.valueOf(method), "/internal/users/me/preferences")
+                .asGatewayUser("tenant-a", "tenant_user", userId = null)
+                .contentType("application/json").content("""{"thinkingMode":true}""")
+        )
+            .andExpect(status().isForbidden)
+            .andExpect(jsonPath("$.error.code").value("USER_IDENTITY_MISSING"))
+
+        verify { userPreferencesService wasNot Called }
+    }
+
     @ParameterizedTest(name = "tenant claim = \"{0}\"")
     @ValueSource(strings = ["", "   "])
     fun `a gateway request with a blank tenant is refused before any handler runs`(blankTenant: String) {
@@ -338,13 +351,14 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
     }
 
     @Test
-    fun `a service request without a tenant header is refused before any handler runs`() {
-        mockMvc.perform(
-            MockMvcRequestBuilders.get("/internal/health")
-                .header("X-Internal-Service-Token", HmacUtils.compute("::", TEST_SECRET))
-        )
-            .andExpect(status().isForbidden)
-            .andExpect(jsonPath("$.error.code").value("TENANT_IDENTITY_MISSING"))
+    fun `a service token is refused whichever backend signed it and whatever tenant it names`() {
+        for (service in TestServices.keys.keys) {
+            for (tenant in listOf("tenant-a", null)) {
+                mockMvc.perform(MockMvcRequestBuilders.get("/internal/health").asService(tenant, service))
+                    .andExpect(status().isForbidden)
+                    .andExpect(jsonPath("$.error.code").value("FORBIDDEN"))
+            }
+        }
 
         verify { serviceCollaborators() wasNot Called }
     }
@@ -391,14 +405,6 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
     }
 
     @Test
-    fun `cache stats are counted for the signed tenant for a service that claims platform_admin`() {
-        mockMvc.perform(request(HttpMethod.GET, "/internal/cache/stats", TestCaller.SERVICE_FOR_A, null))
-            .andExpect(status().isOk)
-
-        verify(exactly = 1) { cacheService.getCacheStats(CacheStatsScope.OneTenant("tenant-a")) }
-    }
-
-    @Test
     fun `system stats count the whole cache for a platform admin`() {
         mockMvc.perform(request(HttpMethod.GET, "/internal/stats", TestCaller.PLATFORM_ADMIN, null))
             .andExpect(status().isOk)
@@ -428,15 +434,6 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
                 .asGatewayUser("tenant-a", "tenant_admin")
                 .header("X-Tenant-Id", "tenant-b")
         )
-            .andExpect(status().isForbidden)
-            .andExpect(jsonPath("$.error.code").value("TENANT_SCOPE_VIOLATION"))
-
-        verify { platformSettingsService wasNot Called }
-    }
-
-    @Test
-    fun `a service for one tenant cannot reach another by claiming platform_admin in a header`() {
-        mockMvc.perform(request(HttpMethod.GET, "/internal/tenants/tenant-b/settings", TestCaller.SERVICE_FOR_A, null))
             .andExpect(status().isForbidden)
             .andExpect(jsonPath("$.error.code").value("TENANT_SCOPE_VIOLATION"))
 
@@ -534,8 +531,11 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
         MockMvcRequestBuilders.request(method, path)
             .let {
                 if (caller.viaGateway) it.asGatewayUser(caller.tenantId, caller.role, userId = "caller-${caller.name.lowercase()}")
-                // Neither header is signed by the service token; admin-service must not read them.
-                else it.asService(caller.tenantId, caller.role).header("X-User-Id", "user-of-service")
+                // The headers are what a caller hoping to be read as an admin would add.
+                else it.asService(caller.tenantId)
+                    .header("X-User-Role", caller.role)
+                    .header("X-User-Id", "user-of-service")
+                    .header("X-Tenant-Id", caller.tenantId)
             }
             .apply { if (body != null) contentType("application/json").content(body) }
 

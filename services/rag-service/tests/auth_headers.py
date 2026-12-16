@@ -1,12 +1,13 @@
 """Authenticated request headers for tests: the gateway's and another backend's."""
 
-from docintel_common.identity_testing import TestGateway
-from docintel_common.internal_auth import compute_service_token
+from docintel_common.identity_testing import TestGateway, TestService
 
 AUDIENCE = "rag-service"
 
 # Stands in for the gateway; fixtures configure its public key in Settings.
 GATEWAY = TestGateway()
+# Stands in for the one backend that calls rag-service; fixtures configure its public key.
+ADMIN_SERVICE = TestService("admin-service")
 
 
 def gateway_headers(
@@ -30,9 +31,6 @@ def gateway_headers(
     )
 
 
-def service_headers(tenant: str, secret: str) -> dict[str, str]:
-    """Headers as another backend sends them: the service token over the tenant alone."""
-    headers = {"X-Internal-Service-Token": compute_service_token(tenant, secret)}
-    if tenant:
-        headers["X-Tenant-Id"] = tenant
-    return headers
+def service_headers(tenant: str) -> dict[str, str]:
+    """Headers as admin-service sends them: the token it signs for rag-service and a tenant."""
+    return ADMIN_SERVICE.headers(audience=AUDIENCE, tenant_id=tenant)

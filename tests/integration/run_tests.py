@@ -197,52 +197,35 @@ def acquire_token(
 # E2E test environment — setup and teardown
 #
 # setup_e2e_environment: seeds test datasets into the e2e tenant via data-loader
-#   (direct, port 8002 — requires INTERNAL_GATEWAY_SECRET for the service token).
+#   (direct, port 8002 — signed as the operator with SERVICE_KEY_OPERATOR).
 # teardown_e2e_environment: deletes ALL documents from the e2e tenant via the
 #   gateway's DELETE /api/v1/documents/all endpoint. Called in a try/finally so
 #   it always runs even when tests fail or are interrupted.
 # =============================================================================
 
-import hashlib as _hashlib
-import hmac as _hmac
+import subprocess as _subprocess
+
+_SERVICE_TOKEN_SCRIPT = os.path.realpath(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts/lib/service_token.py")
+)
 
 
-def _load_internal_secret() -> str:
-    """Load INTERNAL_GATEWAY_SECRET from .env relative to the project root."""
-    project_root = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../.."))
-    env_file = os.path.join(project_root, ".env")
-    if not os.path.exists(env_file):
-        # Fall back to environment variable (e.g. when sourced externally)
-        secret = os.environ.get("INTERNAL_GATEWAY_SECRET", "")
-        if secret:
-            return secret
-        print(
-            "ERROR: INTERNAL_GATEWAY_SECRET not found.\n"
-            f"  Expected .env at: {env_file}\n"
-            "  Or set INTERNAL_GATEWAY_SECRET environment variable.\n",
-            file=sys.stderr,
-        )
+def _operator_headers(tenant_id: str) -> dict[str, str]:
+    """
+    Headers of one direct call to data-loader: a service token signed as the operator
+    (docs/contracts/internal-auth.md). The token is valid for a minute, so every request
+    gets its own. The signer reads SERVICE_KEY_OPERATOR from the environment or .env.
+    """
+    result = _subprocess.run(
+        [sys.executable, _SERVICE_TOKEN_SCRIPT, "data-loader", tenant_id],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        print(f"ERROR: could not sign the operator's service token.\n  {result.stderr.strip()}\n", file=sys.stderr)
         sys.exit(1)
-    with open(env_file) as f:
-        for line in f:
-            line = line.strip()
-            if line.startswith("INTERNAL_GATEWAY_SECRET="):
-                return line.split("=", 1)[1].strip().strip('"').strip("'")
-    secret = os.environ.get("INTERNAL_GATEWAY_SECRET", "")
-    if not secret:
-        print("ERROR: INTERNAL_GATEWAY_SECRET not set in .env or environment.\n", file=sys.stderr)
-        sys.exit(1)
-    return secret
-
-
-def _hmac_token(request_id: str, tenant_id: str, user_id: str, secret: str) -> str:
-    msg = f"{request_id}:{tenant_id}:{user_id}".encode()
-    return _hmac.new(secret.encode(), msg, _hmac.new.__class__.__mro__[-1]).hexdigest()  # type: ignore[attr-defined]
-
-
-def _compute_hmac(request_id: str, tenant_id: str, user_id: str, secret: str) -> str:
-    msg = f"{request_id}:{tenant_id}:{user_id}".encode()
-    return _hmac.new(secret.encode(), msg, _hashlib.sha256).hexdigest()
+    return {"X-Internal-Service-Token": result.stdout.strip()}
 
 
 def _ensure_tenant_exists(base_url: str, tenant_id: str, bearer_token: str) -> None:
@@ -293,15 +276,10 @@ def _load_one_dataset(
     (see queries.yaml config.seed_samples) without touching data-loader itself.
     """
     print(f"Setup: seeding '{dataset_key}' (samples={samples}) into e2e tenant …")
-    # data-loader requires an internal token; the service-style one covers the tenant alone.
-    auth_headers = {
-        "X-Tenant-Id": tenant_id,
-        "X-Internal-Service-Token": _compute_hmac("", tenant_id, "", _load_internal_secret()),
-    }
     try:
         resp = httpx.post(
             f"{data_loader_url}/datasets/load",
-            headers={"Content-Type": "application/json", **auth_headers},
+            headers={"Content-Type": "application/json", **_operator_headers(tenant_id)},
             json={"datasets": [dataset_key], "samples_per_dataset": samples},
             timeout=30,
         )
@@ -326,7 +304,7 @@ def _load_one_dataset(
         with client.stream(
             "GET",
             f"{data_loader_url}/datasets/load/{job_id}/progress",
-            headers=auth_headers,
+            headers=_operator_headers(tenant_id),
         ) as stream:
             total_docs = 0
             done_docs = 0
@@ -383,8 +361,7 @@ def setup_e2e_environment(
 
     Dataset loading moved from ingestion-service (/ingest/dataset/*) to
     data-loader (/datasets/*) as part of the Phase 1 pipeline redesign.
-    data-loader calls carry the service-style X-Internal-Service-Token
-    (HMAC of ":{tenant}:" with INTERNAL_GATEWAY_SECRET from .env or the environment).
+    data-loader calls carry a service token signed as the operator (_operator_headers).
 
     seed_samples: per-dataset sample counts (see queries.yaml config.seed_samples,
     G1). Falls back to DEFAULT_SEED_SAMPLES (5 each — the pre-G1 behavior) when

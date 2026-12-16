@@ -36,6 +36,8 @@ from docintel_common.internal_auth import (
     VerifiedCaller,
     authenticate_request,
     load_identity_public_keys,
+    load_service_private_key,
+    load_service_public_keys,
 )
 from docintel_common.messaging import RedisStreamBus, TOPIC_INGESTION_COMPLETE
 from docintel_common.security import CLASSIFICATION_ORDER, Classification, DocumentACL
@@ -69,6 +71,8 @@ async def lifespan(app: FastAPI):
     logger.info("Ingestion service starting up")
     # Fail at startup, not on the first request, when the gateway's key is missing or unusable.
     load_identity_public_keys(get_settings().internal_identity_public_keys)
+    load_service_public_keys(get_settings().internal_service_public_keys)
+    load_service_private_key(get_settings().internal_service_private_key)
     app.state.job_registry = _job_registry
 
     # Haystack emits "Warming up component X..." on every Pipeline.run(), even when
@@ -165,7 +169,7 @@ async def require_internal_token(request: Request) -> VerifiedCaller:
             request.headers,
             audience=IDENTITY_AUDIENCE,
             public_keys=load_identity_public_keys(settings.internal_identity_public_keys),
-            secret=settings.internal_gateway_secret,
+            service_keys=load_service_public_keys(settings.internal_service_public_keys),
         )
     except ValueError as e:
         logger.error("Identity public keys are unusable; rejecting all requests: %s", e)

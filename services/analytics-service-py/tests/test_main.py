@@ -12,8 +12,14 @@ from unittest.mock import MagicMock, patch
 
 from src.config import get_settings
 from src.main import app
-from docintel_common.identity_testing import TestGateway
-from tests.auth_headers import AUDIENCE, GATEWAY, TEST_SECRET, gateway_headers, service_headers
+from docintel_common.identity_testing import TestGateway, TestService
+from tests.auth_headers import (
+    ADMIN_SERVICE,
+    AUDIENCE,
+    GATEWAY,
+    gateway_headers,
+    service_headers,
+)
 
 # Every aggregate read; each one scopes through _resolve_tenant.
 READ_PATHS = sorted(
@@ -25,7 +31,7 @@ READ_PATHS = sorted(
 
 @pytest.fixture(autouse=True)
 def internal_secret(monkeypatch):
-    monkeypatch.setenv("INTERNAL_GATEWAY_SECRET", TEST_SECRET)
+    monkeypatch.setenv("INTERNAL_SERVICE_PUBLIC_KEYS", ADMIN_SERVICE.public_keys_entry)
     monkeypatch.setenv("INTERNAL_IDENTITY_PUBLIC_KEYS", GATEWAY.public_keys_value)
     get_settings.cache_clear()
     yield
@@ -609,9 +615,36 @@ class TestInternalToken:
         resp = client.get("/analytics/usage", headers=headers)
         assert resp.status_code == 403
 
-    def test_rejects_a_service_token_replayed_for_another_tenant(self, client, mock_clickhouse):
+    def test_a_tenant_header_beside_a_service_token_does_not_move_the_caller(
+        self, client, mock_clickhouse
+    ):
+        result = MagicMock()
+        result.first_row = (0, 0, 0.0, 0.0, 0.0)
+        mock_clickhouse.query.return_value = result
         headers = service_headers("alpha") | {"X-Tenant-Id": "beta"}
+        resp = client.get("/analytics/queries/summary", headers=headers)
+        assert resp.status_code == 200
+        assert mock_clickhouse.query.call_args.kwargs.get("parameters") == {"tenant_id": "alpha"}
+
+    def test_rejects_a_service_token_signed_for_another_backend(self, client, mock_clickhouse):
+        headers = ADMIN_SERVICE.headers(audience="rag-service", tenant_id="alpha")
         resp = client.get("/analytics/usage", headers=headers)
+        assert resp.status_code == 403
+        mock_clickhouse.query.assert_not_called()
+
+    def test_rejects_a_service_this_backend_was_not_given_a_key_for(self, client, mock_clickhouse):
+        stranger = TestService("data-loader")
+        resp = client.get(
+            "/analytics/usage", headers=stranger.headers(audience=AUDIENCE, tenant_id="alpha")
+        )
+        assert resp.status_code == 403
+        mock_clickhouse.query.assert_not_called()
+
+    def test_rejects_a_trusted_key_signing_as_another_service(self, client, mock_clickhouse):
+        impostor = TestService("document-service", private_key=ADMIN_SERVICE.private_key)
+        resp = client.get(
+            "/analytics/usage", headers=impostor.headers(audience=AUDIENCE, tenant_id="alpha")
+        )
         assert resp.status_code == 403
 
     def test_rejects_an_identity_token_issued_for_another_service(self, client, mock_clickhouse):
@@ -632,8 +665,8 @@ class TestInternalToken:
         resp = client.get("/analytics/usage", headers=headers)
         assert resp.status_code == 403
 
-    def test_rejects_the_retired_gateway_form_hmac(self, client, mock_clickhouse):
-        token = hmac.new(TEST_SECRET.encode(), b"req-1:alpha:u1", hashlib.sha256).hexdigest()
+    def test_rejects_the_retired_hmac_tokens(self, client, mock_clickhouse):
+        token = hmac.new(b"the-retired-shared-secret", b":alpha:", hashlib.sha256).hexdigest()
         headers = {
             "X-Request-Id": "req-1",
             "X-Tenant-Id": "alpha",
@@ -678,10 +711,10 @@ class TestInternalToken:
         resp = client.get("/analytics/usage", headers=headers)
         assert resp.status_code == 200
 
-    def test_rejects_every_service_token_when_no_secret_is_configured(
+    def test_rejects_every_service_token_when_no_service_is_trusted(
         self, client, mock_clickhouse, monkeypatch
     ):
-        monkeypatch.setenv("INTERNAL_GATEWAY_SECRET", "")
+        monkeypatch.setenv("INTERNAL_SERVICE_PUBLIC_KEYS", "")
         get_settings.cache_clear()
         resp = client.get("/analytics/usage", headers=service_headers("alpha"))
         assert resp.status_code == 403

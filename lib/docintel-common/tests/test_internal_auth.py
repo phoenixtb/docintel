@@ -10,7 +10,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
-from docintel_common.identity_testing import TestGateway
+from docintel_common.identity_testing import TestGateway, TestService
 from docintel_common.internal_auth import (
     LEAST_PRIVILEGED_ROLE,
     MAX_TOKEN_LENGTH,
@@ -18,13 +18,14 @@ from docintel_common.internal_auth import (
     CallerRefused,
     VerifiedCaller,
     authenticate_request,
-    compute_service_token,
     load_identity_public_keys,
+    load_service_private_key,
+    load_service_public_keys,
+    sign_service_token,
     verify_identity_token,
     verify_service_token,
 )
 
-SECRET = "test-secret"
 AUDIENCE = "rag-service"
 NOW = 1_768_471_200.0  # 2026-01-15T10:00:00Z
 
@@ -365,62 +366,295 @@ def test_refuses_to_load_a_key_of_another_kind():
 
 # ---- Service token ----------------------------------------------------------------------
 
-
-def test_service_token_verifies_for_its_own_tenant():
-    assert verify_service_token(compute_service_token("acme", SECRET), "acme", SECRET)
-
-
-def test_service_token_is_refused_for_another_tenant():
-    assert not verify_service_token(compute_service_token("acme", SECRET), "victim", SECRET)
+ADMIN = TestService("admin-service")
+LOADER = TestService("data-loader")
+STRANGER = TestService("ingestion-service")
+SERVICE_KEYS = load_service_public_keys(f"{ADMIN.public_keys_entry};{LOADER.public_keys_entry}")
 
 
-def test_service_token_signed_with_another_secret_is_refused():
-    assert not verify_service_token(compute_service_token("acme", "other"), "acme", SECRET)
+def verify_service(token: str, *, keys=SERVICE_KEYS, now: float = NOW) -> VerifiedCaller:
+    return verify_service_token(token, audience=AUDIENCE, service_keys=keys, now=now)
 
 
-def test_tampered_service_token_is_refused():
-    token = compute_service_token("acme", SECRET)
-    tampered = token[:-1] + ("0" if token[-1] != "0" else "1")
-
-    assert not verify_service_token(tampered, "acme", SECRET)
-
-
-def test_service_token_for_a_tenant_id_containing_the_separator_is_refused():
-    assert not verify_service_token(compute_service_token("a:b", SECRET), "a:b", SECRET)
+def service_refusal(token: str, **kwargs) -> str:
+    with pytest.raises(CallerRefused) as refused:
+        verify_service(token, **kwargs)
+    return refused.value.reason
 
 
-def test_empty_token_or_secret_is_refused():
-    assert not verify_service_token("", "acme", SECRET)
-    assert not verify_service_token(compute_service_token("acme", ""), "acme", "")
+def service_claims(service: TestService = ADMIN, **overrides) -> dict:
+    return {
+        "iss": service.name,
+        "aud": AUDIENCE,
+        "tenant": "acme",
+        "iat": int(NOW),
+        "exp": int(NOW) + 60,
+    } | overrides
 
 
-def test_non_ascii_service_token_is_refused_without_raising():
-    assert not verify_service_token("tökén", "acme", SECRET)
+def test_a_service_token_yields_the_tenant_and_the_service_that_signed_it():
+    token = ADMIN.token(audience=AUDIENCE, tenant_id="acme", now=NOW)
+
+    assert verify_service(token) == VerifiedCaller(
+        kind=CallerKind.SERVICE, tenant_id="acme", service="admin-service"
+    )
 
 
-def test_service_token_is_hmac_sha256_over_the_tenant_between_two_colons():
-    # The wire format document-service and admin-service compute in Kotlin (HmacUtils).
+def test_a_service_caller_has_no_user_and_the_least_privileged_role():
+    caller = verify_service(
+        ADMIN.sign(service_claims(sub="u7", role="platform_admin", roles=["x"]))
+    )
+
+    assert (caller.user_id, caller.role, caller.roles) == ("", LEAST_PRIVILEGED_ROLE, ())
+
+
+def test_a_service_token_is_valid_for_sixty_seconds():
+    token = sign_service_token(
+        issuer="admin-service",
+        audience=AUDIENCE,
+        tenant_id="acme",
+        private_key=ADMIN.private_key,
+        now=NOW,
+    )
+    payload = jwt.decode(token, options={"verify_signature": False})
+
+    assert jwt.get_unverified_header(token) == {"alg": "ES256", "typ": "docintel-service+jwt"}
+    assert payload == {
+        "iss": "admin-service",
+        "aud": AUDIENCE,
+        "tenant": "acme",
+        "iat": int(NOW),
+        "exp": int(NOW) + 60,
+    }
+    assert service_refusal(token, now=NOW + 66) == "expired"
+
+
+def test_a_service_token_without_a_tenant_is_a_caller_without_a_tenant():
+    assert verify_service(ADMIN.token(audience=AUDIENCE, tenant_id="", now=NOW)).tenant_id == ""
+
+
+def test_refuses_a_service_this_backend_was_not_given_a_key_for():
+    token = STRANGER.token(audience=AUDIENCE, now=NOW)
+
+    assert service_refusal(token) == "signature matches no configured key"
+
+
+def test_refuses_a_service_that_signs_as_another():
+    # data-loader is trusted here, but only as data-loader.
+    forged = LOADER.sign(service_claims(ADMIN))
+
+    assert service_refusal(forged) == "issuer is not data-loader"
+
+
+def test_refuses_a_service_token_issued_for_another_backend():
+    token = ADMIN.token(audience="document-service", now=NOW)
+
+    assert service_refusal(token) == f"audience is not {AUDIENCE}"
+
+
+def test_refuses_an_expired_or_overlong_service_token():
+    assert service_refusal(ADMIN.token(audience=AUDIENCE, now=NOW - 66)) == "expired"
+    assert service_refusal(ADMIN.sign(service_claims(exp=int(NOW) + 301))) == (
+        "lifetime longer than 300s"
+    )
+
+
+def test_refuses_the_gateways_identity_token_as_a_service_token_and_the_reverse():
+    # Even a key trusted for both purposes could not turn one kind of token into the other.
+    gateway_as_service = load_service_public_keys(f"docintel-gateway={GATEWAY.public_keys_value}")
+    identity = GATEWAY.sign(claims())
+
+    assert service_refusal(identity, keys=gateway_as_service) == (
+        "token type is not docintel-service+jwt"
+    )
+    assert refusal(ADMIN.token(audience=AUDIENCE, now=NOW)) == (
+        "token type is not docintel-identity+jwt"
+    )
+
+
+def with_header(token: str, header_json: str) -> str:
+    """`token` under exactly this header text; its signature is not what refuses it."""
+    header = base64.urlsafe_b64encode(header_json.encode()).rstrip(b"=").decode()
+    return header + token[token.index(".") :]
+
+
+def test_refuses_a_header_that_names_the_token_type_twice():
+    # PyJWT would read the last `typ`; the Kotlin verifiers' parser refuses the header.
+    twice = '{"alg":"ES256","typ":"docintel-identity+jwt","typ":"docintel-service+jwt"}'
+    token = with_header(ADMIN.token(audience=AUDIENCE, now=NOW), twice)
+
+    assert service_refusal(token) == "not a signed JWT"
+    assert refusal(with_header(GATEWAY.sign(claims()), twice[:-1] + ',"alg":"ES256"}')) == (
+        "not a signed JWT"
+    )
+
+
+@pytest.mark.parametrize("crit", ['["exp"]', "[]", '""', "0", "false", "null", "{}"])
+def test_refuses_a_header_with_critical_parameters_whatever_their_value(crit):
+    header = '{"alg":"ES256","typ":"docintel-service+jwt","crit":' + crit + "}"
+
+    assert service_refusal(with_header(ADMIN.token(audience=AUDIENCE, now=NOW), header)) == (
+        "critical header parameters"
+    )
+
+
+def test_the_signer_leaves_out_a_tenant_that_is_only_spaces():
+    token = sign_service_token(
+        issuer="admin-service",
+        audience=AUDIENCE,
+        tenant_id="  ",
+        private_key=ADMIN.private_key,
+        now=NOW,
+    )
+
+    assert "tenant" not in jwt.decode(token, options={"verify_signature": False})
+
+
+def test_refuses_every_service_token_when_no_service_is_trusted():
+    token = ADMIN.token(audience=AUDIENCE, now=NOW)
+
+    assert service_refusal(token, keys=load_service_public_keys("")) == (
+        "this service accepts no service callers"
+    )
+
+
+def test_refuses_the_retired_hmac_token():
     import hashlib
     import hmac
 
-    expected = hmac.new(SECRET.encode(), b":acme:", hashlib.sha256).hexdigest()
+    token = hmac.new(b"test-secret", b":acme:", hashlib.sha256).hexdigest()
 
-    assert compute_service_token("acme", SECRET) == expected
+    assert service_refusal(token) == "not a signed JWT"
+
+
+def test_accepts_either_key_of_a_service_while_it_rotates():
+    old, new = TestService("admin-service"), TestService("admin-service")
+    both = f"{old.public_keys_entry},{new.public_keys_entry.split('=', 1)[1]}"
+    keys = load_service_public_keys(both)
+
+    assert verify_service(old.token(audience=AUDIENCE, now=NOW), keys=keys).service == (
+        "admin-service"
+    )
+    assert verify_service(new.token(audience=AUDIENCE, now=NOW), keys=keys).service == (
+        "admin-service"
+    )
+
+
+@pytest.mark.parametrize("signer", ["kotlin", "python"])
+def test_verifies_the_service_contract_vector_whichever_library_signed_it(signer):
+    vector = VECTORS["service"]
+    keys = load_service_public_keys(f"{vector['issuer']}={vector['public_key']}")
+    token = vector["tokens"][signer]
+
+    caller = verify_service_token(
+        token, audience=vector["audience"], service_keys=keys, now=VECTORS["valid_at"]
+    )
+
+    assert caller == VerifiedCaller(
+        kind=CallerKind.SERVICE, tenant_id=vector["tenant"], service=vector["issuer"]
+    )
+    with pytest.raises(CallerRefused, match="expired"):
+        verify_service_token(
+            token, audience=vector["audience"], service_keys=keys, now=VECTORS["expired_at"]
+        )
+    with pytest.raises(CallerRefused, match="audience is not rag-service"):
+        verify_service_token(
+            token, audience="rag-service", service_keys=keys, now=VECTORS["valid_at"]
+        )
+
+
+def test_the_python_signer_produces_the_claims_of_the_service_contract_vector():
+    vector = VECTORS["service"]
+    signed = sign_service_token(
+        issuer=vector["issuer"],
+        audience=vector["audience"],
+        tenant_id=vector["tenant"],
+        private_key=ADMIN.private_key,
+        now=VECTORS["issued_at"],
+    )
+
+    for token in (vector["tokens"]["kotlin"], vector["tokens"]["python"]):
+        assert jwt.decode(signed, options={"verify_signature": False}) == jwt.decode(
+            token, options={"verify_signature": False}
+        )
+        assert jwt.get_unverified_header(signed) == {
+            k: jwt.get_unverified_header(token)[k] for k in ("alg", "typ")
+        }
+
+
+# ---- Service keys -----------------------------------------------------------------------
+
+
+def test_loads_the_trusted_services_ignoring_spaces_and_empty_entries():
+    keys = load_service_public_keys(f" {ADMIN.public_keys_entry} ; ;{LOADER.public_keys_entry};")
+
+    assert sorted(keys) == ["admin-service", "data-loader"]
+
+
+def test_an_empty_service_key_list_trusts_no_service():
+    assert dict(load_service_public_keys("")) == {}
+
+
+@pytest.mark.parametrize(
+    "value, message",
+    [
+        ("admin-service", "have the form issuer=key"),
+        ("=abc", "have the form issuer=key"),
+        ("admin-service=", "no key for admin-service"),
+        ("admin-service=not-base64!", "is not a base64 SPKI DER public key"),
+    ],
+)
+def test_refuses_a_malformed_service_key_list(value, message):
+    with pytest.raises(ValueError, match=message):
+        load_service_public_keys(value)
+
+
+def test_refuses_a_service_named_twice():
+    with pytest.raises(ValueError, match="names admin-service twice"):
+        load_service_public_keys(f"{ADMIN.public_keys_entry};{ADMIN.public_keys_entry}")
+
+
+def test_refuses_one_key_listed_for_two_services():
+    # The caller is named by whose key verified: the second service could never be reached.
+    key = ADMIN.public_keys_entry.split("=", 1)[1]
+
+    with pytest.raises(ValueError, match="lists one key for admin-service and data-loader"):
+        load_service_public_keys(f"admin-service={key};data-loader={key}")
+
+
+def test_loads_this_services_private_key():
+    key = load_service_private_key(ADMIN.private_key_value)
+
+    assert key.public_key().public_numbers() == ADMIN.private_key.public_key().public_numbers()
+
+
+def test_refuses_a_private_key_that_is_no_p256_key_without_quoting_it():
+    p384 = ec.generate_private_key(ec.SECP384R1()).private_bytes(
+        serialization.Encoding.DER,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+
+    with pytest.raises(ValueError, match="is not an EC P-256 key"):
+        load_service_private_key(base64.b64encode(p384).decode())
+    with pytest.raises(ValueError) as refused:
+        load_service_private_key("c2VjcmV0LW1hdGVyaWFs")
+    assert "c2VjcmV0" not in str(refused.value)
+    assert refused.value.__cause__ is None
 
 
 # ---- A request --------------------------------------------------------------------------
 
 
-def authenticate(headers: dict, *, secret: str = SECRET, now: float = NOW) -> VerifiedCaller:
+def authenticate(headers: dict, *, service_keys=SERVICE_KEYS, now: float = NOW) -> VerifiedCaller:
     return authenticate_request(
-        headers, audience=AUDIENCE, public_keys=KEYS, secret=secret, now=now
+        headers, audience=AUDIENCE, public_keys=KEYS, service_keys=service_keys, now=now
     )
 
 
 def service_headers(tenant_id: str = "acme") -> dict:
     return {
-        "X-Tenant-Id": tenant_id,
-        "X-Internal-Service-Token": compute_service_token(tenant_id, SECRET),
+        "X-Internal-Service-Token": ADMIN.token(audience=AUDIENCE, tenant_id=tenant_id, now=NOW)
     }
 
 
@@ -429,11 +663,12 @@ def test_a_request_with_the_gateways_token_is_a_gateway_caller_with_the_signed_i
 
     caller = authenticate({"X-Internal-Identity": token})
 
-    assert (caller.kind, caller.tenant_id, caller.user_id, caller.role) == (
+    assert (caller.kind, caller.tenant_id, caller.user_id, caller.role, caller.service) == (
         CallerKind.GATEWAY,
         "acme",
         "u7",
         "tenant_admin",
+        "",
     )
 
 
@@ -460,7 +695,7 @@ def test_identity_headers_beside_the_token_change_nothing():
 
 def test_a_request_with_a_service_token_is_a_service_caller_for_the_signed_tenant():
     assert authenticate(service_headers("acme")) == VerifiedCaller(
-        kind=CallerKind.SERVICE, tenant_id="acme"
+        kind=CallerKind.SERVICE, tenant_id="acme", service="admin-service"
     )
 
 
@@ -468,6 +703,7 @@ def test_a_service_caller_has_no_user_role_or_permissions_whatever_headers_it_se
     caller = authenticate(
         service_headers("acme")
         | {
+            "X-Tenant-Id": "victim",
             "X-User-Id": "u7",
             "X-User-Role": "platform_admin",
             "X-User-Roles": "documents:delete_all",
@@ -475,18 +711,13 @@ def test_a_service_caller_has_no_user_role_or_permissions_whatever_headers_it_se
         }
     )
 
-    assert (caller.user_id, caller.role, caller.roles, caller.clearance) == (
+    assert (caller.tenant_id, caller.user_id, caller.role, caller.roles, caller.clearance) == (
+        "acme",
         "",
         LEAST_PRIVILEGED_ROLE,
         (),
         None,
     )
-
-
-def test_a_service_token_without_a_tenant_header_is_a_caller_without_a_tenant():
-    headers = {"X-Internal-Service-Token": compute_service_token("", SECRET)}
-
-    assert authenticate(headers).tenant_id == ""
 
 
 def test_an_invalid_identity_token_is_refused_even_beside_a_valid_service_token():
@@ -496,34 +727,15 @@ def test_an_invalid_identity_token_is_refused_even_beside_a_valid_service_token(
         authenticate(headers)
 
 
-def test_the_retired_gateway_form_hmac_is_refused():
-    import hashlib
-    import hmac
-
-    token = hmac.new(SECRET.encode(), b"req-1:acme:u7", hashlib.sha256).hexdigest()
-    headers = {
-        "X-Request-Id": "req-1",
-        "X-Tenant-Id": "acme",
-        "X-User-Id": "u7",
-        "X-Internal-Service-Token": token,
-    }
-
-    with pytest.raises(CallerRefused, match="invalid X-Internal-Service-Token"):
-        authenticate(headers)
-
-
 def test_a_request_with_no_credentials_is_refused():
     with pytest.raises(CallerRefused, match="neither"):
         authenticate({"X-Tenant-Id": "acme", "X-User-Id": "u7", "X-User-Role": "platform_admin"})
 
 
-def test_a_service_token_is_refused_when_no_secret_is_configured():
-    with pytest.raises(CallerRefused, match="INTERNAL_GATEWAY_SECRET is not set"):
-        authenticate(service_headers(), secret="")
-
-
-def test_the_gateways_token_is_accepted_when_no_service_secret_is_configured():
-    caller = authenticate({"X-Internal-Identity": GATEWAY.sign(claims())}, secret="")
+def test_the_gateways_token_is_accepted_by_a_backend_that_trusts_no_service():
+    caller = authenticate(
+        {"X-Internal-Identity": GATEWAY.sign(claims())}, service_keys=load_service_public_keys("")
+    )
 
     assert caller.kind is CallerKind.GATEWAY
 

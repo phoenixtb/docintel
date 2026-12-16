@@ -35,6 +35,7 @@ from docintel_common.internal_auth import (
     VerifiedCaller,
     authenticate_request,
     load_identity_public_keys,
+    load_service_public_keys,
 )
 
 from .config import Settings, get_settings
@@ -52,6 +53,7 @@ async def lifespan(app: FastAPI):
     app.state.settings = settings
     # Fail at startup, not on the first request, when the gateway's key is missing or unusable.
     load_identity_public_keys(settings.internal_identity_public_keys)
+    load_service_public_keys(settings.internal_service_public_keys)
     try:
         ensure_schema(settings)
         logger.info("Analytics Service ready (clickhouse=%s)", settings.clickhouse_host)
@@ -131,7 +133,7 @@ def require_internal_token(request: Request) -> VerifiedCaller:
             request.headers,
             audience=IDENTITY_AUDIENCE,
             public_keys=load_identity_public_keys(settings.internal_identity_public_keys),
-            secret=settings.internal_gateway_secret,
+            service_keys=load_service_public_keys(settings.internal_service_public_keys),
         )
     except ValueError as e:
         logger.error("Identity public keys are unusable; rejecting all requests: %s", e)

@@ -25,6 +25,8 @@ from docintel_common.internal_auth import (
     VerifiedCaller,
     authenticate_request,
     load_identity_public_keys,
+    load_service_private_key,
+    load_service_public_keys,
 )
 from docintel_common.object_store import ObjectStore
 from docintel_common.tracing import TraceContext, configure_trace_logging
@@ -64,8 +66,10 @@ async def lifespan(app: FastAPI):
     app.state.object_store = ObjectStore.from_env()
 
     settings = get_settings()
-    # Fail at startup, not on the first request, when the gateway's key is missing or unusable.
+    # Fail at startup, not on the first request, when a key is missing or unusable.
     load_identity_public_keys(settings.internal_identity_public_keys)
+    load_service_public_keys(settings.internal_service_public_keys)
+    load_service_private_key(settings.internal_service_private_key)
     publisher = StreamPublisher(
         host=settings.redis_host,
         port=settings.redis_port,
@@ -138,7 +142,7 @@ async def require_internal_token(request: Request) -> VerifiedCaller:
             request.headers,
             audience=IDENTITY_AUDIENCE,
             public_keys=load_identity_public_keys(settings.internal_identity_public_keys),
-            secret=settings.internal_gateway_secret,
+            service_keys=load_service_public_keys(settings.internal_service_public_keys),
         )
     except ValueError as e:
         logger.error("Identity public keys are unusable; rejecting all requests: %s", e)

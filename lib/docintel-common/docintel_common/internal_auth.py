@@ -7,9 +7,11 @@ A backend accepts a request from exactly two kinds of caller:
                 forwarded request with a private key only it holds. It carries the
                 whole identity (tenant, user, coarse role, permissions, clearance)
                 for one audience (this service) and expires after a minute.
-  a service     X-Internal-Service-Token: HMAC(":{tenant_id}:", shared secret). It
-                signs the tenant the calling backend acts for and nothing else, so
-                the caller has no user, the least privileged role and no permissions.
+  a service     X-Internal-Service-Token: a compact JWS (ES256) the calling backend
+                signs with its own private key, naming itself (iss), this service
+                (aud) and the tenant it acts for. It is accepted only from the
+                services whose public keys this backend was given. The caller has
+                no user, the least privileged role and no permissions.
 
 authenticate_request() returns the VerifiedCaller; everything a service decides on
 comes from that object and never from an X-User-* or X-Tenant-* request header.
@@ -17,27 +19,30 @@ comes from that object and never from an X-User-* or X-Tenant-* request header.
 
 import base64
 import binascii
-import hashlib
-import hmac as _hmac
 import json
-import os
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import lru_cache
+from types import MappingProxyType
 
 import jwt
 from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.hazmat.primitives.serialization import load_der_public_key
+from cryptography.hazmat.primitives.serialization import (
+    load_der_private_key,
+    load_der_public_key,
+)
 
 IDENTITY_HEADER = "X-Internal-Identity"
 SERVICE_TOKEN_HEADER = "X-Internal-Service-Token"
-TENANT_HEADER = "X-Tenant-Id"
 
 ISSUER = "docintel-gateway"
 TOKEN_TYPE = "docintel-identity+jwt"
+SERVICE_TOKEN_TYPE = "docintel-service+jwt"
 ALGORITHM = "ES256"
+# How long a service token is valid after it is signed; a caller signs one per request.
+SERVICE_TOKEN_TTL_SECONDS = 60
 
 # The role of a caller nothing vouches a higher one for: every SERVICE caller.
 LEAST_PRIVILEGED_ROLE = "tenant_user"
@@ -48,8 +53,6 @@ MAX_LIFETIME_SECONDS = 300
 CLOCK_SKEW_SECONDS = 5
 # A gateway token is under 1 KiB; the bound keeps a hostile header from being parsed.
 MAX_TOKEN_LENGTH = 8192
-
-_SEPARATOR = ":"
 
 
 class CallerKind(StrEnum):
@@ -68,11 +71,14 @@ class VerifiedCaller:
 
     tenant_id is the empty string when the identity named no tenant; callers that
     need one refuse it, they never substitute another. For a SERVICE caller only the
-    tenant is known: user_id is empty, role is the least privileged, roles is empty.
+    tenant and the calling service are known: user_id is empty, role is the least
+    privileged, roles is empty. `service` is the verified issuer of a service token
+    (for example "admin-service") and empty for a GATEWAY caller.
     """
 
     kind: CallerKind
     tenant_id: str
+    service: str = ""
     user_id: str = ""
     role: str = LEAST_PRIVILEGED_ROLE
     roles: tuple[str, ...] = ()
@@ -108,6 +114,14 @@ def load_identity_public_keys(value: str) -> tuple[ec.EllipticCurvePublicKey, ..
     key, so a service fails at startup rather than refusing every gateway request.
     Cached per value: services call this on every request with their configured string.
     """
+    keys = _public_keys(value, "INTERNAL_IDENTITY_PUBLIC_KEYS")
+    if not keys:
+        raise ValueError("INTERNAL_IDENTITY_PUBLIC_KEYS is not set")
+    return keys
+
+
+def _public_keys(value: str, name: str) -> tuple[ec.EllipticCurvePublicKey, ...]:
+    """The P-256 keys of a comma-separated base64 SPKI DER list; empty entries are skipped."""
     keys: list[ec.EllipticCurvePublicKey] = []
     for index, encoded in enumerate(part.strip() for part in value.split(",")):
         if not encoded:
@@ -115,17 +129,67 @@ def load_identity_public_keys(value: str) -> tuple[ec.EllipticCurvePublicKey, ..
         try:
             key = load_der_public_key(base64.b64decode(encoded, validate=True))
         except (binascii.Error, ValueError, TypeError) as e:
-            raise ValueError(
-                f"INTERNAL_IDENTITY_PUBLIC_KEYS[{index}] is not a base64 SPKI DER public key"
-            ) from e
+            raise ValueError(f"{name}[{index}] is not a base64 SPKI DER public key") from e
         if not isinstance(key, ec.EllipticCurvePublicKey) or not isinstance(
             key.curve, ec.SECP256R1
         ):
-            raise ValueError(f"INTERNAL_IDENTITY_PUBLIC_KEYS[{index}] is not an EC P-256 key")
+            raise ValueError(f"{name}[{index}] is not an EC P-256 key")
         keys.append(key)
-    if not keys:
-        raise ValueError("INTERNAL_IDENTITY_PUBLIC_KEYS is not set")
     return tuple(keys)
+
+
+@lru_cache(maxsize=8)
+def load_service_public_keys(value: str) -> Mapping[str, tuple[ec.EllipticCurvePublicKey, ...]]:
+    """
+    Parse INTERNAL_SERVICE_PUBLIC_KEYS: the services this backend accepts calls from and
+    their keys, as `issuer=key[,key];issuer=key` (base64 SPKI DER, EC P-256; more than
+    one key per issuer only while that service's key is being rotated).
+
+    An empty value is valid and means no service may call this backend. Raises
+    ValueError on a malformed entry, an issuer without a key or one named twice, and
+    on a key listed under two issuers: the verifier names the caller by whose key
+    verified, so a shared key would make one of the two unreachable.
+    """
+    services: dict[str, tuple[ec.EllipticCurvePublicKey, ...]] = {}
+    owners: dict[ec.EllipticCurvePublicNumbers, str] = {}
+    for entry in (part.strip() for part in value.split(";")):
+        if not entry:
+            continue
+        issuer, separator, encoded = entry.partition("=")
+        issuer = issuer.strip()
+        if not separator or not issuer:
+            raise ValueError("INTERNAL_SERVICE_PUBLIC_KEYS entries have the form issuer=key")
+        if issuer in services:
+            raise ValueError(f"INTERNAL_SERVICE_PUBLIC_KEYS names {issuer} twice")
+        keys = _public_keys(encoded, f"INTERNAL_SERVICE_PUBLIC_KEYS {issuer}")
+        if not keys:
+            raise ValueError(f"INTERNAL_SERVICE_PUBLIC_KEYS has no key for {issuer}")
+        for key in keys:
+            owner = owners.setdefault(key.public_numbers(), issuer)
+            if owner != issuer:
+                raise ValueError(
+                    f"INTERNAL_SERVICE_PUBLIC_KEYS lists one key for {owner} and {issuer}"
+                )
+        services[issuer] = keys
+    return MappingProxyType(services)
+
+
+@lru_cache(maxsize=2)
+def load_service_private_key(value: str) -> ec.EllipticCurvePrivateKey:
+    """
+    Parse INTERNAL_SERVICE_PRIVATE_KEY: base64 of this service's PKCS#8 DER private key,
+    EC P-256. Raises ValueError without quoting the value.
+    """
+    try:
+        key = load_der_private_key(base64.b64decode(value.strip(), validate=True), password=None)
+    except (binascii.Error, ValueError, TypeError):
+        # The cause is dropped on purpose: its message can quote key material.
+        raise ValueError(
+            "INTERNAL_SERVICE_PRIVATE_KEY is not a base64 PKCS#8 DER private key"
+        ) from None
+    if not isinstance(key, ec.EllipticCurvePrivateKey) or not isinstance(key.curve, ec.SECP256R1):
+        raise ValueError("INTERNAL_SERVICE_PRIVATE_KEY is not an EC P-256 key")
+    return key
 
 
 def verify_identity_token(
@@ -144,25 +208,43 @@ def verify_identity_token(
     """
     if not public_keys:
         raise CallerRefused("no identity public key configured")
-    if len(token) > MAX_TOKEN_LENGTH:
-        raise CallerRefused("token too long")
-    try:
-        header = jwt.get_unverified_header(token)
-    except jwt.InvalidTokenError as e:
-        raise CallerRefused("not a signed JWT") from e
-    if header.get("alg") != ALGORITHM:
-        raise CallerRefused(f"algorithm is not {ALGORITHM}")
-    if header.get("typ") != TOKEN_TYPE:
-        raise CallerRefused(f"token type is not {TOKEN_TYPE}")
-    if header.get("crit"):
-        raise CallerRefused("critical header parameters")
-
+    _check_header(token, TOKEN_TYPE)
     claims = _verified_claims(token, public_keys)
+    if claims is None:
+        raise CallerRefused("signature matches no configured key")
     return _caller_from_claims(claims, audience, time.time() if now is None else now)
 
 
-def _verified_claims(token: str, public_keys: Sequence[ec.EllipticCurvePublicKey]) -> dict:
-    """The payload of a token signed by one of the keys. Claims are checked by the caller."""
+def _check_header(token: str, token_type: str) -> None:
+    """Fix the size, algorithm and token type before any key touches the token."""
+    if len(token) > MAX_TOKEN_LENGTH:
+        raise CallerRefused("token too long")
+    try:
+        # Parsed without json.loads' leniency: of two `typ` members PyJWT would read the
+        # last, and the Kotlin verifiers refuse the token.
+        header = _strict_json(token.split(".")[0])
+    except (ValueError, RecursionError) as e:
+        raise CallerRefused("not a signed JWT") from e
+    if not isinstance(header, dict):
+        raise CallerRefused("not a signed JWT")
+    if header.get("alg") != ALGORITHM:
+        raise CallerRefused(f"algorithm is not {ALGORITHM}")
+    if header.get("typ") != token_type:
+        raise CallerRefused(f"token type is not {token_type}")
+    # Present at all, whatever its value: no token of ours carries one.
+    if "crit" in header:
+        raise CallerRefused("critical header parameters")
+    try:
+        jwt.get_unverified_header(token)
+    except jwt.InvalidTokenError as e:
+        raise CallerRefused("not a signed JWT") from e
+
+
+def _verified_claims(token: str, public_keys: Sequence[ec.EllipticCurvePublicKey]) -> dict | None:
+    """
+    The payload of a token signed by one of the keys, None when none of them signed it.
+    Claims are checked by the caller.
+    """
     signature_only = {
         "verify_signature": True,
         "verify_exp": False,
@@ -181,15 +263,14 @@ def _verified_claims(token: str, public_keys: Sequence[ec.EllipticCurvePublicKey
         except jwt.InvalidTokenError as e:
             raise CallerRefused("claims are not a JSON object") from e
         return _strict_claims(token)
-    raise CallerRefused("signature matches no configured key")
+    return None
 
 
-def _strict_claims(token: str) -> dict:
+def _strict_json(segment: str) -> object:
     """
-    The signed payload, parsed without the leniency of json.loads: a repeated member
-    name and the non-JSON literals NaN and Infinity refuse the token. The Kotlin
-    verifiers' parser refuses both, and the two must refuse the same tokens; an `exp`
-    of NaN would also compare false against every time and so never expire.
+    A base64url JSON segment of a token, parsed without the leniency of json.loads: a
+    repeated member name and the non-JSON literals NaN and Infinity raise ValueError.
+    The Kotlin verifiers' parser refuses both, and the two must refuse the same tokens.
     """
 
     def unique(pairs: list[tuple[str, object]]) -> dict:
@@ -201,10 +282,17 @@ def _strict_claims(token: str) -> dict:
     def not_json(literal: str) -> float:
         raise ValueError(f"{literal} is not JSON")
 
-    segment = token.split(".")[1]
+    raw = base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4))
+    return json.loads(raw, object_pairs_hook=unique, parse_constant=not_json)
+
+
+def _strict_claims(token: str) -> dict:
+    """
+    The signed payload under the strict parser; an `exp` of NaN would compare false
+    against every time and so never expire.
+    """
     try:
-        raw = base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4))
-        claims = json.loads(raw, object_pairs_hook=unique, parse_constant=not_json)
+        claims = _strict_json(token.split(".")[1])
     except (ValueError, RecursionError) as e:
         raise CallerRefused("claims are not a JSON object") from e
     if not isinstance(claims, dict):
@@ -212,9 +300,10 @@ def _strict_claims(token: str) -> dict:
     return claims
 
 
-def _caller_from_claims(claims: dict, audience: str, now: float) -> VerifiedCaller:
-    if claims.get("iss") != ISSUER:
-        raise CallerRefused(f"issuer is not {ISSUER}")
+def _check_registered_claims(claims: dict, issuer: str, audience: str, now: float) -> None:
+    """iss, aud and the validity window, the same for both kinds of token."""
+    if claims.get("iss") != issuer:
+        raise CallerRefused(f"issuer is not {issuer}")
     # Exactly this service: a token for several audiences could be replayed at each of them.
     if claims.get("aud") not in (audience, [audience]):
         raise CallerRefused(f"audience is not {audience}")
@@ -227,6 +316,10 @@ def _caller_from_claims(claims: dict, audience: str, now: float) -> VerifiedCall
         raise CallerRefused("issued in the future")
     if expires_at - issued_at > MAX_LIFETIME_SECONDS:
         raise CallerRefused(f"lifetime longer than {MAX_LIFETIME_SECONDS}s")
+
+
+def _caller_from_claims(claims: dict, audience: str, now: float) -> VerifiedCaller:
+    _check_registered_claims(claims, ISSUER, audience, now)
 
     role = _optional_string(claims, "role")
     if not role:
@@ -279,25 +372,58 @@ def _optional_string(claims: dict, name: str) -> str | None:
 # ---------------------------------------------------------------------------
 
 
-def compute_service_token(tenant_id: str, secret: str) -> str:
-    """The token a backend sends when it calls another: HMAC-SHA256(":{tenant_id}:")."""
-    message = f"{_SEPARATOR}{tenant_id}{_SEPARATOR}".encode()
-    return _hmac.new(secret.encode(), message, hashlib.sha256).hexdigest()
-
-
-def verify_service_token(token: str, tenant_id: str, secret: str) -> bool:
+def sign_service_token(
+    *,
+    issuer: str,
+    audience: str,
+    tenant_id: str,
+    private_key: ec.EllipticCurvePrivateKey,
+    now: float | None = None,
+) -> str:
     """
-    Verify a service token for exactly this tenant.
-
-    A tenant id containing ':' is refused: the message is the tenant between two
-    separators, and a separator inside it would make the signed bytes ambiguous.
-    Constant-time comparison over bytes, so a malformed (non-ASCII) token is a
-    refusal rather than an exception.
+    The token this service (`issuer`) sends when it calls `audience` for `tenant_id`.
+    Signed per request: it is valid for SERVICE_TOKEN_TTL_SECONDS at that one service.
     """
-    if not token or not secret or _SEPARATOR in tenant_id:
-        return False
-    expected = compute_service_token(tenant_id, secret)
-    return _hmac.compare_digest(token.encode("utf-8"), expected.encode("ascii"))
+    issued_at = int(time.time() if now is None else now)
+    claims: dict = {
+        "iss": issuer,
+        "aud": audience,
+        "iat": issued_at,
+        "exp": issued_at + SERVICE_TOKEN_TTL_SECONDS,
+    }
+    if tenant_id.strip():
+        claims["tenant"] = tenant_id
+    return jwt.encode(claims, private_key, algorithm=ALGORITHM, headers={"typ": SERVICE_TOKEN_TYPE})
+
+
+def verify_service_token(
+    token: str,
+    *,
+    audience: str,
+    service_keys: Mapping[str, Sequence[ec.EllipticCurvePublicKey]],
+    now: float | None = None,
+) -> VerifiedCaller:
+    """
+    Verify another backend's service token for `audience` (this service and no other).
+
+    `service_keys` is the whole trust decision: the token must be signed by a key of
+    one of those services, and name that same service as its issuer, so a service
+    cannot sign as another. Raises CallerRefused; `now` is epoch seconds.
+    """
+    if not service_keys:
+        raise CallerRefused("this service accepts no service callers")
+    _check_header(token, SERVICE_TOKEN_TYPE)
+    for service, keys in service_keys.items():
+        claims = _verified_claims(token, keys)
+        if claims is None:
+            continue
+        _check_registered_claims(claims, service, audience, time.time() if now is None else now)
+        return VerifiedCaller(
+            kind=CallerKind.SERVICE,
+            tenant_id=_optional_string(claims, "tenant") or "",
+            service=service,
+        )
+    raise CallerRefused("signature matches no configured key")
 
 
 # ---------------------------------------------------------------------------
@@ -310,7 +436,7 @@ def authenticate_request(
     *,
     audience: str,
     public_keys: Sequence[ec.EllipticCurvePublicKey],
-    secret: str,
+    service_keys: Mapping[str, Sequence[ec.EllipticCurvePublicKey]],
     now: float | None = None,
 ) -> VerifiedCaller:
     """
@@ -329,12 +455,9 @@ def authenticate_request(
     service_token = _header(headers, SERVICE_TOKEN_HEADER)
     if not service_token:
         raise CallerRefused(f"neither {IDENTITY_HEADER} nor {SERVICE_TOKEN_HEADER}")
-    if not secret:
-        raise CallerRefused("INTERNAL_GATEWAY_SECRET is not set; no service token is accepted")
-    tenant_id = _header(headers, TENANT_HEADER)
-    if not verify_service_token(service_token, tenant_id, secret):
-        raise CallerRefused(f"invalid {SERVICE_TOKEN_HEADER}")
-    return VerifiedCaller(kind=CallerKind.SERVICE, tenant_id=tenant_id)
+    return verify_service_token(
+        service_token, audience=audience, service_keys=service_keys, now=now
+    )
 
 
 def _header(headers: Mapping[str, str], name: str) -> str:
@@ -345,8 +468,3 @@ def _header(headers: Mapping[str, str], name: str) -> str:
         wanted = name.lower()
         value = next((v for k, v in headers.items() if k.lower() == wanted), "")
     return value.strip()
-
-
-def get_internal_secret() -> str:
-    """Read INTERNAL_GATEWAY_SECRET from environment."""
-    return os.environ.get("INTERNAL_GATEWAY_SECRET", "")

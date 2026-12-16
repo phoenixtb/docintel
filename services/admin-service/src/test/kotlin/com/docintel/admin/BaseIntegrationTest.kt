@@ -1,6 +1,7 @@
 package com.docintel.admin
 
 import com.docintel.admin.support.TestIdentity
+import com.docintel.admin.support.TestServices
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.DynamicPropertyRegistry
@@ -41,6 +42,9 @@ abstract class BaseIntegrationTest {
             registry.add("flyway.ddl.password")                { postgresContainer.password }
             // The gateway's public key: tests sign identity tokens with TestIdentity.gatewayKey.
             registry.add("internal.identity.public-keys")      { TestIdentity.publicKeysProperty() }
+            // As deployed: no backend calls admin-service, so it trusts none and only signs.
+            registry.add("internal.service.public-keys")       { "" }
+            registry.add("internal.service.private-key")       { TestServices.privateKeyProperty() }
         }
     }
 }

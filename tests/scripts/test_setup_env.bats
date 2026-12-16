@@ -41,7 +41,8 @@ env_value() {
     run required_names
     [ "$status" -eq 0 ]
     [[ "$output" == *POSTGRES_PASSWORD* ]]
-    [[ "$output" == *INTERNAL_GATEWAY_SECRET* ]]
+    [[ "$output" == *INTERNAL_IDENTITY_PRIVATE_KEY* ]]
+    [[ "$output" == *SERVICE_KEY_ADMIN* ]]
     [[ "$output" == *ZITADEL_MASTERKEY* ]]
     [ "$(echo "$output" | wc -l)" -ge 20 ]
 }
@@ -56,21 +57,19 @@ env_value() {
     [ -z "$missing" ] || { echo "empty or missing after setup:$missing"; false; }
 }
 
-@test "a fresh setup generates the gateway secret and a master key of 32 characters" {
+@test "a fresh setup generates a master key of 32 characters" {
     setup_common_env > /dev/null
 
     [ "${#PLACEHOLDER_KEY}" -eq 32 ]
     local key; key=$(env_value ZITADEL_MASTERKEY)
     [ "${#key}" -eq 32 ]
     [ "$key" != "$PLACEHOLDER_KEY" ]
-    [ "$(env_value INTERNAL_GATEWAY_SECRET | wc -c)" -ge 64 ]
 }
 
 @test "a fresh setup generates a Qdrant API key and a second run keeps it" {
     setup_common_env > /dev/null
     local key; key=$(env_value QDRANT_API_KEY)
     [[ "$key" =~ ^[0-9a-f]{64}$ ]]
-    [ "$key" != "$(env_value INTERNAL_GATEWAY_SECRET)" ]
 
     setup_common_env > /dev/null
     [ "$(env_value QDRANT_API_KEY)" = "$key" ]
@@ -140,6 +139,65 @@ public_key_of() {
     [ "$status" -ne 0 ]
     [[ "$output" == *"not a PKCS#8 DER key"* ]]
     [ "$(env_value INTERNAL_IDENTITY_PRIVATE_KEY)" = "bm90LWEta2V5" ]
+}
+
+public_of() {
+    printf '%s' "$1" | base64 -d | openssl pkey -inform DER -pubout -outform DER 2>/dev/null | base64 | tr -d '\n'
+}
+
+@test "a fresh setup generates a key pair for every caller of a backend, each its own" {
+    setup_common_env > /dev/null
+
+    local name private seen=""
+    for name in ADMIN DOCUMENT INGESTION DATA_LOADER OPERATOR; do
+        private=$(env_value "SERVICE_KEY_$name")
+        [ -n "$private" ]
+        [ "$(env_value "SERVICE_PUBKEYS_$name")" = "$(public_of "$private")" ]
+        [[ "$seen" != *"$private"* ]]
+        seen="$seen $private"
+    done
+    [[ "$seen" != *"$(env_value INTERNAL_IDENTITY_PRIVATE_KEY)"* ]]
+}
+
+@test "a second setup keeps every service key pair and writes each name once" {
+    setup_common_env > /dev/null
+    local before; before=$(grep -E '^SERVICE_(KEY|PUBKEYS)_' "$PROJECT_DIR/.env" | sort)
+
+    setup_common_env > /dev/null
+
+    [ "$(grep -E '^SERVICE_(KEY|PUBKEYS)_' "$PROJECT_DIR/.env" | sort)" = "$before" ]
+    [ "$(grep -cE '^SERVICE_KEY_' "$PROJECT_DIR/.env")" -eq 5 ]
+    [ "$(grep -cE '^SERVICE_PUBKEYS_' "$PROJECT_DIR/.env")" -eq 5 ]
+}
+
+@test "rotating one service's key keeps its previous public key and touches no other pair" {
+    setup_common_env > /dev/null
+    local old_public; old_public=$(env_value SERVICE_PUBKEYS_ADMIN)
+    local document_before; document_before=$(env_value SERVICE_KEY_DOCUMENT)
+    grep -v '^SERVICE_KEY_ADMIN=' "$PROJECT_DIR/.env" > "$PROJECT_DIR/.env.next" && mv "$PROJECT_DIR/.env.next" "$PROJECT_DIR/.env"
+
+    ensure_service_key_pairs "$PROJECT_DIR/.env" > /dev/null
+
+    local new_public; new_public=$(public_of "$(env_value SERVICE_KEY_ADMIN)")
+    [ "$new_public" != "$old_public" ]
+    [ "$(env_value SERVICE_PUBKEYS_ADMIN)" = "$new_public,$old_public" ]
+    [ "$(env_value SERVICE_KEY_DOCUMENT)" = "$document_before" ]
+}
+
+@test "a service private key that is not a key stops the setup and names the variable" {
+    printf 'SERVICE_KEY_INGESTION=bm90LWEta2V5\n' > "$PROJECT_DIR/.env"
+
+    run ensure_service_key_pairs "$PROJECT_DIR/.env"
+
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"SERVICE_KEY_INGESTION"*"not a PKCS#8 DER key"* ]]
+    [[ "$output" != *"bm90LWEta2V5"* ]]
+}
+
+@test "the retired shared secret is no longer generated" {
+    setup_common_env > /dev/null
+
+    ! grep -q '^INTERNAL_GATEWAY_SECRET=' "$PROJECT_DIR/.env"
 }
 
 @test "the identity private key does not leave .env readable by others" {

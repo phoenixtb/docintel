@@ -1,6 +1,5 @@
 package com.docintel.admin.support
 
-import com.docintel.admin.filter.HmacUtils
 import com.nimbusds.jose.JOSEObjectType
 import com.nimbusds.jose.JWSAlgorithm
 import com.nimbusds.jose.JWSHeader
@@ -15,9 +14,6 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import java.time.Instant
 import java.util.Base64
 import java.util.Date
-
-/** internal.gateway.secret in src/test/resources/application-test.yml. */
-const val TEST_SECRET = "test-internal-secret"
 
 /**
  * Stands in for the gateway in tests: a P-256 key pair generated per JVM, whose public half
@@ -91,10 +87,59 @@ fun MockHttpServletRequestBuilder.asGatewayUser(
     header("X-Internal-Identity", TestIdentity.token(tenantId, userId, role, roles))
 
 /**
- * A request as another backend sends it: the tenant it acts for and the service token over it.
- * [role] adds an X-User-Role header, which nothing signs and admin-service must ignore.
+ * Stands in for the backends around this one: a key pair per calling backend, this service's
+ * own pair, and the service tokens they sign (docs/contracts/internal-auth.md).
  */
-fun MockHttpServletRequestBuilder.asService(tenantId: String, role: String? = null): MockHttpServletRequestBuilder =
-    header("X-Tenant-Id", tenantId)
-        .header("X-Internal-Service-Token", HmacUtils.compute(":$tenantId:", TEST_SECRET))
-        .apply { if (role != null) header("X-User-Role", role) }
+object TestServices {
+    /** A backend whose key the tests hand to the verifier under its own name. */
+    val documentService: ECKey = ECKeyGenerator(Curve.P_256).generate()
+    val dataLoader: ECKey = ECKeyGenerator(Curve.P_256).generate()
+
+    /** A backend this service was never given a key for. */
+    val stranger: ECKey = ECKeyGenerator(Curve.P_256).generate()
+
+    /** This service's own key pair, which signs its calls to other backends. */
+    val self: ECKey = ECKeyGenerator(Curve.P_256).generate()
+
+    val keys: Map<String, ECKey> = mapOf("document-service" to documentService, "data-loader" to dataLoader)
+
+    /** The value of INTERNAL_SERVICE_PUBLIC_KEYS that trusts [services]. */
+    fun publicKeysProperty(vararg services: String): String = services.joinToString(";") {
+        "$it=" + Base64.getEncoder().encodeToString(keys.getValue(it).toECPublicKey().encoded)
+    }
+
+    /** The value of INTERNAL_SERVICE_PRIVATE_KEY for this service. */
+    fun privateKeyProperty(): String = Base64.getEncoder().encodeToString(self.toECPrivateKey().encoded)
+
+    fun trusted(vararg services: String): Map<String, List<java.security.interfaces.ECPublicKey>> =
+        services.associateWith { listOf(keys.getValue(it).toECPublicKey()) }
+
+    /** The claims a backend signs; tests remove or replace entries to build refused tokens. */
+    fun claims(
+        tenantId: String? = "tenant-a",
+        issuer: String = "document-service",
+        audience: List<String> = listOf(TestIdentity.AUDIENCE),
+        issuedAt: Instant = Instant.now(),
+        expiresAt: Instant = issuedAt.plusSeconds(60),
+    ): JWTClaimsSet = JWTClaimsSet.Builder()
+        .issuer(issuer)
+        .audience(audience)
+        .issueTime(Date.from(issuedAt))
+        .expirationTime(Date.from(expiresAt))
+        .apply { tenantId?.let { claim("tenant", it) } }
+        .build()
+
+    fun sign(claims: JWTClaimsSet, key: ECKey = documentService, type: String? = "docintel-service+jwt"): String =
+        TestIdentity.sign(claims, key = key, type = type)
+
+    /** A well-formed token of [issuer], signed with that backend's key. */
+    fun token(tenantId: String? = "tenant-a", issuer: String = "document-service"): String =
+        sign(claims(tenantId = tenantId, issuer = issuer), key = keys.getValue(issuer))
+}
+
+/** A request as another backend sends it: the service token it signed for this service and a tenant. */
+fun MockHttpServletRequestBuilder.asService(
+    tenantId: String?,
+    service: String = "document-service",
+): MockHttpServletRequestBuilder =
+    header("X-Internal-Service-Token", TestServices.token(tenantId, service))

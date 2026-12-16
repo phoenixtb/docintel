@@ -95,7 +95,9 @@ services:
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - SPRING_DATA_REDIS_PASSWORD=${REDIS_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
-      - INTERNAL_GATEWAY_SECRET=${INTERNAL_GATEWAY_SECRET:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
+      # Callers accepted: admin-service, data-loader, ingestion-service. Own key signs calls to ingestion-service.
+      - INTERNAL_SERVICE_PUBLIC_KEYS=admin-service=${SERVICE_PUBKEYS_ADMIN:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh};data-loader=${SERVICE_PUBKEYS_DATA_LOADER:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh};ingestion-service=${SERVICE_PUBKEYS_INGESTION:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
+      - INTERNAL_SERVICE_PRIVATE_KEY=${SERVICE_KEY_DOCUMENT:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - INTERNAL_IDENTITY_PUBLIC_KEYS=${INTERNAL_IDENTITY_PUBLIC_KEYS:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
     depends_on:
       postgres:
@@ -196,7 +198,8 @@ services:
       - HAYSTACK_TELEMETRY_ENABLED=false
       - POSTGRES_URL=postgresql://docintel_rag:${DOCINTEL_RAG_DB_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}@postgres:5432/docintel
       - OPA_URL=http://opa:8181
-      - INTERNAL_GATEWAY_SECRET=${INTERNAL_GATEWAY_SECRET:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
+      # Caller accepted: admin-service (tenant deletion). Calls no backend.
+      - INTERNAL_SERVICE_PUBLIC_KEYS=admin-service=${SERVICE_PUBKEYS_ADMIN:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - INTERNAL_IDENTITY_PUBLIC_KEYS=${INTERNAL_IDENTITY_PUBLIC_KEYS:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
     depends_on:
       qdrant:
@@ -238,7 +241,9 @@ services:
       - OBJECT_STORE_ACCESS_KEY=${OBJECT_STORE_ACCESS_KEY:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - OBJECT_STORE_SECRET_KEY=${OBJECT_STORE_SECRET_KEY:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - DOCUMENT_SERVICE_URL=http://document-service:8081
-      - INTERNAL_GATEWAY_SECRET=${INTERNAL_GATEWAY_SECRET:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
+      # Caller accepted: the operator (seed-data.sh, integration harness). Own key signs calls to document-service.
+      - INTERNAL_SERVICE_PUBLIC_KEYS=operator=${SERVICE_PUBKEYS_OPERATOR:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
+      - INTERNAL_SERVICE_PRIVATE_KEY=${SERVICE_KEY_DATA_LOADER:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - INTERNAL_IDENTITY_PUBLIC_KEYS=${INTERNAL_IDENTITY_PUBLIC_KEYS:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - REDIS_HOST=redis
       - REDIS_PORT=6379
@@ -306,7 +311,9 @@ services:
       - INGESTION_USE_PAGE_ROUTING=${INGESTION_USE_PAGE_ROUTING:-true}
       - HAYSTACK_TELEMETRY_ENABLED=false
       # DOMAIN_CLASSIFIER_MODEL is consumed by docintel-common inside the container image
-      - INTERNAL_GATEWAY_SECRET=${INTERNAL_GATEWAY_SECRET:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
+      # Caller accepted: document-service (vector deletes). Own key signs calls to document-service.
+      - INTERNAL_SERVICE_PUBLIC_KEYS=document-service=${SERVICE_PUBKEYS_DOCUMENT:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
+      - INTERNAL_SERVICE_PRIVATE_KEY=${SERVICE_KEY_INGESTION:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - INTERNAL_IDENTITY_PUBLIC_KEYS=${INTERNAL_IDENTITY_PUBLIC_KEYS:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - REDIS_HOST=redis
       - REDIS_PORT=6379
@@ -358,7 +365,8 @@ services:
       - CLICKHOUSE_USER=${CLICKHOUSE_USER}
       - CLICKHOUSE_PASSWORD=${CLICKHOUSE_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - CLICKHOUSE_DATABASE=docintel_analytics
-      - INTERNAL_GATEWAY_SECRET=${INTERNAL_GATEWAY_SECRET:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
+      # Caller accepted: admin-service. Calls no backend.
+      - INTERNAL_SERVICE_PUBLIC_KEYS=admin-service=${SERVICE_PUBKEYS_ADMIN:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - INTERNAL_IDENTITY_PUBLIC_KEYS=${INTERNAL_IDENTITY_PUBLIC_KEYS:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-http://localhost:3001}
       # A7: background consumer batches analytics.query (Redis Streams) into ClickHouse
@@ -416,7 +424,9 @@ services:
       - DOCUMENT_SERVICE_URL=http://document-service:8081
       - RAG_SERVICE_URL=http://rag-service:8000
       - ANALYTICS_SERVICE_URL=http://analytics-service:8001
-      - INTERNAL_GATEWAY_SECRET=${INTERNAL_GATEWAY_SECRET:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
+      # No backend calls admin-service: no INTERNAL_SERVICE_PUBLIC_KEYS, so every service token is refused.
+      # Own key signs calls to document-service, rag-service and analytics-service.
+      - INTERNAL_SERVICE_PRIVATE_KEY=${SERVICE_KEY_ADMIN:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - INTERNAL_IDENTITY_PUBLIC_KEYS=${INTERNAL_IDENTITY_PUBLIC_KEYS:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       # Active model ids — surfaced by GET /internal/active-models for the UI's
       # "Active Models" panel. Source of truth is the deployment env (these

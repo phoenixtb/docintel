@@ -18,9 +18,9 @@ class Settings(BaseSettings):
 
     service_version: str = "0.1.0"
 
-    # HMAC key for X-Internal-Service-Token (docintel_common.internal_auth). Empty means
-    # every service-to-service request is refused (fail-secure).
-    internal_gateway_secret: str = ""
+    # The services this one accepts calls from and their public keys:
+    # `issuer=key[,key];issuer=key` (base64 SPKI DER, EC P-256). Empty: no service may call.
+    internal_service_public_keys: str = ""
     # Public keys the gateway's X-Internal-Identity token is verified with: comma-separated
     # base64 SPKI DER, EC P-256. Required; the service does not start without a usable key.
     internal_identity_public_keys: str = ""

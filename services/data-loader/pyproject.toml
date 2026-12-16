@@ -7,7 +7,7 @@ requires-python = ">=3.11"
 license = {text = "MIT"}
 
 dependencies = [
-    # Shared DocIntel library — internal_auth (HMAC service tokens), tracing,
+    # Shared DocIntel library — internal_auth (signed service tokens), tracing,
     # and [s3] for the object-store adapter. No [ml]/[db] extras needed.
     "docintel-common[s3]",
 

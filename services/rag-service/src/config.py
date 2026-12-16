@@ -206,8 +206,9 @@ class Settings(BaseSettings):
     redis_password: str | None = None
 
     # ── Inter-service auth ────────────────────────────────────────────────────
-    # HMAC key of the service token other backends send. Set by setup.sh, injected via compose.
-    internal_gateway_secret: str = ""
+    # The services this one accepts calls from and their public keys:
+    # `issuer=key[,key];issuer=key` (base64 SPKI DER, EC P-256). Empty: no service may call.
+    internal_service_public_keys: str = ""
     # Public keys the gateway's X-Internal-Identity token is verified with: comma-separated
     # base64 SPKI DER, EC P-256. Required; the service does not start without a usable key.
     internal_identity_public_keys: str = ""

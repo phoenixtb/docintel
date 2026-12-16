@@ -2,7 +2,7 @@
 FastAPI TestClient tests for the ingestion-service API.
 
 Auth bypass: we override `require_internal_token` and `get_tenant_id` so tests
-don't need real HMAC headers. This tests routing + model validation, not auth
+don't need signed headers. This tests routing + model validation, not auth
 middleware (which is covered separately).
 """
 
