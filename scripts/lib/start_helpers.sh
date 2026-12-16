@@ -103,6 +103,29 @@ on_error() {
 
 # ── tofu apply plumbing ───────────────────────────────────────────────────────
 
+# OpenTofu writes local state (terraform.tfstate, .backup, and the timestamped backups of
+# `state rm`) with the process umask and keeps the mode of a file that already exists. The
+# state holds every output, the Zitadel PATs included, so every tofu call that can write it
+# runs with umask 077; restrict_secret_files narrows files written before that.
+_tofu() {
+    ( umask 077 && "$TOFU_BIN" "$@" )
+}
+
+# Narrows to mode 600 the secrets that sit in files nothing else protects: the state of every
+# stack and Zitadel's bootstrap admin.pat (IAM_OWNER). admin.pat is written once, by
+# zitadel-api through the config/zitadel/bootstrap bind mount, and read only by this script,
+# so the owner keeps read and write: chmod succeeds only for the file's owner, which on a
+# Linux host is the uid the container wrote it as. A file this user does not own is reported
+# and left as it is. login-client.pat stays readable: zitadel-login reads it as another uid.
+restrict_secret_files() {
+    local f
+    for f in "$PROJECT_DIR"/terraform/stacks/*/terraform.tfstate* \
+             "$PROJECT_DIR/config/zitadel/bootstrap/admin.pat"; do
+        [ -f "$f" ] || continue
+        chmod 600 "$f" 2>/dev/null || warn "Could not make $f mode 600 (not owned by $(id -un)); it stays readable by other local users"
+    done
+}
+
 _tofu_stack_dir() {
     echo "$PROJECT_DIR/terraform/stacks/$1"
 }
@@ -123,7 +146,7 @@ _print_tofu_tail() {
 _tofu_apply() {
     local stack_dir="$1"
     shift
-    "$TOFU_BIN" -chdir="$stack_dir" apply -auto-approve -input=false "$@" 2>&1 | tee -a "$LAST_TOFU_LOG"
+    _tofu -chdir="$stack_dir" apply -auto-approve -input=false "$@" 2>&1 | tee -a "$LAST_TOFU_LOG"
 }
 
 _log_matches() {
@@ -158,11 +181,11 @@ forget_retired_minio_state() {
     local stack_dir addrs
     stack_dir=$(_tofu_stack_dir "infra")
     log "Forgetting retired MinIO bucket entries in infra state..."
-    "$TOFU_BIN" -chdir="$stack_dir" init -input=false > /dev/null || return 1
-    addrs=$("$TOFU_BIN" -chdir="$stack_dir" state list | grep '^minio_s3_bucket\.' || true)
+    _tofu -chdir="$stack_dir" init -input=false > /dev/null || return 1
+    addrs=$(_tofu -chdir="$stack_dir" state list | grep '^minio_s3_bucket\.' || true)
     [ -n "$addrs" ] || return 0
     # shellcheck disable=SC2086 # one address per word
-    "$TOFU_BIN" -chdir="$stack_dir" state rm $addrs > /dev/null
+    _tofu -chdir="$stack_dir" state rm $addrs > /dev/null
 }
 
 _fail_identity_conflict() {
@@ -192,7 +215,7 @@ run_tofu() {
     : > "$LAST_TOFU_LOG"
 
     log "tofu init ($stack)..."
-    if ! "$TOFU_BIN" -chdir="$stack_dir" init -input=false 2>&1 | tee -a "$LAST_TOFU_LOG"; then
+    if ! _tofu -chdir="$stack_dir" init -input=false 2>&1 | tee -a "$LAST_TOFU_LOG"; then
         _print_tofu_tail
         return 1
     fi
@@ -305,7 +328,7 @@ qdrant_drift_precheck() {
     local stack_dir
     stack_dir=$(_tofu_stack_dir "infra")
     local state_list
-    state_list=$("$TOFU_BIN" -chdir="$stack_dir" state list 2>/dev/null || true)
+    state_list=$(_tofu -chdir="$stack_dir" state list 2>/dev/null || true)
 
     local have_docs=false have_cache=false
     if printf '%s\n' "$state_list" | grep -qx 'terraform_data.qdrant_documents'; then
@@ -336,11 +359,11 @@ qdrant_drift_precheck() {
 
     if [ "$have_docs" = true ] && [ "$docs_ok" = false ]; then
         warn "Qdrant collection 'documents' missing but present in state — removing terraform_data.qdrant_documents so apply recreates it"
-        "$TOFU_BIN" -chdir="$stack_dir" state rm terraform_data.qdrant_documents >/dev/null 2>&1 || true
+        _tofu -chdir="$stack_dir" state rm terraform_data.qdrant_documents >/dev/null 2>&1 || true
     fi
     if [ "$have_cache" = true ] && [ "$cache_ok" = false ]; then
         warn "Qdrant collection 'response_cache' missing but present in state — removing terraform_data.qdrant_response_cache so apply recreates it"
-        "$TOFU_BIN" -chdir="$stack_dir" state rm terraform_data.qdrant_response_cache >/dev/null 2>&1 || true
+        _tofu -chdir="$stack_dir" state rm terraform_data.qdrant_response_cache >/dev/null 2>&1 || true
     fi
 }
 

@@ -10,10 +10,13 @@
 #   config/zitadel/admin-service.env  writer PAT           admin-service
 #
 # All three are gitignored and written through a temp file + mv, so a reader never
-# sees a half-written file. Each is mode 600 for the user who runs start.sh: other
-# local users, root excepted, cannot read it from disk. Its values become environment
-# variables of the container that loads it, so anyone who can `docker inspect` or
-# `docker exec` that container (any member of the docker group) can read them.
+# sees a half-written file. Each is mode 600 for the user who runs start.sh. The PATs
+# also sit in the identity stack's terraform.tfstate and its backups, which tofu writes
+# mode 600 and restrict_secret_files (start_helpers.sh) narrows when older; together
+# that keeps other local users, root excepted, from reading them from disk, as long as
+# start.sh's user owns those files. Their values become environment variables of the
+# container that loads them, so anyone who can `docker inspect` or `docker exec` that
+# container (any member of the docker group) can read them.
 #
 # Source from a script that sets PROJECT_DIR. bash 3.2 compatible.
 # ==============================================================================

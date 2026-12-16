@@ -368,6 +368,8 @@ for i in $(seq 1 30); do
     [ $i -eq 30 ] && fail "Bootstrap admin PAT not found at $ADMIN_PAT_FILE after 90s"
     sleep 3
 done
+# admin.pat and any state written before tofu ran with umask 077 are still 644.
+restrict_secret_files
 
 # ── Stale-state detection ──────────────────────────────────────────────────
 # Zitadel always writes admin.pat fresh when the DB is re-initialized.
