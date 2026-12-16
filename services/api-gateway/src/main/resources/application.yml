@@ -263,6 +263,30 @@ spring:
           filters:
             - RewritePath=/api/v1/tenants/(?<tenantId>[^/]+)/model-profiles/resolve, /internal/model-profiles/resolve/${tenantId}
 
+        # Tenant creation and deletion: admin-service provisions or tears down every store
+        # (documents, vectors, buckets, IdP org) before answering, which can outlast the 60 s
+        # default. Same URI and rewrite as the catch-all each one shadows (admin-service,
+        # admin-tenants), so only the timeout differs; must come before both.
+        - id: admin-service-tenant-lifecycle
+          uri: ${ADMIN_SERVICE_URL:http://localhost:8082}
+          predicates:
+            - Path=/api/v1/admin/tenants, /api/v1/admin/tenants/*
+            - Method=POST,DELETE
+          filters:
+            - RewritePath=/api/v1/admin/(?<segment>.*), /internal/${segment}
+          metadata:
+            response-timeout: 300000
+
+        - id: admin-tenants-lifecycle
+          uri: ${ADMIN_SERVICE_URL:http://localhost:8082}
+          predicates:
+            - Path=/api/v1/tenants, /api/v1/tenants/*
+            - Method=POST,DELETE
+          filters:
+            - RewritePath=/api/v1/tenants(?<segment>/?.*), /internal/tenants${segment}
+          metadata:
+            response-timeout: 300000
+
         - id: admin-service
           uri: ${ADMIN_SERVICE_URL:http://localhost:8082}
           predicates:
