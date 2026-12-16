@@ -50,7 +50,7 @@ class AdminSchemaMigrationTest {
     }
 
     @Test
-    fun `a database initialised by init_sql is baselined at V6 and migrated to V7 on start`() {
+    fun `a database initialised by init_sql is baselined at V6 and migrated to the latest version on start`() {
         val history = superuser().use { c ->
             c.createStatement().use { s ->
                 s.executeQuery("SELECT version, type, success FROM admin.flyway_schema_history ORDER BY installed_rank").use { rs ->
@@ -61,8 +61,9 @@ class AdminSchemaMigrationTest {
 
         assertEquals(Triple("6", "BASELINE", true), history.first())
         assertTrue(Triple("7", "SQL", true) in history)
+        assertTrue(Triple("8", "SQL", true) in history)
         assertTrue(history.all { it.third })
-        assertTrue(migration.migrationsExecuted >= 1)
+        assertTrue(migration.migrationsExecuted >= 2)
     }
 
     @Test
@@ -107,7 +108,7 @@ class AdminSchemaMigrationTest {
     }
 
     @Test
-    fun `the runtime role reads, inserts and deletes reservations but cannot rewrite them`() {
+    fun `the runtime role reads, inserts and retires reservations but cannot rewrite or delete them`() {
         runtimeRole().use { c ->
             insert(c, "t-four", "org-four")
             c.createStatement().use { s ->
@@ -116,12 +117,44 @@ class AdminSchemaMigrationTest {
                     assertEquals("org-four", rs.getString(1))
                 }
 
-                val e = assertThrows<SQLException> {
+                assertEquals(1, s.executeUpdate("UPDATE admin.tenant_zitadel_orgs SET deleted_at = NOW() WHERE tenant_id = 't-four'"))
+
+                val rewrite = assertThrows<SQLException> {
                     s.executeUpdate("UPDATE admin.tenant_zitadel_orgs SET zitadel_org_id = 'other' WHERE tenant_id = 't-four'")
                 }
-                assertTrue("permission denied" in e.message!!)
+                assertTrue("permission denied" in rewrite.message!!)
+                val revive = assertThrows<SQLException> {
+                    s.executeUpdate("DELETE FROM admin.tenant_zitadel_orgs WHERE tenant_id = 't-four'")
+                }
+                assertTrue("permission denied" in revive.message!!)
+            }
+        }
+    }
 
-                assertEquals(1, s.executeUpdate("DELETE FROM admin.tenant_zitadel_orgs WHERE tenant_id = 't-four'"))
+    @Test
+    fun `the runtime role can retire a tenant id that has no reservation in one statement`() {
+        runtimeRole().use { c ->
+            // TenantOrganisationRepository.retire: insert a tombstone or mark the existing row.
+            val retire = """
+                INSERT INTO admin.tenant_zitadel_orgs AS t (tenant_id, zitadel_org_id, deleted_at) VALUES (?, ?, NOW())
+                ON CONFLICT (tenant_id) DO UPDATE SET deleted_at = COALESCE(t.deleted_at, EXCLUDED.deleted_at)
+            """.trimIndent()
+            insert(c, "t-five", "org-five")
+            for ((tenant, org) in listOf("t-five" to "placeholder-a", "t-six" to "placeholder-b")) {
+                c.prepareStatement(retire).use {
+                    it.setString(1, tenant)
+                    it.setString(2, org)
+                    assertEquals(1, it.executeUpdate())
+                }
+            }
+            c.createStatement().use { s ->
+                s.executeQuery(
+                    "SELECT tenant_id, zitadel_org_id FROM admin.tenant_zitadel_orgs " +
+                        "WHERE tenant_id IN ('t-five', 't-six') AND deleted_at IS NOT NULL ORDER BY tenant_id",
+                ).use { rs ->
+                    assertTrue(rs.next()); assertEquals("org-five", rs.getString(2))
+                    assertTrue(rs.next()); assertEquals("placeholder-b", rs.getString(2))
+                }
             }
         }
     }

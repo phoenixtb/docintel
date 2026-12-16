@@ -75,6 +75,13 @@ class GlobalExceptionHandler {
         ResponseEntity.status(HttpStatus.CONFLICT)
             .body(errorEnvelope("TENANT_ALREADY_EXISTS", e.message!!))
 
+    @ExceptionHandler(TenantIdRetiredException::class)
+    fun handleTenantIdRetired(e: TenantIdRetiredException): ResponseEntity<ErrorEnvelope> {
+        log.warn("Refused to create tenant={}: the id belonged to a deleted tenant", e.tenantId)
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+            .body(errorEnvelope("TENANT_ID_RETIRED", e.message!!))
+    }
+
     @ExceptionHandler(RoleGrantInactiveException::class)
     fun handleRoleGrantInactive(e: RoleGrantInactiveException): ResponseEntity<ErrorEnvelope> =
         ResponseEntity.status(HttpStatus.CONFLICT)

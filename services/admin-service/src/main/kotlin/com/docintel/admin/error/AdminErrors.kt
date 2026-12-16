@@ -38,6 +38,13 @@ class RoleGrantInactiveException(val tenantId: String) :
             "Reactivate it there before changing the role."
     )
 
+/**
+ * The tenant id belonged to a deleted tenant. Ids are not reused: rows written under the id
+ * after deletion (by a token that was still valid) would otherwise surface in the new tenant.
+ */
+class TenantIdRetiredException(val tenantId: String) :
+    RuntimeException("Tenant id '$tenantId' belonged to a deleted tenant and cannot be used again. Choose another tenant id.")
+
 /** A tenant with this id already exists. */
 class TenantAlreadyExistsException(val tenantId: String) :
     RuntimeException("Tenant '$tenantId' already exists.")
@@ -58,7 +65,7 @@ class ProtectedTenantException(val tenantId: String) :
 class TenantOrganisationConflictException(val tenantId: String) :
     RuntimeException(
         "An identity-provider organisation named '$tenantId' already exists and cannot be used for this tenant " +
-            "(it was not created for it, or it is deactivated). Choose another tenant id or remove that organisation."
+            "(it was not created for it, or it is deactivated). Choose another tenant id."
     )
 
 /**

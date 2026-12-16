@@ -30,6 +30,8 @@ import io.mockk.every
 import io.mockk.just
 import io.mockk.runs
 import io.mockk.verify
+import org.hamcrest.Matchers.containsString
+import org.hamcrest.Matchers.not
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -47,6 +49,7 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 private const val PROJECT = "project-1"
 private const val GAMMA_ORG = "org-gamma"
@@ -205,6 +208,7 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
         createGamma()
             .andExpect(status().isConflict)
             .andExpect(jsonPath("$.error.code").value("TENANT_ORG_CONFLICT"))
+            .andExpect(jsonPath("$.error.message").value(not(containsString("remove"))))
 
         zitadel.verify(0, postRequestedFor(urlPathEqualTo("/v2/organizations")))
         zitadel.verify(0, postRequestedFor(urlPathEqualTo("/management/v1/projects/$PROJECT/grants")))
@@ -278,7 +282,7 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
     // ---- Tenant deletion ---------------------------------------------------------------------
 
     @Test
-    fun `deleting a tenant deactivates its organisation, deletes its data and releases the organisation id`() {
+    fun `deleting a tenant deactivates its organisation, deletes its data and retires the tenant id`() {
         insertGamma()
         reserveGammaOrg()
         stubTenantOrgForDeletion()
@@ -291,7 +295,57 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
         zitadel.verify(postRequestedFor(urlPathEqualTo("/v2/organizations/$GAMMA_ORG/deactivate")))
         verify(exactly = 1) { documentServiceClient.deleteAllDocuments("gamma") }
         assertEquals(0, tenantRows("gamma"))
-        assertNull(reservedOrgId("gamma"))
+        assertEquals(GAMMA_ORG, reservedOrgId("gamma"))
+        assertTrue(retired("gamma"))
+    }
+
+    @Test
+    fun `a deleted tenant's id is refused with 409 TENANT_ID_RETIRED before any Zitadel call`() {
+        insertGamma()
+        reserveGammaOrg()
+        stubTenantOrgForDeletion()
+        stubDeactivate(okJson("""{"changeDate": "2026-12-16T00:00:00Z"}"""))
+        deleteGamma().andExpect(status().isOk)
+        zitadel.resetAll()
+
+        createGamma()
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.error.code").value("TENANT_ID_RETIRED"))
+
+        zitadel.verify(0, anyRequestedFor(anyUrl()))
+        assertEquals(0, tenantRows("gamma"))
+        verify(exactly = 0) { modelProfileService.seedTenantProfiles(any()) }
+    }
+
+    @Test
+    fun `deleting a tenant created before reservations existed retires its id too`() {
+        insertGamma()
+        stubOrgSearch("[]")
+
+        deleteGamma().andExpect(status().isOk)
+
+        assertTrue(retired("gamma"))
+        createGamma()
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.error.code").value("TENANT_ID_RETIRED"))
+    }
+
+    @Test
+    fun `retiring an id twice keeps the first deletion time`() {
+        jdbcTemplate.update(
+            "INSERT INTO admin.tenant_zitadel_orgs (tenant_id, zitadel_org_id, deleted_at) VALUES (?, ?, ?)",
+            "gamma", GAMMA_ORG, java.sql.Timestamp.from(java.time.Instant.parse("2026-01-01T00:00:00Z")),
+        )
+        insertGamma()
+        stubOrgSearch("[]")
+
+        deleteGamma().andExpect(status().isOk)
+
+        assertEquals(
+            java.time.Instant.parse("2026-01-01T00:00:00Z"),
+            jdbcTemplate.queryForObject("SELECT deleted_at FROM admin.tenant_zitadel_orgs WHERE tenant_id = 'gamma'", java.sql.Timestamp::class.java)!!.toInstant(),
+        )
+        assertEquals(GAMMA_ORG, reservedOrgId("gamma"))
     }
 
     @Test
@@ -458,34 +512,6 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
     }
 
     @Test
-    fun `a tenant without an organisation has no users`() {
-        stubOrgSearch("[]")
-
-        listGammaUsers()
-            .andExpect(status().isOk)
-            .andExpect(jsonPath("$.length()").value(0))
-    }
-
-    @Test
-    fun `a failed organisation lookup on the user list is 502, not an empty list`() {
-        zitadel.stubFor(post(urlPathEqualTo("/v2/organizations/_search")).willReturn(aResponse().withStatus(503)))
-
-        listGammaUsers()
-            .andExpect(status().isBadGateway)
-            .andExpect(jsonPath("$.error.code").value("IDENTITY_PROVIDER_ERROR"))
-    }
-
-    @Test
-    fun `a failed user search is 502, not an empty list`() {
-        stubOrgSearch("""[{"id": "$GAMMA_ORG", "name": "gamma", "state": "$ACTIVE"}]""")
-        stubUserSearch(aResponse().withStatus(403))
-
-        listGammaUsers()
-            .andExpect(status().isBadGateway)
-            .andExpect(jsonPath("$.error.code").value("IDENTITY_PROVIDER_ERROR"))
-    }
-
-    @Test
     fun `listing users pages on until a short page when Zitadel omits the total`() {
         stubOrgSearch("""[{"id": "$GAMMA_ORG", "name": "gamma", "state": "$ACTIVE"}]""")
         val fullPage = (1..100).joinToString(",") { """{"id": "u$it", "userName": "user$it"}""" }
@@ -516,6 +542,34 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
     }
 
     @Test
+    fun `a tenant without an organisation has no users`() {
+        stubOrgSearch("[]")
+
+        listGammaUsers()
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.length()").value(0))
+    }
+
+    @Test
+    fun `a failed organisation lookup on the user list is 502, not an empty list`() {
+        zitadel.stubFor(post(urlPathEqualTo("/v2/organizations/_search")).willReturn(aResponse().withStatus(503)))
+
+        listGammaUsers()
+            .andExpect(status().isBadGateway)
+            .andExpect(jsonPath("$.error.code").value("IDENTITY_PROVIDER_ERROR"))
+    }
+
+    @Test
+    fun `a failed user search is 502, not an empty list`() {
+        stubOrgSearch("""[{"id": "$GAMMA_ORG", "name": "gamma", "state": "$ACTIVE"}]""")
+        stubUserSearch(aResponse().withStatus(403))
+
+        listGammaUsers()
+            .andExpect(status().isBadGateway)
+            .andExpect(jsonPath("$.error.code").value("IDENTITY_PROVIDER_ERROR"))
+    }
+
+    @Test
     fun `a failed grant lookup for one user is 502, not that user listed with the lowest role`() {
         stubOrgSearch("""[{"id": "$GAMMA_ORG", "name": "gamma", "state": "$ACTIVE"}]""")
         stubUserSearch(okJson("""{"result": [{"id": "u1", "userName": "ann"}]}"""))
@@ -534,6 +588,12 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
     private fun reservedOrgId(tenantId: String): String? =
         jdbcTemplate.queryForList("SELECT zitadel_org_id FROM admin.tenant_zitadel_orgs WHERE tenant_id = ?", String::class.java, tenantId)
             .singleOrNull()
+
+    private fun retired(tenantId: String): Boolean =
+        jdbcTemplate.queryForObject(
+            "SELECT EXISTS (SELECT 1 FROM admin.tenant_zitadel_orgs WHERE tenant_id = ? AND deleted_at IS NOT NULL)",
+            Boolean::class.java, tenantId,
+        ) == true
 
     private fun insertGamma() {
         jdbcTemplate.update("INSERT INTO admin.tenants (id, name) VALUES (?, ?)", "gamma", "Gamma")

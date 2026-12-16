@@ -8,6 +8,7 @@ import com.docintel.admin.dto.*
 import com.docintel.admin.error.ProtectedTenantException
 import com.docintel.admin.error.RoleAssignmentForbiddenException
 import com.docintel.admin.error.TenantAlreadyExistsException
+import com.docintel.admin.error.TenantIdRetiredException
 import com.docintel.admin.error.TenantNotFoundException
 import com.docintel.admin.repository.TenantOrganisationRepository
 import org.slf4j.LoggerFactory
@@ -45,7 +46,8 @@ class TenantManagementService(
     /**
      * Creates the tenant in this order, holding no database transaction across a remote call:
      * 1. refuse an existing tenant id (409) before any remote call;
-     * 2. reserve the Zitadel organisation id for the tenant (committed on its own);
+     * 2. reserve the Zitadel organisation id for the tenant (committed on its own), refusing
+     *    the id of a deleted tenant (409 TENANT_ID_RETIRED) before any remote call;
      * 3. make sure Zitadel has that organisation, active and granted the DocIntel project;
      * 4. in one transaction, insert the tenant row and seed its model profiles;
      * 5. create the Qdrant collection and object-store bucket (both best-effort).
@@ -61,7 +63,7 @@ class TenantManagementService(
             // The generic 500 handler logs only "Unhandled exception"; name the step that failed.
             log.error("Tenant {} creation failed reserving its Zitadel organisation id in admin.tenant_zitadel_orgs", req.id, e)
             throw e
-        }
+        } ?: throw TenantIdRetiredException(req.id)
         zitadelService.ensureTenantOrganisation(req.id, orgId)
         transactionTemplate.executeWithoutResult {
             try {
@@ -113,7 +115,9 @@ class TenantManagementService(
      * Deactivation stops new sign-ins; access tokens already issued stay valid until they
      * expire (at most 15 minutes), because the gateway validates them locally.
      * Deactivation is skipped when the organisation is absent or already inactive, so a retry
-     * after a later step failed starts over cleanly.
+     * after a later step failed starts over cleanly. The tenant row is deleted and the id
+     * retired in one transaction: those still-valid tokens can write rows under the id, so it is
+     * never given to another tenant (see TenantOrganisationRepository.retire).
      */
     fun deleteTenant(tenantId: String): DeleteTenantResponse {
         if (tenantId == PLATFORM_DEFAULT_TENANT) throw ProtectedTenantException(tenantId)
@@ -128,10 +132,13 @@ class TenantManagementService(
         // analytics-service owns ClickHouse data
         analyticsServiceClient.deleteTenantData(tenantId)
 
-        // Step 2: Delete admin-schema data that admin-service owns
-        jdbcTemplate.update("DELETE FROM users WHERE tenant_id = ?", tenantId)
-        val affected = jdbcTemplate.update("DELETE FROM tenants WHERE id = ?", tenantId)
-        tenantOrganisations.release(tenantId)
+        // Step 2: Delete admin-schema data that admin-service owns and retire the id
+        val affected = transactionTemplate.execute {
+            jdbcTemplate.update("DELETE FROM users WHERE tenant_id = ?", tenantId)
+            jdbcTemplate.update("DELETE FROM tenants WHERE id = ?", tenantId).also {
+                tenantOrganisations.retire(tenantId)
+            }
+        } ?: 0
 
         // Step 3: Deprovision Qdrant + object-store resources
         cacheService.clearTenantCache(tenantId)
