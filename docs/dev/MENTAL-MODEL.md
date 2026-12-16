@@ -118,6 +118,10 @@ Open decisions:
   Svelte security checklist forbids. Moving to memory plus refresh (or a BFF) is undecided.
 - **Colour contrast.** The glass theme's muted text fails WCAG AA contrast on every page; the
   e2e axe gate excludes only that rule until the palette is revisited.
+- **Dev passwords on a fresh install.** Setup generates only the internal gateway secret and the
+  Zitadel master key; database, Redis, ClickHouse, Grafana, Langfuse and the Zitadel admin
+  passwords are the values in `.env.example`. The Zitadel console is published beyond loopback.
+  Generating every secret at setup, and how demo users then get their passwords, is undecided.
 - **Backend role checks read an unsigned header.** The backends repeat the tenant and
   platform-admin checks (§3), but `X-User-Role` is outside the internal token's signature, so
   they stop a gateway routing or policy gap, not a holder of a valid internal token. Kotlin
@@ -329,3 +333,14 @@ Open decisions:
     `tenant_id` for an org without a name.
   - Contracts: [internal-auth](../contracts/internal-auth.md) (Caller kind),
     [admin-authorisation](../contracts/admin-authorisation.md) (backend checks, error codes).
+- **PR #17 — network exposure (2026-12-16):**
+  - Langfuse, Grafana, Prometheus, the Zitadel API, the object store and ingestion-service now
+    publish on `DATA_PLANE_BIND` (loopback by default), like Qdrant and data-loader already did.
+    Only the gateway, the web UI and the Zitadel proxy publish on every interface.
+  - Every secret in the compose files is required (`${NAME:?…}`); the built-in defaults for the
+    Zitadel master key, database and admin passwords, Grafana, ClickHouse's healthcheck and the
+    empty internal gateway secret are gone. `.env.example` still carries the dev values.
+  - The integration workflow creates `.env` from `.env.example` before `docker compose`.
+  - `cleanup.sh` refuses to remove anything when compose cannot load the project; setup no
+    longer replaces the placeholder Zitadel master key of an installation that already has
+    identity state.

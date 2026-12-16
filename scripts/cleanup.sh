@@ -104,6 +104,17 @@ done
 # Bring the whole project down on the resolved compose chain, removing orphan
 # containers (the usual cause of "endpoint already exists" on the next start).
 compose_down() {
+    # A missing required variable makes every compose command fail at interpolation.
+    # `down` would then remove nothing while the steps after it delete state that the
+    # still-running containers depend on, so stop here and show compose's own error.
+    local config_error
+    # shellcheck disable=SC2086
+    if ! config_error=$(docker compose $COMPOSE_FILES config -q 2>&1); then
+        echo "docker compose cannot load the project, so nothing was removed:" >&2
+        echo "$config_error" | sed 's/^/  /' >&2
+        echo "Fix .env (./scripts/setup-lmforge.sh or ./scripts/setup.sh backfills missing keys) and run cleanup again." >&2
+        exit 1
+    fi
     # shellcheck disable=SC2086
     docker compose $COMPOSE_FILES down --remove-orphans "$@" 2>/dev/null \
         || docker compose down --remove-orphans "$@" 2>/dev/null \

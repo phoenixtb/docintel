@@ -18,22 +18,20 @@ services:
   # The WebUI runs in the browser, so it must call the S3 API via the host port.
   object-store:
     ports:
-      - "19000:7070"
-      - "19001:7071"
+      - "${DATA_PLANE_BIND:-127.0.0.1}:19000:7070"
+      - "${DATA_PLANE_BIND:-127.0.0.1}:19001:7071"
     environment:
       VGW_WEBUI_PORT: ":7071"
       VGW_WEBUI_NO_TLS: "true"
       VGW_WEBUI_GATEWAYS: "http://localhost:19000"
       VGW_CORS_ALLOW_ORIGIN: "http://localhost:19001"
 
-  # Expose ingestion-service for seed-data.sh and local dev tooling.
-  # Bound to 0.0.0.0 (not 127.0.0.1) — explicit loopback bindings trigger a
-  # stuck-port bug in OrbStack's userspace networking on container restart.
-  # Security is provided by HMAC validation (X-Internal-Service-Token) on every
-  # request, not by IP binding.
+  # Expose ingestion-service for local dev tooling. Loopback by default, like every
+  # port that is not the gateway, the web UI or Zitadel; DATA_PLANE_BIND in .env widens
+  # it (see .env.example, which also covers OrbStack's stuck loopback ports).
   ingestion-service:
     ports:
-      - "8001:8001"
+      - "${DATA_PLANE_BIND:-127.0.0.1}:8001:8001"
 
   # Expose data-loader for E2E test setup (dataset seeding) and local dev tooling.
   # Loopback by default; DATA_PLANE_BIND in .env widens it (see .env.example).
