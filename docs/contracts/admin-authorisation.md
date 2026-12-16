@@ -82,11 +82,17 @@ Order in admin-service, so that a refusal never writes to Zitadel:
 1. Rules that need no lookup (`RoleAssignmentPolicy.decideBeforeLookup`).
 2. Look up in Zitadel: the tenant's organisation (name equal to the tenant id ignoring case), the
    user in that organisation, the user's grant on the DocIntel project.
-3. The full rule with the user's current role (`RoleAssignmentPolicy.decide`).
-4. Replace the existing grant's role keys, or create a grant (through the organisation's project
+3. The full rule with the user's current role (`RoleAssignmentPolicy.decide`), read from the
+   grant's role keys whatever its state.
+4. Refuse a grant that is not active (`state` other than `USER_GRANT_STATE_ACTIVE`) with 409
+   `ROLE_GRANT_INACTIVE`. Deactivating a grant is how an operator revokes a user's access in
+   Zitadel; rewriting its roles would answer 200 while the user still had no access, and
+   reactivating it would undo the revoke. The grant is reactivated in Zitadel, then the role
+   changed.
+5. Replace the existing grant's role keys, or create a grant (through the organisation's project
    grant when the organisation is not the project owner).
 
-Any failed, timed-out or unconfigured Zitadel call in steps 2 or 4 is 502
+Any failed, timed-out or unconfigured Zitadel call in steps 2 or 5 is 502
 `IDENTITY_PROVIDER_ERROR`; it is never reported as success. A user of another organisation and a
 user that does not exist both answer 404 `TENANT_USER_NOT_FOUND` with the same message.
 
@@ -129,20 +135,36 @@ self-registration are off for the instance (`terraform/modules/zitadel/project/m
 
 | Request | Steps | Refusals | On a Zitadel failure |
 |---|---|---|---|
-| `POST /api/v1/tenants` | refuse an existing tenant id; reserve the org id; find the org by name, or create it with the reserved id; grant it the DocIntel project unless it holds the grant; then insert the tenant row | 409 `TENANT_ALREADY_EXISTS`: the tenant exists (no remote call). 409 `TENANT_ORG_CONFLICT`: an org of the tenant's name has another id, or is not active (a deleted tenant's org keeps its name); nothing is granted or written. | 502 `IDENTITY_PROVIDER_ERROR`; no tenant row. An org created before a failed project grant stays, and a retry, which reuses the reserved id, finds it and adds only the grant. |
-| `DELETE /api/v1/tenants/{t}` | refuse `default` and an unknown tenant; deactivate the tenant's org (skipped when there is none or it is already inactive); then delete the data | 409 `TENANT_PROTECTED`: `default`, the fallback tenant of several services. 404 `TENANT_NOT_FOUND`: no such tenant. Both before any remote call. 409 `TENANT_ORG_PROTECTED`: the org owns the DocIntel project (the project's `resourceOwner` in Zitadel) or holds no grant of it; nothing is deleted. | 502 `IDENTITY_PROVIDER_ERROR` before any data is deleted |
-| `GET /api/v1/tenants/{t}/users` | find the org; search its users page by page; read each user's grant | — | 502 `IDENTITY_PROVIDER_ERROR`, never an empty or partially-roled list. A tenant without an org has no users (200, `[]`). |
+| `POST /api/v1/tenants` | refuse an existing tenant id; reserve the org id, refusing a retired id; find the org by name, or create it with the reserved id; grant it the DocIntel project unless it holds the grant; then insert the tenant row | 409 `TENANT_ALREADY_EXISTS`: the tenant exists. 409 `TENANT_ID_RETIRED`: the id belonged to a deleted tenant. Both before any remote call. 409 `TENANT_ORG_CONFLICT`: an org of the tenant's name has another id, or is not active (a deleted tenant's org keeps its name); nothing is granted or written. | 502 `IDENTITY_PROVIDER_ERROR`; no tenant row. An org created before a failed project grant stays, and a retry, which reuses the reserved id, finds it and adds only the grant. |
+| `DELETE /api/v1/tenants/{t}` | refuse `default` and an unknown tenant; deactivate the tenant's org (skipped when there is none or it is already inactive); then delete the data, and in one transaction the tenant row and the id's retirement | 409 `TENANT_PROTECTED`: `default`, the fallback tenant of several services. 404 `TENANT_NOT_FOUND`: no such tenant. Both before any remote call. 409 `TENANT_ORG_PROTECTED`: the org owns the DocIntel project (the project's `resourceOwner` in Zitadel) or holds no grant of it; nothing is deleted. | 502 `IDENTITY_PROVIDER_ERROR` before any data is deleted |
+| `GET /api/v1/tenants/{t}/users` | find the org; search its users in pages of 100 until a page holds fewer; read each user's grant | — | 502 `IDENTITY_PROVIDER_ERROR`, never an empty or partially-roled list. A tenant without an org has no users (200, `[]`). |
 
 Deactivating the org stops new sign-ins. It does not end sessions: the gateway validates JWTs
 locally, so access tokens issued before the deletion keep working until they expire, up to 15
-minutes, while the tenant's data is being deleted.
+minutes, while the tenant's data is being deleted, and can write new rows under the tenant id.
+
+**Tenant ids are not reused.** A deleted tenant's reservation stays with `deleted_at` set
+(Flyway V8), and creating a tenant with that id is 409 `TENANT_ID_RETIRED`; otherwise a new
+tenant given the id would see the rows those tokens wrote. A tenant deleted before V8, or created
+before reservations existed, is retired too when it is deleted. Reusing an id is a manual clean-up
+(`docs/dev/MENTAL-MODEL.md` §9); a supported path is an open decision of the tenant lifecycle.
+
+`TenantUser.role` in the user list is the coarse role the user's tokens carry permissions for:
+the highest of `platform_admin`, `tenant_admin`, `tenant_user` on the user's active DocIntel
+grant, and `""` when the user has no active DocIntel grant naming one of them (no grant, a
+deactivated grant, or only unknown role keys). Such a user's token has `role` `tenant_user` but
+no permissions (see Token roles), so listing them as `tenant_user` would overstate their access.
 
 ## Token roles
 
 The claims webhook (`config/zitadel/actions-v2/main.py`) derives `role`, `roles` and `clearance`
 only from the user's grants on the DocIntel project (`ZITADEL_PROJECT_ID`), whether they come
 from the webhook payload or from the Management API. A grant on any other project counts for
-nothing, whatever its role keys. Without a configured project id no grant counts. A user with no
+nothing, whatever its role keys. Without a configured project id no grant counts. The payload
+carries only active grants; the Management API search returns grants in every state, so there a
+grant counts only when its `state` is `USER_GRANT_STATE_ACTIVE` (a missing or other value does
+not). The search runs exactly when the payload holds no active DocIntel grant, so without that
+check a grant an operator deactivated would count again on the next token. A user with no
 counted grant, or whose grant lookup failed, gets `role` `tenant_user`, no permissions and
 clearance `public` in that token.
 
@@ -162,6 +184,8 @@ Envelope: `{"error": {"code", "message", "request_id"}}`.
 | 404 | `TENANT_USER_NOT_FOUND` | admin-service | role assignment: the user is not in the tenant's organisation (or does not exist) |
 | 404 | `TENANT_NOT_FOUND` | admin-service | tenant delete: no tenant with that id (before any remote call) |
 | 409 | `TENANT_ALREADY_EXISTS` | admin-service | tenant create: a tenant with that id exists (before any remote call) |
+| 409 | `TENANT_ID_RETIRED` | admin-service | tenant create: the id belonged to a deleted tenant (before any remote call) |
+| 409 | `ROLE_GRANT_INACTIVE` | admin-service | role assignment: the user's DocIntel grant is deactivated in Zitadel; reactivate it there first |
 | 409 | `TENANT_ORG_CONFLICT` | admin-service | tenant create: a Zitadel organisation with the tenant's name exists that admin-service did not create for it, or that is deactivated |
 | 409 | `TENANT_PROTECTED` | admin-service | tenant delete: the tenant is `default` |
 | 409 | `TENANT_ORG_PROTECTED` | admin-service | tenant delete: the tenant's organisation owns the DocIntel project or holds no grant of it |
