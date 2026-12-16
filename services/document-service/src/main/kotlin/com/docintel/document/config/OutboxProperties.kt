@@ -4,9 +4,12 @@ import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
+import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.validation.annotation.Validated
 import java.time.Duration
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 /** How the outbox relay works (`docintel.outbox.*`). Validated at startup. */
 @Validated
@@ -35,4 +38,14 @@ data class OutboxProperties(
 
 @Configuration
 @EnableConfigurationProperties(OutboxProperties::class)
-class OutboxConfig
+class OutboxConfig {
+
+    /**
+     * Runs the relay pass a commit asks for. One thread of its own: a publish that waits for
+     * Redis never takes a thread from the scheduled jobs, and passes cannot pile up in parallel.
+     */
+    @Bean(destroyMethod = "shutdown")
+    fun outboxWakeUpExecutor(): ExecutorService = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "outbox-wake-up").apply { isDaemon = true }
+    }
+}

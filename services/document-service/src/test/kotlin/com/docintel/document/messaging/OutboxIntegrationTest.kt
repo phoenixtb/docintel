@@ -31,7 +31,6 @@ import org.springframework.boot.autoconfigure.data.redis.RedisProperties
 import org.springframework.data.domain.Range
 import org.springframework.data.redis.core.StringRedisTemplate
 import org.springframework.mock.web.MockMultipartFile
-import org.springframework.scheduling.TaskScheduler
 import org.springframework.transaction.IllegalTransactionStateException
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate
@@ -42,6 +41,7 @@ import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -49,8 +49,9 @@ import java.util.concurrent.TimeUnit
  * The outbox against a real PostgreSQL, Redis and object store: an event exists exactly when
  * its state change committed, the relay delivers and removes it, and a failed publish waits.
  *
- * The scheduler is a mock, so nothing relays behind the test's back: the after-commit wake-up
- * is observed as a scheduled task, and the test runs the relay itself. The clock is the test's
+ * Scheduled jobs are off in tests and the relay's wake-up executor is a mock, so nothing relays
+ * behind the test's back: the after-commit wake-up is observed as a submitted task, and the
+ * test runs the relay itself. The clock is the test's
  * too: back-off and the relay's pause are passed by moving it, never by waiting.
  */
 class OutboxIntegrationTest : BaseIntegrationTest() {
@@ -68,7 +69,7 @@ class OutboxIntegrationTest : BaseIntegrationTest() {
 
     @SpykBean private lateinit var streamPublisher: DocumentStreamPublisher
     @SpykBean private lateinit var storageService: StorageService
-    @MockkBean(relaxed = true) private lateinit var taskScheduler: TaskScheduler
+    @MockkBean(name = "outboxWakeUpExecutor", relaxed = true) private lateinit var wakeUpExecutor: ExecutorService
     @MockkBean private lateinit var clock: Clock
     @MockkBean(relaxed = true) private lateinit var deletionTaskWorker: DeletionTaskWorker
     @MockkBean private lateinit var vectorStoreClient: VectorStoreClient
@@ -87,7 +88,7 @@ class OutboxIntegrationTest : BaseIntegrationTest() {
 
     @BeforeEach
     fun clean() {
-        clearMocks(streamPublisher, storageService, taskScheduler, answers = true, recordedCalls = true)
+        clearMocks(streamPublisher, storageService, wakeUpExecutor, answers = true, recordedCalls = true)
         every { clock.instant() } answers { now }
         every { clock.zone } returns ZoneOffset.UTC
         advance(Duration.ofHours(1))  // past any pause or back-off an earlier test left behind
@@ -97,11 +98,11 @@ class OutboxIntegrationTest : BaseIntegrationTest() {
         redis.delete(StreamTopics.DOCUMENTS_READY)
     }
 
-    /** The mock scheduler runs nothing: run what was queued, or the relay keeps waiting for it. */
+    /** The mock executor runs nothing: run what was queued, or the relay keeps waiting for it. */
     @AfterEach
     fun runQueuedWakeUps() {
         val queued = mutableListOf<Runnable>()
-        verify(atLeast = 0) { taskScheduler.schedule(capture(queued), any<Instant>()) }
+        verify(atLeast = 0) { wakeUpExecutor.execute(capture(queued)) }
         queued.forEach { it.run() }
     }
 
@@ -152,16 +153,16 @@ class OutboxIntegrationTest : BaseIntegrationTest() {
         val second = upload("commits while the first wake-up is still queued")
         val wakeUp = slot<Runnable>()
         // One wake-up for both commits: a burst of uploads does not flood the scheduler.
-        verify(exactly = 1) { taskScheduler.schedule(capture(wakeUp), any<Instant>()) }
+        verify(exactly = 1) { wakeUpExecutor.execute(capture(wakeUp)) }
 
         wakeUp.captured.run()
 
         assertEquals(setOf(document.id.toString(), second.id.toString()), published().map { it.documentId }.toSet())
         upload("after the wake-up ran")
-        verify(exactly = 2) { taskScheduler.schedule(any<Runnable>(), any<Instant>()) }
+        verify(exactly = 2) { wakeUpExecutor.execute(any()) }
 
         wakeUp.captured.run()
-        clearMocks(taskScheduler, answers = false, recordedCalls = true)
+        clearMocks(wakeUpExecutor, answers = false, recordedCalls = true)
         val hash = "ab".repeat(32)
         assertThrows(IllegalStateException::class.java) {
             transactions.execute {
@@ -169,7 +170,7 @@ class OutboxIntegrationTest : BaseIntegrationTest() {
                 error("the request fails after queueing")
             }
         }
-        verify(exactly = 0) { taskScheduler.schedule(any<Runnable>(), any<Instant>()) }
+        verify(exactly = 0) { wakeUpExecutor.execute(any()) }
     }
 
     // ---- Atomicity ------------------------------------------------------------------------------

@@ -42,8 +42,8 @@ The object-store PUT cannot be part of the database transaction either way; the 
 6. **A pass ends at its first failed publish.** The failed row is counted, the rest of the batch
    is given back unattempted, and the relay pauses (2 s doubling to 30 s). During an outage the
    relay costs one command timeout per pause on one thread; trying every row would outlast the
-   lease and occupy the scheduler's threads. One pass runs per instance at a time, and commits
-   queue at most one wake-up.
+   lease and occupy the scheduler's threads. One pass runs per instance at a time; commits
+   queue at most one wake-up, on the relay's own thread.
 7. **Waiting for Redis is not an ingestion attempt.** The stale-document sweep skips a document
    whose event is still in the outbox, so a long outage neither uses up its attempts nor fails
    it.

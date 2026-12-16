@@ -6,7 +6,7 @@ import com.docintel.document.repository.OutboxRepository
 import com.docintel.document.tenant.TenantContextHolder
 import io.micrometer.core.instrument.MeterRegistry
 import org.slf4j.LoggerFactory
-import org.springframework.scheduling.TaskScheduler
+import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 import org.springframework.transaction.event.TransactionPhase
@@ -16,6 +16,7 @@ import java.time.Clock
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.time.Duration
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
@@ -44,7 +45,7 @@ class OutboxRelay(
     private val streamPublisher: DocumentStreamPublisher,
     private val properties: OutboxProperties,
     private val transactions: TransactionTemplate,
-    private val taskScheduler: TaskScheduler,
+    @Qualifier("outboxWakeUpExecutor") private val wakeUpExecutor: Executor,
     private val clock: Clock,
     meterRegistry: MeterRegistry,
 ) {
@@ -72,7 +73,7 @@ class OutboxRelay(
     }
 
     /**
-     * An event was committed: relay it now instead of at the next poll. On the scheduler's
+     * An event was committed: relay it now instead of at the next poll. On the relay's own
      * thread, so the request that queued it does not wait for Redis; at most one wake-up is
      * queued, however many commits arrive. If a wake-up is lost (the service stops here), the
      * poll finds the row.
@@ -80,10 +81,10 @@ class OutboxRelay(
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     fun onQueued(event: OutboxQueued) {
         if (!wakeUpQueued.compareAndSet(false, true)) return
-        taskScheduler.schedule({
+        wakeUpExecutor.execute {
             wakeUpQueued.set(false)
             relay()
-        }, clock.instant())
+        }
     }
 
     @Scheduled(fixedDelayString = "\${docintel.outbox.poll-interval:2s}", initialDelayString = "\${docintel.outbox.poll-interval:2s}")

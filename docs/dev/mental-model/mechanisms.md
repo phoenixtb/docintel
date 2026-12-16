@@ -37,7 +37,8 @@ publishing is a separate, repeatable step. Decision and alternatives: [ADR-0005]
 1. Inside the transaction of the change, `DocumentOutbox.documentReady(event)` replaces any
    waiting row of that document and inserts the new one (`OutboxRepository.add`,
    `Propagation.MANDATORY`: it fails without a transaction).
-2. After the commit, `OutboxRelay.onQueued` schedules a relay pass; a poll every
+2. After the commit, `OutboxRelay.onQueued` submits a relay pass to the relay's own
+   single-thread executor (`outboxWakeUpExecutor`), not the shared scheduler; a poll every
    `docintel.outbox.poll-interval` (2 s) covers restarts and failures.
 3. A pass claims due rows (`findDueForUpdate`: `SKIP LOCKED`, lease, back-off), commits, publishes
    each with `DocumentStreamPublisher.publish`, and deletes it with `removePublished` (only under
@@ -67,7 +68,8 @@ Redis Streams with consumer groups. Topic names live in `docintel_common.messagi
 ### Scheduling
 
 Spring `@Scheduled` on a pool of 4 threads (`spring.task.scheduling.pool.size`), so a slow job
-does not delay the others. Every job that changes rows must be correct with several replicas
+does not delay the others. `SchedulingConfig` enables it; `docintel.scheduling.enabled=false`
+(test profile only) turns every job off. Every job that changes rows must be correct with several replicas
 running it at once; the database serialises them, there is no lock library.
 
 | Job (document-service) | Every | Safe in parallel because |
