@@ -15,6 +15,17 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 3. Decide what a repeat of the event does at the consumer; delivery is at least once.
 4. Test in `OutboxIntegrationTest`: the row exists exactly when the change committed.
 
+**Consume a stream in document-service:**
+1. Add the topic and payload class to `messaging/StreamTopics.kt` and the topic to
+   `docs/contracts/events.md`.
+2. Write the listener like `IngestionCompleteConsumer`: unreadable payload → `DeadLetters`;
+   tenant context, then the effect inside `StreamInbox.once`, then acknowledge; on any other
+   failure log and return without acknowledging.
+3. Add a `StreamBinding` in `StreamConsumerStarter.bindings()`; that gives it the group,
+   the subscription and redelivery.
+4. Keep ten effects (one read batch) well under `messaging.streams.redeliver-after`.
+5. Test the listener in `StreamConsumerTest`, a repeat in `StreamInboxIntegrationTest`.
+
 **Add an object-store operation (Python):**
 1. Add a method to `ObjectStore` in `docintel_common/object_store.py` that translates
    `ClientError` codes through `_translate`.

@@ -57,6 +57,11 @@ docintel:
 messaging:
   streams:
     enabled: false   # disable stream consumers in local dev; use REST path
+    # An unacknowledged entry is delivered again after this long, and dead-lettered to
+    # <stream>.dlq after max-deliveries. More knobs with their defaults: StreamProperties.
+    redeliver-after: ${STREAM_REDELIVER_AFTER:60s}
+    max-deliveries: ${STREAM_MAX_DELIVERIES:5}
+    reclaim-interval: ${STREAM_RECLAIM_INTERVAL:30s}
 
 # S3-compatible object store (ObjectStoreProperties). Credentials have no defaults:
 # a missing OBJECT_STORE_ACCESS_KEY / OBJECT_STORE_SECRET_KEY fails startup.

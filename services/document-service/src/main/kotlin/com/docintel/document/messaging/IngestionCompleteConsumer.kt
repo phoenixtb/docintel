@@ -22,6 +22,8 @@ import java.util.UUID
 class IngestionCompleteConsumer(
     private val documentService: DocumentService,
     private val redisTemplate: StringRedisTemplate,
+    private val deadLetters: DeadLetters,
+    private val inbox: StreamInbox,
     private val objectMapper: ObjectMapper,
 ) : StreamListener<String, MapRecord<String, String, String>> {
 
@@ -34,43 +36,49 @@ class IngestionCompleteConsumer(
     override fun onMessage(message: MapRecord<String, String, String>) {
         val raw = message.value["payload"]
         if (raw.isNullOrBlank()) {
-            logger.warn("Received ingestion.complete message with no payload: id={}", message.id)
-            ack(message)
+            // Nothing to retry and nothing to read: kept for inspection instead of dropped.
+            deadLetters.deadLetter(StreamTopics.INGESTION_COMPLETE, CONSUMER_GROUP, message, "no payload")
             return
         }
 
         val event = try {
             objectMapper.readValue(raw, IngestionCompleteEvent::class.java)
         } catch (e: Exception) {
-            logger.error("Malformed ingestion.complete payload id={}: {}", message.id, e.message)
-            ack(message)
+            deadLetters.deadLetter(StreamTopics.INGESTION_COMPLETE, CONSUMER_GROUP, message, "malformed payload: ${e.message?.take(200)}")
             return
         }
 
         try {
             TenantContextHolder.set(TenantContext(tenantId = event.tenantId, userRole = "tenant_user", userId = ""))
             val documentId = UUID.fromString(event.documentId)
-            val moved = if (event.status == "COMPLETED") {
-                documentService.markDocumentCompleted(documentId, event.tenantId, event.chunkCount)
-            } else {
-                documentService.markDocumentFailed(documentId, event.tenantId, event.errorMessage)
+            var moved: Boolean? = null
+            inbox.once(StreamTopics.INGESTION_COMPLETE, message.id) {
+                moved = if (event.status == "COMPLETED") {
+                    documentService.markDocumentCompleted(documentId, event.tenantId, event.chunkCount)
+                } else {
+                    documentService.markDocumentFailed(documentId, event.tenantId, event.errorMessage)
+                }
             }
-            if (!moved) {
-                // Deleted, uploaded again or already finished meanwhile: the result is out of date.
-                logger.info(
-                    "Ingestion result ignored, document is no longer being processed: document_id={} tenant={} status={}",
-                    event.documentId, event.tenantId, event.status
-                )
-            } else if (event.status == "COMPLETED") {
-                logger.info(
-                    "Document marked COMPLETED via stream: document_id={} tenant={} chunks={}",
-                    event.documentId, event.tenantId, event.chunkCount
-                )
-            } else {
-                logger.warn(
-                    "Document marked FAILED via stream: document_id={} tenant={} error={}",
-                    event.documentId, event.tenantId, event.errorMessage
-                )
+            // Logged here, after the commit: inside, a failed commit would follow a success line.
+            when {
+                moved == null ->
+                    logger.debug("ingestion.complete entry {} was processed before; skipped", message.id)
+                moved == false ->
+                    // Deleted, uploaded again or already finished meanwhile: the result is out of date.
+                    logger.info(
+                        "Ingestion result ignored, document is no longer being processed: document_id={} tenant={} status={}",
+                        event.documentId, event.tenantId, event.status
+                    )
+                event.status == "COMPLETED" ->
+                    logger.info(
+                        "Document marked COMPLETED via stream: document_id={} tenant={} chunks={}",
+                        event.documentId, event.tenantId, event.chunkCount
+                    )
+                else ->
+                    logger.warn(
+                        "Document marked FAILED via stream: document_id={} tenant={} error={}",
+                        event.documentId, event.tenantId, event.errorMessage
+                    )
             }
         } catch (e: Exception) {
             logger.error(

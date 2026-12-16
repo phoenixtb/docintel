@@ -24,8 +24,8 @@ import kotlin.test.assertEquals
  * Unit tests for stream consumers using MockK — no Spring context required.
  *
  * Tests cover:
- *  - FilesAvailableConsumer: new document, dedup, malformed payload, service error (no ack)
- *  - IngestionCompleteConsumer: COMPLETED, FAILED status, malformed payload, service error
+ *  - FilesAvailableConsumer: new document, dedup, unreadable payload (dead-lettered), service error (no ack)
+ *  - IngestionCompleteConsumer: COMPLETED, FAILED status, unreadable payload (dead-lettered), service error
  */
 @ExtendWith(MockKExtension::class)
 class StreamConsumerTest {
@@ -33,6 +33,8 @@ class StreamConsumerTest {
     @MockK private lateinit var documentService: DocumentService
     @MockK private lateinit var redisTemplate: StringRedisTemplate
     @MockK private lateinit var streamOps: StreamOperations<String, String, String>
+    @MockK(relaxed = true) private lateinit var deadLetters: DeadLetters
+    @MockK private lateinit var inbox: StreamInbox
 
     private val objectMapper = jacksonObjectMapper()
 
@@ -43,15 +45,21 @@ class StreamConsumerTest {
     fun setUp() {
         every { redisTemplate.opsForStream<String, String>() } returns streamOps
         every { streamOps.acknowledge(any(), any(), any<RecordId>()) } returns 1L
+        // First delivery unless a test says otherwise: the inbox runs the effect.
+        every { inbox.once(any(), any(), any()) } answers { thirdArg<() -> Unit>().invoke(); true }
 
         filesConsumer = FilesAvailableConsumer(
             documentService = documentService,
             redisTemplate = redisTemplate,
+            deadLetters = deadLetters,
+            inbox = inbox,
             objectMapper = objectMapper,
         )
         ingestionConsumer = IngestionCompleteConsumer(
             documentService = documentService,
             redisTemplate = redisTemplate,
+            deadLetters = deadLetters,
+            inbox = inbox,
             objectMapper = objectMapper
         )
     }
@@ -106,13 +114,17 @@ class StreamConsumerTest {
     }
 
     @Test
-    fun `FilesAvailableConsumer should ack and skip a payload still using the retired minioPath field`() {
+    fun `FilesAvailableConsumer dead-letters a payload still using the retired minioPath field`() {
         val legacy = dataLoaderPayload.replace("\"objectPath\"", "\"minioPath\"")
 
-        filesConsumer.onMessage(mockRawMessage(StreamTopics.FILES_AVAILABLE, legacy))
+        val message = mockRawMessage(StreamTopics.FILES_AVAILABLE, legacy)
+
+        filesConsumer.onMessage(message)
 
         verify(exactly = 0) { documentService.registerFromPath(any(), any()) }
-        verify { streamOps.acknowledge(StreamTopics.FILES_AVAILABLE, FilesAvailableConsumer.CONSUMER_GROUP, any<RecordId>()) }
+        // DeadLetters copies the entry and acknowledges it; the consumer does neither itself.
+        verify { deadLetters.deadLetter(StreamTopics.FILES_AVAILABLE, FilesAvailableConsumer.CONSUMER_GROUP, message, match { it.startsWith("malformed payload") }) }
+        verify(exactly = 0) { streamOps.acknowledge(any(), any(), any<RecordId>()) }
     }
 
     @Test
@@ -135,7 +147,7 @@ class StreamConsumerTest {
     }
 
     @Test
-    fun `FilesAvailableConsumer should ack and skip processing when payload is missing`() {
+    fun `FilesAvailableConsumer dead-letters an entry without a payload`() {
         val message: MapRecord<String, String, String> = mockk()
         every { message.value } returns emptyMap()
         every { message.id } returns RecordId.of("1-1")
@@ -143,17 +155,21 @@ class StreamConsumerTest {
         filesConsumer.onMessage(message)
 
         verify(exactly = 0) { documentService.registerFromPath(any(), any()) }
-        verify { streamOps.acknowledge(StreamTopics.FILES_AVAILABLE, FilesAvailableConsumer.CONSUMER_GROUP, any<RecordId>()) }
+        // DeadLetters copies the entry and acknowledges it; the consumer does neither itself.
+        verify { deadLetters.deadLetter(StreamTopics.FILES_AVAILABLE, FilesAvailableConsumer.CONSUMER_GROUP, message, "no payload") }
+        verify(exactly = 0) { streamOps.acknowledge(any(), any(), any<RecordId>()) }
     }
 
     @Test
-    fun `FilesAvailableConsumer should ack and skip on malformed JSON payload`() {
+    fun `FilesAvailableConsumer dead-letters a payload that is not JSON`() {
         val message = mockRawMessage(StreamTopics.FILES_AVAILABLE, "{not-valid-json}")
 
         filesConsumer.onMessage(message)
 
         verify(exactly = 0) { documentService.registerFromPath(any(), any()) }
-        verify { streamOps.acknowledge(StreamTopics.FILES_AVAILABLE, FilesAvailableConsumer.CONSUMER_GROUP, any<RecordId>()) }
+        // DeadLetters copies the entry and acknowledges it; the consumer does neither itself.
+        verify { deadLetters.deadLetter(StreamTopics.FILES_AVAILABLE, FilesAvailableConsumer.CONSUMER_GROUP, message, match { it.startsWith("malformed payload") }) }
+        verify(exactly = 0) { streamOps.acknowledge(any(), any(), any<RecordId>()) }
     }
 
     @Test
@@ -171,6 +187,18 @@ class StreamConsumerTest {
         filesConsumer.onMessage(message)
 
         verify(exactly = 0) { streamOps.acknowledge(any(), any(), any<RecordId>()) }
+        // A failure that may pass is retried, not dead-lettered.
+        verify(exactly = 0) { deadLetters.deadLetter(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `FilesAvailableConsumer acknowledges an entry it processed before without registering again`() {
+        every { inbox.once(StreamTopics.FILES_AVAILABLE, any(), any()) } returns false
+
+        filesConsumer.onMessage(mockRawMessage(StreamTopics.FILES_AVAILABLE, dataLoaderPayload))
+
+        verify(exactly = 0) { documentService.registerFromPath(any(), any()) }
+        verify { streamOps.acknowledge(StreamTopics.FILES_AVAILABLE, FilesAvailableConsumer.CONSUMER_GROUP, any<RecordId>()) }
     }
 
     // =========================================================================
@@ -219,13 +247,15 @@ class StreamConsumerTest {
     }
 
     @Test
-    fun `IngestionCompleteConsumer should ack on malformed payload`() {
+    fun `IngestionCompleteConsumer dead-letters a payload that is not JSON`() {
         val message = mockRawMessage(StreamTopics.INGESTION_COMPLETE, "{{bad")
 
         ingestionConsumer.onMessage(message)
 
         verify(exactly = 0) { documentService.markDocumentCompleted(any(), any(), any()) }
-        verify { streamOps.acknowledge(StreamTopics.INGESTION_COMPLETE, IngestionCompleteConsumer.CONSUMER_GROUP, any<RecordId>()) }
+        // DeadLetters copies the entry and acknowledges it; the consumer does neither itself.
+        verify { deadLetters.deadLetter(StreamTopics.INGESTION_COMPLETE, IngestionCompleteConsumer.CONSUMER_GROUP, message, match { it.startsWith("malformed payload") }) }
+        verify(exactly = 0) { streamOps.acknowledge(any(), any(), any<RecordId>()) }
     }
 
     @Test
@@ -245,6 +275,22 @@ class StreamConsumerTest {
         ingestionConsumer.onMessage(message)
 
         verify(exactly = 0) { streamOps.acknowledge(any(), any(), any<RecordId>()) }
+        // A failure that may pass is retried, not dead-lettered.
+        verify(exactly = 0) { deadLetters.deadLetter(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `IngestionCompleteConsumer acknowledges an entry it processed before without touching the document`() {
+        every { inbox.once(StreamTopics.INGESTION_COMPLETE, any(), any()) } returns false
+        val event = IngestionCompleteEvent(
+            documentId = UUID.randomUUID().toString(), tenantId = "tenant-a", chunkCount = 3,
+            domain = "general", status = "COMPLETED",
+        )
+
+        ingestionConsumer.onMessage(mockMessage(StreamTopics.INGESTION_COMPLETE, event))
+
+        verify(exactly = 0) { documentService.markDocumentCompleted(any(), any(), any()) }
+        verify { streamOps.acknowledge(StreamTopics.INGESTION_COMPLETE, IngestionCompleteConsumer.CONSUMER_GROUP, any<RecordId>()) }
     }
 
     // =========================================================================

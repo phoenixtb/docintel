@@ -1,5 +1,6 @@
 package com.docintel.document.messaging
 
+import com.docintel.document.dto.DocumentResponse
 import com.docintel.document.dto.FromPathRequest
 import com.docintel.document.service.DocumentService
 import com.docintel.document.tenant.TenantContext
@@ -27,6 +28,8 @@ import java.util.UUID
 class FilesAvailableConsumer(
     private val documentService: DocumentService,
     private val redisTemplate: StringRedisTemplate,
+    private val deadLetters: DeadLetters,
+    private val inbox: StreamInbox,
     private val objectMapper: ObjectMapper,
 ) : StreamListener<String, MapRecord<String, String, String>> {
 
@@ -39,16 +42,15 @@ class FilesAvailableConsumer(
     override fun onMessage(message: MapRecord<String, String, String>) {
         val raw = message.value["payload"]
         if (raw.isNullOrBlank()) {
-            logger.warn("Received files.available message with no payload: id={}", message.id)
-            ack(message)
+            // Nothing to retry and nothing to read: kept for inspection instead of dropped.
+            deadLetters.deadLetter(StreamTopics.FILES_AVAILABLE, CONSUMER_GROUP, message, "no payload")
             return
         }
 
         val event = try {
             objectMapper.readValue(raw, FilesAvailableEvent::class.java)
         } catch (e: Exception) {
-            logger.error("Malformed files.available payload id={}: {}", message.id, e.message)
-            ack(message)
+            deadLetters.deadLetter(StreamTopics.FILES_AVAILABLE, CONSUMER_GROUP, message, "malformed payload: ${e.message?.take(200)}")
             return
         }
 
@@ -67,18 +69,26 @@ class FilesAvailableConsumer(
                 domainHint   = event.domainHint,
             )
 
-            val (doc, isDuplicate) = documentService.registerFromPath(request, event.tenantId)
-
-            if (!isDuplicate) {
+            // Once per entry: a repeat must not register again a document that failed or was
+            // deleted since the first delivery.
+            var registered: Pair<DocumentResponse, Boolean>? = null
+            inbox.once(StreamTopics.FILES_AVAILABLE, message.id) {
+                registered = documentService.registerFromPath(request, event.tenantId)
+            }
+            // Logged here, after the commit: inside, a failed commit would follow a success line.
+            val outcome = registered
+            if (outcome == null) {
+                logger.debug("files.available entry {} was processed before; skipped", message.id)
+            } else if (!outcome.second) {
                 // registerFromPath has queued it too, in the same transaction (outbox).
                 logger.info(
                     "Registered + queued for ingestion: document_id={} tenant={} file={}",
-                    doc.id, event.tenantId, event.filename
+                    outcome.first.id, event.tenantId, event.filename
                 )
             } else {
                 logger.debug(
                     "Dedup hit on files.available: document_id={} tenant={} file={}",
-                    doc.id, event.tenantId, event.filename
+                    outcome.first.id, event.tenantId, event.filename
                 )
             }
         } catch (e: Exception) {
@@ -86,7 +96,8 @@ class FilesAvailableConsumer(
                 "Failed to process files.available message id={} file={}: {}",
                 message.id, event.filename, e.message, e
             )
-            // Intentionally do NOT ack — the message will be redelivered (pending-entry list).
+            // Not acknowledged: PendingEntryReclaimer delivers it again, and dead-letters it
+            // after the delivery limit.
             return
         } finally {
             TenantContextHolder.clear()

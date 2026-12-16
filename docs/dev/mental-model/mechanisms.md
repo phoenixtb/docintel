@@ -61,9 +61,37 @@ Delivery is at least once; a consumer must give the same result for a repeated e
 ### Messaging
 
 Redis Streams with consumer groups. Topic names live in `docintel_common.messaging` and Kotlin
-`StreamTopics`. A consumer acks only on terminal outcomes; unacked entries are reclaimed
-(`XAUTOCLAIM`) and retried up to a delivery limit. Payload contracts:
-[contracts/events.md](../../contracts/events.md).
+`StreamTopics`. Payload contracts: [contracts/events.md](../../contracts/events.md).
+
+The idea to own: a consumer group delivers an entry once. Whatever is not acknowledged sits in
+the group's pending list until something claims it, so "do not ack on failure" is a retry only
+where a reclaimer runs. The Python consumers claim with `XAUTOCLAIM` in
+`docintel_common/messaging.py`; document-service does it as follows
+([ADR-0006](../../adr/0006-stream-redelivery-and-dead-letter.md)).
+
+Life of an entry in document-service:
+1. `StreamConsumerStarter` creates the group (at the end of the stream) and subscribes the
+   listener; the container thread reads new entries, ten per read, as consumer
+   `messaging.streams.consumer-name`.
+2. The listener runs its effect through `StreamInbox.once`, which records the entry id in the
+   same transaction, then acknowledges. An entry seen before skips the effect. An unparseable
+   payload goes to `DeadLetters` at once. Any other failure is logged and not acknowledged.
+3. Every 30 s `PendingEntryReclaimer` reads the pending list. An entry idle for 60 s is claimed
+   (`XCLAIM` with the idle time as condition, so one replica wins) and given to the same
+   listener; one already delivered 5 times is dead-lettered instead. On `documents.progress`
+   (`redeliver = false`) an idle entry is acknowledged unseen: late progress would show a
+   finished document as processing.
+4. `DeadLetters` copies the entry to `<stream>.dlq`, then acknowledges the original.
+
+| File (document-service) | Role |
+|---|---|
+| `config/RedisStreamConfig.kt` | listener container; `StreamConsumerStarter`: bindings, subscribe, re-subscribe dead subscriptions, schedule the reclaim |
+| `messaging/PendingEntryReclaimer.kt` | `StreamBinding`, group creation, the reclaim pass |
+| `messaging/DeadLetters.kt` | copy to `<stream>.dlq`, trim, acknowledge, count `docintel.stream.dead_lettered` |
+| `messaging/StreamInbox.kt`, `repository/StreamInboxRepository.kt`, `entity/StreamInboxEntry.kt`, `V10__stream_inbox.sql` | once-per-entry: insert-or-skip in the effect's transaction; purge |
+| `config/StreamProperties.kt` | `messaging.streams.*`, validated at startup |
+| `messaging/FilesAvailableConsumer.kt`, `IngestionCompleteConsumer.kt` | retried listeners |
+| `messaging/DocumentProgressConsumer.kt` | acknowledges whatever happens; never redelivered |
 
 ### Scheduling
 
@@ -78,7 +106,9 @@ running it at once; the database serialises them, there is no lock library.
 | `OutboxRelay.relay` | 2 s + after each commit that queued an event | `findDueForUpdate`: `SKIP LOCKED` + lease; row removed only under the held lease |
 | `DeletionTaskWorker.process` | 30 s | `claimDue`: `SKIP LOCKED` + lease `claimed_until`, renewed per task; outcome written only under the held lease; final delete guarded by status |
 | `ReconciliationSweeper.reconcile` | daily 02:00 | read-mostly; repairs are idempotent |
-| `SseEmitterRegistry.sendHeartbeat`, `RedisStreamConfig.healthCheck` | 20 s / 30 s | per-instance state only |
+| `StreamConsumerStarter.reclaimPending` | 30 s | `XCLAIM` conditional on the entry's idle time: Redis gives an entry to one caller |
+| `StreamConsumerStarter.purgeInbox` | 1 h | one idempotent `DELETE` |
+| `SseEmitterRegistry.sendHeartbeat`, `StreamConsumerStarter.healthCheck` | 20 s / 30 s | per-instance state only |
 
 Rules the jobs follow:
 - claim in a short transaction, commit, then do remote work (no transaction across a remote call);

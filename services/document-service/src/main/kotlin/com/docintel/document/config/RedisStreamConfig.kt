@@ -3,9 +3,11 @@ package com.docintel.document.config
 import com.docintel.document.messaging.DocumentProgressConsumer
 import com.docintel.document.messaging.FilesAvailableConsumer
 import com.docintel.document.messaging.IngestionCompleteConsumer
+import com.docintel.document.messaging.PendingEntryReclaimer
+import com.docintel.document.messaging.StreamBinding
+import com.docintel.document.messaging.StreamInbox
 import com.docintel.document.messaging.StreamTopics
 import org.slf4j.LoggerFactory
-import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.annotation.Bean
@@ -16,7 +18,6 @@ import org.springframework.data.redis.connection.stream.Consumer
 import org.springframework.data.redis.connection.stream.MapRecord
 import org.springframework.data.redis.connection.stream.ReadOffset
 import org.springframework.data.redis.connection.stream.StreamOffset
-import org.springframework.data.redis.core.StringRedisTemplate
 import org.springframework.data.redis.stream.StreamListener
 import org.springframework.data.redis.stream.StreamMessageListenerContainer
 import org.springframework.data.redis.stream.StreamMessageListenerContainer.StreamMessageListenerContainerOptions
@@ -34,7 +35,8 @@ class RedisStreamConfig {
 
     @Bean
     fun streamMessageListenerContainer(
-        redisConnectionFactory: RedisConnectionFactory
+        redisConnectionFactory: RedisConnectionFactory,
+        properties: StreamProperties,
     ): StreamMessageListenerContainer<String, MapRecord<String, String, String>> {
         // Custom error handler keeps logs tidy (one line per error) and lets the
         // periodic health check (StreamConsumerStarter.healthCheck) recreate any
@@ -47,6 +49,9 @@ class RedisStreamConfig {
         val options: StreamMessageListenerContainerOptions<String, MapRecord<String, String, String>> =
             StreamMessageListenerContainerOptions.builder()
                 .pollTimeout(Duration.ofSeconds(2))
+                // Without a batch size one read takes every waiting entry; those still queued
+                // in memory after redeliver-after would be claimed and processed a second time.
+                .batchSize(properties.readBatchSize)
                 .errorHandler(errorHandler)
                 .build()
         return StreamMessageListenerContainer.create(redisConnectionFactory, options)
@@ -72,22 +77,18 @@ class StreamConsumerStarter(
     private val filesAvailableConsumer: FilesAvailableConsumer,
     private val ingestionCompleteConsumer: IngestionCompleteConsumer,
     private val documentProgressConsumer: DocumentProgressConsumer,
-    private val redisTemplate: StringRedisTemplate,
-    @Value("\${messaging.streams.consumer-name:document-service-1}") private val consumerName: String
+    private val reclaimer: PendingEntryReclaimer,
+    private val inbox: StreamInbox,
+    private val properties: StreamProperties,
 ) {
+    private val consumerName = properties.consumerName
+
     private val logger = LoggerFactory.getLogger(StreamConsumerStarter::class.java)
 
     // Track subscriptions so the health check can detect dead ones and recreate them.
     private val subscriptions = ConcurrentHashMap<String, Subscription>()
 
-    private data class StreamBinding(
-        val key: String,
-        val stream: String,
-        val group: String,
-        val listener: StreamListener<String, MapRecord<String, String, String>>,
-    )
-
-    private fun bindings(): List<StreamBinding> = listOf(
+    internal fun bindings(): List<StreamBinding> = listOf(
         StreamBinding(
             "files_available", StreamTopics.FILES_AVAILABLE,
             FilesAvailableConsumer.CONSUMER_GROUP, filesAvailableConsumer,
@@ -99,12 +100,13 @@ class StreamConsumerStarter(
         StreamBinding(
             "documents_progress", StreamTopics.DOCUMENTS_PROGRESS,
             DocumentProgressConsumer.CONSUMER_GROUP, documentProgressConsumer,
+            redeliver = false,
         ),
     )
 
     @EventListener(ApplicationReadyEvent::class)
     fun start() {
-        bindings().forEach { ensureGroup(it.stream, it.group) }
+        bindings().forEach { reclaimer.ensureGroup(it.stream, it.group) }
         bindings().forEach { subscribe(it) }
         container.start()
         logger.info(
@@ -137,6 +139,31 @@ class StreamConsumerStarter(
         }
     }
 
+    /**
+     * Redeliver what was received and never acknowledged, on every stream, and dead-letter what
+     * keeps failing. See [PendingEntryReclaimer].
+     */
+    @Scheduled(fixedDelayString = "\${messaging.streams.reclaim-interval:30s}", initialDelayString = "\${messaging.streams.reclaim-interval:30s}")
+    fun reclaimPending() {
+        bindings().forEach { binding ->
+            try {
+                reclaimer.reclaim(binding)
+            } catch (e: Exception) {
+                logger.warn("Could not reclaim pending entries of '{}': {}", binding.stream, e.message)
+            }
+        }
+    }
+
+    @Scheduled(fixedDelay = 3_600_000, initialDelay = 300_000)
+    fun purgeInbox() {
+        try {
+            val purged = inbox.purge()
+            if (purged > 0) logger.info("Forgot {} processed stream entries past the retention", purged)
+        } catch (e: Exception) {
+            logger.warn("Could not purge the stream inbox: {}", e.message)
+        }
+    }
+
     private fun subscribe(binding: StreamBinding) {
         try {
             val subscription = container.receive(
@@ -148,32 +175,6 @@ class StreamConsumerStarter(
             logger.info("Subscribed to stream '{}' as group '{}'", binding.stream, binding.group)
         } catch (e: Exception) {
             logger.error("Failed to subscribe to stream '{}': {}", binding.stream, e.message, e)
-        }
-    }
-
-    /**
-     * Create the consumer group if it does not exist.
-     * Uses raw XGROUP CREATE … MKSTREAM so the stream is also created if absent.
-     * Spring's StreamOperations.createGroup(3-arg) does not pass MKSTREAM to Redis,
-     * so we go through the Lettuce connection directly.
-     */
-    private fun ensureGroup(stream: String, group: String) {
-        try {
-            redisTemplate.execute { connection ->
-                connection.streamCommands()
-                    .xGroupCreate(stream.toByteArray(Charsets.UTF_8), group, ReadOffset.latest(), true)
-            }
-            logger.info("Created consumer group '{}' on stream '{}'", group, stream)
-        } catch (e: Exception) {
-            // Lettuce wraps BUSYGROUP in a generic "Error in execution" — also check the cause chain.
-            val msg = generateSequence<Throwable>(e) { it.cause }
-                .mapNotNull { it.message }
-                .joinToString(" | ")
-            if (msg.contains("BUSYGROUP")) {
-                logger.debug("Consumer group '{}' on stream '{}' already exists", group, stream)
-            } else {
-                logger.warn("Could not create group '{}' on '{}': {}", group, stream, msg)
-            }
         }
     }
 }
