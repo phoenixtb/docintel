@@ -103,7 +103,7 @@ class StorageService(
 
     /** Stream an object from the current tenant's bucket. Throws NoSuchKeyException if absent. */
     fun getFile(filePath: String): InputStream {
-        val tenantId = TenantContextHolder.getTenantId()
+        val tenantId = TenantContextHolder.requireTenantId()
         return s3.getObject { it.bucket(bucketFor(tenantId)).key(filePath) }
     }
 

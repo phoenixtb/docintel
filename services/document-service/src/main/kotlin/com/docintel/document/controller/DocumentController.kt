@@ -52,7 +52,7 @@ class DocumentController(
     @PostMapping(consumes = [MediaType.MULTIPART_FORM_DATA_VALUE])
     fun uploadDocument(
         @RequestParam("file") file: MultipartFile,
-        @RequestHeader("X-Tenant-Id", defaultValue = "default") tenantId: String,
+        @RequestHeader("X-Tenant-Id") tenantId: String,
         @RequestParam("domain", defaultValue = "auto") domain: String,
         @RequestParam("metadata", required = false) metadataJson: String?,
         @RequestHeader("Idempotency-Key", required = false) idempotencyKey: String?
@@ -88,7 +88,7 @@ class DocumentController(
      */
     @PostMapping("/from-path")
     fun registerFromPath(
-        @RequestHeader("X-Tenant-Id", defaultValue = "default") tenantId: String,
+        @RequestHeader("X-Tenant-Id") tenantId: String,
         @RequestBody request: FromPathRequest
     ): ResponseEntity<FromPathResponse> {
         val (document, deduplicated) = documentService.registerFromPath(request, tenantId)
@@ -106,7 +106,7 @@ class DocumentController(
     @GetMapping("/{id}")
     fun getDocument(
         @PathVariable id: UUID,
-        @RequestHeader("X-Tenant-Id", defaultValue = "default") tenantId: String,
+        @RequestHeader("X-Tenant-Id") tenantId: String,
         @RequestHeader("X-User-Roles", defaultValue = "") rolesHeader: String,
         @RequestParam("include_chunks", defaultValue = "false") includeChunks: Boolean,
         @RequestParam("tenant_id", required = false) tenantOverride: String?,
@@ -120,7 +120,7 @@ class DocumentController(
 
     @GetMapping
     fun listDocuments(
-        @RequestHeader("X-Tenant-Id", defaultValue = "default") tenantId: String,
+        @RequestHeader("X-Tenant-Id") tenantId: String,
         @RequestHeader("X-User-Roles", defaultValue = "") rolesHeader: String,
         @RequestParam("status", required = false) status: ProcessingStatus?,
         @RequestParam("tenant_id", required = false) tenantOverride: String?,
@@ -134,7 +134,7 @@ class DocumentController(
 
     @GetMapping("/stats")
     fun getDocumentStats(
-        @RequestHeader("X-Tenant-Id", defaultValue = "default") tenantId: String,
+        @RequestHeader("X-Tenant-Id") tenantId: String,
         @RequestHeader("X-User-Roles", defaultValue = "") rolesHeader: String,
         @RequestParam("tenant_id", required = false) tenantOverride: String?,
     ): ResponseEntity<Any> {
@@ -147,7 +147,7 @@ class DocumentController(
     @DeleteMapping("/{id}")
     fun deleteDocument(
         @PathVariable id: UUID,
-        @RequestHeader("X-Tenant-Id", defaultValue = "default") tenantId: String
+        @RequestHeader("X-Tenant-Id") tenantId: String
     ): ResponseEntity<Void> {
         val queued = documentService.markForDeletion(id, tenantId)
         return if (queued) ResponseEntity.accepted().build()
@@ -157,7 +157,7 @@ class DocumentController(
     @GetMapping("/{id}/chunks")
     fun getDocumentChunks(
         @PathVariable id: UUID,
-        @RequestHeader("X-Tenant-Id", defaultValue = "default") tenantId: String
+        @RequestHeader("X-Tenant-Id") tenantId: String
     ): ResponseEntity<List<ChunkResponse>> {
         return try {
             val chunks = documentService.getDocumentChunks(id, tenantId)
@@ -170,7 +170,7 @@ class DocumentController(
     @PostMapping("/{id}/reprocess")
     fun reprocessDocument(
         @PathVariable id: UUID,
-        @RequestHeader("X-Tenant-Id", defaultValue = "default") tenantId: String,
+        @RequestHeader("X-Tenant-Id") tenantId: String,
         @RequestParam("domain", defaultValue = "auto") domain: String
     ): ResponseEntity<ProcessingResult> {
         val result = documentService.processDocument(id, tenantId, domain)
@@ -186,7 +186,7 @@ class DocumentController(
     @PostMapping("/{id}/chunks/bulk")
     fun bulkPersistChunks(
         @PathVariable id: UUID,
-        @RequestHeader("X-Tenant-Id", defaultValue = "default") tenantId: String,
+        @RequestHeader("X-Tenant-Id") tenantId: String,
         @RequestBody chunks: List<ChunkPersistRequest>
     ): ResponseEntity<Map<String, Any>> {
         return try {
@@ -207,7 +207,7 @@ class DocumentController(
     @PostMapping("/{id}/chunks/append")
     fun appendChunks(
         @PathVariable id: UUID,
-        @RequestHeader("X-Tenant-Id", defaultValue = "default") tenantId: String,
+        @RequestHeader("X-Tenant-Id") tenantId: String,
         @RequestParam("clearExisting", defaultValue = "false") clearExisting: Boolean,
         @RequestBody chunks: List<ChunkPersistRequest>
     ): ResponseEntity<Map<String, Any>> {
@@ -221,7 +221,7 @@ class DocumentController(
 
     @DeleteMapping("/all")
     suspend fun deleteAllDocuments(
-        @RequestHeader("X-Tenant-Id", defaultValue = "default") tenantId: String
+        @RequestHeader("X-Tenant-Id") tenantId: String
     ): ResponseEntity<Map<String, Any>> {
         val count = documentService.deleteAllDocuments(tenantId)
         return ResponseEntity.ok(mapOf("deleted" to count, "tenant_id" to tenantId))
@@ -233,7 +233,7 @@ class DocumentController(
 
     @PostMapping("/data-sources")
     fun createDataSource(
-        @RequestHeader("X-Tenant-Id", defaultValue = "default") tenantId: String,
+        @RequestHeader("X-Tenant-Id") tenantId: String,
         @RequestBody request: DataSourceRequest
     ): ResponseEntity<DataSourceResponse> {
         val dataSource = documentService.createDataSource(tenantId, request)
@@ -243,7 +243,7 @@ class DocumentController(
     @GetMapping("/data-sources/{id}")
     fun getDataSource(
         @PathVariable id: UUID,
-        @RequestHeader("X-Tenant-Id", defaultValue = "default") tenantId: String
+        @RequestHeader("X-Tenant-Id") tenantId: String
     ): ResponseEntity<DataSourceResponse> {
         val dataSource = documentService.getDataSource(id, tenantId)
             ?: return ResponseEntity.notFound().build()
@@ -252,7 +252,7 @@ class DocumentController(
 
     @GetMapping("/data-sources")
     fun listDataSources(
-        @RequestHeader("X-Tenant-Id", defaultValue = "default") tenantId: String
+        @RequestHeader("X-Tenant-Id") tenantId: String
     ): ResponseEntity<List<DataSourceResponse>> {
         return ResponseEntity.ok(documentService.listDataSources(tenantId))
     }
@@ -260,7 +260,7 @@ class DocumentController(
     @PostMapping("/data-sources/{id}/complete")
     fun completeDataSource(
         @PathVariable id: UUID,
-        @RequestHeader("X-Tenant-Id", defaultValue = "default") tenantId: String,
+        @RequestHeader("X-Tenant-Id") tenantId: String,
         @RequestParam("document_count", defaultValue = "0") documentCount: Int
     ): ResponseEntity<DataSourceResponse> {
         return try {
@@ -273,7 +273,7 @@ class DocumentController(
     @PostMapping("/data-sources/{id}/fail")
     fun failDataSource(
         @PathVariable id: UUID,
-        @RequestHeader("X-Tenant-Id", defaultValue = "default") tenantId: String
+        @RequestHeader("X-Tenant-Id") tenantId: String
     ): ResponseEntity<DataSourceResponse> {
         return try {
             ResponseEntity.ok(documentService.failDataSource(id, tenantId))
@@ -312,7 +312,7 @@ class DocumentController(
      */
     @PostMapping("/cleanup/preview")
     fun previewCleanup(
-        @RequestHeader("X-Tenant-Id", defaultValue = "default") tenantId: String,
+        @RequestHeader("X-Tenant-Id") tenantId: String,
         @RequestHeader("X-User-Roles", defaultValue = "") rolesHeader: String,
         @RequestBody filters: CleanupFiltersRequest,
     ): ResponseEntity<*> {
@@ -329,7 +329,7 @@ class DocumentController(
      */
     @PostMapping("/cleanup/jobs")
     fun startCleanupJob(
-        @RequestHeader("X-Tenant-Id", defaultValue = "default") tenantId: String,
+        @RequestHeader("X-Tenant-Id") tenantId: String,
         @RequestHeader("X-User-Roles", defaultValue = "") rolesHeader: String,
         @RequestBody filters: CleanupFiltersRequest,
     ): ResponseEntity<*> {
@@ -350,7 +350,7 @@ class DocumentController(
     @GetMapping("/cleanup/jobs/{jobId}/events", produces = [MediaType.TEXT_EVENT_STREAM_VALUE])
     fun cleanupJobEvents(
         @PathVariable jobId: UUID,
-        @RequestHeader("X-Tenant-Id", defaultValue = "default") tenantId: String,
+        @RequestHeader("X-Tenant-Id") tenantId: String,
         response: HttpServletResponse,
     ): SseEmitter {
         val status = cleanupJobService.getJobStatus(jobId, tenantId)
@@ -370,7 +370,7 @@ class DocumentController(
     @GetMapping("/cleanup/jobs/{jobId}")
     fun getCleanupJobStatus(
         @PathVariable jobId: UUID,
-        @RequestHeader("X-Tenant-Id", defaultValue = "default") tenantId: String,
+        @RequestHeader("X-Tenant-Id") tenantId: String,
     ): ResponseEntity<*> {
         return ResponseEntity.ok(
             cleanupJobService.getJobStatus(jobId, tenantId)
@@ -382,7 +382,7 @@ class DocumentController(
     @DeleteMapping("/cleanup/jobs/{jobId}")
     fun cancelCleanupJob(
         @PathVariable jobId: UUID,
-        @RequestHeader("X-Tenant-Id", defaultValue = "default") tenantId: String,
+        @RequestHeader("X-Tenant-Id") tenantId: String,
     ): ResponseEntity<*> {
         val cancelled = cleanupJobService.cancelJob(jobId, tenantId)
         return if (cancelled) ResponseEntity.ok(mapOf("cancelled" to true, "jobId" to jobId))
