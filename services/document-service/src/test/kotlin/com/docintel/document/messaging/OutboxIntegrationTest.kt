@@ -1,6 +1,7 @@
 package com.docintel.document.messaging
 
 import com.docintel.document.BaseIntegrationTest
+import com.docintel.document.config.OutboxProperties
 import com.docintel.document.dto.FromPathRequest
 import com.docintel.document.entity.ProcessingStatus
 import com.docintel.document.repository.DeletionTaskRepository
@@ -25,13 +26,16 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.autoconfigure.data.redis.RedisProperties
 import org.springframework.data.domain.Range
 import org.springframework.data.redis.core.StringRedisTemplate
+import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.mock.web.MockMultipartFile
 import org.springframework.scheduling.TaskScheduler
 import org.springframework.transaction.IllegalTransactionStateException
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate
+import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.UUID
@@ -56,6 +60,9 @@ class OutboxIntegrationTest : BaseIntegrationTest() {
     @Autowired private lateinit var redis: StringRedisTemplate
     @Autowired private lateinit var transactions: TransactionTemplate
     @Autowired private lateinit var objectMapper: ObjectMapper
+    @Autowired private lateinit var jdbc: JdbcTemplate
+    @Autowired private lateinit var redisProperties: RedisProperties
+    @Autowired private lateinit var outboxProperties: OutboxProperties
 
     @SpykBean private lateinit var streamPublisher: DocumentStreamPublisher
     @SpykBean private lateinit var storageService: StorageService
@@ -178,6 +185,13 @@ class OutboxIntegrationTest : BaseIntegrationTest() {
     // ---- Relay ----------------------------------------------------------------------------------
 
     @Test
+    fun `every Redis command of the service is bounded, so a publish against a dead Redis fails within the lease`() {
+        assertEquals(Duration.ofSeconds(5), redisProperties.timeout)
+        assertEquals(Duration.ofSeconds(2), redisProperties.connectTimeout)
+        assertTrue(redisProperties.timeout < outboxProperties.lease)
+    }
+
+    @Test
     fun `the relay puts a waiting event on the stream as it was stored and removes it`() {
         val document = register("12".repeat(32))
 
@@ -210,6 +224,33 @@ class OutboxIntegrationTest : BaseIntegrationTest() {
             assertEquals(emptyList<UUID>(), outboxRepository.findDueForUpdate(failedAt.plusMillis(1500), 10).map { it.id })
             assertEquals(listOf(waiting.id), outboxRepository.findDueForUpdate(failedAt.plusMillis(2500), 10).map { it.id })
         }
+    }
+
+    @Test
+    fun `with Redis unreachable an upload still succeeds and its event is published once Redis answers again`() {
+        val docker = BaseIntegrationTest.redis.dockerClient
+        val redisId = BaseIntegrationTest.redis.containerId
+        docker.pauseContainerCmd(redisId).exec()
+        val document = try {
+            val uploaded = upload("uploaded while Redis is away")
+            relay.relay()  // times out against the paused Redis after the command timeout
+
+            val waiting = outboxRepository.findAll().single()
+            assertEquals(listOf(uploaded.id, 1), listOf(waiting.aggregateId, waiting.attempts))
+            assertEquals(ProcessingStatus.PROCESSING, documentRepository.findById(uploaded.id).orElseThrow().status)
+            uploaded
+        } finally {
+            docker.unpauseContainerCmd(redisId).exec()
+        }
+
+        // Move the failed attempt into the past instead of waiting out its back-off.
+        jdbc.update("UPDATE document_outbox SET last_attempt_at = last_attempt_at - interval '1 minute'")
+        relay.relay()
+
+        assertEquals(0, outboxRepository.count())
+        // At least once: the command that timed out may still have reached Redis when it woke.
+        val delivered = published().map { it.documentId }
+        assertTrue(delivered.isNotEmpty() && delivered.all { it == document.id.toString() }, "delivered: $delivered")
     }
 
     @Test
