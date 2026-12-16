@@ -1,6 +1,7 @@
 package com.docintel.document.config
 
 import com.docintel.document.support.TestIdentity
+import com.docintel.document.support.TestServices
 import com.nimbusds.jose.jwk.Curve
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -52,6 +53,62 @@ class InternalIdentityPropertiesTest {
 
         assertThrows(IllegalArgumentException::class.java) { InternalIdentityProperties(rsa) }
         assertThrows(IllegalArgumentException::class.java) { InternalIdentityProperties("not-base64!") }
+    }
+
+    // ---- Service keys --------------------------------------------------------------------------
+
+    private val ownKey = TestServices.privateKeyProperty()
+
+    @Test
+    fun `reads the backends that may call this service and their keys`() {
+        val value = " ${TestServices.publicKeysProperty("admin-service")} ; ;${TestServices.publicKeysProperty("data-loader")};"
+
+        val trusted = InternalServiceProperties(value, ownKey).trustedServices
+
+        assertEquals(TestServices.trusted("admin-service", "data-loader"), trusted)
+    }
+
+    @Test
+    fun `an empty list means no backend may call this service`() {
+        assertEquals(emptyMap<String, Any>(), InternalServiceProperties("", ownKey).trustedServices)
+    }
+
+    @Test
+    fun `reads several keys of one backend while its key is rotated`() {
+        val old = TestServices.publicKeysProperty("admin-service")
+        val new = TestServices.publicKeysProperty("data-loader").substringAfter('=')
+
+        val trusted = InternalServiceProperties("$old,$new", ownKey).trustedServices
+
+        assertEquals(
+            listOf(TestServices.adminService.toECPublicKey(), TestServices.dataLoader.toECPublicKey()),
+            trusted["admin-service"],
+        )
+    }
+
+    @Test
+    fun `does not start with a malformed list of trusted backends`() {
+        val key = TestServices.publicKeysProperty("admin-service")
+        for (value in listOf("admin-service", "=abc", "admin-service=", "admin-service=not-base64!", "$key;$key")) {
+            assertThrows(IllegalArgumentException::class.java, { InternalServiceProperties(value, ownKey) }, value)
+        }
+    }
+
+    @Test
+    fun `does not start without its own private key or with one that is no P-256 key`() {
+        val p384 = Base64.getEncoder().encodeToString(ECKeyGenerator(Curve.P_384).generate().toECPrivateKey().encoded)
+
+        assertThrows(IllegalArgumentException::class.java) { InternalServiceProperties("", "") }
+        assertThrows(IllegalArgumentException::class.java) { InternalServiceProperties("", p384) }
+    }
+
+    @Test
+    fun `does not quote a malformed private key in the error or in toString`() {
+        val error = assertThrows(IllegalArgumentException::class.java) { InternalServiceProperties("", "c2VjcmV0LW1hdGVyaWFs") }
+
+        assertTrue(!error.message!!.contains("c2VjcmV0"), error.message)
+        assertEquals(null, error.cause)
+        assertTrue(!InternalServiceProperties("", ownKey).toString().contains(ownKey))
     }
 
     private companion object {

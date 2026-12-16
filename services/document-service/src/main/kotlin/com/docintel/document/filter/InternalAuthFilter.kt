@@ -7,7 +7,6 @@ import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
 import org.slf4j.LoggerFactory
 import org.slf4j.MDC
-import org.springframework.beans.factory.annotation.Value
 import org.springframework.core.annotation.Order
 import org.springframework.stereotype.Component
 import org.springframework.web.filter.OncePerRequestFilter
@@ -19,20 +18,22 @@ import org.springframework.web.filter.OncePerRequestFilter
  *   /actuator, /v3/api-docs, /swagger-ui — open (health probes, metrics, OpenAPI export)
  *   everything else — exactly one of:
  *     X-Internal-Identity — the gateway's signed identity token for this service → GATEWAY caller
- *     X-Internal-Service-Token — HMAC(":{X-Tenant-Id}:") from another backend → SERVICE caller
+ *     X-Internal-Service-Token — a token another backend signed with its own key, naming
+ *       itself, this service and a tenant; accepted only from the backends this service was
+ *       given keys for (admin-service, data-loader, ingestion-service) → SERVICE caller
  *   Neither, or one that does not verify → 403 FORBIDDEN. A request carrying an identity token
  *   is judged by it alone: an invalid one is refused even beside a valid service token.
  *
  * What the request may claim about its caller is then fixed by what was signed. The chain
  * continues with an [IdentityHeaderRequest]: a GATEWAY caller's identity headers are the token's
  * claims; a SERVICE caller has the tenant it signed and no user, role or permissions. Identity
- * headers on the inbound request are never read past this filter.
+ * headers on the inbound request, `X-Tenant-Id` included, are never read past this filter.
  */
 @Component
 @Order(FilterOrder.INTERNAL_AUTH)
 class InternalAuthFilter(
-    @Value("\${internal.gateway.secret:}") private val secret: String,
     private val identityVerifier: InternalIdentityVerifier,
+    private val serviceVerifier: ServiceTokenVerifier,
     private val objectMapper: ObjectMapper,
 ) : OncePerRequestFilter() {
 
@@ -66,12 +67,6 @@ class InternalAuthFilter(
             return
         }
 
-        if (secret.isBlank()) {
-            log.error("INTERNAL_GATEWAY_SECRET not configured — rejecting request to '{}' (fail-secure)", path)
-            forbidden(response, "Internal auth secret not configured")
-            return
-        }
-
         val token = request.getHeader(SERVICE_TOKEN_HEADER)
         if (token.isNullOrBlank()) {
             log.warn("Request to '{}' rejected: neither {} nor {}", path, IDENTITY_HEADER, SERVICE_TOKEN_HEADER)
@@ -79,16 +74,20 @@ class InternalAuthFilter(
             return
         }
 
-        val tenantId = request.getHeader("X-Tenant-Id") ?: ""
-        if (!HmacUtils.verifyService(token, tenantId, secret)) {
-            log.warn("Request to '{}' rejected: invalid {}", path, SERVICE_TOKEN_HEADER)
-            forbidden(response, "Invalid $SERVICE_TOKEN_HEADER")
-            return
+        when (val result = serviceVerifier.verify(token)) {
+            is ServiceVerification.Refused -> {
+                log.warn("Request to '{}' rejected: invalid {} ({})", path, SERVICE_TOKEN_HEADER, result.reason)
+                forbidden(response, "Invalid $SERVICE_TOKEN_HEADER")
+            }
+            is ServiceVerification.Verified -> {
+                request.setAttribute(CALLER_SERVICE_ATTRIBUTE, result.caller.service)
+                proceed(
+                    request, response, filterChain, CallerKind.SERVICE,
+                    headers = IdentityHeaderRequest.ofService(result.caller.tenantId),
+                    tenantId = result.caller.tenantId, userId = null,
+                )
+            }
         }
-        proceed(
-            request, response, filterChain, CallerKind.SERVICE,
-            headers = IdentityHeaderRequest.ofService(tenantId), tenantId = tenantId, userId = null,
-        )
     }
 
     private fun proceed(
@@ -113,6 +112,9 @@ class InternalAuthFilter(
 
         /** Request attribute holding the [CallerKind] of an authenticated request. */
         const val CALLER_KIND_ATTRIBUTE = "com.docintel.document.callerKind"
+
+        /** Request attribute holding the name of the backend behind a SERVICE caller. */
+        const val CALLER_SERVICE_ATTRIBUTE = "com.docintel.document.callerService"
     }
 
     private fun forbidden(response: HttpServletResponse, message: String) {

@@ -1,6 +1,6 @@
 package com.docintel.document.service
 
-import com.docintel.document.filter.HmacUtils
+import com.docintel.document.filter.ServiceTokenSigner
 import com.fasterxml.jackson.annotation.JsonProperty
 import io.netty.channel.ChannelOption
 import io.netty.handler.timeout.ReadTimeoutHandler
@@ -32,8 +32,7 @@ data class VectorDeleteResponse(
 class VectorStoreClient(
     @Value("\${ingestion-service.url:http://localhost:8001}")
     private val ingestionServiceUrl: String,
-    @Value("\${internal.gateway.secret:}")
-    private val internalSecret: String,
+    private val serviceTokenSigner: ServiceTokenSigner,
 ) {
     private val httpClient = HttpClient.create()
         .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 5_000)
@@ -49,12 +48,8 @@ class VectorStoreClient(
         .build()
 
     private fun applyInternalAuth(headers: org.springframework.http.HttpHeaders, tenantId: String) {
-        check(internalSecret.isNotBlank()) {
-            "INTERNAL_GATEWAY_SECRET not configured — refusing unauthenticated internal call (fail-secure)"
-        }
-        val token = HmacUtils.compute(":$tenantId:", internalSecret)
-        headers.set("X-Tenant-Id", tenantId)
-        headers.set("X-Internal-Service-Token", token)
+        // Signed per call: the token names this service, ingestion-service and the tenant.
+        headers.set("X-Internal-Service-Token", serviceTokenSigner.sign(INGESTION_SERVICE, tenantId))
         MDC.get("requestId")?.let { headers.set("X-Request-Id", it) }
     }
 
@@ -82,5 +77,10 @@ class VectorStoreClient(
         } catch (e: Exception) {
             false
         }
+    }
+
+    private companion object {
+        /** The audience of the tokens this client signs. */
+        const val INGESTION_SERVICE = "ingestion-service"
     }
 }

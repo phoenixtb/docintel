@@ -1,6 +1,7 @@
 package com.docintel.document.filter
 
 import com.docintel.document.support.TestIdentity
+import com.docintel.document.support.TestServices
 import com.fasterxml.jackson.databind.ObjectMapper
 import jakarta.servlet.http.HttpServletRequest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -16,10 +17,13 @@ import java.time.Clock
 
 class InternalAuthFilterTest {
 
-    private val secret = "test-secret"
     private val verifier =
         InternalIdentityVerifier(listOf(TestIdentity.gatewayKey.toECPublicKey()), TestIdentity.AUDIENCE, Clock.systemUTC())
-    private val filter = InternalAuthFilter(secret, verifier, ObjectMapper())
+    private val filter = InternalAuthFilter(verifier, trusting("admin-service", "data-loader"), ObjectMapper())
+
+    /** A service-token verifier that was given the keys of exactly these backends. */
+    private fun trusting(vararg services: String) =
+        ServiceTokenVerifier(TestServices.trusted(*services), TestIdentity.AUDIENCE, Clock.systemUTC())
 
     private fun run(request: MockHttpServletRequest, filter: InternalAuthFilter = this.filter): Pair<MockHttpServletResponse, MockFilterChain> {
         val response = MockHttpServletResponse()
@@ -44,10 +48,9 @@ class InternalAuthFilterTest {
     private fun fromGateway(token: String = TestIdentity.token(tenantId = "tenant-a", userId = "user-1"), path: String = "/internal/documents") =
         MockHttpServletRequest("GET", path).apply { addHeader("X-Internal-Identity", token) }
 
-    private fun fromService(tenantId: String = "tenant-a") =
+    private fun fromService(token: String = TestServices.token("tenant-a")) =
         MockHttpServletRequest("POST", "/internal/documents/from-path").apply {
-            addHeader("X-Tenant-Id", tenantId)
-            addHeader("X-Internal-Service-Token", HmacUtils.compute(":$tenantId:", secret))
+            addHeader("X-Internal-Service-Token", token)
         }
 
     // ---- No credentials ------------------------------------------------------------------------
@@ -158,12 +161,11 @@ class InternalAuthFilterTest {
     }
 
     @Test
-    fun `rejects the retired gateway-form HMAC over request id, tenant and user`() {
+    fun `rejects the retired HMAC tokens`() {
+        // HMAC-SHA256(":tenant-a:", secret) in hex, as backends sent before they had keys.
         val request = MockHttpServletRequest("GET", "/internal/documents").apply {
-            addHeader("X-Request-Id", "req-1")
             addHeader("X-Tenant-Id", "tenant-a")
-            addHeader("X-User-Id", "user-1")
-            addHeader("X-Internal-Service-Token", HmacUtils.compute("req-1:tenant-a:user-1", secret))
+            addHeader("X-Internal-Service-Token", "5f2b6c1d".repeat(8))
         }
 
         val (response, chain) = run(request)
@@ -172,8 +174,8 @@ class InternalAuthFilterTest {
     }
 
     @Test
-    fun `accepts an identity token when no service secret is configured`() {
-        val gatewayOnly = InternalAuthFilter("", verifier, ObjectMapper())
+    fun `accepts an identity token when no backend may call this service`() {
+        val gatewayOnly = InternalAuthFilter(verifier, trusting(), ObjectMapper())
 
         val (response, chain) = run(fromGateway(), gatewayOnly)
 
@@ -183,13 +185,16 @@ class InternalAuthFilterTest {
     // ---- Service caller ------------------------------------------------------------------------
 
     @Test
-    fun `accepts a service token over the tenant alone and records a SERVICE caller`() {
-        val request = fromService().apply { addHeader("X-Request-Id", "req-9") }
+    fun `accepts a trusted backend's token and records which backend called`() {
+        val request = fromService(TestServices.token("tenant-a", issuer = "data-loader")).apply {
+            addHeader("X-Request-Id", "req-9")
+        }
 
         val (response, chain) = run(request)
 
         val seen = accepted(response, chain)
         assertEquals(CallerKind.SERVICE, request.getAttribute(InternalAuthFilter.CALLER_KIND_ATTRIBUTE))
+        assertEquals("data-loader", request.getAttribute(InternalAuthFilter.CALLER_SERVICE_ATTRIBUTE))
         assertEquals("tenant-a", seen.getHeader("X-Tenant-Id"))
         assertEquals("req-9", seen.getHeader("X-Request-Id"))
     }
@@ -211,55 +216,79 @@ class InternalAuthFilterTest {
     }
 
     @Test
-    fun `rejects a service token replayed with a different tenant`() {
-        val request = fromService("tenant-a").apply {
-            removeHeader("X-Tenant-Id")
-            addHeader("X-Tenant-Id", "tenant-b")
-        }
+    fun `takes the tenant from the token, not from a tenant header beside it`() {
+        val request = fromService(TestServices.token("tenant-a")).apply { addHeader("X-Tenant-Id", "tenant-b") }
 
         val (response, chain) = run(request)
 
-        assertRejected(response, chain)
+        assertEquals("tenant-a", accepted(response, chain).getHeader("X-Tenant-Id"))
     }
 
     @Test
-    fun `rejects a service token for a tenant id containing the separator`() {
-        val (response, chain) = run(fromService("tenant:a"))
+    fun `a token without a tenant yields a caller without one, whatever the tenant header says`() {
+        val request = fromService(TestServices.token(tenantId = null)).apply { addHeader("X-Tenant-Id", "tenant-b") }
 
-        assertRejected(response, chain)
+        val (response, chain) = run(request)
+
+        assertNull(accepted(response, chain).getHeader("X-Tenant-Id"))
     }
 
     @Test
     fun `rejects a tampered service token`() {
-        val valid = HmacUtils.compute(":tenant-a:", secret)
-        val tampered = valid.dropLast(1) + if (valid.last() == '0') '1' else '0'
-        val request = fromService().apply {
-            removeHeader("X-Internal-Service-Token")
-            addHeader("X-Internal-Service-Token", tampered)
-        }
+        val valid = TestServices.token("tenant-a")
+        // A character inside the signature: the last one carries padding bits that do not count.
+        val at = valid.lastIndexOf('.') + 10
+        val tampered = valid.replaceRange(at, at + 1, if (valid[at] == 'A') "B" else "A")
 
-        val (response, chain) = run(request)
+        val (response, chain) = run(fromService(tampered))
 
         assertRejected(response, chain)
     }
 
     @Test
-    fun `rejects a service token signed with another secret`() {
-        val request = fromService().apply {
-            removeHeader("X-Internal-Service-Token")
-            addHeader("X-Internal-Service-Token", HmacUtils.compute(":tenant-a:", "other-secret"))
-        }
+    fun `rejects a backend this service was given no key for`() {
+        val token = TestServices.sign(TestServices.claims(issuer = "rag-service"), key = TestServices.stranger)
 
-        val (response, chain) = run(request)
+        val (response, chain) = run(fromService(token))
 
         assertRejected(response, chain)
     }
 
     @Test
-    fun `rejects every service token when no secret is configured`() {
-        val unconfigured = InternalAuthFilter("", verifier, ObjectMapper())
+    fun `rejects a trusted backend that signs as another`() {
+        // data-loader is trusted, but only as data-loader.
+        val token = TestServices.sign(TestServices.claims(issuer = "admin-service"), key = TestServices.dataLoader)
 
-        val (response, chain) = run(fromService(), unconfigured)
+        val (response, chain) = run(fromService(token))
+
+        assertRejected(response, chain)
+    }
+
+    @Test
+    fun `rejects a service token signed for another backend`() {
+        val token = TestServices.sign(TestServices.claims(audience = listOf("rag-service")))
+
+        val (response, chain) = run(fromService(token))
+
+        assertRejected(response, chain)
+    }
+
+    @Test
+    fun `rejects the gateway's identity token sent as a service token, and the reverse`() {
+        val identityAsService = fromService(TestIdentity.token(tenantId = "tenant-a"))
+        val serviceAsIdentity = fromGateway(TestServices.token("tenant-a"))
+
+        for (request in listOf(identityAsService, serviceAsIdentity)) {
+            val (response, chain) = run(request)
+            assertRejected(response, chain)
+        }
+    }
+
+    @Test
+    fun `rejects every service token when no backend is trusted`() {
+        val gatewayOnly = InternalAuthFilter(verifier, trusting(), ObjectMapper())
+
+        val (response, chain) = run(fromService(), gatewayOnly)
 
         assertRejected(response, chain)
     }
@@ -267,15 +296,13 @@ class InternalAuthFilterTest {
     // ---- Both ----------------------------------------------------------------------------------
 
     @Test
-    fun `records no caller kind for a refused request`() {
-        val request = fromService("tenant-a").apply {
-            removeHeader("X-Tenant-Id")
-            addHeader("X-Tenant-Id", "tenant-b")
-        }
+    fun `records no caller for a refused request`() {
+        val request = fromService(TestServices.sign(TestServices.claims(), key = TestServices.stranger))
 
         run(request)
 
         assertNull(request.getAttribute(InternalAuthFilter.CALLER_KIND_ATTRIBUTE))
+        assertNull(request.getAttribute(InternalAuthFilter.CALLER_SERVICE_ATTRIBUTE))
     }
 
     @Test

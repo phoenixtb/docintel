@@ -1,13 +1,9 @@
 package com.docintel.document.filter
 
-import com.nimbusds.jose.JWSAlgorithm
 import com.nimbusds.jose.crypto.ECDSAVerifier
 import com.nimbusds.jwt.JWTClaimsSet
-import com.nimbusds.jwt.SignedJWT
 import java.security.interfaces.ECPublicKey
 import java.time.Clock
-import java.time.Duration
-import java.time.Instant
 
 /**
  * The identity the gateway signed for one request (docs/contracts/internal-auth.md). Every field
@@ -35,7 +31,7 @@ sealed interface IdentityVerification {
 /**
  * Verifies the `X-Internal-Identity` token: an ES256 signature by one of [publicKeys], issued by
  * the gateway for [audience] (this service and no other), unexpired, with a lifetime no longer
- * than [MAX_LIFETIME].
+ * than [SignedTokenChecks.MAX_LIFETIME].
  *
  * The algorithm and the token type are fixed before the signature is checked, so a token of
  * another kind (a user's access token, an unsigned or HMAC-signed JWT) is refused whatever key
@@ -54,25 +50,11 @@ class InternalIdentityVerifier(
     private val verifiers = publicKeys.map { ECDSAVerifier(it) }
 
     fun verify(token: String): IdentityVerification {
-        if (token.length > MAX_TOKEN_LENGTH) return refused("token too long")
-        val jwt = try {
-            SignedJWT.parse(token)
-        } catch (e: java.text.ParseException) {
-            return refused("not a signed JWT")
+        val jwt = when (val parsed = SignedTokenChecks.parse(token, TOKEN_TYPE)) {
+            is SignedTokenChecks.Parsed.Refused -> return refused(parsed.reason)
+            is SignedTokenChecks.Parsed.Token -> parsed.jwt
         }
-        if (jwt.header.algorithm != JWSAlgorithm.ES256) return refused("algorithm is not ES256")
-        // Compared as a string: Nimbus compares token types without regard to case.
-        if (jwt.header.type?.type != TOKEN_TYPE) return refused("token type is not $TOKEN_TYPE")
-        if (jwt.header.criticalParams?.isNotEmpty() == true) return refused("critical header parameters")
-
-        val signed = verifiers.any {
-            try {
-                jwt.verify(it)
-            } catch (e: com.nimbusds.jose.JOSEException) {
-                false
-            }
-        }
-        if (!signed) return refused("signature matches no configured key")
+        if (!SignedTokenChecks.signedByAny(jwt, verifiers)) return refused("signature matches no configured key")
 
         val payload = jwt.payload.toJSONObject() ?: return refused("claims are not a JSON object")
         if (!hasContractTypes(payload)) return refused("a claim has the wrong type")
@@ -86,29 +68,20 @@ class InternalIdentityVerifier(
     /**
      * The JSON types the contract fixes, checked on the payload as it was signed. Nimbus's typed
      * accessors are more lenient than the Python verifier (a numeric `sub` becomes a string, a
-     * fractional time is truncated, a null list is an empty one); both verifiers must refuse the
-     * same tokens, so the leniency is closed here.
+     * null list is an empty one); both verifiers must refuse the same tokens, so the leniency is
+     * closed here.
      */
     private fun hasContractTypes(payload: Map<String, Any?>): Boolean {
-        fun wholeSeconds(name: String) = payload[name].let { it == null || it is Long || it is Int }
         val subject = payload["sub"]
         val roles = payload[CLAIM_ROLES]
-        return wholeSeconds("iat") && wholeSeconds("exp") &&
+        return SignedTokenChecks.hasWholeSecondTimes(payload) &&
             (subject == null || subject is String) &&
             (!payload.containsKey(CLAIM_ROLES) || (roles is List<*> && roles.all { it is String }))
     }
 
     private fun checkClaims(claims: JWTClaimsSet): IdentityVerification {
-        if (claims.issuer != ISSUER) return refused("issuer is not $ISSUER")
-        // Exactly this service: a token for several audiences could be replayed at each of them.
-        if (claims.audience != listOf(audience)) return refused("audience is not $audience")
-
-        val issuedAt = claims.issueTime?.toInstant() ?: return refused("no iat")
-        val expiresAt = claims.expirationTime?.toInstant() ?: return refused("no exp")
-        val now: Instant = clock.instant()
-        if (!expiresAt.isAfter(now.minus(CLOCK_SKEW))) return refused("expired")
-        if (issuedAt.isAfter(now.plus(CLOCK_SKEW))) return refused("issued in the future")
-        if (Duration.between(issuedAt, expiresAt) > MAX_LIFETIME) return refused("lifetime longer than $MAX_LIFETIME")
+        SignedTokenChecks.registeredClaimsRefusal(claims, ISSUER, audience, clock.instant())
+            ?.let { return refused(it) }
 
         // A token without a tenant is authentic but unusable; TenantContextFilter refuses it with
         // its own code (TENANT_IDENTITY_MISSING), which tells the two failures apart.
@@ -142,14 +115,5 @@ class InternalIdentityVerifier(
         const val CLAIM_EMAIL = "email"
         const val CLAIM_NAME = "name"
         const val CLAIM_REQUEST_ID = "rid"
-
-        /** The gateway issues 60-second tokens; nothing longer than this is accepted from any key. */
-        val MAX_LIFETIME: Duration = Duration.ofMinutes(5)
-
-        /** Allowance for the clocks of two hosts; the containers of one host share a clock. */
-        val CLOCK_SKEW: Duration = Duration.ofSeconds(5)
-
-        /** A gateway token is under 1 KiB; the bound keeps a hostile header from being parsed. */
-        const val MAX_TOKEN_LENGTH = 8192
     }
 }

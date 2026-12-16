@@ -3,6 +3,7 @@ package com.docintel.document.filter
 import com.docintel.document.BaseIntegrationTest
 import com.docintel.document.support.TestIdentity
 import com.docintel.document.support.asGatewayUser
+import com.docintel.document.support.TestServices
 import com.docintel.document.support.asService
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -85,6 +86,29 @@ class InternalAuthFilterRegistrationTest : BaseIntegrationTest() {
                 .asGatewayUser(tenantId, roles = listOf("documents:r", "documents:delete_all"))
         )
             .andExpect(status().isOk)
+    }
+
+    @Test
+    fun `refuses a backend this service was given no key for, and a trusted one signing as another`() {
+        val stranger = TestServices.sign(TestServices.claims(tenantId, issuer = "rag-service"), key = TestServices.stranger)
+        val impostor = TestServices.sign(TestServices.claims(tenantId, issuer = "admin-service"), key = TestServices.dataLoader)
+
+        for (token in listOf(stranger, impostor)) {
+            mockMvc.perform(get("/internal/documents").header("X-Internal-Service-Token", token))
+                .andExpect(status().isForbidden)
+                .andExpect(jsonPath("$.error.code").value("FORBIDDEN"))
+        }
+    }
+
+    @Test
+    fun `a tenant header beside a service token does not move the caller`() {
+        mockMvc.perform(
+            get("/internal/documents")
+                .param("tenant_id", "another-tenant")
+                .asService(tenantId)
+                .header("X-Tenant-Id", "another-tenant")
+        )
+            .andExpect(status().isForbidden)
     }
 
     @Test

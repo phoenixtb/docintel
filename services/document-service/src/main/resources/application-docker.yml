@@ -36,10 +36,6 @@ ingestion-service:
 qdrant:
   url: ${QDRANT_URL:http://qdrant:6333}
 
-internal:
-  gateway:
-    secret: ${INTERNAL_GATEWAY_SECRET:}
-
 logging:
   level:
     com.docintel: INFO
