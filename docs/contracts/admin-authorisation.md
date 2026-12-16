@@ -90,9 +90,29 @@ Any failed, timed-out or unconfigured Zitadel call in steps 2 or 4 is 502
 `IDENTITY_PROVIDER_ERROR`; it is never reported as success. A user of another organisation and a
 user that does not exist both answer 404 `TENANT_USER_NOT_FOUND` with the same message.
 
-Step 4 needs a Zitadel credential that may write user grants. The account the bundled Terraform
-provisions is read-only, so on a stock install a permitted change ends in 502
-`IDENTITY_PROVIDER_ERROR`; refusals (steps 1 and 3) and lookups (step 2) are unaffected.
+## Identity-provider accounts
+
+admin-service and the claims webhook call Zitadel with separate machine accounts, each PAT in
+an env file that only its container loads (`terraform/modules/zitadel/users/main.tf`,
+`scripts/lib/zitadel_env.sh`).
+
+| Account | Instance role | Used by | Env file | Calls |
+|---|---|---|---|---|
+| `docintel-admin-writer` | `IAM_ORG_MANAGER` | admin-service | `config/zitadel/admin-service.env` | org search, create, deactivate; project grant to a tenant org; user search and get; user-grant search, create, update; granted-project search |
+| `docintel-admin-sa` | `IAM_OWNER_VIEWER` | docintel-actions | `config/zitadel/actions.env` | user-grant search |
+
+`IAM_ORG_MANAGER` is the narrowest built-in Zitadel role with `org.write`, which Zitadel v4
+checks both to create and to deactivate an organisation; the other calls need `org.read`,
+`user.read`, `user.grant.read`, `user.grant.write`, `project.read` and `project.grant.write`,
+all in the same role. api-gateway and web-ui load neither PAT nor the actions signing key.
+
+## Tenant lifecycle and user list
+
+| Request | Zitadel steps | On a Zitadel failure |
+|---|---|---|
+| `POST /api/v1/tenants` | find the org named after the tenant: reuse it if active, create it if absent; grant it the DocIntel project unless it already holds the grant | 502 `IDENTITY_PROVIDER_ERROR`; the tenant row is rolled back. An org created before a failed project grant stays and is reused by a retry. An org of that name that is not active (a deleted tenant's) is a failure. |
+| `DELETE /api/v1/tenants/{t}` | deactivate the tenant's org first; skipped when there is no org or it is already inactive | 502 `IDENTITY_PROVIDER_ERROR` before any data is deleted |
+| `GET /api/v1/tenants/{t}/users` | find the org; search its users; read each user's grant | 502 `IDENTITY_PROVIDER_ERROR`, never an empty or partially-roled list. A tenant without an org has no users (200, `[]`). |
 
 ## Error codes
 
@@ -108,4 +128,4 @@ Envelope: `{"error": {"code", "message", "request_id"}}`.
 | 400 | `MALFORMED_REQUEST` | admin-service | body missing, not JSON, or without a required field such as `role` (any admin-service endpoint) |
 | 404 | `TENANT_ORG_NOT_FOUND` | admin-service | role assignment: no Zitadel organisation is named after the tenant |
 | 404 | `TENANT_USER_NOT_FOUND` | admin-service | role assignment: the user is not in the tenant's organisation (or does not exist) |
-| 502 | `IDENTITY_PROVIDER_ERROR` | admin-service | a Zitadel call failed, timed out or answered unexpectedly, the PAT or project id is not configured, or more than one organisation matches the tenant |
+| 502 | `IDENTITY_PROVIDER_ERROR` | admin-service | role assignment, tenant create or delete, user list: a Zitadel call failed, timed out or answered unexpectedly, the PAT or project id is not configured, more than one organisation matches the tenant, or (tenant create) the tenant's organisation exists but is not active |

@@ -172,12 +172,13 @@ someone deciding whether to reuse this code:
 - **Pipeline delivery is not exactly-once.** Document status changes are not guarded transitions,
   some events are published outside the database transaction, and the Kotlin stream consumers do
   not retry failed messages.
-- **Role changes from the UI do not complete.** The authorisation rules are enforced, but the
-  Zitadel service account the setup provisions is read-only, so a permitted change returns an
-  error; change roles in the Zitadel console. Some admin routes are checked by the gateway
-  policy alone ([contract](docs/contracts/admin-authorisation.md)).
+- **Some admin routes are checked by the gateway policy alone.** The services do not repeat the
+  role check on platform-only handlers or on three rag-service tenant routes
+  ([contract](docs/contracts/admin-authorisation.md)).
 - **Tenant creation and deletion are not atomic** across Zitadel, PostgreSQL, Qdrant and the
-  object store; a failure midway needs manual cleanup.
+  object store. A Zitadel failure answers 502 and leaves the tenant row and data as they were,
+  but other failures midway need manual cleanup, and a deleted tenant's id cannot be reused while
+  its deactivated Zitadel organisation keeps the name.
 - **Data stores are unauthenticated inside the network.** Qdrant has no API key and is published on
   loopback only; do not change `DATA_PLANE_BIND` on an untrusted network.
 - **Platform versions lag.** Spring Boot, Kotlin and a few libraries are a major behind
