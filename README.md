@@ -166,13 +166,14 @@ maintained list is the "open decisions" in
 [MENTAL-MODEL §8](docs/dev/MENTAL-MODEL.md#8-decisions-index). The ones that matter most to
 someone deciding whether to reuse this code:
 
-- **Service-to-service trust is still a shared secret.** A user's identity reaches a backend in
-  a token the gateway signs per request with a key only it holds (one backend, 60 seconds), and
-  backends ignore identity headers. Calls between backends, however, use one HMAC secret that
-  all six hold, without expiry or audience: a compromised backend can act for any tenant at the
-  others: without a user or a platform role, but with every tenant-level operation, deletes
-  included. The gateway's private key lives in `.env`
-  ([contract](docs/contracts/internal-auth.md), [ADR-0003](docs/adr/0003-gateway-signed-identity.md)).
+- **Internal trust is signed, and the keys live in `.env`.** A user's identity reaches a backend
+  in a token the gateway signs per request with a key only it holds (one backend, 60 seconds);
+  a backend calling another signs with its own key, and each backend lists the services it
+  accepts. What remains: a listed service may call any route of its callee that needs no user or
+  platform role, for any tenant, and every private key is a line in `.env` and a container
+  environment variable, not a secret-manager entry
+  ([contract](docs/contracts/internal-auth.md), [ADR-0003](docs/adr/0003-gateway-signed-identity.md),
+  [ADR-0004](docs/adr/0004-per-service-keys.md)).
 - **The semantic cache is tenant-scoped, not user-scoped.** An answer built from restricted chunks
   can be served from cache to another user of the same tenant with lower clearance.
 - **Browser tokens live in `localStorage`** and the UI sets no Content-Security-Policy.

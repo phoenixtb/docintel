@@ -54,10 +54,10 @@ the request changes nothing, whoever sends it. The finer permission (for example
 `admin.tenants.settings:rw` against `tenant_user`) is checked by OPA only.
 
 A backend also knows how the request was authenticated (`internal-auth.md`, GATEWAY or SERVICE
-caller). A SERVICE caller has no role: admin-service treats it as `tenant_user` of the tenant it
-signed for and refuses it on every platform route, since no backend calls them. rag-service lets
-a SERVICE caller through both checks, because the calling backend has already authorised the
-operation and signs for the tenant it acts on.
+caller). admin-service has no SERVICE callers: it lists no service whose token it accepts, so a
+service token is refused with 403 `FORBIDDEN` before any route is reached. rag-service accepts
+service tokens from admin-service only and lets that caller through both checks, because
+admin-service has already authorised the operation and signs for the tenant it acts on.
 
 | Gateway route | Backend | OPA permission | OPA tenant scope | Backend check |
 |---|---|---|---|---|
@@ -204,7 +204,7 @@ Envelope: `{"error": {"code", "message", "request_id"}}`.
 | 400 | (Spring Security default) | api-gateway | the path is rejected by the firewall (see Tenant scope) |
 | 403 | `FORBIDDEN` | api-gateway | OPA denied the request (any rule, including tenant scope) |
 | 403 | `TENANT_SCOPE_VIOLATION` | admin-service, rag-service, ingestion-service | path tenant ≠ caller tenant and caller is not a platform admin |
-| 403 | `PLATFORM_ADMIN_REQUIRED` | admin-service, rag-service | a platform route called by anyone but a platform admin (admin-service: also by any SERVICE caller) |
+| 403 | `PLATFORM_ADMIN_REQUIRED` | admin-service, rag-service | a platform route called by anyone but a platform admin |
 | 403 | `TENANT_IDENTITY_MISSING` | every backend but data-loader | the verified caller has no tenant |
 | 403 | `USER_IDENTITY_MISSING` | rag-service, analytics-service-py, admin-service | a route that acts for a user (conversations, a query naming a conversation, user settings cache, feedback, `/users/me/preferences`) reached by a caller without a user: a SERVICE caller, or a token without `sub` |
 | 403 | `SERVICE_CALLER_REQUIRED` | rag-service | `DELETE /internal/conversations/tenant` called by a GATEWAY caller |

@@ -29,7 +29,7 @@ Every error the gateway emits on purpose has this body, `Content-Type: applicati
 | 403 | `FORBIDDEN` | `filter/OpaAuthorizationFilter.kt` | OPA denied the method and path for the caller's permissions or tenant, OPA failed or its breaker is open (fail closed), or the request carries no tenant |
 | 403 | `TENANT_CLAIM_MISSING` | `filter/TenantFilter.kt` | the validated JWT has no non-blank `tenant_id` claim |
 | 429 | `TOO_MANY_REQUESTS` | `filter/QuotaEnforcementFilter.kt` | the tenant's document or daily query quota (Redis) is used up; also sets `X-Quota-Exceeded` |
-| 503 | `SERVICE_UNAVAILABLE` | `filter/InternalAuthFilter.kt` | `INTERNAL_GATEWAY_SECRET` is not set; every routed request fails until it is |
+| 503 | `SERVICE_UNAVAILABLE` | `filter/InternalIdentityFilter.kt` | the matched route names no audience, so no identity token can be signed for it; startup refuses such a route table (`RouteAudienceCheck`), so this is a route added at runtime |
 | 503 | `SERVICE_UNAVAILABLE` | `config/SecurityConfig.kt` (token failure handler) | the token's signing key is not cached and the IdP's JWKS could not be fetched, so the token could not be checked; clears once the JWKS answers |
 | 503 | `UPSTREAM_UNAVAILABLE` | `error/UpstreamErrorHandler.kt` | the proxied call failed to connect: the backend refused the connection, its host did not resolve, or the connect timeout passed; or the backend's circuit breaker is open (the request was not sent). SSE routes included |
 | 504 | `UPSTREAM_TIMEOUT` | `error/UpstreamErrorHandler.kt` | the backend sent no response headers within the route's response timeout |

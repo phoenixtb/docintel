@@ -97,6 +97,7 @@ later stages react to.** Every hop into an object (upload, ingest, delete) carri
 | S3 API as the storage contract; VersityGW bundled; vendor names out of contracts | [ADR-0001](../adr/0001-object-storage-versitygw.md) |
 | Python images install exactly `uv.lock`; torch family from the hardware index | [ADR-0002](../adr/0002-python-images-from-lockfiles.md) |
 | The gateway signs the whole identity per request (ES256), for one backend, with a key only it holds; backends act on the verified identity only; a service caller has a tenant and no user, role or permission | [ADR-0003](../adr/0003-gateway-signed-identity.md), [contracts/internal-auth.md](../contracts/internal-auth.md) |
+| Each calling service signs its service token with its own key (ES256, one backend as audience, 60 s); each backend lists the services it accepts, admin-service none; no shared secret | [ADR-0004](../adr/0004-per-service-keys.md), [contracts/internal-auth.md](../contracts/internal-auth.md) |
 | admin-service writes to Zitadel with its own account (`IAM_ORG_MANAGER`); docintel-actions keeps the read-only one; each container loads only its env file | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#identity-provider-accounts), §3 Config and secrets |
 | A tenant's org is the one created with the org id admin-service reserved for it; any other org of that name is refused; public org and user sign-up are off | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#tenant-lifecycle-and-user-list), §3 Tenancy and internal auth |
 | Token roles come only from active grants on the DocIntel project; a role change on a deactivated grant is refused, not reactivated | `config/zitadel/actions-v2/main.py` docstring, [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#token-roles), §3 Tenancy and internal auth |
@@ -125,18 +126,14 @@ Open decisions:
   Desktop and OrbStack any container reaches the loopback-published development ports through the
   host (§3 Config and secrets). A role and credentials per consumer, and whether the development
   ports stay published, are undecided.
-- **Dev passwords on a fresh install.** Setup generates the internal gateway secret, the identity
-  key pair, the Qdrant API key, the Langfuse Redis password and the Zitadel master key; database, DocIntel's Redis,
+- **Dev passwords on a fresh install.** Setup generates the identity key pair, the service key pairs, the Qdrant API key, the Langfuse Redis password and the Zitadel master key; database, DocIntel's Redis,
   ClickHouse, Grafana, Langfuse and the Zitadel admin passwords are the values in `.env.example`. The Zitadel console is published beyond loopback.
   Generating every secret at setup, and how demo users then get their passwords, is undecided.
-- **The service-to-service token is one shared secret.** Backends authenticate each other with
-  an HMAC over the tenant under `INTERNAL_GATEWAY_SECRET`, which all six hold: no expiry, no
-  audience, and any backend can act as a service for any tenant at any other. Such a caller
-  has no user and no platform role, but every tenant route is open to it, tenant settings and
-  delete-all included, because the per-operation role check is OPA's at the gateway
-  ([contract](../contracts/internal-auth.md#limitations)). A key
-  pair per service, with the token format the gateway already uses, is the candidate
-  ([ADR-0003](../adr/0003-gateway-signed-identity.md), "Not decided here").
+- **A trusted service may call any route of its callee.** A backend checks which service signed
+  a service token, not which operation that service needs: `data-loader`'s key reaches
+  document-service's delete-all, which only admin-service uses. The per-operation role check is
+  OPA's at the gateway, which a service call does not pass. Narrowing each caller to its routes
+  is undecided ([ADR-0004](../adr/0004-per-service-keys.md), "Not decided here").
 - **Where the gateway's private key lives outside development.** It is a line in `.env` and an
   environment variable of the gateway container. A mounted file or a secret manager is undecided.
 - **Conversation ownership is enforced in rag-service code only.** The row-level-security
@@ -395,3 +392,18 @@ Open decisions:
     an installation from before this change needs setup run once), `nimbus-jose-jwt` in the two
     Kotlin backends, `pyjwt[crypto]` in `docintel-common`, shared test vectors with a CI copy
     check, ADR-0003.
+- **PR #21 — per-service keys (2026-12-16):**
+  - The service token is a JWS signed by the calling service with its own key
+    (`X-Internal-Service-Token`, ES256, issuer = caller, one backend as audience, tenant as a
+    claim, 60 s). Each backend lists the issuers it accepts; admin-service lists none and now
+    refuses every service token. rag-service's tenant-conversation delete accepts admin-service
+    only.
+  - `INTERNAL_GATEWAY_SECRET` and the HMAC are removed from code, compose, setup and CI.
+    `X-Tenant-Id` on a service call is no longer read.
+  - Closed by this: any backend, or a reader of one backend's environment, could act as a
+    service for any tenant at every backend, with a token that never expired.
+  - `scripts/seed-data.sh` and `tests/integration` sign as `operator` with
+    `scripts/lib/service_token.py`.
+  - New: `SERVICE_KEY_<NAME>` / `SERVICE_PUBKEYS_<NAME>` in `.env` (setup generates them; an
+    installation from before this change needs setup run once), `INTERNAL_SERVICE_PUBLIC_KEYS`
+    and `INTERNAL_SERVICE_PRIVATE_KEY` per container, service-token vectors, ADR-0004.

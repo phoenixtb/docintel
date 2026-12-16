@@ -2,12 +2,13 @@
 
 Backends do not validate user JWTs. A backend accepts a request from exactly two kinds of caller,
 each proven by one header, and takes the caller's identity from what that header signs and from
-nothing else. Decision record: [ADR-0003](../adr/0003-gateway-signed-identity.md).
+nothing else. Decision records: [ADR-0003](../adr/0003-gateway-signed-identity.md) (the gateway's
+token), [ADR-0004](../adr/0004-per-service-keys.md) (the services' token).
 
 | Caller | Header | What is signed | Key |
 |---|---|---|---|
 | the API gateway, for a user | `X-Internal-Identity` | the whole identity, for one backend, for 60 seconds | EC P-256 private key held by the gateway only |
-| another backend, for a tenant | `X-Internal-Service-Token` | the tenant | `INTERNAL_GATEWAY_SECRET`, shared by the six backends |
+| another backend or an operator, for a tenant | `X-Internal-Service-Token` | the calling service and the tenant, for one backend, for 60 seconds | EC P-256 private key of that caller, held by it only |
 
 ## The identity token (`X-Internal-Identity`)
 
@@ -90,22 +91,73 @@ with a missing or malformed one, or one on another curve (secp256k1 included). T
 
 `internal-auth.vectors.json` beside this file holds one token signed by the gateway's signer and
 one signed by the Python test signer, their public key, the instants at which they are valid and
-expired, and the identity they carry. The gateway's signer test, both Kotlin verifiers and the
-Python verifier run against a copy inside their module; `scripts/check-identity-vector-copies.sh`
-(CI) fails when a copy differs.
+expired, and the identity they carry; its `service` block holds the same for a service token
+signed by the Kotlin signer and one signed by the Python signer. The gateway's signer test, both
+Kotlin verifiers and the Python verifier run against a copy inside their module;
+`scripts/check-identity-vector-copies.sh` (CI) fails when a copy differs.
 
 ## The service token (`X-Internal-Service-Token`)
 
-`HMAC-SHA256(":{X-Tenant-Id}:", INTERNAL_GATEWAY_SECRET)`, lower-case hex (64 characters), UTF-8
-throughout. An absent `X-Tenant-Id` is the empty string. Implementations: `compute_service_token`
-and `verify_service_token` (`docintel_common.internal_auth`); `HmacUtils` in document-service and
-admin-service. Comparison is constant-time over bytes, so a non-ASCII token is a refusal, not an
-error. A tenant id containing `:` is refused: the message is the tenant between two separators.
+A compact JWS signed with ES256 by the calling service, one per request. Signers:
+`ServiceTokenSigner` (`filter/ServiceToken.kt`) in document-service and admin-service;
+`sign_service_token` in `docintel_common.internal_auth`; `scripts/lib/service_token.py` for an
+operator.
 
-A service caller may send `X-Request-Id` for tracing; nothing signs it.
+Header: `{"alg": "ES256", "typ": "docintel-service+jwt"}`. No `kid`.
 
-The gateway does not hold `INTERNAL_GATEWAY_SECRET` and never sends this header. The earlier
-gateway form of the token, an HMAC over request id, tenant and user, is accepted nowhere.
+| Claim | Type | Value | Present |
+|---|---|---|---|
+| `iss` | string | the calling service: `admin-service`, `document-service`, `ingestion-service`, `data-loader` or `operator` | always |
+| `aud` | string | the one backend called (the names in Audiences above) | always |
+| `iat`, `exp` | number (epoch seconds) | issue time; `iat` + 60 s | always |
+| `tenant` | string | the tenant the call acts for | when the call has one |
+
+The token carries no user, role, permission or clearance. `X-Tenant-Id` on a service call is not
+read. A service caller may send `X-Request-Id` for tracing; nothing signs it.
+
+### Keys and trust
+
+| Variable | Format | Given to |
+|---|---|---|
+| `INTERNAL_SERVICE_PRIVATE_KEY` | base64 of the PKCS#8 DER private key, EC P-256 | each backend that calls another, its own key only |
+| `INTERNAL_SERVICE_PUBLIC_KEYS` | `issuer=key[,key][;issuer=key[,key]]`, each key base64 of an SPKI DER public key, EC P-256 | each backend that is called, listing exactly its callers |
+
+A backend accepts a service token only from an issuer in its list. Empty or unset, it accepts
+none. Compose builds both variables from one pair per caller in `.env`
+(`SERVICE_KEY_<NAME>`, `SERVICE_PUBKEYS_<NAME>`; `scripts/setup.sh`, `ensure_service_key_pairs`):
+
+| Backend | Signs as | Accepts service tokens from |
+|---|---|---|
+| admin-service | `admin-service` | nobody |
+| document-service | `document-service` | `admin-service`, `data-loader`, `ingestion-service` |
+| ingestion-service | `ingestion-service` | `document-service` |
+| data-loader | `data-loader` | `operator` |
+| rag-service | — | `admin-service` |
+| analytics-service-py | — | `admin-service` |
+| api-gateway | — (it sends the identity token) | — |
+
+`SERVICE_KEY_OPERATOR` is passed to no container. Every backend validates both variables at
+startup and does not start with a malformed list, an issuer named twice, an issuer without a key,
+or a key that is not EC P-256; a backend that calls another does not start without its private
+key. `tests/scripts/test_internal_identity_wiring.py` holds compose to the table.
+
+### Verification
+
+Implementations: `ServiceTokenVerifier` in document-service and admin-service;
+`verify_service_token` in `docintel_common.internal_auth`. The checks are those of the identity
+token (same order, same limits, same code: `SignedTokenChecks` in Kotlin), with these rows
+replaced:
+
+| Check | Refused when |
+|---|---|
+| trust | the backend's list is empty |
+| `typ` | anything but `docintel-service+jwt` (an identity token is not a service token, nor the reverse) |
+| signature | matches no key of any listed issuer |
+| `iss` | not the issuer whose key verified the signature: a service cannot sign as another |
+| `tenant` | present and not a string |
+
+`role`, `sub` and the other identity claims are not read. A token without `tenant` verifies and
+yields an empty tenant, refused afterwards with `TENANT_IDENTITY_MISSING`.
 
 ## Authenticating a request
 
@@ -114,13 +166,14 @@ Python):
 
 1. `X-Internal-Identity` present → verify it as above. Valid: a **GATEWAY** caller. Invalid: 403,
    even when a valid service token is also present.
-2. Otherwise `X-Internal-Service-Token` present and valid for the request's `X-Tenant-Id` → a
-   **SERVICE** caller.
+2. Otherwise `X-Internal-Service-Token` present and valid → a **SERVICE** caller, known by the
+   name of the service that signed.
 3. Otherwise 403.
 
 | Value | GATEWAY caller | SERVICE caller |
 |---|---|---|
-| tenant | claim `tenant` | the signed `X-Tenant-Id` |
+| tenant | claim `tenant` | claim `tenant` |
+| calling service | none | claim `iss` |
 | user id | claim `sub` | none |
 | role | claim `role` | `tenant_user` |
 | permissions | claim `roles` | none |
@@ -163,15 +216,17 @@ records which request the token was issued for and is not compared with the head
   caller or a token without `sub`. In rag-service these are the conversation routes, a query that
   names a `conversation_id` and `DELETE /internal/user-settings-cache`; in analytics-service-py,
   `POST /events/feedback`; in admin-service, `/internal/users/me/preferences`.
-- **A SERVICE caller has a tenant and nothing else**: wherever a backend decides on a role, a
-  permission, a clearance or a user, it gets the lowest answer. It is refused on admin-service
-  platform routes, cannot name another tenant in a path, and cannot assign roles. It is not
-  refused on tenant routes for its own tenant, whatever the operation: backends leave the
-  question of which role may perform an operation to OPA at the gateway, which a service call
-  does not pass (see Limitations). One route is written for services only: rag-service
-  `DELETE /internal/conversations/tenant` accepts only a SERVICE caller (403
-  `SERVICE_CALLER_REQUIRED`), and rag-service's path-tenant and platform checks let a SERVICE
-  caller through because the calling backend has already authorised the operation.
+- **A SERVICE caller has a tenant, the name of its service, and nothing else**: wherever a
+  backend decides on a role, a permission, a clearance or a user, it gets the lowest answer. It
+  cannot name another tenant in a path. It is not refused on tenant routes for its own tenant,
+  whatever the operation: backends leave the question of which role may perform an operation to
+  OPA at the gateway, which a service call does not pass (see Limitations). One route is written
+  for one service: rag-service `DELETE /internal/conversations/tenant` accepts only a SERVICE
+  caller whose issuer is `admin-service` (403 `SERVICE_CALLER_REQUIRED`), and rag-service's
+  path-tenant and platform checks let a SERVICE caller through because the calling backend has
+  already authorised the operation.
+- **admin-service accepts no service caller.** Its list is empty, so a service token is refused
+  with 403 `FORBIDDEN` on every route, whoever signed it.
 - **Conversations belong to one user of one tenant.** rag-service matches every conversation
   read, write, history load and message insert on tenant and user id (`src/db.py`); another
   user's conversation answers exactly like a missing one.
@@ -189,8 +244,8 @@ records which request the token was issued for and is not compared with the head
 
 ## Rejection
 
-No credentials, credentials that do not verify, or a service token while the backend has no
-`INTERNAL_GATEWAY_SECRET` → `403` with the common error envelope:
+No credentials, credentials that do not verify, or a service token at a backend that lists no
+callers → `403` with the common error envelope:
 
 ```json
 {"error": {"code": "FORBIDDEN", "message": "Invalid X-Internal-Identity", "request_id": "…"}}
@@ -205,11 +260,11 @@ and `code` only.
 | Caller | Target | Credential |
 |---|---|---|
 | api-gateway | every routed backend | identity token for that backend |
-| admin-service `DocumentServiceClient`, `AnalyticsServiceClient`, `RagServiceClient` | document-service, analytics-service-py, rag-service `DELETE /internal/conversations/tenant` | service token, with `X-Request-Id` |
-| document-service `VectorStoreClient` | ingestion-service | service token, with `X-Request-Id` when one is in the MDC |
-| data-loader and ingestion-service `document_client.py` | document-service | service token, with `X-Request-Id` |
-| `scripts/seed-data.sh` | data-loader on the host port | service token; secret from the environment or `.env` |
-| `tests/integration/run_tests.py` (seeding) | data-loader on the host port | service token; secret from `.env` or the environment |
+| admin-service `DocumentServiceClient`, `AnalyticsServiceClient`, `RagServiceClient` | document-service, analytics-service-py, rag-service `DELETE /internal/conversations/tenant` | service token signed as `admin-service`, with `X-Request-Id` |
+| document-service `VectorStoreClient` | ingestion-service | service token signed as `document-service`, with `X-Request-Id` when one is in the MDC |
+| data-loader and ingestion-service `document_client.py` | document-service | service token signed as `data-loader` / `ingestion-service`, with `X-Request-Id` |
+| `scripts/seed-data.sh` | data-loader on the host port | service token signed as `operator` by `scripts/lib/service_token.py`; `SERVICE_KEY_OPERATOR` from the environment or `.env` |
+| `tests/integration/run_tests.py` (seeding) | data-loader on the host port | the same script and key |
 | compose healthchecks, Prometheus | `/health`, `/actuator/**`, `/metrics` | none (open paths) |
 
 ## Limitations
@@ -217,19 +272,18 @@ and `code` only.
 - **A captured identity token can be replayed for up to 65 seconds** at the backend it names,
   for any method, path and body: the token binds who is calling, not what is asked. There is no
   `jti` and no replay cache.
-- **The service token is unchanged**: a constant bearer secret per tenant, without expiry or
-  audience, computed from one secret that all six backends hold. Any backend, or anyone who
-  reads `INTERNAL_GATEWAY_SECRET`, can act as a service for any tenant at any backend. Such a
-  caller has no user and no platform role, so platform routes and user-owned data
-  (conversations, preferences) are closed to it. Tenant routes are not, and they include writes
-  a tenant user could not make through the gateway: admin-service tenant settings, model
-  profiles, the tenant's user list and its cache; document-service `DELETE
-  /internal/documents/all`; rag-service `DELETE /internal/conversations/tenant`. admin-service
-  has no service callers today and accepts them all the same. Replacing the token with
-  per-service signed tokens, so that each backend names the services it accepts, is the next
-  change (ADR-0003, "Not decided here").
-- **The private key sits in `.env` and in the gateway container's environment.** Anyone who can
-  read either can sign any identity for any backend. A secret manager is a deployment decision
+- **A captured service token can be replayed for up to 65 seconds** at the backend it names, as
+  that service and tenant, for any method, path and body.
+- **A listed caller may call every route of the callee that needs no user and no platform
+  role**, for any tenant: a backend checks who calls, not which operation that caller needs.
+  The private key of `data-loader` or `ingestion-service` therefore reaches document-service
+  `DELETE /internal/documents/all`, which only admin-service uses. Narrowing each caller to its
+  routes is not done (ADR-0004, "Not decided here").
+- **The operator key is a credential for data-loader** and sits in `.env`: whoever reads it can
+  load datasets into any tenant through data-loader's host port (loopback by default).
+- **Private keys sit in `.env` and in their container's environment.** Anyone who can read the
+  gateway's can sign any identity for any backend; anyone who can read a service's can call that
+  service's callees as it. A secret manager is a deployment decision
   outside this repository.
 - **Public keys are distributed by configuration, not discovered.** Rotation restarts every
   backend twice (add the new key, later drop the old one).

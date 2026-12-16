@@ -157,8 +157,11 @@ into one file per secret holder, because a container that loads a file gets ever
 The idea to own: **identity is decided once, at the gateway, from the validated JWT, and signed;
 a backend acts on what a signature vouches for and on nothing else.** Two credentials exist: the
 gateway's identity token, which carries a whole user identity for one backend for a minute, and
-the service token one backend sends another, which carries a tenant and no user or role
-([contract](../../contracts/internal-auth.md), [ADR-0003](../../adr/0003-gateway-signed-identity.md)).
+the service token one backend sends another, signed with the caller's own key, which carries the
+caller's name and a tenant and no user or role. Each backend lists the services it accepts;
+admin-service lists none
+([contract](../../contracts/internal-auth.md), [ADR-0003](../../adr/0003-gateway-signed-identity.md),
+[ADR-0004](../../adr/0004-per-service-keys.md)).
 
 Gateway filter chain for a routed request (order values in brackets):
 1. `RequestCorrelationFilter` [WebFilter, `HIGHEST_PRECEDENCE`, ahead of the security chain's
@@ -208,7 +211,7 @@ rag-service's `/`) in one place: `InternalAuthFilter` in document-service and ad
 | Request carries | Verified how | Caller | Identity |
 |---|---|---|---|
 | `X-Internal-Identity` | ES256 signature against `INTERNAL_IDENTITY_PUBLIC_KEYS`; `typ`, `iss`, `aud` = this backend only, `exp`/`iat`, lifetime ≤ 5 min | GATEWAY | the token's claims |
-| `X-Internal-Service-Token` (and no identity token) | HMAC-SHA256 of `:{X-Tenant-Id}:` keyed with `INTERNAL_GATEWAY_SECRET` | SERVICE | the signed tenant; no user, role `tenant_user`, no permissions |
+| `X-Internal-Service-Token` (and no identity token) | ES256 signature against the keys of an issuer listed in `INTERNAL_SERVICE_PUBLIC_KEYS`; `iss` = that issuer, `typ`, `aud` = this backend only, `exp`/`iat` | SERVICE | the calling service's name and the `tenant` claim; no user, role `tenant_user`, no permissions |
 | neither, or one that fails | | | 403 `FORBIDDEN`; the reason is logged, not returned |
 
 After that point no identity header of the request is read. The Kotlin services continue the
@@ -241,13 +244,25 @@ is missing or wrong there must not open a backend, so each backend repeats the c
 | the caller has a user | rag-service `require_user`; analytics feedback; admin-service `/users/me/preferences` (`GlobalExceptionHandler.handleMissingHeader`) | 403 `USER_IDENTITY_MISSING` |
 | conversation belongs to the signed user | rag-service `src/db.py` `_find_owned`, used by every conversation function | 404, as for a missing id |
 
-admin-service refuses SERVICE callers on platform routes; everywhere a SERVICE caller runs as
-`tenant_user` of the tenant it signed for, whatever role or user header it sends.
+admin-service refuses every SERVICE caller (it lists no issuer); elsewhere a SERVICE caller runs
+as `tenant_user` of the tenant in its token, whatever role, user or tenant header it sends.
+
+Who signs for whom is configuration, one key pair per caller (`SERVICE_KEY_<NAME>` /
+`SERVICE_PUBKEYS_<NAME>` in `.env`, mapped by `docker-compose.yml`):
+
+| Caller (issuer) | Calls | Why |
+|---|---|---|
+| `admin-service` | document-service, rag-service, analytics-service-py | tenant deletion; tenant usage |
+| `document-service` | ingestion-service | vector deletion (`VectorStoreClient`) |
+| `ingestion-service`, `data-loader` | document-service | document registration and status (`document_client.py`) |
+| `operator` | data-loader, host port | `scripts/seed-data.sh`, `tests/integration`; signed by `scripts/lib/service_token.py` |
+
 A thread or task that serves no verified request has no tenant (`TenantContextHolder.NO_REQUEST`,
 the `ContextVar` defaults in rag-service `src/context.py`), which row-level security matches to no
 row; schedulers elevate to `platform_admin` explicitly. data-loader and analytics take the
 tenant of a write only from the verified caller; a body `tenant_id` is ignored. What remains
-open: the service token is one shared secret without expiry or audience (open decision, §8).
+open: a listed caller may call any route of its callee that needs no user or platform role
+(open decision, §8).
 
 Per-tenant isolation behind the gateway:
 - PostgreSQL row-level security, with session variables set by `TenantAwareDataSource`;
@@ -350,10 +365,14 @@ collection.
 | `services/api-gateway/.../error/ErrorEnvelope.kt` | `{"error":{"code","message","request_id"}}` for every gateway-emitted error |
 | `services/{document,admin}-service/.../filter/InternalAuthFilter.kt` | identity token or service token required on every non-actuator, non-docs path; caller kind; verified log context |
 | `services/{document,admin}-service/.../filter/InternalIdentityVerifier.kt` | the checks of the identity token, each with a logged reason |
+| `services/{document,admin}-service/.../filter/SignedTokenChecks.kt` | what both tokens share: size, shape, `alg`, `typ`, `crit`, signature against a key list, whole-second times, `iss`/`aud`/lifetime |
+| `services/{document,admin}-service/.../filter/ServiceToken.kt` | `ServiceTokenVerifier` (a signature by a listed issuer that names itself) and `ServiceTokenSigner` (outbound calls) |
 | `services/{document,admin}-service/.../filter/IdentityHeaderRequest.kt` | identity header names answered from the verified caller only |
-| `services/{document,admin}-service/.../config/InternalIdentityProperties.kt` | public keys parsed at startup; the audience this service accepts |
-| `lib/docintel-common/docintel_common/internal_auth.py` | `authenticate_request`, `verify_identity_token`, `verify_service_token`, `load_identity_public_keys` for the Python services |
-| `lib/docintel-common/docintel_common/identity_testing.py` | `TestGateway`: the signer every Python service's tests use; not imported by service code |
+| `services/{document,admin}-service/.../config/InternalIdentityProperties.kt` | gateway public keys, the trusted-service list and this service's signing key parsed at startup; the audience this service accepts |
+| `lib/docintel-common/docintel_common/internal_auth.py` | `authenticate_request`, `verify_identity_token`, `verify_service_token`, `sign_service_token` and the key loaders for the Python services |
+| `lib/docintel-common/docintel_common/identity_testing.py` | `TestGateway` and `TestService`: the signers every Python service's tests use; not imported by service code |
+| `scripts/lib/service_token.py` | the operator's signer: standard library plus `openssl`, the key on an inherited pipe |
+| `scripts/lib/setup-common.sh` `ensure_service_key_pairs` | one key pair per name in `SERVICE_KEY_NAMES`, written to `.env` once |
 | `docs/contracts/internal-auth.vectors.json` + `scripts/check-identity-vector-copies.sh` | tokens the Kotlin signer and all verifiers are tested against; CI diffs the per-module copies |
 | `services/{document,admin}-service/.../tenant/TenantContextFilter.kt` | the verified tenant, role and user → RLS session variables |
 | `services/data-loader/src/api/main.py`, `services/analytics-service-py/src/main.py`, `services/ingestion-service/src/api/main.py`, `services/rag-service/src/api/dependencies.py` | `require_internal_token`, a thin dependency over `authenticate_request`; the audience constant |
