@@ -103,8 +103,8 @@ class TenantManagementService(
      * Refuses the platform's fallback tenant (409) and an unknown tenant (404) before any remote
      * call. Then deactivates the tenant's Zitadel organisation first, so a Zitadel failure
      * (502) or a refusal to deactivate a non-tenant organisation (409) leaves the tenant intact.
-     * Deactivation stops new sign-ins and token refreshes; access tokens already issued stay
-     * valid until they expire (at most 15 minutes), because the gateway validates them locally.
+     * Deactivation stops new sign-ins; access tokens already issued stay valid until they
+     * expire (at most 15 minutes), because the gateway validates them locally.
      * Deactivation is skipped when the organisation is absent or already inactive, so a retry
      * after a later step failed starts over cleanly.
      */

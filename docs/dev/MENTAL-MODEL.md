@@ -120,16 +120,27 @@ into one file per secret holder, because a container that loads a file gets ever
 | File (`config/zitadel/`) | Holds | Loaded by (`env_file`) |
 |---|---|---|
 | `generated.env` | `ZITADEL_CLIENT_ID`, `ZITADEL_PROJECT_ID`, e2e settings; no secret | api-gateway, web-ui, admin-service; read by `tests/integration/run_tests.py` |
-| `actions.env` | `ZITADEL_SERVICE_ACCOUNT_PAT` of `docintel-admin-sa` (`IAM_OWNER_VIEWER`), `ZITADEL_ACTIONS_SIGNING_KEY` | docintel-actions |
+| `actions.env` | `ZITADEL_SERVICE_ACCOUNT_PAT` of `docintel-admin-sa` (`IAM_OWNER_VIEWER`), `ZITADEL_ACTIONS_SIGNING_KEY`, `ZITADEL_PROJECT_ID` | docintel-actions |
 | `admin-service.env` | `ZITADEL_SERVICE_ACCOUNT_PAT` of `docintel-admin-writer` (`IAM_ORG_MANAGER`) | admin-service |
 
-- All three are gitignored and written mode 600 through a temp file and `mv`
-  (`scripts/lib/zitadel_env.sh`). Both PATs keep the variable name the services already read;
-  no container loads both files.
-- Compose refuses to load a project whose `env_file` is missing, so every script that runs
-  compose calls `ensure_zitadel_env_files` first. It stubs missing files and strips the PAT and
-  signing key from a `generated.env` written before the split. `cleanup.sh` resets all three to
-  stubs after a data wipe (`reset_zitadel_env_files`).
+- All three are gitignored and written by `write_private_file` (`scripts/lib/zitadel_env.sh`):
+  a temp file, mode 600, then `mv`, the temp file removed if either step fails. Mode 600 keeps
+  other local users (root excepted) from reading a file on disk. It does not protect the values
+  once loaded: they are environment variables of the container, readable by anyone who can
+  `docker inspect` or `docker exec` it. `config/zitadel/actions-signing-key` is written the same
+  way. Both PATs keep the variable name the services already read; no container loads both files.
+- `validate_identity_outputs` (`scripts/lib/start_helpers.sh`) stops Phase 6 before writing when
+  a value is missing or holds a character Zitadel does not emit for it (ids numeric or
+  `id@project`, PATs base64url, signing key alphanumeric). Compose interpolates `$VAR` and strips
+  quotes and comments in `env_file` values, so any other character would reach the container
+  altered. The value itself is never printed.
+- Compose refuses to load a project whose `env_file` is missing, so every shell script that runs
+  compose (`start`, `stop`, `logs`, `build`, `cleanup`, `backup`, and `setup-common.sh`) calls
+  `ensure_zitadel_env_files` first. It stubs missing files and strips the PAT and signing key
+  from a `generated.env` written before the split. `scripts/generate-openapi.py` and
+  `tests/integration/run_tests.py` only `exec` into a stack that `start.sh` has brought up, so
+  the files exist. `cleanup.sh` resets all three to stubs after a data wipe
+  (`reset_zitadel_env_files`).
 - A container's environment is fixed at creation. `docker compose restart` keeps the old values;
   `up -d` recreates a service whose env-file contents changed, because they are part of the
   config hash it compares. Phase 6 therefore recreates docintel-actions with `up -d --no-deps`,
@@ -226,18 +237,41 @@ Admin authorisation answers two separate questions
 admin-service reaches Zitadel as `docintel-admin-writer`, an instance member with
 `IAM_ORG_MANAGER`: the narrowest built-in role with `org.write`, which Zitadel checks to create and
 to deactivate an organisation. Tenant orgs are created at runtime, so no org-level membership could
-cover them. The claims webhook keeps the read-only `docintel-admin-sa`. Tenant create, tenant
-delete and the user list hold to the role-change rule, never success on a Zitadel failure:
+cover them. The role reaches much further than admin-service's calls: instance-wide it also holds
+`user.write`, `user.credential.write`, `user.delete`, `user.grant.write`, `org.member.write`,
+`org.delete`, `org.idp.write`, `policy.write`, `project.write`, `project.app.write` and
+`session.read/delete`. Whoever reads `admin-service.env` or admin-service's environment can
+therefore take over any user or org of the instance. A narrower custom role is an open decision
+(§8). The claims webhook keeps the read-only `docintel-admin-sa`, which holds no DocIntel role.
 
-| Request | Zitadel steps (`ZitadelService`) | A Zitadel failure leaves |
-|---|---|---|
-| create tenant | `ensureTenantOrganisation`: reuse an active org of that name or create one; grant it the project unless it holds the grant | 502; tenant row rolled back; an org created before a failed grant stays and a retry reuses it |
-| delete tenant | `deactivateTenantOrganisation` first; skipped if no org or already inactive | 502; nothing deleted |
-| list users | org lookup, user search, one grant search per user | 502; never `[]` or a guessed role |
+**Which org belongs to a tenant.** Zitadel keeps org names unique per instance, ignoring case, so a
+tenant's name finds at most one org. A name match alone does not make that org the tenant's: anyone
+able to create an org named after a future tenant would get it granted the DocIntel project.
+admin-service therefore reserves a random org id per tenant in `admin.tenant_zitadel_orgs` (V7),
+committed on its own before any remote call, and creates the org with that id
+(`organizationId` of v2 AddOrganization). An existing org is used only when its id is the reserved
+one: no one else can know that id before admin-service creates the org. Org metadata would not do,
+because an org owner can write it. Public org registration and user self-registration are off
+(`zitadel_instance_restrictions`, `zitadel_default_login_policy` in
+`terraform/modules/zitadel/project/main.tf`). Tenants that exist already (`default`, `alpha`,
+`beta`, `e2e`) have a row, so creating them again is refused before Zitadel is called; their orgs
+come from Terraform and are found by name for role changes, user lists and deletion.
 
-`createTenant` is `@Transactional` and the transaction spans its Zitadel, Qdrant and object-store
-calls. The rollback on a Zitadel failure depends on that, and it breaks the rule against holding
-a transaction across a remote call; it is left for the tenant lifecycle rework (§8).
+Tenant create, tenant delete and the user list hold to the role-change rule, never success on a
+Zitadel failure:
+
+| Request | Steps (`TenantManagementService`, `ZitadelService`) | Refused with | A Zitadel failure leaves |
+|---|---|---|---|
+| create tenant | row exists? → reserve org id → `ensureTenantOrganisation`: find the org by name or create it with the reserved id; grant it the project unless it holds the grant → one transaction: tenant row + model profiles → Qdrant, bucket (best-effort) | 409 `TENANT_ALREADY_EXISTS` (row exists, no remote call); 409 `TENANT_ORG_CONFLICT` (an org of that name with another id, or deactivated; never granted) | 502; no tenant row; an org created before a failed grant stays and a retry, reusing the reserved id, finds it and adds only the grant |
+| delete tenant | `default`? row exists? → `deactivateTenantOrganisation` (skipped if no org or already inactive) → data deletion → row deleted, reservation released | 409 `TENANT_PROTECTED` (`default`); 404 `TENANT_NOT_FOUND`; 409 `TENANT_ORG_PROTECTED` (the org owns the DocIntel project, read as the project's `resourceOwner`, or holds no grant of it) | 502; nothing deleted |
+| list users | org lookup, user search paged 100 at a time until `totalResult`, one grant search per user | — | 502; never `[]` or a guessed role |
+
+No database transaction spans a remote call in `createTenant`. A concurrent creation of the same
+tenant reads the same reserved id; Zitadel answers the second AddOrganization with 409, the org
+found afterwards has the reserved id and is followed; the second request then ends in 409
+`TENANT_ALREADY_EXISTS`, or in 502 if its project grant collides with the first one's.
+Deactivating an org stops new sign-ins; an access token already issued stays valid until it
+expires (15 minutes), because the gateway validates JWTs locally and never asks Zitadel.
 
 Which endpoints a role may call at all is decided by OPA only. admin-service does not repeat that
 check: a tenant user's request for their own tenant passes its guard, except role assignment, and
@@ -268,13 +302,15 @@ default (`docker-compose.yml`, `docker-compose.override.yml`).
 | `config/opa/tests/*.rego` | `opa test` suites; CI job `opa-policies` runs them with the compose OPA image |
 | `services/admin-service/.../domain/TenantScopePolicy.kt`, `RoleAssignmentPolicy.kt` | the two admin rules as plain Kotlin, typed results |
 | `services/admin-service/.../tenant/TenantScopeInterceptor.kt` | applies `TenantScopePolicy` to any handler with a `{tenantId}` path variable |
-| `services/admin-service/.../service/ZitadelService.kt` | tenant org provisioning and deactivation, user list, grant lookups and writes; every call fails loudly (`remote`) |
-| `services/admin-service/.../service/TenantManagementService.kt` | tenant create/delete order: row then org on create, org deactivation before data deletion |
+| `services/admin-service/.../service/ZitadelService.kt` | tenant org provisioning (reserved id only) and deactivation (tenant orgs only), paged user list, grant lookups and writes; every call fails loudly (`remote`) |
+| `services/admin-service/.../service/TenantManagementService.kt` | tenant create/delete order; no transaction across a remote call; `default` never deleted |
+| `services/admin-service/.../repository/TenantOrganisationRepository.kt`, `db/migration/V7__tenant_zitadel_orgs.sql` | the org id reserved per tenant, committed before the Zitadel call |
 | `terraform/modules/zitadel/users/main.tf` | the two machine accounts, their PATs and instance roles |
+| `terraform/modules/zitadel/project/main.tf` | the DocIntel project (`project_role_check`), its grants to the seeded tenant orgs, instance restrictions and default login policy (no public sign-up) |
 | `scripts/lib/zitadel_env.sh` | writes, stubs and resets the per-container Zitadel env files |
 | `services/admin-service/.../error/GlobalExceptionHandler.kt` | maps the typed denials and failures to 403/400/404/502 codes |
 | `lib/docintel-common/docintel_common/internal_auth.py` | Python token compute; one-form and either-form verify; the `:` rule |
-| `config/zitadel/actions-v2/main.py` | Zitadel action that puts `tenant_id`, `role`, `roles`, `clearance` into every token; `GROUP_ROLES` maps roles to permissions |
+| `config/zitadel/actions-v2/main.py` | Zitadel action that puts `tenant_id`, `role`, `roles`, `clearance` into every token from the user's grants on the DocIntel project only (`ZITADEL_PROJECT_ID`; none configured → no permissions); `GROUP_ROLES` maps roles to permissions |
 
 ### Gateway edge: timeouts, breakers, actuator
 
@@ -407,6 +443,9 @@ Trigger: `DELETE /internal/documents/{id}`, which returns 202.
 - REST: `docs/api/openapi.json` (generated by `scripts/generate-openapi.py`).
 - document-service schema: Flyway `services/document-service/src/main/resources/db/migration/`.
   - `deletion_tasks.object_store_done` comes from V6.
+- admin-service schema: Flyway `services/admin-service/src/main/resources/db/migration/`.
+  - `admin.tenant_zitadel_orgs` (V7): one reserved Zitadel org id per tenant, unique; no foreign
+    key to `admin.tenants`, because it is written before the tenant row exists.
 
 ## 6. Recipes
 
@@ -562,12 +601,19 @@ Examples: `tests/chat.spec.ts`, `tests/auth.spec.ts`.
 | A role change against Zitadel replaces an existing grant or creates one through the tenant's project grant; the org is matched ignoring case | `RoleAssignmentZitadelTest` (WireMock as Zitadel) "tenant admin demotes a tenant admin of their own tenant by replacing the existing grant", "a user without a grant in a tenant org gets one through the tenant's project grant", "the tenant org is found when its name differs from the tenant id only in case, …" |
 | A user outside the tenant's org is 404 whether or not it exists elsewhere; a tenant with no org is 404 | `RoleAssignmentZitadelTest` "a user of another tenant is not found in this tenant and nothing is written", "a user whose resource owner is another org is not found in this tenant", "a tenant without a Zitadel organisation is 404 TENANT_ORG_NOT_FOUND" |
 | A failed, slow, dropped or unconfigured Zitadel call is 502, never success | `RoleAssignmentZitadelTest` "a Zitadel 5xx on the organisation lookup is 502 …", "a Zitadel timeout is 502 …", "a dropped connection is 502 …", "a failed grant lookup is 502 …", "a rejected grant write is 502, not success"; `ZitadelServiceTest` "without a PAT tenant provisioning, deactivation and user listing fail and Zitadel is not called" |
-| Tenant creation creates the org and grants it the project; an active org of that name is reused and an existing grant not repeated | `TenantLifecycleZitadelTest` "creating a tenant creates its organisation and grants it the project", "an active organisation of the same name is reused and only the missing project grant is added", "an organisation that already holds the project grant needs no Zitadel write" |
-| A Zitadel failure in tenant creation is 502 and leaves no tenant row; a deactivated org of the same name is a failure | `TenantLifecycleZitadelTest` "a failed organisation creation is 502 and the tenant row is rolled back", "a failed project grant is 502 and the tenant row is rolled back while the new organisation stays", "a deactivated organisation of the same name is 502 and nothing is written" |
-| Tenant deletion deactivates the org before deleting data; a Zitadel failure is 502 with nothing deleted; an absent or inactive org needs no write | `TenantLifecycleZitadelTest` "deleting a tenant deactivates its organisation and deletes its data", "a failed deactivation is 502 and no tenant data is deleted", "a failed organisation lookup on delete is 502 and no tenant data is deleted", "an organisation that is already inactive is not deactivated again and deletion proceeds", "a tenant without an organisation is deleted without a Zitadel write" |
-| The user list is 502 on any Zitadel failure, never `[]` or a guessed role | `TenantLifecycleZitadelTest` "a failed organisation lookup on the user list is 502, not an empty list", "a failed user search is 502, not an empty list", "a failed grant lookup for one user is 502, not that user listed with the lowest role" |
+| Tenant creation creates the org with the reserved id and grants it the project; an own org that holds the grant needs no write | `TenantLifecycleZitadelTest` "creating a tenant reserves an organisation id, creates the organisation with it and grants it the project", "an own organisation that already holds the project grant needs no Zitadel write" |
+| An org of the tenant's name that admin-service did not create, or a deactivated one, is 409 `TENANT_ORG_CONFLICT`, never granted the project, and no tenant row is written | `TenantLifecycleZitadelTest` "an active organisation of the tenant's name that admin-service did not create is 409 and is never granted the project", "a deactivated organisation of the tenant's name is 409 even when admin-service created it", "an organisation of the tenant's name created by someone else between lookup and creation is 409, not adopted" |
+| A retry after a partial failure, or a concurrent creation, converges on the same org | `TenantLifecycleZitadelTest` "a retry after a failed project grant finds its own organisation and adds only the grant", "a concurrent creation of the same tenant that won the race is followed, not refused" |
+| An existing tenant id is 409 before any Zitadel call; a Zitadel failure is 502 and leaves no tenant row | `TenantLifecycleZitadelTest` "an existing tenant id is 409 before any Zitadel call", "a failed organisation creation is 502 and no tenant row is written", "an organisation creation answer without the requested id is 502, not success" |
+| A tenant can reserve one org id, two tenants never share one, and the runtime role cannot rewrite a reservation (real V7 file) | `TenantZitadelOrgsMigrationTest` "a tenant can reserve only one organisation id", "two tenants cannot reserve the same organisation id", "the runtime role may read, insert and delete reservations but not rewrite them" |
+| Tenant deletion deactivates the org before deleting data and releases the reservation; a Zitadel failure is 502 with nothing deleted; an absent or inactive org needs no write | `TenantLifecycleZitadelTest` "deleting a tenant deactivates its organisation, deletes its data and releases the organisation id", "a failed deactivation is 502 and no tenant data is deleted", "a failed organisation lookup on delete is 502 and no tenant data is deleted", "an organisation that is already inactive is not deactivated again and deletion proceeds", "a tenant without an organisation is deleted without a Zitadel write" |
+| Deletion refuses `default` and an unknown tenant before any Zitadel call, and never deactivates the project's owner org or an org without the project grant | `TenantLifecycleZitadelTest` "the default tenant is never deleted", "deleting an unknown tenant is 404 before any Zitadel call", "the organisation that owns the DocIntel project is never deactivated", "an organisation that holds no grant of the DocIntel project is never deactivated" |
+| The user list reads every page, and is 502 on any Zitadel failure, never `[]` or a guessed role | `TenantLifecycleZitadelTest` "listing users reads every page of the user search", "a failed organisation lookup on the user list is 502, not an empty list", "a failed user search is 502, not an empty list", "a failed grant lookup for one user is 502, not that user listed with the lowest role" |
+| The claims webhook counts only grants on the DocIntel project, in the payload and from the API; with no project id nothing counts | `tests/scripts/test_actions_project_filter.py` `test_a_payload_grant_on_another_project_is_ignored`, `test_an_api_grant_on_another_project_is_ignored`, `test_without_a_project_id_no_grant_counts_in_either_path` |
+| A failing grant search (reset, truncated body, timeout) gives no roles and is not cached; expired cache entries are dropped | `tests/scripts/test_actions_grant_cache.py` `test_a_failing_grant_search_is_a_failed_lookup_not_a_crash` (four cases), `test_a_failed_lookup_gives_no_roles_and_is_not_cached`, `test_expired_entries_are_dropped_when_a_new_one_is_stored` |
 | Each Zitadel secret reaches only its container: api-gateway and web-ui load neither PAT nor the signing key | `tests/scripts/test_compose_env_files.py` (seven tests) |
-| `start.sh` writes each secret only to its own file, mode 600, atomically; an old `generated.env` loses its secrets on upgrade | `tests/scripts/test_zitadel_env_files.bats` "write_zitadel_env_files puts each secret only in its own file", "generated.env holds the ids and no PAT or signing key", "every written file is mode 600 and no temp file is left behind", "ensure_zitadel_env_files strips the secrets of a generated.env written before the split and keeps its ids" |
+| `start.sh` writes each secret only to its own file, mode 600, atomically, leaving no temp file even when the move fails; an old `generated.env` loses its secrets on upgrade | `tests/scripts/test_zitadel_env_files.bats` "write_zitadel_env_files puts each secret only in its own file", "generated.env holds the ids and no PAT or signing key", "every written file is mode 600 and no temp file is left behind", "write_private_file removes its temp file and fails when the final move fails", "ensure_zitadel_env_files strips the secrets of a generated.env written before the split and keeps its ids" |
+| A value compose would misread stops `start.sh` before any env file is written, without being printed | `tests/scripts/test_zitadel_env_files.bats` "validate_identity_outputs refuses a PAT docker compose would interpolate, without printing it", "validate_identity_outputs refuses an id or signing key with a space, quote or comment sign", "validate_identity_outputs accepts values shaped like Zitadel's" |
 | An unknown role is 400 before Zitadel is called | `TenantAuthorisationMatrixTest` "an unknown role is rejected with 400 UNKNOWN_ROLE before reaching Zitadel" |
 | The web UI logs in with PKCE (S256 verifier checked by the fake IdP) and sends the token and tenant | `tests/auth.spec.ts` "sends a visitor to a protected page …", "returns the user to the page they asked for …", "sends the access token and tenant on API calls" |
 | Role guards hide and block admin pages | `tests/auth.spec.ts` "Role guards" |
@@ -590,6 +636,8 @@ Examples: `tests/chat.spec.ts`, `tests/auth.spec.ts`.
 | S3 API as the storage contract; VersityGW bundled; vendor names out of contracts | [ADR-0001](../adr/0001-object-storage-versitygw.md) |
 | Python images install exactly `uv.lock`; torch family from the hardware index | [ADR-0002](../adr/0002-python-images-from-lockfiles.md) |
 | admin-service writes to Zitadel with its own account (`IAM_ORG_MANAGER`); docintel-actions keeps the read-only one; each container loads only its env file | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#identity-provider-accounts), §3 Config and secrets |
+| A tenant's org is the one created with the org id admin-service reserved for it; any other org of that name is refused; public org and user sign-up are off | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#tenant-lifecycle-and-user-list), §3 Tenancy and internal auth |
+| Token roles come only from grants on the DocIntel project | `config/zitadel/actions-v2/main.py` docstring, §3 Tenancy and internal auth |
 
 Open decisions:
 - **Upload transaction.** `DocumentService.uploadDocument` is `@Transactional` and performs the
@@ -625,9 +673,16 @@ Open decisions:
 - **Gateway dependencies down before routing.** With Redis down the quota filter fails the request
   with Boot's 500, while the rate limiter on the same Redis lets requests through. Failing open,
   or a code of its own (503), is undecided.
-- **Tenant creation transaction.** `TenantManagementService.createTenant` is `@Transactional` and
-  calls Zitadel, Qdrant and the object store inside it; a Zitadel failure rolls the tenant row
-  back only because of that. The tenant lifecycle rework (an idempotent saga) is to replace it.
+- **Tenant lifecycle saga.** Creation converges on retry (reserved org id) but has no record of
+  how far it got; deletion of an org created by admin-service keeps its name, so a deleted
+  tenant's id cannot be reused until an operator removes the deactivated org. An idempotent saga
+  with recorded steps is to replace both.
+- **Narrower writer role.** `IAM_ORG_MANAGER` reaches every user and org of the instance (§3
+  Tenancy). A custom instance role defined through Zitadel's
+  `InternalAuthZ.RolePermissionMappings` with only `org.read`, `org.write`, `user.read`,
+  `user.grant.read`, `user.grant.write`, `project.read`, `project.grant.read` and
+  `project.grant.write` would cover admin-service's calls. It needs Zitadel runtime configuration
+  rather than Terraform, and the role must stay in step with Zitadel upgrades.
 - **Service-account PAT lifetime.** Both Zitadel PATs expire in 2099 and nothing rotates them;
   rotation is by hand (`.env.example`, Secrets Rotation Runbook).
 
@@ -771,18 +826,38 @@ Open decisions:
     `org.write`, cannot create tenant orgs;
   - the v2 org search drops orgs the caller may not `org.read` instead of answering 403: a
     credential without the permission reads as "no organisation" (404 `TENANT_ORG_NOT_FOUND`);
-  - organisation names are unique per instance and deactivation keeps the name, so re-creating
-    a deleted tenant's id answers 502 until the old org is reactivated or removed in Zitadel.
+  - organisation names are unique per instance ignoring case (the `org_name` unique constraint
+    is lowercased in `internal/eventstore/v3/unique_constraints.go`), and deactivation keeps the
+    name, so re-creating a deleted tenant's id is 409 `TENANT_ORG_CONFLICT` until the old org is
+    removed in Zitadel;
+  - v2 `AddOrganization` takes a caller-chosen `organizationId` (`org_service.proto`) and answers
+    409 when an org with that id or name exists; the response's `organizationId` is that id;
+  - `POST /management/v1/users/_search` pages through `query.offset`/`query.limit` and reports
+    `details.totalResult` as a JSON string; a top-level `limit` is ignored and the default page is
+    Zitadel's search limit (1000);
+  - the Actions v2 payload's `user_grants` (`ContextInfo` in `internal/api/oidc/userinfo.go`) is
+    filtered by the token's role audience, which a client can widen with project scopes, so it
+    is not limited to the DocIntel project; each grant names `project_id` and `roles`, which the
+    Management API calls `projectId` and `roleKeys`.
 - **A changed env file reaches a container only when compose recreates it.** `docker compose
   restart` keeps the environment the container was created with; `up -d` recreates a service
-  whose env-file contents changed. start.sh's Phase 6 used `restart`, so on first boot
-  docintel-actions stayed key-pending until Phase 7 recreated it. A missing `env_file` stops every
-  compose command, `config` and `stop` included (§3 Config and secrets).
+  whose env-file contents changed. A missing `env_file` stops every compose command, `config` and
+  `stop` included (§3 Config and secrets).
+- **After pulling a change to the Zitadel env files, run `./scripts/start.sh` before any other
+  script.** Until one start completes, the other scripts only stub missing files: docintel-actions
+  stays key-pending (every `/claims` call 503) and admin-service has no PAT (every Zitadel call
+  502). An `actions.env` written before it carried `ZITADEL_PROJECT_ID` makes the webhook count no
+  grant, so tokens carry no permissions until start.sh rewrites it.
 - **A role change reaches the user's tokens with a delay.** docintel-actions caches a user's
   grants for 30 s (`_CACHE_TTL` in `config/zitadel/actions-v2/main.py`; Zitadel calls the webhook
   three times per login) and an access token lives 15 minutes, so a demoted user keeps the old
-  role for up to 15 minutes and 30 seconds. A failed grant lookup is not cached. There is no
-  token revocation.
+  role for up to 15 minutes and 30 seconds. There is no token revocation.
+- **A token minted while the grant lookup fails carries no permissions for its whole life.** The
+  webhook does not cache the failure, but the token it answered for keeps `roles: []` for 15
+  minutes (fail closed); signing in again after Zitadel recovers gives a correct token.
+- **Deleting a tenant does not end its sessions at once.** The org is deactivated first, which
+  stops new sign-ins, but the gateway validates JWTs locally, so tokens already issued work for
+  up to 15 minutes while the tenant's data is being deleted.
 - **A bats negative assertion mid-test (`! grep …`) never fails the test**: bash exempts `!` from
   errexit. `tests/scripts/test_zitadel_env_files.bats` uses a `refute_match` helper instead.
 - **A custom `ReactiveJwtDecoder` drops Boot's issuer and audience checks.**
@@ -866,7 +941,8 @@ Runbook:
 | Tenant scope | the rule that a request may name only the caller's own tenant unless the caller is a platform admin |
 | Project grant | Zitadel's share of the DocIntel project with a tenant's organisation; it limits which role keys users of that organisation can be granted |
 | Instance member | a Zitadel user holding an `IAM_*` role on the whole instance, so its permissions apply in every organisation, including ones created later; both DocIntel machine accounts are instance members |
-| PAT | Zitadel personal access token: a long-lived bearer token of a machine user |
+| PAT | Zitadel personal access token: a long-lived, opaque bearer token of a machine user, usable against the Zitadel API but not at the gateway, which accepts only JWTs |
+| Org-id reservation | the Zitadel org id admin-service picks for a tenant and stores before creating the org (`admin.tenant_zitadel_orgs`); the proof that an org of the tenant's name is the tenant's |
 
 ## 11. Changelog
 
@@ -991,8 +1067,23 @@ Runbook:
   - docintel-actions caches a user's grants for 30 s instead of 15 minutes and no longer caches
     a failed lookup, so a role change shows in the next token (`test_actions_grant_cache.py`).
   - Tenant create, tenant delete and the user list answer 502 `IDENTITY_PROVIDER_ERROR` on a
-    Zitadel failure instead of 200. Create reuses an active org of the tenant's name and skips a
-    project grant the org holds; delete deactivates the org before deleting data and skips an
-    absent or inactive org.
-  - CI `scripts` job runs `test_compose_env_files.py` and `test_zitadel_env_files.bats`; the
-    integration workflow stubs the env files before compose.
+    Zitadel failure instead of 200.
+  - Tenant creation uses only an org admin-service created with the id it reserved
+    (`admin.tenant_zitadel_orgs`, Flyway V7); any other org of the tenant's name, or a deactivated
+    one, is 409 `TENANT_ORG_CONFLICT` (was: an active one was adopted and granted the project, an
+    inactive one 502). An existing tenant id is 409 `TENANT_ALREADY_EXISTS` (was 500).
+    `createTenant` no longer holds a transaction across its remote calls.
+  - Tenant deletion refuses `default` (409 `TENANT_PROTECTED`) and an unknown tenant (404
+    `TENANT_NOT_FOUND`) before any remote call, and never deactivates the project's owner org or
+    an org without the project grant (409 `TENANT_ORG_PROTECTED`); it releases the reservation.
+  - The user list pages through Zitadel's user search (was: first page only).
+  - docintel-actions counts only grants on the DocIntel project (`ZITADEL_PROJECT_ID`, new in
+    `actions.env`), treats resets and truncated responses as a failed lookup, and evicts expired
+    cache entries.
+  - Public org registration and user self-registration are off; `docintel-admin-sa` lost its
+    unused `platform_admin` project grant.
+  - start.sh refuses identity values compose would misread, and writes the actions signing key
+    mode 600; `backup.sh` stubs missing env files like the other scripts.
+  - CI `scripts` job runs `test_compose_env_files.py`, `test_actions_grant_cache.py`,
+    `test_actions_project_filter.py` and `test_zitadel_env_files.bats`; the integration workflow
+    stubs the env files before compose.

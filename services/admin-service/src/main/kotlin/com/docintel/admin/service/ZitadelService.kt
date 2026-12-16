@@ -81,8 +81,8 @@ class ZitadelService(
     }
 
     /**
-     * Deactivates the tenant's organisation, so its users can no longer sign in or refresh a
-     * token. A tenant without an organisation, or whose organisation is already inactive, needs
+     * Deactivates the tenant's organisation, so its users can no longer sign in. A tenant
+     * without an organisation, or whose organisation is already inactive, needs
      * no call. Only a tenant organisation is deactivated: one that holds the DocIntel project
      * through a project grant and does not own the project.
      *
