@@ -97,7 +97,7 @@ async def run_stream_worker(settings: Settings) -> None:
                     min_idle_ms=_CLAIM_IDLE_MS,
                 )
                 for msg_id, payload in claimed:
-                    tenant = payload.get("tenantId") or payload.get("tenant_id", "default")
+                    tenant = _message_tenant(payload)
                     if tenant not in tenant_queues:
                         tenant_queues[tenant] = []
                     tenant_queues[tenant].append((msg_id, payload))
@@ -119,7 +119,9 @@ async def run_stream_worker(settings: Settings) -> None:
             TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, _CONSUMER_NAME,
             batch_size=settings.docling_max_workers * 2,
         ):
-            tenant = payload.get("tenantId") or payload.get("tenant_id", "default")
+            # A message without a tenant is queued under "" only for fairness;
+            # _handle_message drops it as a poison message.
+            tenant = _message_tenant(payload)
             if tenant not in tenant_queues:
                 tenant_queues[tenant] = []
             tenant_queues[tenant].append((msg_id, payload))
@@ -159,7 +161,17 @@ async def _handle_message(
 ) -> None:
     """Process one documents.ready event end-to-end in a thread pool worker."""
     document_id = payload.get("documentId") or payload.get("document_id", "")
-    tenant_id   = payload.get("tenantId")   or payload.get("tenant_id", "default")
+    tenant_id   = _message_tenant(payload)
+    if not tenant_id:
+        # Poison message: there is no tenant to ingest under, to fail the document for
+        # (ingestion.complete is applied under its tenant), or to retry with. Never
+        # processed under a substitute tenant; acked so it is not redelivered.
+        logger.error(
+            "documents.ready message without a tenant dropped: msg_id=%s document_id=%s",
+            msg_id, document_id,
+        )
+        await bus.ack(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, msg_id)
+        return
     bucket      = payload.get("bucket", f"docintel-{tenant_id}")
     object_path = payload.get("objectPath") or payload.get("object_path", "")
     filename    = payload.get("filename", "document")
@@ -261,6 +273,11 @@ async def _handle_message(
                 shutil.rmtree(p.parent, ignore_errors=True)
             except Exception:
                 pass
+
+
+def _message_tenant(payload: dict) -> str:
+    """The tenant a documents.ready message names (camelCase or snake_case); "" if none."""
+    return payload.get("tenantId") or payload.get("tenant_id") or ""
 
 
 def _ingestion_worker(

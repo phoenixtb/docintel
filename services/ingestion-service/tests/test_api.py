@@ -10,6 +10,7 @@ import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from docintel_common.internal_auth import CallerKind, VerifiedCaller
 from fastapi.testclient import TestClient
 
 from src.api.main import app, get_tenant_id, require_internal_token
@@ -23,7 +24,9 @@ from src.config import get_settings
 
 @pytest.fixture(scope="module")
 def client():
-    app.dependency_overrides[require_internal_token] = lambda: None
+    app.dependency_overrides[require_internal_token] = lambda: VerifiedCaller(
+        kind=CallerKind.SERVICE, tenant_id="test-tenant", user_id=""
+    )
     app.dependency_overrides[get_tenant_id] = lambda: "test-tenant"
     with TestClient(app, raise_server_exceptions=False) as c:
         yield c
