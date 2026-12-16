@@ -187,16 +187,10 @@ resource "zitadel_user_grant" "diadmin" {
   role_keys  = ["platform_admin"]
 }
 
-resource "zitadel_user_grant" "admin_sa" {
-  org_id     = var.platform_org_id
-  user_id    = zitadel_machine_user.admin_sa.id
-  project_id = var.project_id
-  role_keys  = ["platform_admin"]
-}
-
 # Instance-level viewer role so docintel-actions can read user grants across all orgs
 # to expand coarse roles into fine-grained claims. Stays read-only: the actions webhook
-# never writes.
+# never writes. The account holds no DocIntel project role: it only calls the Zitadel
+# API with its PAT, which is opaque, and the gateway accepts only JWTs.
 resource "zitadel_instance_member" "admin_sa_iam_viewer" {
   user_id = zitadel_machine_user.admin_sa.id
   roles   = ["IAM_OWNER_VIEWER"]

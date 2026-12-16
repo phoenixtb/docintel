@@ -119,6 +119,41 @@ resource "zitadel_default_oidc_settings" "docintel" {
   refresh_token_expiration      = "720h0m0s"
 }
 
+# ── Who may create organisations and users ────────────────────────────────────
+# Tenants and their orgs are created only by admin-service (POST /api/v1/tenants) and
+# users only by Terraform or an org admin, so the login UI's public sign-up is off.
+# Public org registration (/ui/login/register/org) would let anyone create an org,
+# become its owner and name it after a future tenant; admin-service refuses such an
+# org (TENANT_ORG_CONFLICT), and with registration off it cannot appear at all.
+resource "zitadel_instance_restrictions" "docintel" {
+  disallow_public_org_registration = true
+}
+
+# The instance default login policy, which every org inherits (none has its own).
+# The resource sets the whole policy; every value is what a fresh Zitadel v4.12.1
+# instance reports (GET /admin/v1/policies/login) except allow_register: users do
+# not sign themselves up. A self-registered user would hold no grant on the DocIntel project
+# and project_role_check refuses them a token anyway; this removes the page.
+resource "zitadel_default_login_policy" "docintel" {
+  user_login                    = true
+  allow_register                = false
+  allow_external_idp            = true
+  force_mfa                     = false
+  force_mfa_local_only          = false
+  passwordless_type             = "PASSWORDLESS_TYPE_ALLOWED"
+  hide_password_reset           = false
+  ignore_unknown_usernames      = false
+  default_redirect_uri          = ""
+  password_check_lifetime       = "240h0m0s"
+  external_login_check_lifetime = "240h0m0s"
+  mfa_init_skip_lifetime        = "720h0m0s"
+  second_factor_check_lifetime  = "18h0m0s"
+  multi_factor_check_lifetime   = "12h0m0s"
+  second_factors                = ["SECOND_FACTOR_TYPE_OTP", "SECOND_FACTOR_TYPE_U2F"]
+  multi_factors                 = ["MULTI_FACTOR_TYPE_U2F_WITH_VERIFICATION"]
+  allow_domain_discovery        = true
+}
+
 # Instance-level label policy (emerald theme)
 resource "zitadel_label_policy" "docintel" {
   org_id                  = var.platform_org_id
