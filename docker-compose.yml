@@ -944,9 +944,10 @@ services:
 
   # ============================================================================
   # Zitadel Actions v2 — custom claims webhook
-  # Signing key and the read-only PAT of docintel-admin-sa (IAM_OWNER_VIEWER) are
-  # written to config/zitadel/actions.env by start.sh after terraform apply;
-  # start.sh then recreates the container (`up -d`) to pick them up.
+  # Signing key, the read-only PAT of docintel-admin-sa (IAM_OWNER_VIEWER) and the
+  # DocIntel project id (only grants on it count) are written to
+  # config/zitadel/actions.env by start.sh after terraform apply; start.sh then
+  # recreates the container (`up -d`) to pick them up.
   # ============================================================================
   docintel-actions:
     build:

@@ -2,7 +2,7 @@
 Static-parse tests: each container loads only the Zitadel env files it reads.
 
 start.sh writes three files (scripts/lib/zitadel_env.sh): generated.env (ids, no
-secrets), actions.env (read-only PAT + actions signing key) and admin-service.env
+secrets), actions.env (read-only PAT, actions signing key, project id) and admin-service.env
 (the PAT of the account that can create orgs and change role grants). A container
 that loads a file gets every secret in it, so these assertions are the boundary
 that keeps the writer PAT inside admin-service and both secrets out of the

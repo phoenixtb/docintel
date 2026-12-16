@@ -358,6 +358,8 @@ _tf_output_bad() {
     [ -z "$1" ] || [ "$1" = "null" ]
 }
 
+# Fails unless every value write_zitadel_env_files writes is present and safe:
+# the Terraform outputs (extract_identity_outputs) and ACTIONS_SIGNING_KEY (Phase 5).
 validate_identity_outputs() {
     local missing=""
     if _tf_output_bad "$CLIENT_ID"; then
@@ -374,6 +376,22 @@ validate_identity_outputs() {
     fi
     if [ -n "$missing" ]; then
         fail "identity apply did not complete — missing Terraform output(s):${missing}. Re-run ./scripts/start.sh; inspect: tofu -chdir=terraform/stacks/identity output"
+    fi
+
+    # The values go into env files that docker compose parses and interpolates
+    # (`$VAR`, quotes, `#`, whitespace), so each must stay within the characters
+    # Zitadel v4 emits for it: ids are numeric (an older client id is id@project),
+    # PATs base64url (user_personal_access_token.go), the target signing key letters
+    # and digits (defaults.yaml SecretGenerators.SigningKey). Values are never printed.
+    local id_re='^[A-Za-z0-9@._-]+$' pat_re='^[A-Za-z0-9_-]+$' key_re='^[A-Za-z0-9]+$'
+    local unsafe=""
+    [[ $CLIENT_ID =~ $id_re ]] || unsafe="${unsafe} client_id"
+    [[ $PROJECT_ID =~ $id_re ]] || unsafe="${unsafe} project_id"
+    [[ $ACTIONS_VIEWER_PAT =~ $pat_re ]] || unsafe="${unsafe} actions_viewer_pat"
+    [[ $ADMIN_WRITER_PAT =~ $pat_re ]] || unsafe="${unsafe} admin_writer_pat"
+    [[ ${ACTIONS_SIGNING_KEY:-} =~ $key_re ]] || unsafe="${unsafe} actions_signing_key"
+    if [ -n "$unsafe" ]; then
+        fail "identity value(s) with unexpected characters:${unsafe}. docker compose would misread them in config/zitadel/*.env, so nothing was written. Inspect: tofu -chdir=terraform/stacks/identity output; config/zitadel/actions-signing-key"
     fi
 }
 

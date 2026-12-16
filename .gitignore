@@ -47,9 +47,11 @@ config/zitadel/system-api-private.pem
 config/zitadel/generated.env
 config/zitadel/actions.env
 config/zitadel/admin-service.env
-config/zitadel/*.env.tmp.*
 config/zitadel/e2e-sa-key.json
-config/zitadel/e2e-sa-key.json.tmp.*
+# Temp files of write_private_file (<file>.tmp.<pid>) and the generated.env.tmp an
+# earlier start.sh wrote; any may hold a secret.
+config/zitadel/*.tmp
+config/zitadel/*.tmp.*
 
 # Zitadel Actions v2 state (written by start.sh for idempotency)
 config/zitadel/actions-target-id

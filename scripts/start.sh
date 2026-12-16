@@ -440,6 +440,7 @@ if [ -f "$ACTIONS_TARGET_ID_FILE" ]; then
         if [ -z "$ACTIONS_SIGNING_KEY" ]; then
             fail "actions-signing-key is missing or empty at $ACTIONS_SIGNING_KEY_FILE. Re-run ./scripts/start.sh — the identity stack regenerates it (the stale-state clear removes it deliberately)."
         fi
+        chmod 600 "$ACTIONS_SIGNING_KEY_FILE"  # a key written before it was private
         ok "Actions target already exists: $ACTIONS_TARGET_ID"
     fi
 fi
@@ -460,7 +461,8 @@ if [ -z "$ACTIONS_TARGET_ID" ]; then
     [ -n "$ACTIONS_TARGET_ID" ] || fail "Failed to register Actions v2 target. Response: $RESP"
     [ -n "$ACTIONS_SIGNING_KEY" ] || fail "Actions v2 target registered but signingKey was empty. Response: $RESP"
     echo "$ACTIONS_TARGET_ID" > "$ACTIONS_TARGET_ID_FILE"
-    echo "$ACTIONS_SIGNING_KEY" > "$ACTIONS_SIGNING_KEY_FILE"
+    printf '%s\n' "$ACTIONS_SIGNING_KEY" | write_private_file "$ACTIONS_SIGNING_KEY_FILE" \
+        || fail "Could not write $ACTIONS_SIGNING_KEY_FILE"
     ok "Actions target registered: $ACTIONS_TARGET_ID"
 fi
 
@@ -482,7 +484,7 @@ TF_OUTPUTS=$(tofu -chdir=terraform/stacks/identity output -json)
 extract_identity_outputs
 validate_identity_outputs
 write_zitadel_env_files
-ok "generated.env (ids), actions.env (viewer PAT + signing key), admin-service.env (writer PAT) written (mode 600)."
+ok "generated.env (ids), actions.env (viewer PAT, signing key, project id), admin-service.env (writer PAT) written (mode 600)."
 
 # Write E2E service account key (JSON) — used by run_tests.py for JWT Bearer auth
 printf '%s\n' "$E2E_SA_KEY" | write_private_file config/zitadel/e2e-sa-key.json
