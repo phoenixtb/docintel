@@ -6,9 +6,9 @@
 # files.available; document-service registers it and ingestion-service indexes
 # it asynchronously, so documents keep turning COMPLETED after this script ends.
 # Requires the stack to be running (data-loader on :8002 via docker-compose.override.yml).
-# data-loader requires an X-Internal-Service-Token: the script signs each call with the
-# service-style token HMAC-SHA256(":<tenant>:", INTERNAL_GATEWAY_SECRET), reading the
-# secret from the environment or, failing that, from .env.
+# data-loader accepts direct calls only from the operator: the script signs each call with
+# the operator's key (SERVICE_KEY_OPERATOR, from the environment or .env) through
+# scripts/lib/service_token.py. See docs/contracts/internal-auth.md.
 #
 # Usage:
 #   ./scripts/seed-data.sh                           # All datasets, alpha tenant
@@ -31,18 +31,16 @@ NC='\033[0m'
 fail() { echo -e "${RED}${BOLD}✗ $*${NC}" >&2; exit 1; }
 ok()   { echo -e "  ${GREEN}✓${NC} $*"; }
 
-if [[ -z "${INTERNAL_GATEWAY_SECRET:-}" && -f "$PROJECT_DIR/.env" ]]; then
-    INTERNAL_GATEWAY_SECRET=$(sed -n 's/^INTERNAL_GATEWAY_SECRET=//p' "$PROJECT_DIR/.env" | tail -n 1 | tr -d "\"'")
-fi
-[[ -n "${INTERNAL_GATEWAY_SECRET:-}" ]] \
-    || fail "INTERNAL_GATEWAY_SECRET is not set and not in .env. Run ./scripts/setup.sh first."
-# Neither the secret nor the token goes on a command line, so `ps` never shows them: python
-# reads the secret from its environment, curl reads the token header from a file descriptor.
-SERVICE_TOKEN=$(INTERNAL_GATEWAY_SECRET="$INTERNAL_GATEWAY_SECRET" python3 -c '
-import hashlib, hmac, os, sys
-key = os.environ["INTERNAL_GATEWAY_SECRET"].encode()
-print(hmac.new(key, f":{sys.argv[1]}:".encode(), hashlib.sha256).hexdigest())
-' "$TENANT_ID")
+# A service token signed as the operator for data-loader and this tenant. It is valid for a
+# minute, so each request signs its own. Neither the key nor the token goes on a command line:
+# the signer reads SERVICE_KEY_OPERATOR from the environment or .env, and curl reads the
+# header from a file descriptor.
+service_token_header() {
+    local token
+    token=$(python3 "$PROJECT_DIR/scripts/lib/service_token.py" data-loader "$TENANT_ID") || exit 1
+    printf 'X-Internal-Service-Token: %s\n' "$token"
+}
+service_token_header > /dev/null
 
 if [[ $# -gt 0 ]]; then
     DATASETS=("$@")
@@ -68,8 +66,7 @@ BODY=$(python3 -c 'import json,sys; print(json.dumps({"datasets": sys.argv[2:], 
 
 RESPONSE=$(curl -s -w '\n%{http_code}' -X POST "${DATA_LOADER_URL}/datasets/load" \
     -H "Content-Type: application/json" \
-    -H "X-Tenant-Id: ${TENANT_ID}" \
-    -H @<(printf 'X-Internal-Service-Token: %s\n' "$SERVICE_TOKEN") \
+    -H @<(service_token_header) \
     -d "$BODY")
 STATUS="${RESPONSE##*$'\n'}"
 RESPONSE="${RESPONSE%$'\n'*}"
@@ -83,8 +80,7 @@ echo ""
 
 # SSE events: total {total} · progress {processed,total,filename,…} · done {registered,…} · error {reason}
 curl -sN "${DATA_LOADER_URL}/datasets/load/${JOB_ID}/progress" \
-    -H "X-Tenant-Id: ${TENANT_ID}" \
-    -H @<(printf 'X-Internal-Service-Token: %s\n' "$SERVICE_TOKEN") | \
+    -H @<(service_token_header) | \
 python3 -c '
 import json, sys
 event, total = None, 0

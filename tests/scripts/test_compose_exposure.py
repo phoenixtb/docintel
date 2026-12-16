@@ -21,7 +21,7 @@ LOOPBACK_BIND = "${DATA_PLANE_BIND:-127.0.0.1}:"
 
 SECRET_NAME = re.compile(
     r"(PASSWORD|PASSWD|SECRET|MASTERKEY|SALT|TOKEN(?!S)|PAT$|CREDENTIAL|DSN"
-    r"|ENCRYPTION_KEY|ACCESS_KEY|PRIVATE_KEY|PUBLIC_KEY|API_KEY)"
+    r"|ENCRYPTION_KEY|ACCESS_KEY|PRIVATE_KEY|PUBLIC_KEY|API_KEY|SERVICE_KEY|PUBKEYS)"
 )
 # ${NAME}, ${NAME:-default}, ${NAME-default}, ${NAME:?message}; not the escaped $${NAME}.
 REFERENCE = re.compile(r"(?<!\$)\$\{([A-Z0-9_]+)([^}]*)\}")
@@ -67,10 +67,13 @@ def test_the_secret_pattern_sees_the_references_it_guards():
     assert {
         "POSTGRES_PASSWORD",
         "REDIS_PASSWORD",
-        "INTERNAL_GATEWAY_SECRET",
         "ZITADEL_MASTERKEY",
         "QDRANT_API_KEY",
         "INTERNAL_IDENTITY_PRIVATE_KEY",
+        "SERVICE_KEY_ADMIN",
+        "SERVICE_KEY_DOCUMENT",
+        "SERVICE_KEY_INGESTION",
+        "SERVICE_KEY_DATA_LOADER",
     } <= names
 
 

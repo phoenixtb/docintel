@@ -138,13 +138,24 @@ ensure_generated_secret() {
     ok "Generated $name (32-byte hex) → .env"
 }
 
-# ── ensure_identity_key_pair ──────────────────────────────────────────────────
-# ensure_identity_key_pair <env-file>: the EC P-256 pair of the internal identity token
-# (docs/contracts/internal-auth.md). INTERNAL_IDENTITY_PRIVATE_KEY (base64 PKCS#8 DER) goes to
-# the gateway only; INTERNAL_IDENTITY_PUBLIC_KEYS (base64 SPKI DER, comma-separated) to the
-# backends. An existing private key is kept. Its public key is added to the list if it is not
-# there, so a list that also holds a previous key during a rotation is left as it is.
-# The private key never appears in a command line: it travels through pipes and the env file.
+# ── Internal key pairs ────────────────────────────────────────────────────────
+# EC P-256 pairs of the internal tokens (docs/contracts/internal-auth.md): a private key as
+# base64 PKCS#8 DER, its public keys as comma-separated base64 SPKI DER.
+#
+#   ensure_identity_key_pair <env-file>   the gateway's pair. INTERNAL_IDENTITY_PRIVATE_KEY goes
+#                                         to the gateway only, INTERNAL_IDENTITY_PUBLIC_KEYS to
+#                                         the backends.
+#   ensure_service_key_pairs <env-file>   one pair per caller of a backend: SERVICE_KEY_<NAME>
+#                                         goes to that caller only, SERVICE_PUBKEYS_<NAME> to the
+#                                         backends it calls (docker-compose.yml says which).
+#
+# An existing private key is kept. Its public key is added to the list if it is not there, so
+# a list that also holds a previous key during a rotation is left as it is. A private key
+# never appears in a command line: it travels through pipes and the env file.
+
+# The callers that sign service tokens. OPERATOR is the person running seed-data.sh or the
+# integration harness; its private key is given to no container.
+SERVICE_KEY_NAMES="ADMIN DOCUMENT INGESTION DATA_LOADER OPERATOR"
 
 _set_env_line() {
     local env_file="$1" name="$2" value="$3" tmp
@@ -155,38 +166,50 @@ _set_env_line() {
     mv "$tmp" "$env_file"
 }
 
-ensure_identity_key_pair() {
-    local env_file="$1" private public listed
-    private=$(grep -E '^INTERNAL_IDENTITY_PRIVATE_KEY=.+' "$env_file" 2>/dev/null | head -1 | cut -d= -f2-)
+# _ensure_key_pair <env-file> <private-var> <public-list-var>
+_ensure_key_pair() {
+    local env_file="$1" private_var="$2" public_var="$3" private public listed
+    private=$(grep -E "^${private_var}=.+" "$env_file" 2>/dev/null | head -1 | cut -d= -f2-)
     if [ -z "$private" ]; then
         private=$(openssl ecparam -name prime256v1 -genkey -noout 2>/dev/null \
             | openssl pkcs8 -topk8 -nocrypt -outform DER 2>/dev/null | base64 | tr -d '\n')
-        [ -n "$private" ] || { echo "could not generate the internal identity key (openssl)" >&2; return 1; }
-        _set_env_line "$env_file" INTERNAL_IDENTITY_PRIVATE_KEY "$private"
-        ok "Generated INTERNAL_IDENTITY_PRIVATE_KEY (EC P-256) → .env"
+        [ -n "$private" ] || { echo "could not generate $private_var (openssl)" >&2; return 1; }
+        _set_env_line "$env_file" "$private_var" "$private"
+        ok "Generated $private_var (EC P-256) → .env"
     else
-        ok "INTERNAL_IDENTITY_PRIVATE_KEY already set — skipping."
+        ok "$private_var already set — skipping."
     fi
 
     public=$(printf '%s' "$private" | base64 -d 2>/dev/null \
         | openssl pkey -inform DER -pubout -outform DER 2>/dev/null | base64 | tr -d '\n')
-    [ -n "$public" ] || { echo "INTERNAL_IDENTITY_PRIVATE_KEY in $env_file is not a PKCS#8 DER key" >&2; return 1; }
+    [ -n "$public" ] || { echo "$private_var in $env_file is not a PKCS#8 DER key" >&2; return 1; }
 
-    listed=$(grep -E '^INTERNAL_IDENTITY_PUBLIC_KEYS=' "$env_file" 2>/dev/null | head -1 | cut -d= -f2-)
+    listed=$(grep -E "^${public_var}=" "$env_file" 2>/dev/null | head -1 | cut -d= -f2-)
     case ",$listed," in
-        *",$public,"*) ok "INTERNAL_IDENTITY_PUBLIC_KEYS already holds the gateway's key — skipping." ;;
+        *",$public,"*) ok "$public_var already holds the key — skipping." ;;
         *)
-            _set_env_line "$env_file" INTERNAL_IDENTITY_PUBLIC_KEYS "${public}${listed:+,$listed}"
-            ok "Wrote the gateway's public key to INTERNAL_IDENTITY_PUBLIC_KEYS → .env"
+            _set_env_line "$env_file" "$public_var" "${public}${listed:+,$listed}"
+            ok "Wrote the public key to $public_var → .env"
             ;;
     esac
+}
+
+ensure_identity_key_pair() {
+    _ensure_key_pair "$1" INTERNAL_IDENTITY_PRIVATE_KEY INTERNAL_IDENTITY_PUBLIC_KEYS
+}
+
+ensure_service_key_pairs() {
+    local env_file="$1" name
+    for name in $SERVICE_KEY_NAMES; do
+        _ensure_key_pair "$env_file" "SERVICE_KEY_${name}" "SERVICE_PUBKEYS_${name}" || return 1
+    done
 }
 
 # ── setup_common_env ──────────────────────────────────────────────────────────
 # 1. Creates .env from .env.example if missing; if .env already exists,
 #    backfills any KEY= present in .env.example but missing from .env
 #    (never overwrites existing values).
-# 2. Generates INTERNAL_GATEWAY_SECRET, QDRANT_API_KEY, LANGFUSE_REDIS_PASSWORD and the
+# 2. Generates QDRANT_API_KEY, LANGFUSE_REDIS_PASSWORD, the service key pairs and the
 #    internal identity key pair if not set.
 # 3. Creates stub Zitadel env files (generated.env, actions.env, admin-service.env)
 #    so `docker compose` can load the full project config before start.sh writes
@@ -248,13 +271,13 @@ setup_common_env() {
     echo "Generated Secrets"
     echo "================================================"
 
-    ensure_generated_secret "$env_file" INTERNAL_GATEWAY_SECRET
     ensure_generated_secret "$env_file" QDRANT_API_KEY
     ensure_generated_secret "$env_file" LANGFUSE_REDIS_PASSWORD
     ensure_identity_key_pair "$env_file"
+    ensure_service_key_pairs "$env_file"
 
     # ZITADEL_MASTERKEY (must be EXACTLY 32 chars) -------------------------------
-    # Auto-generated like INTERNAL_GATEWAY_SECRET so a fresh .env boots Zitadel
+    # Auto-generated like QDRANT_API_KEY so a fresh .env boots Zitadel
     # without a manual edit. Regenerated only when absent, empty, or still the
     # placeholder. Safe to generate on fresh data; only fixed AFTER first init.
     echo ""
