@@ -148,8 +148,11 @@ jobs:
       - name: Compose memory limits
         run: uv run --no-project --with pytest --with pyyaml pytest -v tests/scripts/test_compose_memory_limits.py
 
+      - name: Compose env files (which container gets which Zitadel secret)
+        run: uv run --no-project --with pytest --with pyyaml pytest -v tests/scripts/test_compose_env_files.py
+
       - name: Start-helper tests (bats)
-        run: npx --yes bats@1.12.0 tests/scripts/test_start_helpers_minio_state.bats
+        run: npx --yes bats@1.12.0 tests/scripts/test_start_helpers_minio_state.bats tests/scripts/test_zitadel_env_files.bats
 
   # ===========================================================================
   # Image pins — compose and every test container use one tag per image

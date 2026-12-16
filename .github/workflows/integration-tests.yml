@@ -86,6 +86,12 @@ jobs:
         if: steps.probe.outputs.available == 'true'
         uses: docker/setup-buildx-action@v3
 
+      # compose refuses to load a project whose env_file is missing; the Zitadel env
+      # files are gitignored, so a fresh checkout gets empty stubs.
+      - name: Stub Zitadel env files
+        if: steps.probe.outputs.available == 'true'
+        run: bash -c 'PROJECT_DIR="$PWD"; source scripts/lib/zitadel_env.sh; ensure_zitadel_env_files'
+
       - name: Start infrastructure
         if: steps.probe.outputs.available == 'true'
         run: |
