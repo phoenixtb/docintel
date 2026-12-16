@@ -54,6 +54,14 @@ data class DeletionTask(
     @Column(name = "task_status", nullable = false)
     var taskStatus: DeletionTaskStatus = DeletionTaskStatus.PENDING,
 
+    /**
+     * Until when the worker that picked this task holds it. The remote deletes run outside any
+     * transaction, so a row lock cannot keep a second replica away; this lease does. Null or in
+     * the past: free to pick.
+     */
+    @Column(name = "claimed_until")
+    var claimedUntil: Instant? = null,
+
     @Column(name = "created_at", nullable = false)
-    val createdAt: Instant = Instant.now(),
+    val createdAt: Instant,
 )

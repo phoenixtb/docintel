@@ -2,6 +2,7 @@ package com.docintel.document.scheduler
 
 import com.docintel.document.entity.DeletionTask
 import com.docintel.document.entity.DeletionTaskStatus
+import com.docintel.document.entity.ProcessingStatus
 import com.docintel.document.repository.ChunkRepository
 import com.docintel.document.repository.DeletionTaskRepository
 import com.docintel.document.repository.DocumentRepository
@@ -14,10 +15,11 @@ import org.slf4j.LoggerFactory
 import org.springframework.data.domain.PageRequest
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
+import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
-import kotlin.math.min
-import kotlin.math.pow
+import org.springframework.transaction.support.TransactionTemplate
 
 /**
  * Polls [DeletionTask] outbox records and drives async cleanup of Qdrant vectors and
@@ -39,31 +41,35 @@ class DeletionTaskWorker(
     private val vectorStoreClient: VectorStoreClient,
     private val storageService: StorageService,
     private val meterRegistry: MeterRegistry,
+    private val transactions: TransactionTemplate,
+    private val clock: Clock,
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
 
     companion object {
         const val BATCH_SIZE = 50
         const val MAX_ATTEMPTS = 10
+
+        /**
+         * How long a task is kept from other workers, counted from the moment its own work
+         * starts. Above what one task can take: two object-store calls of up to 5 minutes each
+         * and the vector delete. A worker that still overruns loses the task and writes nothing.
+         */
+        val LEASE: Duration = Duration.ofMinutes(15)
     }
 
     @Scheduled(fixedDelay = 30_000L, initialDelay = 15_000L)
     fun process() {
         // Scheduled threads have no HTTP request context, so TenantContextHolder is empty
         // and RLS would hide every cross-tenant row. Elevate to platform_admin for the
-        // discovery + counting queries; per-task work below sets the real tenant.
+        // claim + counting queries; per-task work below sets the real tenant.
         TenantContextHolder.setUserRole("platform_admin")
         try {
-            val tasks = deletionTaskRepository.findByTaskStatus(
-                DeletionTaskStatus.PENDING, PageRequest.of(0, BATCH_SIZE)
-            )
+            val tasks = claim()
             if (tasks.isEmpty()) return
 
-            val now = Instant.now()
-            logger.debug("DeletionTaskWorker: found {} PENDING tasks", tasks.size)
-
+            logger.debug("DeletionTaskWorker: claimed {} due tasks", tasks.size)
             for (task in tasks) {
-                if (!isReadyForRetry(task, now)) continue
                 processTask(task)
             }
 
@@ -76,36 +82,47 @@ class DeletionTaskWorker(
         }
     }
 
-    private fun isReadyForRetry(task: DeletionTask, now: Instant): Boolean {
-        val lastAttempt = task.lastAttemptAt ?: return true
-        val backoffMinutes = min(2.0.pow(task.attempts).toLong(), 60L)
-        return lastAttempt.isBefore(now.minus(backoffMinutes, ChronoUnit.MINUTES))
-    }
+    /**
+     * Take a batch of due tasks for this worker. `FOR UPDATE SKIP LOCKED` keeps two replicas
+     * from claiming the same task at the same moment; the lease written before the commit keeps
+     * the second away afterwards, while the remote deletes run with no transaction open. A
+     * worker that dies mid-task leaves a lease that runs out after [LEASE].
+     */
+    private fun claim(): List<DeletionTask> = transactions.execute {
+        val now = clock.instant()
+        val claimed = deletionTaskRepository.claimDue(now, BATCH_SIZE)
+        claimed.forEach { it.claimedUntil = leaseFrom(now) }
+        deletionTaskRepository.saveAll(claimed)
+    }!!
+
+    /** Whole milliseconds: the lease is compared for equality with what the database stored. */
+    private fun leaseFrom(now: Instant): Instant = now.plus(LEASE).truncatedTo(ChronoUnit.MILLIS)
 
     private fun processTask(task: DeletionTask) {
         try {
             TenantContextHolder.setTenantId(task.tenantId)
             TenantContextHolder.setUserRole("platform_admin")
 
-            // Re-read: the task may have been CANCELLED (document re-uploaded — same
-            // content hash resurrects the same id) between batch load and now.
-            val fresh = deletionTaskRepository.findById(task.id).orElse(null) ?: return
-            if (fresh.taskStatus != DeletionTaskStatus.PENDING) {
-                logger.debug("Task {} no longer PENDING ({}), skipping", task.id, fresh.taskStatus)
+            // The batch was claimed together but is worked through one task at a time: start
+            // this task's lease now. Refused when the task was cancelled (the document was
+            // uploaded again) or when the batch took so long that another worker has it.
+            val lease = leaseFrom(clock.instant())
+            if (deletionTaskRepository.renewLease(task.id, task.claimedUntil!!, lease) == 0) {
+                logger.debug("Task {} is no longer this worker's to run, skipping", task.id)
                 return
             }
+            task.claimedUntil = lease
 
             // Guard: if the document row exists and is NOT in DELETING state, it has been
             // resurrected by a re-upload that raced ahead of cancelPendingForDocument.
             // Executing this task would destroy the live document — cancel it instead.
             val doc = documentRepository.findByIdAndTenantId(task.documentId, task.tenantId)
-            if (doc != null && doc.status != com.docintel.document.entity.ProcessingStatus.DELETING) {
+            if (doc != null && doc.status != ProcessingStatus.DELETING) {
                 logger.info(
                     "Task {}: document {} resurrected (status={}) — cancelling stale deletion",
                     task.id, task.documentId, doc.status
                 )
-                task.taskStatus = DeletionTaskStatus.CANCELLED
-                deletionTaskRepository.save(task)
+                release(task, DeletionTaskStatus.CANCELLED)
                 return
             }
 
@@ -143,29 +160,65 @@ class DeletionTaskWorker(
     }
 
     /**
-     * Both stores are clean: remove chunks + document from PG, mark task DONE.
-     * Each repository call has its own [Transactional]; all are idempotent —
-     * if the worker crashes after chunk delete the next run safely re-runs the
-     * already-no-op delete and proceeds to mark DONE.
+     * Both stores are clean: remove chunks and document from PG, mark the task DONE. Only a row
+     * still DELETING is removed: a re-upload has made it PENDING again, and its row must
+     * survive this task.
+     *
+     * Chunks first, in their own statement. Deleting the document first would hold its row
+     * lock while the cascade waits for chunk rows, the reverse of the order an ingestion that
+     * is replacing those chunks takes them in.
      */
     private fun completeTask(task: DeletionTask) {
+        val current = documentRepository.findByIdAndTenantId(task.documentId, task.tenantId)
+        if (current != null && current.status != ProcessingStatus.DELETING) {
+            keepReuploaded(task)
+            return
+        }
         chunkRepository.deleteByDocumentId(task.documentId)
-        documentRepository.deleteByIdAndTenantId(task.documentId, task.tenantId)
-        task.taskStatus = DeletionTaskStatus.DONE
-        deletionTaskRepository.save(task)
-        logger.info("DeletionTaskWorker: document {} (tenant={}) fully deleted", task.documentId, task.tenantId)
+        val removed = documentRepository.deleteIfDeleting(task.documentId, task.tenantId)
+        if (removed == 0 && documentRepository.findByIdAndTenantId(task.documentId, task.tenantId) != null) {
+            // Uploaded again between the two statements; its chunks are replaced by the
+            // ingestion that upload queued.
+            keepReuploaded(task)
+            return
+        }
+        if (release(task, DeletionTaskStatus.DONE)) {
+            logger.info("DeletionTaskWorker: document {} (tenant={}) fully deleted", task.documentId, task.tenantId)
+        }
+    }
+
+    private fun keepReuploaded(task: DeletionTask) {
+        logger.info("Task {}: document {} was uploaded again while its stores were cleaned; keeping the row", task.id, task.documentId)
+        release(task, DeletionTaskStatus.CANCELLED)
     }
 
     private fun recordAttempt(task: DeletionTask) {
         task.attempts++
-        task.lastAttemptAt = Instant.now()
-        if (task.attempts >= MAX_ATTEMPTS) {
-            task.taskStatus = DeletionTaskStatus.DEAD
+        task.lastAttemptAt = clock.instant()
+        val dead = task.attempts >= MAX_ATTEMPTS
+        if (release(task, if (dead) DeletionTaskStatus.DEAD else DeletionTaskStatus.PENDING) && dead) {
             logger.error(
                 "DeletionTaskWorker: task {} DEAD after {} attempts — document={} tenant={} qdrantDone={} objectStoreDone={}",
                 task.id, task.attempts, task.documentId, task.tenantId, task.qdrantDone, task.objectStoreDone
             )
         }
-        deletionTaskRepository.save(task)
+    }
+
+    /**
+     * Write what this attempt achieved and give the task up. Returns false, having written
+     * nothing, when the task is no longer this worker's: cancelled, or taken over after the
+     * lease ran out.
+     */
+    private fun release(task: DeletionTask, status: DeletionTaskStatus): Boolean {
+        val held = task.claimedUntil ?: return false
+        val written = deletionTaskRepository.release(
+            task.id, held, status, task.qdrantDone, task.objectStoreDone, task.attempts, task.lastAttemptAt,
+        )
+        task.taskStatus = status
+        task.claimedUntil = null
+        if (written == 0) {
+            logger.info("Task {}: outcome {} not written, the task was cancelled or taken over", task.id, status)
+        }
+        return written > 0
     }
 }

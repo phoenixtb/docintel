@@ -50,14 +50,23 @@ class IngestionCompleteConsumer(
         try {
             TenantContextHolder.set(TenantContext(tenantId = event.tenantId, userRole = "tenant_user", userId = ""))
             val documentId = UUID.fromString(event.documentId)
-            if (event.status == "COMPLETED") {
+            val moved = if (event.status == "COMPLETED") {
                 documentService.markDocumentCompleted(documentId, event.tenantId, event.chunkCount)
+            } else {
+                documentService.markDocumentFailed(documentId, event.tenantId, event.errorMessage)
+            }
+            if (!moved) {
+                // Deleted, uploaded again or already finished meanwhile: the result is out of date.
+                logger.info(
+                    "Ingestion result ignored, document is no longer being processed: document_id={} tenant={} status={}",
+                    event.documentId, event.tenantId, event.status
+                )
+            } else if (event.status == "COMPLETED") {
                 logger.info(
                     "Document marked COMPLETED via stream: document_id={} tenant={} chunks={}",
                     event.documentId, event.tenantId, event.chunkCount
                 )
             } else {
-                documentService.markDocumentFailed(documentId, event.tenantId, event.errorMessage)
                 logger.warn(
                     "Document marked FAILED via stream: document_id={} tenant={} error={}",
                     event.documentId, event.tenantId, event.errorMessage

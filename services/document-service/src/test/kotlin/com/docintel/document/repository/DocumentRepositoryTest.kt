@@ -27,7 +27,7 @@ class DocumentRepositoryTest : BaseIntegrationTest() {
 
     @BeforeEach
     fun setUp() {
-        documentRepository.deleteAll()
+        documentRepository.deleteAllInBatch()
     }
 
     @Test
@@ -204,6 +204,8 @@ class DocumentRepositoryTest : BaseIntegrationTest() {
         filePath = "$tenantId/${UUID.randomUUID()}/$filename",
         status = status,
         chunkCount = 0,
-        metadata = metadata
+        metadata = metadata,
+        createdAt = java.time.Instant.now(),
+        updatedAt = java.time.Instant.now(),
     )
 }

@@ -32,3 +32,8 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 | Instance member | a Zitadel user holding an `IAM_*` role on the whole instance, so its permissions apply in every organisation, including ones created later; both DocIntel machine accounts are instance members |
 | PAT | Zitadel personal access token: a long-lived, opaque bearer token of a machine user, usable against the Zitadel API but not at the gateway, which accepts only JWTs |
 | Org-id reservation | the Zitadel org id admin-service picks for a tenant and stores before creating the org (`admin.tenant_zitadel_orgs`); the proof that an org of the tenant's name is the tenant's |
+| Claim | a scheduler taking rows for itself with `FOR UPDATE SKIP LOCKED`, so a second replica skips them instead of waiting |
+| Lease | `deletion_tasks.claimed_until`: how long a claim holds after its transaction committed; an expired lease frees the task |
+| Stale window | `docintel.ingestion.stale-after`: how long an unfinished document may go untouched before the sweeper queues it again |
+| Guarded update | an UPDATE whose `WHERE` names the statuses it may move from; zero rows updated means the move was refused |
+

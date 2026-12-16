@@ -1,5 +1,14 @@
 package com.docintel.document.service
 
+import com.docintel.document.sse.DocumentStatusEvent
+import io.mockk.verifyOrder
+import java.time.Clock
+import java.time.ZoneOffset
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.TransactionStatus
+import org.springframework.transaction.support.SimpleTransactionStatus
+import org.springframework.transaction.support.TransactionTemplate
 import com.docintel.document.dto.DataSourceRequest
 import com.docintel.document.dto.FromPathRequest
 import com.docintel.document.entity.Chunk
@@ -67,6 +76,8 @@ class DocumentServiceTest {
 
     private val testTenantId = "test-tenant"
     private val testDocumentId = UUID.randomUUID()
+    private val now: Instant = Instant.parse("2026-01-15T10:00:00Z")
+    private val clock: Clock = Clock.fixed(now, ZoneOffset.UTC)
 
     @BeforeEach
     fun setUp() {
@@ -79,14 +90,23 @@ class DocumentServiceTest {
             vectorStoreClient,
             streamPublisher,
             eventPublisher,
+            clock,
+            TransactionTemplate(NoTransactions),
         )
+    }
+
+    /** The unit under test runs its transactional callbacks directly; nothing is committed. */
+    private object NoTransactions : PlatformTransactionManager {
+        override fun getTransaction(definition: TransactionDefinition?): TransactionStatus = SimpleTransactionStatus()
+        override fun commit(status: TransactionStatus) = Unit
+        override fun rollback(status: TransactionStatus) = Unit
     }
 
     @Test
     fun `should upload document and save to repository`() {
         val file = MockMultipartFile("file", "test-doc.txt", "text/plain", "Test content".toByteArray())
 
-        every { documentRepository.findByIdAndTenantId(any(), any()) } returns null
+        every { documentRepository.findForUpdate(any(), any()) } returns null
         every { storageService.storeFile(any(), any(), any()) } returns "docs/abc/original.txt"
         every { documentRepository.save(any()) } answers { firstArg() }
 
@@ -107,7 +127,7 @@ class DocumentServiceTest {
         val (expectedId, _) = DocumentService.computeContentId(testTenantId, "Same content".toByteArray())
         val existing = createTestDocument(id = expectedId, status = ProcessingStatus.COMPLETED)
 
-        every { documentRepository.findByIdAndTenantId(expectedId, testTenantId) } returns existing
+        every { documentRepository.findForUpdate(expectedId, testTenantId) } returns existing
 
         val (result, deduplicated) = documentService.uploadDocument(file, testTenantId, emptyMap())
 
@@ -121,7 +141,7 @@ class DocumentServiceTest {
         val file = MockMultipartFile("file", "doc.txt", "text/plain", "content".toByteArray())
         val metadata = mapOf("author" to "John", "department" to "HR")
 
-        every { documentRepository.findByIdAndTenantId(any(), any()) } returns null
+        every { documentRepository.findForUpdate(any(), any()) } returns null
         every { storageService.storeFile(any(), any(), any()) } returns "docs/abc/original.txt"
         every { documentRepository.save(any()) } answers { firstArg() }
 
@@ -205,7 +225,7 @@ class DocumentServiceTest {
     fun `should queue document for deletion via markForDeletion`() {
         val document = createTestDocument()
 
-        every { documentRepository.findByIdAndTenantId(testDocumentId, testTenantId) } returns document
+        every { documentRepository.findForUpdate(testDocumentId, testTenantId) } returns document
         every { documentRepository.save(any()) } answers { firstArg() }
         every { deletionTaskRepository.save(any<DeletionTask>()) } answers { firstArg() }
 
@@ -218,7 +238,7 @@ class DocumentServiceTest {
 
     @Test
     fun `should return false when marking non-existent document for deletion`() {
-        every { documentRepository.findByIdAndTenantId(any(), any()) } returns null
+        every { documentRepository.findForUpdate(any(), any()) } returns null
 
         val result = documentService.markForDeletion(UUID.randomUUID(), testTenantId)
 
@@ -254,7 +274,7 @@ class DocumentServiceTest {
         val file = MockMultipartFile(
             "file", "../../../etc/passwd", "text/plain", "x".toByteArray()
         )
-        every { documentRepository.findByIdAndTenantId(any(), any()) } returns null
+        every { documentRepository.findForUpdate(any(), any()) } returns null
         every { storageService.storeFile(any(), any(), any()) } returns "docs/abc/original.txt"
         every { documentRepository.save(any()) } answers { firstArg() }
 
@@ -268,7 +288,7 @@ class DocumentServiceTest {
         val file = MockMultipartFile(
             "file", "/etc/shadow", "text/plain", "x".toByteArray()
         )
-        every { documentRepository.findByIdAndTenantId(any(), any()) } returns null
+        every { documentRepository.findForUpdate(any(), any()) } returns null
         every { storageService.storeFile(any(), any(), any()) } returns "docs/abc/original.txt"
         every { documentRepository.save(any()) } answers { firstArg() }
 
@@ -282,7 +302,7 @@ class DocumentServiceTest {
         val file = MockMultipartFile(
             "file", "report-2024.pdf", "application/pdf", "pdf".toByteArray()
         )
-        every { documentRepository.findByIdAndTenantId(any(), any()) } returns null
+        every { documentRepository.findForUpdate(any(), any()) } returns null
         every { storageService.storeFile(any(), any(), any()) } returns "docs/abc/original.pdf"
         every { documentRepository.save(any()) } answers { firstArg() }
 
@@ -318,7 +338,8 @@ class DocumentServiceTest {
     fun `processDocument should mark document FAILED when stream publish fails`() {
         val document = createTestDocument(status = ProcessingStatus.PENDING)
         every { documentRepository.findByIdAndTenantId(testDocumentId, testTenantId) } returns document
-        every { documentRepository.save(any()) } answers { firstArg() }
+        every { documentRepository.markProcessing(testDocumentId, testTenantId, any(), now) } returns 1
+        every { documentRepository.markFailed(testDocumentId, testTenantId, "Redis is down", any(), now) } returns 1
         every {
             streamPublisher.publishDocumentReady(any())
         } throws RuntimeException("Redis is down")
@@ -326,6 +347,20 @@ class DocumentServiceTest {
         val result = documentService.processDocument(testDocumentId, testTenantId, "auto")
 
         assertEquals(ProcessingStatus.FAILED, result.status)
+        verify { documentRepository.markFailed(testDocumentId, testTenantId, "Redis is down", setOf(ProcessingStatus.PENDING, ProcessingStatus.PROCESSING), now) }
+    }
+
+    @Test
+    fun `processDocument publishes nothing for a document that may not be queued`() {
+        val deleting = createTestDocument(status = ProcessingStatus.DELETING)
+        every { documentRepository.findByIdAndTenantId(testDocumentId, testTenantId) } returns deleting
+        every { documentRepository.markProcessing(testDocumentId, testTenantId, any(), now) } returns 0
+
+        val result = documentService.processDocument(testDocumentId, testTenantId, "auto")
+
+        assertEquals(ProcessingStatus.DELETING, result.status)
+        verify(exactly = 0) { streamPublisher.publishDocumentReady(any()) }
+        verify(exactly = 0) { eventPublisher.publishEvent(any<DocumentStatusEvent>()) }
     }
 
     // -------------------------------------------------------------------------
@@ -343,7 +378,7 @@ class DocumentServiceTest {
             contentType = "text/plain"
         )
 
-        every { documentRepository.findByIdAndTenantId(any(), any()) } returns null
+        every { documentRepository.findForUpdate(any(), any()) } returns null
         every { documentRepository.save(any()) } answers { firstArg() }
 
         val (result, deduplicated) = documentService.registerFromPath(request, testTenantId)
@@ -360,7 +395,7 @@ class DocumentServiceTest {
         val expectedId = DocumentService.uuidFromContentHash(hash)
         val existing = createTestDocument(id = expectedId, status = ProcessingStatus.COMPLETED)
 
-        every { documentRepository.findByIdAndTenantId(expectedId, testTenantId) } returns existing
+        every { documentRepository.findForUpdate(expectedId, testTenantId) } returns existing
 
         val request = FromPathRequest(
             objectPath = "docs/$hash/original.txt",
@@ -382,7 +417,7 @@ class DocumentServiceTest {
         val expectedId = DocumentService.uuidFromContentHash(hash)
         val existing = createTestDocument(id = expectedId, status = ProcessingStatus.FAILED)
 
-        every { documentRepository.findByIdAndTenantId(expectedId, testTenantId) } returns existing
+        every { documentRepository.findForUpdate(expectedId, testTenantId) } returns existing
         every { documentRepository.save(any()) } answers { firstArg() }
 
         val request = FromPathRequest(
@@ -412,38 +447,104 @@ class DocumentServiceTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `markDocumentCompleted should set status and chunkCount`() {
-        val doc = createTestDocument(status = ProcessingStatus.PROCESSING)
-        every { documentRepository.findByIdAndTenantId(testDocumentId, testTenantId) } returns doc
-        val saved = slot<Document>()
-        every { documentRepository.save(capture(saved)) } answers { firstArg() }
+    fun `markDocumentCompleted moves only a document being processed and announces it`() {
+        every { documentRepository.markCompleted(testDocumentId, testTenantId, 42, setOf(ProcessingStatus.PROCESSING), now) } returns 1
+        every { documentRepository.findByIdAndTenantId(testDocumentId, testTenantId) } returns
+            createTestDocument(status = ProcessingStatus.COMPLETED)
+        val announced = slot<DocumentStatusEvent>()
+        every { eventPublisher.publishEvent(capture(announced)) } returns Unit
 
-        documentService.markDocumentCompleted(testDocumentId, testTenantId, 42)
+        assertTrue(documentService.markDocumentCompleted(testDocumentId, testTenantId, 42))
 
-        assertEquals(ProcessingStatus.COMPLETED, saved.captured.status)
-        assertEquals(42, saved.captured.chunkCount)
+        assertEquals("COMPLETED", announced.captured.status)
+        assertEquals(42, announced.captured.chunkCount)
     }
 
     @Test
-    fun `markDocumentCompleted is a no-op for unknown document`() {
-        every { documentRepository.findByIdAndTenantId(any(), any()) } returns null
+    fun `a completion that moves nothing announces nothing`() {
+        // The document was deleted, or is unknown: the guarded update matched no row.
+        every { documentRepository.markCompleted(any(), any(), any(), any(), any()) } returns 0
 
-        documentService.markDocumentCompleted(UUID.randomUUID(), testTenantId, 5)
+        assertFalse(documentService.markDocumentCompleted(UUID.randomUUID(), testTenantId, 5))
 
+        verify(exactly = 0) { eventPublisher.publishEvent(any<DocumentStatusEvent>()) }
         verify(exactly = 0) { documentRepository.save(any()) }
     }
 
     @Test
-    fun `markDocumentFailed should set status and errorMessage`() {
-        val doc = createTestDocument(status = ProcessingStatus.PROCESSING)
-        every { documentRepository.findByIdAndTenantId(testDocumentId, testTenantId) } returns doc
+    fun `markDocumentFailed moves an unfinished document and announces the message`() {
+        every {
+            documentRepository.markFailed(
+                testDocumentId, testTenantId, "pipeline error", setOf(ProcessingStatus.PENDING, ProcessingStatus.PROCESSING), now,
+            )
+        } returns 1
+        every { documentRepository.findByIdAndTenantId(testDocumentId, testTenantId) } returns
+            createTestDocument(status = ProcessingStatus.FAILED)
+        val announced = slot<DocumentStatusEvent>()
+        every { eventPublisher.publishEvent(capture(announced)) } returns Unit
+
+        assertTrue(documentService.markDocumentFailed(testDocumentId, testTenantId, "pipeline error"))
+
+        assertEquals("FAILED", announced.captured.status)
+        assertEquals("pipeline error", announced.captured.errorMessage)
+    }
+
+    @Test
+    fun `a re-upload of a failed document starts the same row over instead of replacing it`() {
+        val hash = "d".repeat(64)
+        val id = DocumentService.uuidFromContentHash(hash)
+        val failed = createTestDocument(id = id, status = ProcessingStatus.FAILED).apply {
+            errorMessage = "boom"; chunkCount = 7; ingestAttempts = 3; version = 5
+        }
+        every { documentRepository.findForUpdate(id, testTenantId) } returns failed
         val saved = slot<Document>()
         every { documentRepository.save(capture(saved)) } answers { firstArg() }
 
-        documentService.markDocumentFailed(testDocumentId, testTenantId, "pipeline error")
+        documentService.registerFromPath(
+            FromPathRequest(objectPath = "docs/$hash/original.txt", contentHash = hash, filename = "again.txt", fileSize = 9L),
+            testTenantId,
+        )
 
-        assertEquals(ProcessingStatus.FAILED, saved.captured.status)
-        assertEquals("pipeline error", saved.captured.errorMessage)
+        assertTrue(saved.captured === failed, "the loaded row carries the version the save is checked against")
+        assertEquals(ProcessingStatus.PENDING, failed.status)
+        assertNull(failed.errorMessage)
+        assertEquals(0, failed.chunkCount)
+        assertEquals(0, failed.ingestAttempts)
+        assertEquals(5L, failed.version, "the version is the row's own, for the save to be checked against")
+        assertEquals(now, failed.updatedAt)
+        verify(exactly = 0) { deletionTaskRepository.cancelPendingForDocument(any(), any()) }
+    }
+
+    @Test
+    fun `a re-upload of a document being deleted cancels the queued deletion first`() {
+        val hash = "e".repeat(64)
+        val id = DocumentService.uuidFromContentHash(hash)
+        every { documentRepository.findForUpdate(id, testTenantId) } returns
+            createTestDocument(id = id, status = ProcessingStatus.DELETING)
+        every { deletionTaskRepository.cancelPendingForDocument(id, testTenantId) } returns 1
+        every { documentRepository.save(any()) } answers { firstArg() }
+
+        val (result, deduplicated) = documentService.registerFromPath(
+            FromPathRequest(objectPath = "docs/$hash/original.txt", contentHash = hash, filename = "back.txt", fileSize = 9L),
+            testTenantId,
+        )
+
+        assertFalse(deduplicated)
+        assertEquals(ProcessingStatus.PENDING, result.status)
+        verifyOrder {
+            deletionTaskRepository.cancelPendingForDocument(id, testTenantId)
+            documentRepository.save(any())
+        }
+    }
+
+    @Test
+    fun `marking a document that is already being deleted queues no second task`() {
+        every { documentRepository.findForUpdate(testDocumentId, testTenantId) } returns
+            createTestDocument(status = ProcessingStatus.DELETING)
+
+        assertTrue(documentService.markForDeletion(testDocumentId, testTenantId))
+
+        verify(exactly = 0) { deletionTaskRepository.save(any<DeletionTask>()) }
     }
 
     // -------------------------------------------------------------------------
@@ -540,7 +641,8 @@ class DocumentServiceTest {
         tenantId = testTenantId,
         sourceType = "huggingface",
         sourceConfig = mapOf("dataset_key" to "cuad"),
-        status = status
+        status = status,
+        createdAt = now,
     )
 
     private fun createTestDocument(
@@ -559,8 +661,8 @@ class DocumentServiceTest {
         metadata = mutableMapOf(),
         contentHash = "abc123",
         dataSourceId = null,
-        createdAt = Instant.now(),
-        updatedAt = Instant.now()
+        createdAt = now,
+        updatedAt = now,
     )
 
     private fun createTestChunk(index: Int) = Chunk(
@@ -572,6 +674,7 @@ class DocumentServiceTest {
         startChar = index * 100,
         endChar = (index + 1) * 100,
         tokenCount = 10,
-        metadata = mapOf("index" to index.toString())
+        metadata = mapOf("index" to index.toString()),
+        createdAt = now,
     )
 }

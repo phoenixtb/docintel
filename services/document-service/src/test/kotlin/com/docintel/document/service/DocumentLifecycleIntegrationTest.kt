@@ -1,0 +1,366 @@
+package com.docintel.document.service
+
+import com.docintel.document.BaseIntegrationTest
+import com.docintel.document.dto.FromPathRequest
+import com.docintel.document.entity.DeletionTask
+import com.docintel.document.entity.DeletionTaskStatus
+import com.docintel.document.entity.Document
+import com.docintel.document.entity.ProcessingStatus
+import com.docintel.document.messaging.DocumentStreamPublisher
+import com.docintel.document.repository.ChunkRepository
+import com.docintel.document.repository.DeletionTaskRepository
+import com.docintel.document.repository.DocumentRepository
+import com.docintel.document.scheduler.DeletionTaskWorker
+import com.docintel.document.scheduler.PendingDocumentSweeper
+import com.ninjasquad.springmockk.MockkBean
+import io.mockk.coEvery
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.orm.ObjectOptimisticLockingFailureException
+import org.springframework.transaction.support.TransactionTemplate
+import java.time.Duration
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/**
+ * The document status against a real PostgreSQL: late writers lose, read-modify-write does not
+ * overwrite, and two workers never claim the same row.
+ */
+class DocumentLifecycleIntegrationTest : BaseIntegrationTest() {
+
+    @Autowired private lateinit var documentService: DocumentService
+    @Autowired private lateinit var documentRepository: DocumentRepository
+    @Autowired private lateinit var deletionTaskRepository: DeletionTaskRepository
+    @Autowired private lateinit var chunkRepository: ChunkRepository
+    @Autowired private lateinit var transactions: TransactionTemplate
+
+    @MockkBean private lateinit var vectorStoreClient: VectorStoreClient
+    @MockkBean(relaxed = true) private lateinit var documentStreamPublisher: DocumentStreamPublisher
+    // The scheduled jobs would race the assertions; their own logic has unit tests.
+    @MockkBean(relaxed = true) private lateinit var deletionTaskWorker: DeletionTaskWorker
+    @MockkBean(relaxed = true) private lateinit var pendingDocumentSweeper: PendingDocumentSweeper
+
+    private val tenant = "lifecycle-tenant"
+    private val now: Instant = Instant.now().truncatedTo(ChronoUnit.MILLIS)
+
+    @BeforeEach
+    fun clean() {
+        deletionTaskRepository.deleteAllInBatch()
+        chunkRepository.deleteAllInBatch()
+        documentRepository.deleteAllInBatch()
+        coEvery { vectorStoreClient.deleteTenantVectors(any()) } returns true
+    }
+
+    private fun document(
+        status: ProcessingStatus,
+        updatedAt: Instant = now,
+        tenantId: String = tenant,
+        id: UUID = UUID.randomUUID(),
+    ): Document = documentRepository.saveAndFlush(
+        Document(
+            id = id,
+            tenantId = tenantId,
+            filename = "$id.txt",
+            filePath = "docs/$id/original.txt",
+            status = status,
+            createdAt = updatedAt,
+            updatedAt = updatedAt,
+        )
+    )
+
+    private fun reloaded(id: UUID): Document = documentRepository.findById(id).orElseThrow()
+
+    // ---- Paths into ingestion -----------------------------------------------------------------
+
+    @Test
+    fun `a document registered from the object store is queued as PROCESSING, so its ingestion result is accepted`() {
+        val hash = "c7".repeat(32)
+        val (registered, duplicate) = documentService.registerFromPath(
+            FromPathRequest(contentHash = hash, objectPath = "docs/$hash/original.txt", filename = "loaded.txt"), tenant,
+        )
+        assertFalse(duplicate)
+
+        documentService.processDocument(registered.id, tenant, "hr_policy")
+
+        assertEquals(ProcessingStatus.PROCESSING, reloaded(registered.id).status)
+        assertTrue(documentService.markDocumentCompleted(registered.id, tenant, chunkCount = 4))
+        assertEquals(ProcessingStatus.COMPLETED, reloaded(registered.id).status)
+    }
+
+    @Test
+    fun `a reprocess starts a finished document over, and leaves one being deleted alone`() {
+        val finished = documentRepository.saveAndFlush(document(ProcessingStatus.COMPLETED).apply { ingestAttempts = 3 })
+        val deleting = document(ProcessingStatus.DELETING)
+
+        assertEquals(ProcessingStatus.PROCESSING, documentService.reprocessDocument(finished.id, tenant).status)
+        assertEquals(ProcessingStatus.DELETING, documentService.reprocessDocument(deleting.id, tenant).status)
+
+        val after = reloaded(finished.id)
+        assertEquals(ProcessingStatus.PROCESSING, after.status)
+        assertEquals(1, after.ingestAttempts)  // reset by the reprocess, then counted once
+        assertEquals(ProcessingStatus.DELETING, reloaded(deleting.id).status)
+    }
+
+    // ---- Late writers -------------------------------------------------------------------------
+
+    @Test
+    fun `an ingestion that completes after the document was deleted does not bring it back`() {
+        val doc = document(ProcessingStatus.PROCESSING)
+        assertTrue(documentService.markForDeletion(doc.id, tenant))
+
+        assertFalse(documentService.markDocumentCompleted(doc.id, tenant, chunkCount = 12))
+        assertFalse(documentService.markDocumentFailed(doc.id, tenant, "late failure"))
+        assertFalse(documentService.markDocumentProcessing(doc.id, tenant))
+
+        val after = reloaded(doc.id)
+        assertEquals(ProcessingStatus.DELETING, after.status)
+        assertEquals(0, after.chunkCount)
+        assertNull(after.errorMessage)
+        assertEquals(DeletionTaskStatus.PENDING, deletionTaskRepository.findAll().single().taskStatus)
+    }
+
+    @Test
+    fun `a completion moves a document being processed, once, and counts as a change of the row`() {
+        val doc = document(ProcessingStatus.PROCESSING)
+
+        assertTrue(documentService.markDocumentCompleted(doc.id, tenant, chunkCount = 3))
+        assertFalse(documentService.markDocumentCompleted(doc.id, tenant, chunkCount = 99), "a duplicate event")
+        assertFalse(documentService.markDocumentFailed(doc.id, tenant, "after the fact"))
+
+        val after = reloaded(doc.id)
+        assertEquals(ProcessingStatus.COMPLETED, after.status)
+        assertEquals(3, after.chunkCount)
+        assertEquals(doc.version + 1, after.version)
+    }
+
+    @Test
+    fun `a transition for another tenant's document changes nothing`() {
+        val doc = document(ProcessingStatus.PROCESSING)
+
+        assertFalse(documentService.markDocumentCompleted(doc.id, "another-tenant", chunkCount = 3))
+
+        assertEquals(ProcessingStatus.PROCESSING, reloaded(doc.id).status)
+    }
+
+    @Test
+    fun `each time a document is queued the attempt is counted and its stale window restarts`() {
+        val doc = document(ProcessingStatus.PENDING, updatedAt = now.minus(Duration.ofHours(1)))
+
+        assertTrue(documentService.markDocumentProcessing(doc.id, tenant))
+        assertTrue(documentService.markDocumentProcessing(doc.id, tenant))
+
+        val after = reloaded(doc.id)
+        assertEquals(2, after.ingestAttempts)
+        assertTrue(after.updatedAt.isAfter(now.minus(Duration.ofMinutes(1))))
+    }
+
+    // ---- Read-modify-write --------------------------------------------------------------------
+
+    @Test
+    fun `a save from a stale read fails instead of overwriting a status that moved meanwhile`() {
+        val stale = document(ProcessingStatus.PROCESSING)
+        assertTrue(documentService.markDocumentCompleted(stale.id, tenant, chunkCount = 4))
+
+        stale.status = ProcessingStatus.FAILED
+        assertThrows(ObjectOptimisticLockingFailureException::class.java) { documentRepository.saveAndFlush(stale) }
+
+        assertEquals(ProcessingStatus.COMPLETED, reloaded(stale.id).status)
+    }
+
+    @Test
+    fun `uploading a document again while its deletion is queued cancels the deletion and starts it over`() {
+        val hash = "a1".repeat(32)
+        val id = DocumentService.uuidFromContentHash(hash)
+        document(ProcessingStatus.COMPLETED, id = id)
+        documentService.markForDeletion(id, tenant)
+
+        val (response, deduplicated) = documentService.registerFromPath(
+            FromPathRequest(objectPath = "docs/$hash/original.txt", contentHash = hash, filename = "again.txt", fileSize = 5),
+            tenant,
+        )
+
+        assertFalse(deduplicated)
+        assertEquals(ProcessingStatus.PENDING, response.status)
+        val after = reloaded(id)
+        assertEquals(listOf(ProcessingStatus.PENDING, "again.txt"), listOf(after.status, after.filename))
+        assertEquals(DeletionTaskStatus.CANCELLED, deletionTaskRepository.findAll().single().taskStatus)
+    }
+
+    @Test
+    fun `the worker's final delete spares a document that was uploaded again`() {
+        val uploadedAgain = document(ProcessingStatus.PENDING)
+        val deleting = document(ProcessingStatus.DELETING)
+
+        assertEquals(0, documentRepository.deleteIfDeleting(uploadedAgain.id, tenant))
+        assertEquals(1, documentRepository.deleteIfDeleting(deleting.id, tenant))
+
+        assertEquals(listOf(uploadedAgain.id), documentRepository.findAll().map { it.id })
+    }
+
+    // ---- Delete all ---------------------------------------------------------------------------
+
+    @Test
+    fun `deleting all documents of a tenant marks every one, across pages, and no other tenant's`() {
+        val count = DocumentService.DELETE_ALL_PAGE_SIZE * 2 + 37
+        repeat(count) { document(if (it % 2 == 0) ProcessingStatus.COMPLETED else ProcessingStatus.PROCESSING) }
+        val alreadyDeleting = document(ProcessingStatus.DELETING)
+        val foreign = document(ProcessingStatus.COMPLETED, tenantId = "other-tenant")
+
+        assertEquals(count, documentService.deleteAllDocuments(tenant))
+
+        val mine = documentRepository.findByTenantId(tenant)
+        assertEquals(count + 1, mine.size)
+        assertTrue(mine.all { it.status == ProcessingStatus.DELETING })
+        assertEquals(ProcessingStatus.COMPLETED, reloaded(foreign.id).status)
+        val tasks = deletionTaskRepository.findAll()
+        assertEquals(count, tasks.size)
+        assertTrue(tasks.all { it.qdrantDone && it.tenantId == tenant && it.documentId != alreadyDeleting.id })
+    }
+
+    // ---- Heartbeat ----------------------------------------------------------------------------
+
+    @Test
+    fun `progress restarts the stale window of a running ingestion, and of nothing else`() {
+        val longAgo = now.minus(Duration.ofMinutes(30))
+        val running = document(ProcessingStatus.PROCESSING, updatedAt = longAgo)
+        val finished = document(ProcessingStatus.COMPLETED, updatedAt = longAgo)
+
+        documentService.recordIngestionProgress(running.id, tenant)
+        documentService.recordIngestionProgress(finished.id, tenant)
+
+        val touched = reloaded(running.id)
+        assertTrue(touched.updatedAt.isAfter(now.minus(Duration.ofMinutes(1))))
+        assertEquals(running.version, touched.version, "a heartbeat is not a change another writer must notice")
+        assertEquals(longAgo, reloaded(finished.id).updatedAt)
+    }
+
+    @Test
+    fun `a burst of progress events writes once`() {
+        val running = document(ProcessingStatus.PROCESSING, updatedAt = now.minus(Duration.ofMinutes(30)))
+
+        assertEquals(1, documentRepository.touchProcessing(running.id, tenant, now, now.minus(DocumentService.HEARTBEAT_INTERVAL)))
+        assertEquals(0, documentRepository.touchProcessing(running.id, tenant, now.plusSeconds(5), now.plusSeconds(5).minus(DocumentService.HEARTBEAT_INTERVAL)))
+        assertEquals(1, documentRepository.touchProcessing(running.id, tenant, now.plusSeconds(31), now.plusSeconds(31).minus(DocumentService.HEARTBEAT_INTERVAL)))
+    }
+
+    // ---- Claims -------------------------------------------------------------------------------
+
+    @Test
+    fun `the sweeper's claim takes only unfinished documents past the stale window, oldest first`() {
+        val old = now.minus(Duration.ofMinutes(30))
+        val stuckPending = document(ProcessingStatus.PENDING, updatedAt = old.minusSeconds(60))
+        val stuckProcessing = document(ProcessingStatus.PROCESSING, updatedAt = old)
+        document(ProcessingStatus.PROCESSING, updatedAt = now)
+        document(ProcessingStatus.COMPLETED, updatedAt = old)
+        document(ProcessingStatus.FAILED, updatedAt = old)
+        document(ProcessingStatus.DELETING, updatedAt = old)
+
+        val claimed = transactions.execute { documentRepository.claimStale(now.minus(Duration.ofMinutes(10)), 10).map { it.id } }
+
+        assertEquals(listOf(stuckPending.id, stuckProcessing.id), claimed)
+    }
+
+    @Test
+    fun `two workers claiming at the same moment get different rows, and neither waits`() {
+        val old = now.minus(Duration.ofMinutes(30))
+        val stuck = (1..6).map { document(ProcessingStatus.PROCESSING, updatedAt = old.plusSeconds(it.toLong())).id }
+        val tasks = (1..6).map {
+            deletionTaskRepository.saveAndFlush(
+                DeletionTask(tenantId = tenant, documentId = UUID.randomUUID(), filePath = "p$it", createdAt = old.plusSeconds(it.toLong()))
+            ).id
+        }
+        val firstHolds = CountDownLatch(1)
+        val secondDone = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val first = pool.submit<Pair<List<UUID>, List<UUID>>> {
+                transactions.execute {
+                    val documents = documentRepository.claimStale(now, 4).map { it.id }
+                    val deletions = deletionTaskRepository.claimDue(now, 4).map { it.id }
+                    firstHolds.countDown()
+                    // Hold the row locks until the second worker has made its claim.
+                    check(secondDone.await(20, TimeUnit.SECONDS)) { "the second claim waited for the first" }
+                    documents to deletions
+                }
+            }
+            val second = pool.submit<Pair<List<UUID>, List<UUID>>> {
+                check(firstHolds.await(20, TimeUnit.SECONDS))
+                transactions.execute {
+                    (documentRepository.claimStale(now, 4).map { it.id } to deletionTaskRepository.claimDue(now, 4).map { it.id })
+                }.also { secondDone.countDown() }
+            }
+            val (firstDocuments, firstDeletions) = first.get(30, TimeUnit.SECONDS)
+            val (secondDocuments, secondDeletions) = second.get(30, TimeUnit.SECONDS)
+
+            assertEquals(stuck.take(4), firstDocuments)
+            assertEquals(stuck.drop(4), secondDocuments)
+            assertEquals(tasks.take(4), firstDeletions)
+            assertEquals(tasks.drop(4), secondDeletions)
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `a deletion task is due after its back-off and once no worker holds it`() {
+        fun task(attempts: Int = 0, lastAttempt: Instant? = null, claimedUntil: Instant? = null, status: DeletionTaskStatus = DeletionTaskStatus.PENDING) =
+            deletionTaskRepository.saveAndFlush(
+                DeletionTask(
+                    tenantId = tenant, documentId = UUID.randomUUID(), filePath = "p", attempts = attempts,
+                    lastAttemptAt = lastAttempt, claimedUntil = claimedUntil, taskStatus = status, createdAt = now.minusSeconds(600),
+                )
+            ).id
+
+        val fresh = task()
+        val backedOffLongEnough = task(attempts = 3, lastAttempt = now.minus(Duration.ofMinutes(8)).minusSeconds(1))
+        val cappedAtAnHour = task(attempts = 9, lastAttempt = now.minus(Duration.ofMinutes(61)))
+        val leaseRanOut = task(claimedUntil = now.minusSeconds(1))
+        task(attempts = 3, lastAttempt = now.minus(Duration.ofMinutes(7)))   // back-off is 8 minutes
+        task(attempts = 9, lastAttempt = now.minus(Duration.ofMinutes(59)))  // capped at 60, not 512
+        task(claimedUntil = now.plusSeconds(60))                             // another worker holds it
+        task(status = DeletionTaskStatus.DONE)
+        task(status = DeletionTaskStatus.CANCELLED)
+        task(status = DeletionTaskStatus.DEAD)
+
+        val due = transactions.execute { deletionTaskRepository.claimDue(now, 50).map { it.id }.toSet() }
+
+        assertEquals(setOf(fresh, backedOffLongEnough, cappedAtAnHour, leaseRanOut), due)
+    }
+
+    @Test
+    fun `a worker writes its outcome only while it holds the task and the task is still pending`() {
+        val held = now.plusSeconds(900)
+        fun task(status: DeletionTaskStatus = DeletionTaskStatus.PENDING, claimedUntil: Instant? = held) =
+            deletionTaskRepository.saveAndFlush(
+                DeletionTask(tenantId = tenant, documentId = UUID.randomUUID(), filePath = "docs/x/original.txt",
+                    taskStatus = status, claimedUntil = claimedUntil, createdAt = now)
+            )
+        fun release(t: DeletionTask) = deletionTaskRepository.release(t.id, held, DeletionTaskStatus.PENDING, true, false, 1, now)
+
+        val mine = task()
+        val cancelled = task(status = DeletionTaskStatus.CANCELLED)       // the document was uploaded again
+        val takenOver = task(claimedUntil = held.plusSeconds(60))        // another worker's lease
+
+        assertEquals(1, release(mine))
+        assertEquals(0, release(cancelled))
+        assertEquals(0, release(takenOver))
+        assertEquals(0, deletionTaskRepository.renewLease(cancelled.id, held, held.plusSeconds(900)))
+        assertEquals(1, deletionTaskRepository.renewLease(takenOver.id, held.plusSeconds(60), held.plusSeconds(900)))
+
+        val after = deletionTaskRepository.findById(mine.id).orElseThrow()
+        assertEquals(listOf(true, false), listOf(after.qdrantDone, after.objectStoreDone))
+        assertEquals(1, after.attempts)
+        assertNull(after.claimedUntil)
+        assertEquals(DeletionTaskStatus.CANCELLED, deletionTaskRepository.findById(cancelled.id).orElseThrow().taskStatus)
+    }
+}

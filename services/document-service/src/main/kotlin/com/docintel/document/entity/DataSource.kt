@@ -34,7 +34,7 @@ data class DataSource(
     var documentCount: Int = 0,
 
     @Column(name = "created_at", nullable = false)
-    val createdAt: Instant = Instant.now(),
+    val createdAt: Instant,
 
     @Column(name = "completed_at")
     var completedAt: Instant? = null

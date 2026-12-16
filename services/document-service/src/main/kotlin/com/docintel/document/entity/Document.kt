@@ -3,6 +3,7 @@ package com.docintel.document.entity
 import jakarta.persistence.*
 import org.hibernate.annotations.JdbcTypeCode
 import org.hibernate.type.SqlTypes
+import org.springframework.data.domain.Persistable
 import java.time.Instant
 import java.util.UUID
 
@@ -19,22 +20,23 @@ enum class ProcessingStatus {
 @Table(name = "documents")
 data class Document(
     @Id
+    @get:JvmName("documentId")
     val id: UUID,
 
     @Column(name = "tenant_id", nullable = false)
     val tenantId: String,
 
     @Column(nullable = false, columnDefinition = "text")
-    val filename: String,
+    var filename: String,
 
     @Column(name = "content_type")
-    val contentType: String? = null,
+    var contentType: String? = null,
 
     @Column(name = "file_size")
-    val fileSize: Long = 0,
+    var fileSize: Long = 0,
 
     @Column(name = "file_path", nullable = false, columnDefinition = "text")
-    val filePath: String,
+    var filePath: String,
 
     @Enumerated(EnumType.STRING)
     var status: ProcessingStatus = ProcessingStatus.PENDING,
@@ -44,7 +46,7 @@ data class Document(
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(columnDefinition = "jsonb")
-    val metadata: Map<String, String> = emptyMap(),
+    var metadata: Map<String, String> = emptyMap(),
 
     @Column(name = "error_message")
     var errorMessage: String? = null,
@@ -55,16 +57,50 @@ data class Document(
 
     /** Null for manual browser uploads; populated for data-loader-originated documents. */
     @Column(name = "data_source_id")
-    val dataSourceId: UUID? = null,
+    var dataSourceId: UUID? = null,
 
+    /** Set by whoever creates the row, from the injected clock. */
     @Column(name = "created_at")
-    val createdAt: Instant = Instant.now(),
+    val createdAt: Instant,
 
+    /**
+     * Last change of the row, and the heartbeat of a running ingestion: the sweeper treats an
+     * unfinished document as stuck once this is older than the stale window. Written explicitly
+     * by every change, never by a JPA callback, so guarded bulk updates and entity saves agree.
+     */
     @Column(name = "updated_at")
-    var updatedAt: Instant = Instant.now()
-) {
-    @PreUpdate
-    fun onUpdate() {
-        updatedAt = Instant.now()
+    var updatedAt: Instant,
+
+    /** How often the document was queued for ingestion since its last upload. */
+    @Column(name = "ingest_attempts", nullable = false)
+    var ingestAttempts: Int = 0,
+
+    /**
+     * Optimistic lock. Entity saves fail on a concurrent change instead of overwriting it; the
+     * guarded status updates in DocumentRepository increment it themselves.
+     */
+    @Version
+    @Column(nullable = false)
+    var version: Long = 0,
+) : Persistable<UUID> {
+
+    /**
+     * The id is assigned (it is the content hash), so Spring Data cannot tell a new document
+     * from a stored one by a missing id, and would merge: load the row with that id and
+     * overwrite it. A new instance must be inserted instead, so that a row that already has the
+     * id (another tenant's, or a concurrent upload's) is a constraint violation, not a row
+     * taken over.
+     */
+    @Transient
+    private var stored: Boolean = false
+
+    override fun getId(): UUID = id
+
+    override fun isNew(): Boolean = !stored
+
+    @PostLoad
+    @PostPersist
+    fun markStored() {
+        stored = true
     }
 }

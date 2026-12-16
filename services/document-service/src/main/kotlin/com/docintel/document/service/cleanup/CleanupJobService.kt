@@ -35,6 +35,7 @@ class CleanupJobService(
     private val documentService: DocumentService,
     private val jobRegistry: CleanupJobRegistry,
     private val sseRegistry: CleanupSseRegistry,
+    private val clock: java.time.Clock,
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
 
@@ -57,6 +58,7 @@ class CleanupJobService(
             jobId = UUID.randomUUID(),
             tenantId = tenantId,
             filters = filters,
+            startedAt = clock.instant(),
         )
 
         if (!jobRegistry.tryRegister(job)) {
@@ -102,7 +104,7 @@ class CleanupJobService(
             logger.error("Cleanup job {} failed during ID snapshot: {}", job.jobId, e.message, e)
             job.status.set(CleanupJobStatus.FAILED)
             job.addError("Snapshot failed: ${e.message}")
-            job.completedAt = java.time.Instant.now()
+            job.completedAt = clock.instant()
             sseRegistry.sendComplete(job)
             return
         }
@@ -136,7 +138,7 @@ class CleanupJobService(
                 else -> CleanupJobStatus.COMPLETED
             }
         )
-        job.completedAt = java.time.Instant.now()
+        job.completedAt = clock.instant()
 
         logger.info(
             "Cleanup job {} finished: status={} succeeded={} failed={} tenant={}",

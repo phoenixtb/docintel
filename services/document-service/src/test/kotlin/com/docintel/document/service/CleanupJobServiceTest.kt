@@ -39,7 +39,7 @@ class CleanupJobServiceTest {
     @BeforeEach
     fun setUp() {
         jobRegistry = CleanupJobRegistry()
-        service = CleanupJobService(documentService, jobRegistry, sseRegistry)
+        service = CleanupJobService(documentService, jobRegistry, sseRegistry, java.time.Clock.systemUTC())
         justRun { sseRegistry.sendProgress(any()) }
         justRun { sseRegistry.sendComplete(any()) }
     }

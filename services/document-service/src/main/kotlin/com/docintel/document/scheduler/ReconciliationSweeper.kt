@@ -36,6 +36,7 @@ class ReconciliationSweeper(
     private val documentRepository: DocumentRepository,
     private val qdrantClient: QdrantRestClient,
     private val meterRegistry: MeterRegistry,
+    private val clock: java.time.Clock,
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
 
@@ -43,7 +44,7 @@ class ReconciliationSweeper(
 
     @Scheduled(cron = "\${reconciliation.cron:0 0 2 * * *}")
     fun reconcile() {
-        val start = Instant.now()
+        val start = clock.instant()
         logger.info("ReconciliationSweeper: starting")
 
         // Scheduled threads have no HTTP context — RLS hides every row without an admin
@@ -72,7 +73,7 @@ class ReconciliationSweeper(
             }
         }
 
-        lastRunAt = Instant.now()
+        lastRunAt = clock.instant()
         val elapsed = Duration.between(start, lastRunAt).toMillis()
         logger.info(
             "ReconciliationSweeper: done in {}ms — tenants={} qdrantOrphansDeleted={} pgReverseOrphans={}",

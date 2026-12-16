@@ -2,7 +2,6 @@ package com.docintel.document.messaging
 
 import com.docintel.document.dto.FromPathRequest
 import com.docintel.document.service.DocumentService
-import com.docintel.document.service.StorageService
 import com.docintel.document.sse.DocumentStatusEvent
 import com.docintel.document.tenant.TenantContext
 import com.docintel.document.tenant.TenantContextHolder
@@ -22,14 +21,13 @@ import java.util.UUID
  * For each message:
  *   1. Register the document record via [DocumentService.registerFromPath]
  *      (dedup-safe — returns existing if content_hash already known).
- *   2. If new (not deduplicated), publish [DocumentReadyEvent] to
- *      [StreamTopics.DOCUMENTS_READY] so ingestion-service picks it up.
+ *   2. If new (not deduplicated), queue it with [DocumentService.processDocument], which
+ *      moves it to PROCESSING and publishes to [StreamTopics.DOCUMENTS_READY].
  *   3. Acknowledge the message to remove it from the pending-entry list.
  */
 @Component
 class FilesAvailableConsumer(
     private val documentService: DocumentService,
-    private val streamPublisher: DocumentStreamPublisher,
     private val redisTemplate: StringRedisTemplate,
     private val objectMapper: ObjectMapper,
     private val eventPublisher: ApplicationEventPublisher,
@@ -81,17 +79,9 @@ class FilesAvailableConsumer(
                     stage      = "Queued",
                     filename   = event.filename,
                 ))
-                streamPublisher.publishDocumentReady(
-                    DocumentReadyEvent(
-                        documentId = doc.id.toString(),
-                        tenantId   = event.tenantId,
-                        bucket     = StorageService.bucketFor(event.tenantId),
-                        objectPath = event.objectPath,
-                        filename   = event.filename,
-                        domainHint = event.domainHint,
-                        metadata   = event.metadata
-                    )
-                )
+                // Through processDocument, like an upload: it moves the document to PROCESSING
+                // before it publishes, so the ingestion result is accepted when it comes back.
+                documentService.processDocument(doc.id, event.tenantId, event.domainHint)
                 logger.info(
                     "Registered + queued for ingestion: document_id={} tenant={} file={}",
                     doc.id, event.tenantId, event.filename
