@@ -18,6 +18,14 @@ BACKUP_DIR="${BACKUP_DESTINATION:-./backups}/${TIMESTAMP}"
 RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-7}"
 COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.yml}"
 
+# docker compose refuses a project whose env_file is missing; stub any absent
+# Zitadel env file (real values are never touched).
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+# shellcheck source=lib/zitadel_env.sh
+source "$SCRIPT_DIR/lib/zitadel_env.sh"
+ensure_zitadel_env_files
+
 mkdir -p "${BACKUP_DIR}"
 
 echo "==> DocIntel Backup — ${TIMESTAMP}"

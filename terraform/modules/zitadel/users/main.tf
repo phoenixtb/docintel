@@ -129,13 +129,18 @@ resource "zitadel_user_grant" "e2e_sa" {
   role_keys        = ["tenant_admin"]
 }
 
-# ── Machine service account (admin-service) ───────────────────────────────────
+# ── Machine accounts ──────────────────────────────────────────────────────────
+# Two accounts, one per consumer, each PAT written to its own env file by start.sh:
+#   admin_sa      read-only (IAM_OWNER_VIEWER)  → config/zitadel/actions.env       → docintel-actions
+#   admin_writer  IAM_ORG_MANAGER               → config/zitadel/admin-service.env → admin-service
+# The resource name admin_sa and user name docintel-admin-sa predate the split; renaming
+# them would replace the user and its PAT.
 
 resource "zitadel_machine_user" "admin_sa" {
   org_id            = var.platform_org_id
   user_name         = "docintel-admin-sa"
   name              = "DocIntel Admin Service Account"
-  description       = "Service account for admin-service tenant management"
+  description       = "Read-only account for docintel-actions: reads user grants to expand roles into token claims"
   access_token_type = "ACCESS_TOKEN_TYPE_JWT"
 }
 
@@ -143,6 +148,32 @@ resource "zitadel_personal_access_token" "admin_sa" {
   org_id          = var.platform_org_id
   user_id         = zitadel_machine_user.admin_sa.id
   expiration_date = "2099-01-01T00:00:00Z"
+}
+
+# Lives in the platform org, which owns the DocIntel project: admin-service's project-grant
+# call carries no org header and therefore acts in this account's own org.
+resource "zitadel_machine_user" "admin_writer" {
+  org_id            = var.platform_org_id
+  user_name         = "docintel-admin-writer"
+  name              = "DocIntel Admin Writer"
+  description       = "admin-service: creates and deactivates tenant orgs, grants them the project, lists users and changes their role grants"
+  access_token_type = "ACCESS_TOKEN_TYPE_JWT"
+}
+
+resource "zitadel_personal_access_token" "admin_writer" {
+  org_id          = var.platform_org_id
+  user_id         = zitadel_machine_user.admin_writer.id
+  expiration_date = "2099-01-01T00:00:00Z"
+}
+
+# IAM_ORG_MANAGER is the narrowest built-in role with org.write, which Zitadel checks for
+# both creating (v2 AddOrganization) and deactivating an organisation; it also carries
+# org.read, user.read, user.grant.read/write, project.read and project.grant.write for
+# the other calls in ZitadelService. IAM_USER_MANAGER lacks org.write. Instance level,
+# because tenant orgs are created at runtime and an org-level membership cannot cover them.
+resource "zitadel_instance_member" "admin_writer_org_manager" {
+  user_id = zitadel_machine_user.admin_writer.id
+  roles   = ["IAM_ORG_MANAGER"]
 }
 
 # ── Project role grants ───────────────────────────────────────────────────────
@@ -156,15 +187,10 @@ resource "zitadel_user_grant" "diadmin" {
   role_keys  = ["platform_admin"]
 }
 
-resource "zitadel_user_grant" "admin_sa" {
-  org_id     = var.platform_org_id
-  user_id    = zitadel_machine_user.admin_sa.id
-  project_id = var.project_id
-  role_keys  = ["platform_admin"]
-}
-
-# Instance-level viewer role so the SA can read user grants across all orgs
-# (needed by docintel-actions to expand coarse roles to fine-grained claims)
+# Instance-level viewer role so docintel-actions can read user grants across all orgs
+# to expand coarse roles into fine-grained claims. Stays read-only: the actions webhook
+# never writes. The account holds no DocIntel project role: it only calls the Zitadel
+# API with its PAT, which is opaque, and the gateway accepts only JWTs.
 resource "zitadel_instance_member" "admin_sa_iam_viewer" {
   user_id = zitadel_machine_user.admin_sa.id
   roles   = ["IAM_OWNER_VIEWER"]

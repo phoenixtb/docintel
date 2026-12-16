@@ -11,8 +11,7 @@ spring:
       ddl-auto: none
     show-sql: true
 
-  flyway:
-    enabled: false  # disables both Spring auto-config and TenantDataSourceConfig Flyway bean
+  # spring.flyway.enabled comes from application.yml (false); AdminSchemaMigration runs regardless.
 
   data:
     redis:

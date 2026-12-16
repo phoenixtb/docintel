@@ -15,10 +15,21 @@ output "project_id" {
   value       = module.project.project_id
 }
 
-output "service_account_pat" {
-  description = "Personal Access Token for the docintel-admin-sa machine user"
-  value       = module.users.service_account_pat
+output "actions_viewer_pat" {
+  description = "PAT of docintel-admin-sa (IAM_OWNER_VIEWER) — written to config/zitadel/actions.env for docintel-actions"
+  value       = module.users.actions_viewer_pat
   sensitive   = true
+}
+
+output "admin_writer_pat" {
+  description = "PAT of docintel-admin-writer (IAM_ORG_MANAGER) — written to config/zitadel/admin-service.env for admin-service"
+  value       = module.users.admin_writer_pat
+  sensitive   = true
+}
+
+output "admin_writer_user_id" {
+  description = "Zitadel user id of docintel-admin-writer, for checking its instance membership"
+  value       = module.users.admin_writer_user_id
 }
 
 output "e2e_sa_key_json" {

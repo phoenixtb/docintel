@@ -1,11 +1,21 @@
-output "service_account_pat" {
-  description = "PAT for docintel-admin-sa — used by admin-service for Zitadel management API calls"
+output "actions_viewer_pat" {
+  description = "PAT for docintel-admin-sa (IAM_OWNER_VIEWER) — used by docintel-actions to read user grants"
   value       = zitadel_personal_access_token.admin_sa.token
   sensitive   = true
 }
 
 output "admin_sa_user_id" {
   value = zitadel_machine_user.admin_sa.id
+}
+
+output "admin_writer_pat" {
+  description = "PAT for docintel-admin-writer (IAM_ORG_MANAGER) — used by admin-service for tenant orgs, project grants and user grants"
+  value       = zitadel_personal_access_token.admin_writer.token
+  sensitive   = true
+}
+
+output "admin_writer_user_id" {
+  value = zitadel_machine_user.admin_writer.id
 }
 
 output "e2e_sa_key_json" {

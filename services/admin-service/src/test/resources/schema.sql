@@ -33,6 +33,12 @@ CREATE TABLE IF NOT EXISTS admin.users (
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Tables from V7 onwards are not listed here: AdminSchemaMigration baselines this schema at V6,
+-- as it does init.sql's, and applies the later migrations on context start. Their grants name
+-- the runtime roles, which config/postgres/00-roles.sh creates in a deployment.
+CREATE ROLE docintel_admin;
+CREATE ROLE docintel_app;
+
 -- Unqualified alias — admin-service sets search_path = admin, ... so plain
 -- "tenants" resolves here in the test container as well.
 SET search_path = admin, documents, public;

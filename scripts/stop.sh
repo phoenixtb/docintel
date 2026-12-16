@@ -12,6 +12,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 cd "$PROJECT_DIR"
 
+# compose refuses to load a project whose env_file is missing (a checkout that has
+# not run start.sh since the Zitadel env files were split).
+# shellcheck source=lib/zitadel_env.sh
+source "$SCRIPT_DIR/lib/zitadel_env.sh"
+ensure_zitadel_env_files
+
 echo "================================================"
 echo "Stopping DocIntel"
 echo "================================================"

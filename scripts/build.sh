@@ -18,6 +18,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 cd "$PROJECT_DIR"
 
+# compose refuses to load a project whose env_file is missing, `build` included.
+# shellcheck source=lib/zitadel_env.sh
+source "$SCRIPT_DIR/lib/zitadel_env.sh"
+ensure_zitadel_env_files
+
 # Load build-time env so `docker compose build` sees the torch wheel selection
 # (TORCH_INDEX / TORCH_VERSION / PROFILE_TAG) set by torch_vars_for_profile.
 # Builds run on the host's native arch by default; the Dockerfiles pin

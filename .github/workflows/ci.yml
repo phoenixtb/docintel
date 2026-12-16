@@ -148,8 +148,14 @@ jobs:
       - name: Compose memory limits
         run: uv run --no-project --with pytest --with pyyaml pytest -v tests/scripts/test_compose_memory_limits.py
 
+      - name: Compose env files (which container gets which Zitadel secret)
+        run: uv run --no-project --with pytest --with pyyaml pytest -v tests/scripts/test_compose_env_files.py
+
+      - name: Claims webhook role cache and project filter
+        run: uv run --no-project --with pytest pytest -v tests/scripts/test_actions_grant_cache.py tests/scripts/test_actions_project_filter.py
+
       - name: Start-helper tests (bats)
-        run: npx --yes bats@1.12.0 tests/scripts/test_start_helpers_minio_state.bats
+        run: npx --yes bats@1.12.0 tests/scripts/test_start_helpers_minio_state.bats tests/scripts/test_zitadel_env_files.bats tests/scripts/test_secret_file_modes.bats
 
   # ===========================================================================
   # Image pins — compose and every test container use one tag per image
@@ -162,6 +168,18 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check pins
         run: scripts/check-image-pins.sh
+
+  # ===========================================================================
+  # Postgres init copies — module test copies of config/postgres init scripts
+  # ===========================================================================
+  postgres-init-copies:
+    name: Postgres init copies
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Diff copies against config/postgres
+        run: scripts/check-postgres-init-copies.sh
 
   # ===========================================================================
   # OPA policies — opa test with the OPA image compose runs (tag kept equal
