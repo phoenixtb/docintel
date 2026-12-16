@@ -122,9 +122,9 @@ enum class TestCaller(val tenantId: String, val role: String, val viaGateway: Bo
     TENANT_USER_OF_A("tenant-a", "tenant_user", viaGateway = true),
 
     /**
-     * A service token for tenant A whose unsigned role header claims platform_admin: platform
-     * routes refuse it anyway. On tenant routes the header still counts (unsigned roles are a
-     * known limit of the internal token, docs/contracts/internal-auth.md).
+     * A service token for tenant A beside a role header that claims platform_admin. Nothing
+     * signs the header, so it is not read: the service is the least privileged caller of
+     * tenant A, and it has no user.
      */
     SERVICE_FOR_A("tenant-a", "platform_admin", viaGateway = false),
 }
@@ -135,6 +135,9 @@ enum class Expectation(val status: Int?, val code: String?) {
     PLATFORM(403, "PLATFORM_ADMIN_REQUIRED"),
     SCOPE(403, "TENANT_SCOPE_VIOLATION"),
     ROLE(403, "ROLE_ASSIGNMENT_FORBIDDEN"),
+
+    /** The route acts for a user and the caller has none. */
+    NO_USER(403, "USER_IDENTITY_MISSING"),
 }
 
 /**
@@ -173,6 +176,7 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
             val platform = Expectation.PLATFORM
             val scope = Expectation.SCOPE
             val role = Expectation.ROLE
+            val noUser = Expectation.NO_USER
             // route                                   platform_admin  tenant_admin A  tenant_admin B  tenant_user A  service A
             val rows = listOf(
                 row(AdminRoute.HEALTH,                   ok,            ok,             ok,             ok,            ok),
@@ -186,13 +190,13 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
                 row(AdminRoute.UPDATE_TENANT,            ok,            platform,       platform,       platform,      platform),
                 row(AdminRoute.DELETE_TENANT,            ok,            platform,       platform,       platform,      platform),
                 row(AdminRoute.LIST_USERS,               ok,            ok,             scope,          ok,            ok),
-                row(AdminRoute.ASSIGN_ROLE,              ok,            ok,             scope,          role,          ok),
+                row(AdminRoute.ASSIGN_ROLE,              ok,            ok,             scope,          role,          role),
                 row(AdminRoute.GET_PLATFORM_SETTINGS,    ok,            platform,       platform,       platform,      platform),
                 row(AdminRoute.UPDATE_PLATFORM_SETTINGS, ok,            platform,       platform,       platform,      platform),
                 row(AdminRoute.GET_TENANT_SETTINGS,      ok,            ok,             scope,          ok,            ok),
                 row(AdminRoute.UPDATE_TENANT_SETTINGS,   ok,            ok,             scope,          ok,            ok),
-                row(AdminRoute.GET_PREFERENCES,          ok,            ok,             ok,             ok,            ok),
-                row(AdminRoute.UPDATE_PREFERENCES,       ok,            ok,             ok,             ok,            ok),
+                row(AdminRoute.GET_PREFERENCES,          ok,            ok,             ok,             ok,            noUser),
+                row(AdminRoute.UPDATE_PREFERENCES,       ok,            ok,             ok,             ok,            noUser),
                 row(AdminRoute.LIST_PLATFORM_PROFILES,   ok,            platform,       platform,       platform,      platform),
                 row(AdminRoute.CREATE_PLATFORM_PROFILE,  ok,            platform,       platform,       platform,      platform),
                 row(AdminRoute.UPDATE_PLATFORM_PROFILE,  ok,            platform,       platform,       platform,      platform),
@@ -279,6 +283,7 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
         when (expected) {
             Expectation.PLATFORM, Expectation.SCOPE -> verify { serviceCollaborators() wasNot Called }
             Expectation.ROLE -> verify { zitadelService wasNot Called }
+            Expectation.NO_USER -> verify { userPreferencesService wasNot Called }
             Expectation.OK -> Unit
         }
     }
@@ -321,7 +326,7 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
 
     // ---- Tenant identity -------------------------------------------------------------------
 
-    @ParameterizedTest(name = "X-Tenant-Id = \"{0}\"")
+    @ParameterizedTest(name = "tenant claim = \"{0}\"")
     @ValueSource(strings = ["", "   "])
     fun `a gateway request with a blank tenant is refused before any handler runs`(blankTenant: String) {
         mockMvc.perform(MockMvcRequestBuilders.get("/internal/cache/stats").asGatewayUser(blankTenant, "platform_admin"))
@@ -344,14 +349,12 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
     }
 
     @Test
-    fun `a tenant admin without a tenant header does not act as tenant default`() {
+    fun `a tenant admin whose token names no tenant does not act as tenant default`() {
         // Before tenant identity was required, the context fell back to tenant "default", which
         // passed the scope check for /tenants/default/** and returned that tenant's settings.
         val request = MockMvcRequestBuilders.get("/internal/tenants/default/settings")
-            .header("X-Request-Id", "req-1")
-            .header("X-User-Id", "user-caller")
-            .header("X-User-Role", "tenant_admin")
-            .header("X-Internal-Service-Token", HmacUtils.compute("req-1::user-caller", TEST_SECRET))
+            .asGatewayUser(tenantId = null, role = "tenant_admin")
+            .header("X-Tenant-Id", "default")
 
         mockMvc.perform(request)
             .andExpect(status().isForbidden)
@@ -400,6 +403,55 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
             .andExpect(status().isOk)
 
         verify(exactly = 1) { statsService.getSystemStats(CacheStatsScope.AllTenants) }
+    }
+
+    // ---- Unsigned headers ------------------------------------------------------------------
+
+    @Test
+    fun `a gateway user cannot raise their role with a header beside the token`() {
+        mockMvc.perform(
+            MockMvcRequestBuilders.get("/internal/tenants")
+                .asGatewayUser("tenant-a", "tenant_admin")
+                .header("X-User-Role", "platform_admin")
+        )
+            .andExpect(status().isForbidden)
+            .andExpect(jsonPath("$.error.code").value("PLATFORM_ADMIN_REQUIRED"))
+
+        verify { serviceCollaborators() wasNot Called }
+    }
+
+    @Test
+    fun `a gateway user cannot move to another tenant with a header beside the token`() {
+        mockMvc.perform(
+            MockMvcRequestBuilders.get("/internal/tenants/tenant-b/settings")
+                .asGatewayUser("tenant-a", "tenant_admin")
+                .header("X-Tenant-Id", "tenant-b")
+        )
+            .andExpect(status().isForbidden)
+            .andExpect(jsonPath("$.error.code").value("TENANT_SCOPE_VIOLATION"))
+
+        verify { platformSettingsService wasNot Called }
+    }
+
+    @Test
+    fun `a service for one tenant cannot reach another by claiming platform_admin in a header`() {
+        mockMvc.perform(request(HttpMethod.GET, "/internal/tenants/tenant-b/settings", TestCaller.SERVICE_FOR_A, null))
+            .andExpect(status().isForbidden)
+            .andExpect(jsonPath("$.error.code").value("TENANT_SCOPE_VIOLATION"))
+
+        verify { platformSettingsService wasNot Called }
+    }
+
+    @Test
+    fun `preferences are stored for the user in the token, not for a user named in a header`() {
+        mockMvc.perform(
+            MockMvcRequestBuilders.get("/internal/users/me/preferences")
+                .asGatewayUser("tenant-a", "tenant_user", userId = "user-in-token")
+                .header("X-User-Id", "someone-else")
+        )
+            .andExpect(status().isOk)
+
+        verify(exactly = 1) { userPreferencesService.getPreferences("user-in-token", "tenant-a") }
     }
 
     // ---- Role escalation -------------------------------------------------------------------
@@ -481,7 +533,7 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
         MockMvcRequestBuilders.request(method, path)
             .let {
                 if (caller.viaGateway) it.asGatewayUser(caller.tenantId, caller.role, userId = "caller-${caller.name.lowercase()}")
-                // The preference routes read X-User-Id; the service token does not cover it.
+                // Neither header is signed by the service token; admin-service must not read them.
                 else it.asService(caller.tenantId, caller.role).header("X-User-Id", "user-of-service")
             }
             .apply { if (body != null) contentType("application/json").content(body) }

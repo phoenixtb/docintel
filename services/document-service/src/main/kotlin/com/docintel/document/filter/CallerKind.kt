@@ -1,9 +1,9 @@
 package com.docintel.document.filter
 
 /**
- * Which form of the internal token authenticated a request (docs/contracts/internal-auth.md):
- * the gateway form signs request id, tenant and user, so a GATEWAY caller is a user whose JWT the
- * gateway validated and OPA authorised; the service form signs the tenant alone, so a SERVICE
- * caller is another backend acting for that tenant, with no user behind it.
+ * How a request was authenticated (docs/contracts/internal-auth.md): a GATEWAY caller carried an
+ * identity token signed by the gateway, so it is a user whose access token the gateway validated
+ * and OPA authorised; a SERVICE caller carried the service token, which signs the tenant alone,
+ * so it is another backend acting for that tenant, with no user and no role behind it.
  */
 enum class CallerKind { GATEWAY, SERVICE }

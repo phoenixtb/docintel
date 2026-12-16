@@ -4,6 +4,9 @@ import com.docintel.document.BaseIntegrationTest
 import com.docintel.document.entity.Document
 import com.docintel.document.entity.ProcessingStatus
 import com.docintel.document.filter.HmacUtils
+import com.docintel.document.support.TEST_SECRET
+import com.docintel.document.support.asGatewayUser
+import com.docintel.document.support.asService
 import com.docintel.document.repository.DocumentRepository
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
@@ -60,13 +63,8 @@ class TenantIdentityTest : BaseIntegrationTest() {
     }
 
     @Test
-    fun `a gateway request without a tenant header is refused and does not list tenant default's documents`() {
-        mockMvc.perform(
-            get("/internal/documents")
-                .header("X-Request-Id", "req-1")
-                .header("X-User-Id", "user-1")
-                .header("X-Internal-Service-Token", HmacUtils.compute("req-1::user-1", TEST_SECRET))
-        )
+    fun `a gateway request whose token names no tenant is refused and does not list tenant default's documents`() {
+        mockMvc.perform(get("/internal/documents").asGatewayUser(tenantId = null))
             .andExpect(status().isForbidden)
             .andExpect(jsonPath("$.error.code").value("TENANT_IDENTITY_MISSING"))
             .andExpect(content().string(not(containsString(defaultTenantFile))))
@@ -92,12 +90,18 @@ class TenantIdentityTest : BaseIntegrationTest() {
     }
 
     @Test
-    fun `a request for tenant default with its own tenant header still sees its documents`() {
+    fun `a gateway request with a tenant header but no tenant in its token is refused`() {
         mockMvc.perform(
-            get("/internal/documents")
-                .header("X-Tenant-Id", "default")
-                .header("X-Internal-Service-Token", HmacUtils.compute(":default:", TEST_SECRET))
+            get("/internal/documents").asGatewayUser(tenantId = null).header("X-Tenant-Id", "default")
         )
+            .andExpect(status().isForbidden)
+            .andExpect(jsonPath("$.error.code").value("TENANT_IDENTITY_MISSING"))
+            .andExpect(content().string(not(containsString(defaultTenantFile))))
+    }
+
+    @Test
+    fun `a request for tenant default with its own tenant header still sees its documents`() {
+        mockMvc.perform(get("/internal/documents").asService("default"))
             .andExpect(status().isOk)
             .andExpect(content().string(containsString(defaultTenantFile)))
     }
@@ -172,7 +176,5 @@ class TenantIdentityTest : BaseIntegrationTest() {
     )
 
     private companion object {
-        /** internal.gateway.secret in src/test/resources/application-test.yml. */
-        const val TEST_SECRET = "test-internal-secret"
     }
 }

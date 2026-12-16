@@ -4,6 +4,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.http.converter.HttpMessageNotReadableException
+import org.springframework.web.bind.MissingRequestHeaderException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
 
@@ -52,6 +53,22 @@ class GlobalExceptionHandler {
     fun handleUnreadableBody(e: HttpMessageNotReadableException): ResponseEntity<ErrorEnvelope> =
         ResponseEntity.status(HttpStatus.BAD_REQUEST)
             .body(errorEnvelope("MALFORMED_REQUEST", "Request body is missing, not JSON, or lacks a required field."))
+
+    /**
+     * A route that acts for a user (`/users/me/...`) reads X-User-Id, which exists only for a
+     * caller with a user in its verified identity: a service caller, or a machine token without
+     * a subject, has none.
+     */
+    @ExceptionHandler(MissingRequestHeaderException::class)
+    fun handleMissingHeader(e: MissingRequestHeaderException): ResponseEntity<ErrorEnvelope> =
+        if (e.headerName.equals("X-User-Id", ignoreCase = true)) {
+            log.warn("Request refused: the route acts for a user and the caller has none")
+            ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(errorEnvelope("USER_IDENTITY_MISSING", "This operation acts for a user; the caller has none."))
+        } else {
+            ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(errorEnvelope("MALFORMED_REQUEST", "Required header ${e.headerName} is missing."))
+        }
 
     @ExceptionHandler(IdentityProviderException::class)
     fun handleIdentityProvider(e: IdentityProviderException): ResponseEntity<ErrorEnvelope> {

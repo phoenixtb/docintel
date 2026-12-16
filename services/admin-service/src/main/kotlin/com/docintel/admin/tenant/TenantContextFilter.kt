@@ -16,8 +16,9 @@ import org.springframework.stereotype.Component
 import org.springframework.web.filter.OncePerRequestFilter
 
 /**
- * Builds the [TenantContext] of an authenticated request from the identity headers, after
- * [InternalAuthFilter] has verified the token that covers them.
+ * Builds the [TenantContext] of an authenticated request. The identity headers it reads are the
+ * ones [InternalAuthFilter] answers from the verified caller
+ * ([com.docintel.admin.filter.IdentityHeaderRequest]), never the inbound request's own.
  *
  * A request without a tenant (`X-Tenant-Id` missing or blank) is refused with 403
  * TENANT_IDENTITY_MISSING before any handler runs. No caller of admin-service legitimately omits
@@ -25,7 +26,7 @@ import org.springframework.web.filter.OncePerRequestFilter
  * admin-service. Falling back to a shared tenant would put every such request into that
  * tenant's data.
  *
- * An unknown or missing `X-User-Role` is the least privileged role (`tenant_user`).
+ * A caller without a role (every SERVICE caller) has the least privileged one (`tenant_user`).
  */
 @Component
 @Order(FilterOrder.TENANT_CONTEXT)

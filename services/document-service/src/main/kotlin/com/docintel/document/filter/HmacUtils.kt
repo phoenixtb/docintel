@@ -20,24 +20,15 @@ object HmacUtils {
     }
 
     /**
-     * Verify a token from the gateway:  HMAC(requestId:tenantId:userId, secret)
-     * or from another service:          HMAC("":tenantId:"",            secret)
-     * for exactly these field values.
+     * Verify the service token of another backend: HMAC(":" + tenantId + ":", secret), which
+     * signs the tenant the caller acts for and nothing else (docs/contracts/internal-auth.md).
      *
-     * The fields are joined with ':' unescaped, so a ':' inside any of them would let one
-     * signed message verify as a different (request, tenant, user) triple: "x:victim:acme:u7"
-     * reads both as (x:victim, acme, u7) and as (x, victim, acme:u7). A field containing ':'
-     * is therefore refused (docs/contracts/internal-auth.md).
+     * A tenant id containing ':' is refused: the message is the tenant between two separators,
+     * and a separator inside it would make the signed bytes ambiguous.
      */
-    fun verify(
-        token: String,
-        requestId: String,
-        tenantId: String,
-        userId: String,
-        secret: String,
-    ): Boolean {
-        if (listOf(requestId, tenantId, userId).any { SEPARATOR in it }) return false
-        val expected = compute("$requestId:$tenantId:$userId", secret)
+    fun verifyService(token: String, tenantId: String, secret: String): Boolean {
+        if (SEPARATOR in tenantId) return false
+        val expected = compute("$SEPARATOR$tenantId$SEPARATOR", secret)
         return MessageDigest.isEqual(
             expected.toByteArray(Charsets.UTF_8),
             token.toByteArray(Charsets.UTF_8),

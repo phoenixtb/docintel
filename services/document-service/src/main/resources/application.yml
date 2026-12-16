@@ -66,6 +66,11 @@ management:
       show-details: when_authorized
 
 internal:
+  # Verifies the gateway's X-Internal-Identity token (docs/contracts/internal-auth.md):
+  # comma-separated base64 SPKI DER, EC P-256. Required; the service does not start without it.
+  identity:
+    public-keys: ${INTERNAL_IDENTITY_PUBLIC_KEYS:}
+  # Service-to-service token: verifies inbound, signs outbound calls.
   gateway:
     secret: ${INTERNAL_GATEWAY_SECRET:}
 
