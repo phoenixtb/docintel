@@ -66,6 +66,12 @@ except ImportError:
 _job_registry = JobRegistry()
 
 
+def _log_stream_worker_end(task: asyncio.Task) -> None:
+    """A worker that dies leaves a service that answers health checks and ingests nothing."""
+    if not task.cancelled() and task.exception() is not None:
+        logger.error("Stream worker stopped; documents.ready is no longer consumed", exc_info=task.exception())
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Ingestion service starting up")
@@ -101,6 +107,7 @@ async def lifespan(app: FastAPI):
     stream_task: asyncio.Task | None = None
     if settings.stream_consumer_enabled:
         stream_task = asyncio.create_task(run_stream_worker(settings))
+        stream_task.add_done_callback(_log_stream_worker_end)
         logger.info("Redis Stream consumer task started")
 
     try:

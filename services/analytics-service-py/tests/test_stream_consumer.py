@@ -210,3 +210,15 @@ async def test_row_includes_insights_fields(fake_bus):
     assert row[columns.index("rerank_candidates_out")] == 5
     assert row[columns.index("reranker_degraded")] is True
     assert row[columns.index("trace_id")] == "trace-abc-123"
+
+
+def test_the_consumer_is_named_after_its_host_so_replicas_do_not_share_a_pending_list(fake_bus, monkeypatch):
+    from docintel_common import messaging
+
+    monkeypatch.setattr(messaging.socket, "gethostname", lambda: "replica-a")
+    first = AnalyticsStreamConsumer(_settings(), bus=fake_bus)
+    monkeypatch.setattr(messaging.socket, "gethostname", lambda: "replica-b")
+    second = AnalyticsStreamConsumer(_settings(), bus=fake_bus)
+
+    assert first._consumer == "analytics-service-replica-a"
+    assert second._consumer == "analytics-service-replica-b"

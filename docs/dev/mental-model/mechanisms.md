@@ -65,9 +65,9 @@ Redis Streams with consumer groups. Topic names live in `docintel_common.messagi
 
 The idea to own: a consumer group delivers an entry once. Whatever is not acknowledged sits in
 the group's pending list until something claims it, so "do not ack on failure" is a retry only
-where a reclaimer runs. The Python consumers claim with `XAUTOCLAIM` in
-`docintel_common/messaging.py`; document-service does it as follows
-([ADR-0006](../../adr/0006-stream-redelivery-and-dead-letter.md)).
+where a reclaimer runs. Both sides follow
+[ADR-0006](../../adr/0006-stream-redelivery-and-dead-letter.md): bounded deliveries, then
+`<stream>.dlq`. document-service first, the Python consumers after its table.
 
 Life of an entry in document-service:
 1. `StreamConsumerStarter` creates the group (at the end of the stream) and subscribes the
@@ -92,6 +92,26 @@ Life of an entry in document-service:
 | `config/StreamProperties.kt` | `messaging.streams.*`, validated at startup |
 | `messaging/FilesAvailableConsumer.kt`, `IngestionCompleteConsumer.kt` | retried listeners |
 | `messaging/DocumentProgressConsumer.kt` | acknowledges whatever happens; never redelivered |
+
+Life of a `documents.ready` entry in ingestion-service (`src/stream_worker.py`):
+1. `StreamWorker.fill_free_slots` reads at most as many entries as it has free slots
+   (`DOCLING_MAX_WORKERS`); with none free it waits for a document to finish. Nothing is read
+   ahead: Redis counts idle time from the read.
+2. Every 20 s the worker heartbeats the entries it still owns (`RedisStreamBus.heartbeat`, a
+   script that checks the owner first). One that another instance took, or that has run past
+   `STREAM_DOCUMENT_DEADLINE_S`, is marked lost: no more heartbeats, and its result is discarded.
+3. Success: `ingestion.complete` COMPLETED, acknowledge (three tries). Failure on delivery 1 or
+   2: not acknowledged, a "Retrying" progress event is published, the heartbeat stops with the
+   task and the entry is claimed after 120 s (`XAUTOCLAIM`, looked for every 30 s, after
+   refreshing the worker's own entries). Failure on delivery 3: FAILED and `documents.ready.dlq`.
+4. Stream order only; no per-tenant fairness.
+
+| File (Python) | Role |
+|---|---|
+| `lib/docintel-common/docintel_common/messaging.py` | `RedisStreamBus`: `publish` (default `MAXLEN`), `read`, `consume`, `claim_idle` (cursor), `heartbeat`, `delivery_count`, `dead_letter`, `forget_idle_consumers`; `consumer_name` |
+| `services/ingestion-service/src/stream_worker.py` | `StreamWorker` loop; `_handle_message`: one entry, retry or terminal |
+| `services/analytics-service-py/src/stream_consumer.py` | batches `analytics.query` into ClickHouse; acknowledges after the insert |
+| `services/data-loader/src/stream_publisher.py` | publishes `files.available` |
 
 ### Scheduling
 

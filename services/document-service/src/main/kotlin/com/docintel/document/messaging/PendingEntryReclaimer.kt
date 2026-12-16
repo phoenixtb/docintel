@@ -45,8 +45,8 @@ class PendingEntryReclaimer(
 
     /**
      * Create the consumer group, and the stream (MKSTREAM), if they do not exist. A new group
-     * starts at the end of its stream: the streams are not trimmed, and reading one from the
-     * beginning would process its whole history again.
+     * starts at the end of its stream: reading one from the beginning would process again
+     * everything the stream still holds.
      */
     fun ensureGroup(stream: String, group: String) {
         try {

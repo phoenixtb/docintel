@@ -117,3 +117,22 @@ async def test_publish_multiple_messages_are_ordered(publisher):
     assert len(entries) == 3
     filenames = [json.loads(e[1]["payload"])["filename"] for e in entries]
     assert filenames == ["doc_0.txt", "doc_1.txt", "doc_2.txt"]
+
+
+@pytest.mark.asyncio
+async def test_files_available_is_published_with_the_shared_length_bound(publisher, monkeypatch):
+    pub, redis = publisher
+    calls = []
+    real_xadd = redis.xadd
+
+    async def recording_xadd(name, fields, **kwargs):
+        calls.append((name, kwargs))
+        return await real_xadd(name, fields, **kwargs)
+
+    monkeypatch.setattr(redis, "xadd", recording_xadd)
+
+    await pub.publish_file_available({"filename": "a.txt", "tenantId": "t"})
+
+    from docintel_common.messaging import DEFAULT_MAXLEN
+
+    assert calls == [(TOPIC_FILES_AVAILABLE, {"maxlen": DEFAULT_MAXLEN["files.available"], "approximate": True})]
