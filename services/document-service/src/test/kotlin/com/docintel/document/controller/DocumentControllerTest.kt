@@ -59,9 +59,12 @@ class DocumentControllerTest : BaseIntegrationTest() {
 
     @BeforeEach
     fun setUp() {
-        chunkRepository.deleteAll()
-        documentRepository.deleteAll()
-        dataSourceRepository.deleteAll()
+        // One DELETE per table, not a read and a delete per row: an upload of the previous test
+        // may still be queueing its document in the background, and a row it has just changed
+        // would fail the versioned delete.
+        chunkRepository.deleteAllInBatch()
+        documentRepository.deleteAllInBatch()
+        dataSourceRepository.deleteAllInBatch()
 
         coEvery { vectorStoreClient.deleteDocumentVectors(any(), any()) } returns true
         coEvery { vectorStoreClient.deleteTenantVectors(any()) } returns true
@@ -196,18 +199,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
 
     @Test
     fun `DELETE queues deletion, returns 202 and marks the document DELETING`() {
-        // A settled document: an upload would still be running processDocument in the
-        // background, whose PROCESSING update can land after the DELETE (see BACKLOG).
-        val docId = UUID.randomUUID()
-        documentRepository.save(
-            Document(
-                id = docId,
-                tenantId = testTenantId,
-                filename = "settled.txt",
-                filePath = "docs/${"9".repeat(64)}/original.txt",
-                status = ProcessingStatus.COMPLETED,
-            )
-        )
+        // Straight after the upload, while it may still be queueing the document in the
+        // background: whichever of the two lands last, the document stays DELETING.
+        val docId = uploadTestDocument("deleted-at-once.txt")
 
         mockMvc.perform(
             delete("/internal/documents/$docId")
@@ -333,7 +327,10 @@ class DocumentControllerTest : BaseIntegrationTest() {
     }
 
     @Test
-    fun `POST from-path isolates tenants — same hash different tenant returns 201`() {
+    fun `POST from-path refuses a content hash whose document belongs to another tenant`() {
+        // The id is derived from the hash, and the hash from tenant and bytes: two tenants never
+        // share one. A caller that sends another tenant's hash gets a conflict; it used to take
+        // the other tenant's row over.
         val contentHash = "3".repeat(64)
         val body = mapOf(
             "objectPath"  to "docs/$contentHash/original.txt",
@@ -350,15 +347,17 @@ class DocumentControllerTest : BaseIntegrationTest() {
                 .header("X-Tenant-Id", "tenant-alpha")
         ).andExpect(status().isCreated)
 
-        // Same hash, different tenant → different document ID → new record
         mockMvc.perform(
             post("/internal/documents/from-path")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(json)
                 .header("X-Tenant-Id", "tenant-beta")
         )
-            .andExpect(status().isCreated)
-            .andExpect(jsonPath("$.deduplicated").value(false))
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.error.code").value("DOCUMENT_CONFLICT"))
+
+        val owner = documentRepository.findById(DocumentService.uuidFromContentHash(contentHash)).orElseThrow()
+        org.junit.jupiter.api.Assertions.assertEquals("tenant-alpha", owner.tenantId)
     }
 
     // ─── DataSource CRUD ──────────────────────────────────────────────────────
@@ -535,7 +534,7 @@ class DocumentControllerTest : BaseIntegrationTest() {
     fun `POST cleanup jobs returns 409 when another job is active`() {
         // Register the active job directly: a real job on an empty tenant can finish before
         // the second request arrives, which made this assertion racy.
-        val active = CleanupJob(jobId = UUID.randomUUID(), tenantId = testTenantId, filters = CleanupFiltersRequest())
+        val active = CleanupJob(jobId = UUID.randomUUID(), tenantId = testTenantId, filters = CleanupFiltersRequest(), startedAt = java.time.Instant.now())
         check(cleanupJobRegistry.tryRegister(active)) { "another cleanup job is already active" }
         try {
             mockMvc.perform(
@@ -572,7 +571,7 @@ class DocumentControllerTest : BaseIntegrationTest() {
     fun `DELETE cleanup job cancels active job`() {
         // Register the active job directly: a real job on an empty tenant can finish before
         // the cancel request arrives, which made this assertion racy (seen on CI).
-        val active = CleanupJob(jobId = UUID.randomUUID(), tenantId = testTenantId, filters = CleanupFiltersRequest())
+        val active = CleanupJob(jobId = UUID.randomUUID(), tenantId = testTenantId, filters = CleanupFiltersRequest(), startedAt = java.time.Instant.now())
         check(cleanupJobRegistry.tryRegister(active)) { "another cleanup job is already active" }
         try {
             mockMvc.perform(

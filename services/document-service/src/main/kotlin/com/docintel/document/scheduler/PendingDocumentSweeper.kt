@@ -1,72 +1,89 @@
 package com.docintel.document.scheduler
 
-import com.docintel.document.entity.ProcessingStatus
+import com.docintel.document.config.IngestionProperties
 import com.docintel.document.repository.DocumentRepository
 import com.docintel.document.service.DocumentService
 import com.docintel.document.tenant.TenantContextHolder
-import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
-import org.springframework.data.domain.PageRequest
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
-import java.time.Instant
-import java.time.temporal.ChronoUnit
+import org.springframework.transaction.support.TransactionTemplate
+import java.time.Clock
+import java.util.UUID
 
 /**
- * Scheduled job that retries documents stuck in PENDING or PROCESSING state.
- * A document is considered stale if it has been in a non-terminal state for
- * more than [STALE_MINUTES] minutes (e.g. service crashed mid-processing).
+ * Queues documents again whose ingestion went silent: PENDING or PROCESSING and untouched for
+ * [IngestionProperties.staleAfter] (the service stopped between saving and queueing, or the
+ * ingestion worker died). A running ingestion keeps its document fresh through progress events
+ * ([DocumentService.recordIngestionProgress]), so it is not queued a second time.
  *
- * Runs every 5 minutes. Processes at most [BATCH_SIZE] stale documents per sweep.
+ * A document that has been queued [IngestionProperties.maxAttempts] times is failed instead:
+ * one that kills its worker would otherwise be retried for ever.
+ *
+ * Safe with several replicas: a sweep claims its documents with `FOR UPDATE SKIP LOCKED` and
+ * restarts their stale window in the same transaction, so another replica neither waits for
+ * them nor sees them as stuck. Queueing happens after that transaction has committed.
  */
 @Component
 class PendingDocumentSweeper(
     private val documentRepository: DocumentRepository,
     private val documentService: DocumentService,
+    private val properties: IngestionProperties,
+    private val transactions: TransactionTemplate,
+    private val clock: Clock,
 ) {
-
     private val log = LoggerFactory.getLogger(javaClass)
 
-    companion object {
-        private const val STALE_MINUTES = 10L
-        private const val BATCH_SIZE = 20
-    }
+    /** What a sweep needs of a claimed document once the claiming transaction is over. */
+    private data class Stuck(val id: UUID, val tenantId: String, val attempts: Int, val domainHint: String)
 
     @Scheduled(fixedDelay = 5 * 60 * 1_000L, initialDelay = 60_000L)
     fun sweep() {
-        // Use updatedAt (not createdAt) so that a document which was recently touched
-        // (e.g. just set to PROCESSING) is not immediately retried by the next sweep run.
-        val before = Instant.now().minus(STALE_MINUTES, ChronoUnit.MINUTES)
+        val stuck = claim()
+        if (stuck.isEmpty()) return
+        log.info("PendingDocumentSweeper: {} stuck document(s)", stuck.size)
 
-        // Scheduled threads carry no HTTP context — without an admin role RLS hides
-        // every cross-tenant row and the find returns empty. Elevate just for discovery;
-        // the per-doc loop sets the real tenant before reprocessing.
-        val stale = try {
-            TenantContextHolder.setUserRole("platform_admin")
-            documentRepository.findStaleByStatusIn(
-                statuses = listOf(ProcessingStatus.PENDING, ProcessingStatus.PROCESSING),
-                before = before,
-                pageable = PageRequest.of(0, BATCH_SIZE),
-            )
-        } finally {
-            TenantContextHolder.clear()
-        }
-
-        if (stale.isEmpty()) return
-
-        log.info("PendingDocumentSweeper: retrying {} stale document(s)", stale.size)
-        stale.forEach { doc ->
+        stuck.forEach { doc ->
             try {
                 TenantContextHolder.setTenantId(doc.tenantId)
                 TenantContextHolder.setUserRole("platform_admin")
-                val domainHint = doc.metadata["domain_hint"] ?: "auto"
-                runBlocking { documentService.processDocument(doc.id, doc.tenantId, domainHint) }
-                log.info("Sweeper: reprocessed document {} (tenant={})", doc.id, doc.tenantId)
+                if (doc.attempts >= properties.maxAttempts) {
+                    val failed = documentService.markDocumentFailed(
+                        doc.id, doc.tenantId, "Ingestion did not finish after ${doc.attempts} attempts."
+                    )
+                    if (failed) {
+                        log.warn("Sweeper: gave up on document {} (tenant={}) after {} attempts", doc.id, doc.tenantId, doc.attempts)
+                    }
+                } else {
+                    documentService.processDocument(doc.id, doc.tenantId, doc.domainHint)
+                    log.info("Sweeper: queued document {} again (tenant={}, attempt {})", doc.id, doc.tenantId, doc.attempts + 1)
+                }
             } catch (e: Exception) {
-                log.error("Sweeper: failed to reprocess document {}: {}", doc.id, e.message)
+                log.error("Sweeper: failed to handle document {}: {}", doc.id, e.message)
             } finally {
                 TenantContextHolder.clear()
             }
+        }
+    }
+
+    /**
+     * Take up to a batch of stuck documents and restart their stale window. Scheduled threads
+     * carry no request, so row-level security would hide every row: the claim runs as
+     * platform_admin, the work on each document under its own tenant.
+     */
+    private fun claim(): List<Stuck> {
+        TenantContextHolder.setUserRole("platform_admin")
+        try {
+            return transactions.execute {
+                val now = clock.instant()
+                val claimed = documentRepository.claimStale(now.minus(properties.staleAfter), properties.sweepBatchSize)
+                if (claimed.isEmpty()) return@execute emptyList()
+                claimed.forEach { it.updatedAt = now }
+                documentRepository.saveAll(claimed)
+                claimed.map { Stuck(it.id, it.tenantId, it.ingestAttempts, it.metadata["domain_hint"] ?: "auto") }
+            }!!
+        } finally {
+            TenantContextHolder.clear()
         }
     }
 }

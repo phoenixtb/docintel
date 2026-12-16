@@ -17,7 +17,7 @@ class CleanupJob(
     val jobId: UUID,
     val tenantId: String,
     val filters: CleanupFiltersRequest,
-    val startedAt: Instant = Instant.now(),
+    val startedAt: Instant,
 ) {
     val status: AtomicReference<CleanupJobStatus> = AtomicReference(CleanupJobStatus.QUEUED)
     val total: AtomicLong = AtomicLong(0)

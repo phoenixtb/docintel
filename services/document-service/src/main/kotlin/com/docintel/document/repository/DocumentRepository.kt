@@ -6,6 +6,8 @@ import org.springframework.data.domain.Page
 import org.springframework.data.domain.Pageable
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor
+import org.springframework.data.jpa.repository.Lock
+import jakarta.persistence.LockModeType
 import org.springframework.data.jpa.repository.Modifying
 import org.springframework.data.jpa.repository.Query
 import org.springframework.stereotype.Repository
@@ -33,26 +35,96 @@ interface DocumentRepository : JpaRepository<Document, UUID>, JpaSpecificationEx
 
     fun findByIdAndTenantId(id: UUID, tenantId: String): Document?
 
+    /**
+     * The document, with its row locked until the transaction ends. For read-modify-write
+     * (upload over an existing row, marking for deletion): a concurrent guarded update waits,
+     * then re-checks its status condition against what this transaction committed.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT d FROM Document d WHERE d.id = :id AND d.tenantId = :tenantId")
+    fun findForUpdate(id: UUID, tenantId: String): Document?
+
+    /** A page of the tenant's documents not yet being deleted, rows locked (see [findForUpdate]). */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT d FROM Document d WHERE d.tenantId = :tenantId AND d.status <> :excluded ORDER BY d.id")
+    fun findForUpdateByTenantIdAndStatusNot(tenantId: String, excluded: ProcessingStatus, pageable: Pageable): List<Document>
+
+    // ---- Guarded status transitions (domain/DocumentLifecycle) --------------------------------
+    //
+    // Each is one UPDATE whose WHERE clause holds the statuses the move may start from, so the
+    // check and the write cannot be separated by another writer. They return the number of rows
+    // changed: 0 means the document is gone or in a status the move is not allowed from.
+
+    /** Queue for ingestion: counts the attempt and restarts the stale window. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Transactional
+    @Query(
+        "UPDATE Document d SET d.status = com.docintel.document.entity.ProcessingStatus.PROCESSING, " +
+        "d.ingestAttempts = d.ingestAttempts + 1, d.updatedAt = :now, d.version = d.version + 1 " +
+        "WHERE d.id = :id AND d.tenantId = :tenantId AND d.status IN :from"
+    )
+    fun markProcessing(id: UUID, tenantId: String, from: Collection<ProcessingStatus>, now: Instant): Int
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Transactional
+    @Query(
+        "UPDATE Document d SET d.status = com.docintel.document.entity.ProcessingStatus.COMPLETED, " +
+        "d.chunkCount = :chunkCount, d.errorMessage = NULL, d.updatedAt = :now, d.version = d.version + 1 " +
+        "WHERE d.id = :id AND d.tenantId = :tenantId AND d.status IN :from"
+    )
+    fun markCompleted(id: UUID, tenantId: String, chunkCount: Int, from: Collection<ProcessingStatus>, now: Instant): Int
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Transactional
+    @Query(
+        "UPDATE Document d SET d.status = com.docintel.document.entity.ProcessingStatus.FAILED, " +
+        "d.errorMessage = :message, d.updatedAt = :now, d.version = d.version + 1 " +
+        "WHERE d.id = :id AND d.tenantId = :tenantId AND d.status IN :from"
+    )
+    fun markFailed(id: UUID, tenantId: String, message: String?, from: Collection<ProcessingStatus>, now: Instant): Int
+
+    /**
+     * Heartbeat of a running ingestion: restarts the stale window of a PROCESSING document, at
+     * most once per [olderThan] interval so a burst of progress events is one write. Not a
+     * change a concurrent reader has to notice, so the version stays.
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Transactional
+    @Query(
+        "UPDATE Document d SET d.updatedAt = :now " +
+        "WHERE d.id = :id AND d.tenantId = :tenantId " +
+        "AND d.status = com.docintel.document.entity.ProcessingStatus.PROCESSING AND d.updatedAt < :olderThan"
+    )
+    fun touchProcessing(id: UUID, tenantId: String, now: Instant, olderThan: Instant): Int
+
+    /**
+     * Claim unfinished documents nobody has touched since [before] for one sweeper: rows another
+     * transaction holds are skipped, not waited for, so two replicas never take the same one.
+     * The caller restarts their stale window before it commits.
+     */
+    @Query(
+        value = "SELECT * FROM documents WHERE status IN ('PENDING', 'PROCESSING') AND updated_at < :before " +
+            "ORDER BY updated_at LIMIT :limit FOR UPDATE SKIP LOCKED",
+        nativeQuery = true,
+    )
+    fun claimStale(before: Instant, limit: Int): List<Document>
+
     fun countByTenantId(tenantId: String): Long
 
+    /** Remove a document whose deletion has finished; a row that left DELETING stays. */
     @Modifying
     @Transactional
-    @Query("DELETE FROM Document d WHERE d.id = :id AND d.tenantId = :tenantId")
-    fun deleteByIdAndTenantId(id: UUID, tenantId: String): Int
+    @Query(
+        "DELETE FROM Document d WHERE d.id = :id AND d.tenantId = :tenantId " +
+        "AND d.status = com.docintel.document.entity.ProcessingStatus.DELETING"
+    )
+    fun deleteIfDeleting(id: UUID, tenantId: String): Int
 
     /** Dedup check: find an existing document by its content hash within a tenant. */
     fun findByContentHashAndTenantId(contentHash: String, tenantId: String): Document?
 
     /** Find all in-flight documents for a tenant (SSE snapshot on connect). */
     fun findByTenantIdAndStatusIn(tenantId: String, statuses: List<ProcessingStatus>): List<Document>
-
-    /** Find stale documents (not in a terminal or DELETING state) using updatedAt for correctness. */
-    @Query("SELECT d FROM Document d WHERE d.status IN :statuses AND d.updatedAt < :before")
-    fun findStaleByStatusIn(
-        statuses: List<ProcessingStatus>,
-        before: Instant,
-        pageable: Pageable,
-    ): List<Document>
 
     /** All document IDs for a tenant excluding DELETING; used by reconciliation sweeper. */
     @Query("SELECT d.id FROM Document d WHERE d.tenantId = :tenantId AND d.status <> :excludedStatus")

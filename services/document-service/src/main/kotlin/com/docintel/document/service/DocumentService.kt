@@ -1,5 +1,6 @@
 package com.docintel.document.service
 
+import com.docintel.document.domain.DocumentLifecycle
 import com.docintel.document.dto.*
 import com.docintel.document.entity.Chunk
 import com.docintel.document.entity.DataSource
@@ -14,6 +15,7 @@ import com.docintel.document.repository.DataSourceRepository
 import com.docintel.document.repository.DeletionTaskRepository
 import com.docintel.document.repository.DocumentRepository
 import com.docintel.document.sse.DocumentStatusEvent
+import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.data.domain.Page
@@ -22,9 +24,12 @@ import org.springframework.data.domain.Pageable
 import org.springframework.data.domain.Sort
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.web.multipart.MultipartFile
 import java.nio.ByteBuffer
 import java.security.MessageDigest
+import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 
@@ -38,12 +43,20 @@ class DocumentService(
     private val vectorStoreClient: VectorStoreClient,
     private val streamPublisher: DocumentStreamPublisher,
     private val eventPublisher: ApplicationEventPublisher,
+    private val clock: Clock,
+    private val transactions: TransactionTemplate,
 ) {
     private val logger = LoggerFactory.getLogger(DocumentService::class.java)
 
     companion object {
         /** Maximum IDs fetched in a single cleanup snapshot. Protects memory on huge tenants. */
         const val MAX_SNAPSHOT_IDS = 10_000
+
+        /** Documents marked per query when a whole tenant is deleted. */
+        const val DELETE_ALL_PAGE_SIZE = 200
+
+        /** A running ingestion's stale window is restarted at most this often. */
+        val HEARTBEAT_INTERVAL: Duration = Duration.ofSeconds(30)
 
         /**
          * Derive a deterministic UUID and full content hash from SHA-256(tenantId + fileBytes).
@@ -89,8 +102,8 @@ class DocumentService(
      * Dedup semantics on content_hash collision:
      *  - COMPLETED  → return existing (second value = true = deduplicated)
      *  - PROCESSING → return in-flight record (deduplicated)
-     *  - FAILED     → re-upload (idempotent object-store PUT) + return freshly saved record
      *  - PENDING    → return existing (sweeper will re-trigger)
+     *  - FAILED, DELETING → the upload starts the document over (see [register])
      */
     @Transactional
     fun uploadDocument(
@@ -101,46 +114,30 @@ class DocumentService(
         val fileBytes = file.bytes
         val (documentId, contentHash) = computeContentId(tenantId, fileBytes)
 
-        val existing = documentRepository.findByIdAndTenantId(documentId, tenantId)
-        if (existing != null) {
-            when (existing.status) {
-                ProcessingStatus.COMPLETED, ProcessingStatus.PROCESSING, ProcessingStatus.PENDING -> {
-                    logger.info(
-                        "Dedup hit ({}): document_id={} tenant={}",
-                        existing.status, documentId, tenantId
-                    )
-                    return Pair(existing.toResponse(), true)
-                }
-                ProcessingStatus.FAILED, ProcessingStatus.DELETING -> {
-                    // DELETING: a prior delete is in progress; treat as gone and allow re-upload.
-                    // CRITICAL: void the queued DeletionTask first — the id is deterministic
-                    // (content hash), so the re-saved document reuses it, and a stale task
-                    // executing later would destroy the new document's vectors and rows.
-                    cancelQueuedDeletion(existing.status, documentId, tenantId)
-                    logger.info("Re-processing {} document: document_id={} tenant={}", existing.status, documentId, tenantId)
-                    // Fall through to re-upload and re-save below.
-                }
-            }
+        val existing = documentRepository.findForUpdate(documentId, tenantId)
+        if (existing != null && !DocumentLifecycle.canMove(existing.status, ProcessingStatus.PENDING)) {
+            logger.info("Dedup hit ({}): document_id={} tenant={}", existing.status, documentId, tenantId)
+            return Pair(existing.toResponse(), true)
         }
 
         // Object-store PUT is idempotent for content-addressable keys.
         val filePath = storageService.storeFile(file, tenantId, contentHash)
         val safeFilename = java.nio.file.Paths.get(file.originalFilename ?: "unknown").fileName.toString()
 
-        val document = Document(
-            id = documentId,
-            tenantId = tenantId,
-            filename = safeFilename,
-            contentType = file.contentType,
-            fileSize = file.size,
-            filePath = filePath,
-            status = ProcessingStatus.PENDING,
-            metadata = metadata,
-            contentHash = contentHash,
-            dataSourceId = null
+        val saved = register(
+            existing,
+            NewDocument(
+                id = documentId,
+                tenantId = tenantId,
+                filename = safeFilename,
+                contentType = file.contentType,
+                fileSize = file.size,
+                filePath = filePath,
+                metadata = metadata,
+                contentHash = contentHash,
+                dataSourceId = null,
+            ),
         )
-
-        val saved = documentRepository.save(document)
         eventPublisher.publishEvent(DocumentStatusEvent(
             documentId = saved.id.toString(),
             tenantId   = tenantId,
@@ -149,6 +146,68 @@ class DocumentService(
             filename   = safeFilename,
         ))
         return Pair(saved.toResponse(), false)
+    }
+
+    /** What an upload knows about the document it registers. */
+    private data class NewDocument(
+        val id: UUID,
+        val tenantId: String,
+        val filename: String,
+        val contentType: String?,
+        val fileSize: Long,
+        val filePath: String,
+        val metadata: Map<String, String>,
+        val contentHash: String,
+        val dataSourceId: UUID?,
+    )
+
+    /**
+     * Save an uploaded document as PENDING: a new row, or the [existing] one started over.
+     *
+     * The id is the content hash, so uploading the same bytes again finds the same row. Starting
+     * over is allowed from FAILED and DELETING only (the caller checked, holding the row lock),
+     * and changes the loaded row in place: a second instance with the same id would carry no
+     * version and overwrite whatever happened to the row since it was read.
+     */
+    private fun register(existing: Document?, upload: NewDocument): Document {
+        val now = clock.instant()
+        if (existing == null) {
+            return documentRepository.save(
+                Document(
+                    id = upload.id,
+                    tenantId = upload.tenantId,
+                    filename = upload.filename,
+                    contentType = upload.contentType,
+                    fileSize = upload.fileSize,
+                    filePath = upload.filePath,
+                    status = ProcessingStatus.PENDING,
+                    metadata = upload.metadata,
+                    contentHash = upload.contentHash,
+                    dataSourceId = upload.dataSourceId,
+                    createdAt = now,
+                    updatedAt = now,
+                )
+            )
+        }
+
+        // DELETING: a deletion is queued for this id. Void it first, or it would later destroy
+        // the vectors and rows of the document this upload brings back.
+        cancelQueuedDeletion(existing.status, upload.id, upload.tenantId)
+        logger.info("Re-processing {} document: document_id={} tenant={}", existing.status, upload.id, upload.tenantId)
+        existing.apply {
+            filename = upload.filename
+            contentType = upload.contentType
+            fileSize = upload.fileSize
+            filePath = upload.filePath
+            metadata = upload.metadata
+            dataSourceId = upload.dataSourceId
+            status = ProcessingStatus.PENDING
+            chunkCount = 0
+            errorMessage = null
+            ingestAttempts = 0
+            updatedAt = now
+        }
+        return documentRepository.save(existing)
     }
 
     /**
@@ -171,45 +230,31 @@ class DocumentService(
      *
      * Called internally by data-loader after it has uploaded file bytes. The document_id
      * is derived from content_hash (same algorithm as uploadDocument) so dedup is automatic.
-     *
-     * Requires internal service token (enforced at gateway / GatewayAuthFilter level).
      */
     @Transactional
     fun registerFromPath(request: FromPathRequest, tenantId: String): Pair<DocumentResponse, Boolean> {
         val documentId = uuidFromContentHash(request.contentHash)
 
-        val existing = documentRepository.findByIdAndTenantId(documentId, tenantId)
-        if (existing != null) {
-            when (existing.status) {
-                ProcessingStatus.COMPLETED, ProcessingStatus.PROCESSING, ProcessingStatus.PENDING -> {
-                    logger.info(
-                        "Dedup hit ({}) from-path: document_id={} tenant={}",
-                        existing.status, documentId, tenantId
-                    )
-                    return Pair(existing.toResponse(), true)
-                }
-                ProcessingStatus.FAILED, ProcessingStatus.DELETING -> {
-                    // Same stale-DeletionTask hazard as uploadDocument — void it first.
-                    cancelQueuedDeletion(existing.status, documentId, tenantId)
-                    logger.info("Re-processing {} document from-path: document_id={} tenant={}", existing.status, documentId, tenantId)
-                }
-            }
+        val existing = documentRepository.findForUpdate(documentId, tenantId)
+        if (existing != null && !DocumentLifecycle.canMove(existing.status, ProcessingStatus.PENDING)) {
+            logger.info("Dedup hit ({}) from-path: document_id={} tenant={}", existing.status, documentId, tenantId)
+            return Pair(existing.toResponse(), true)
         }
 
-        val document = Document(
-            id = documentId,
-            tenantId = tenantId,
-            filename = request.filename,
-            contentType = request.contentType,
-            fileSize = request.fileSize,
-            filePath = request.objectPath,
-            status = ProcessingStatus.PENDING,
-            metadata = request.metadata,
-            contentHash = request.contentHash,
-            dataSourceId = request.dataSourceId
+        val saved = register(
+            existing,
+            NewDocument(
+                id = documentId,
+                tenantId = tenantId,
+                filename = request.filename,
+                contentType = request.contentType,
+                fileSize = request.fileSize,
+                filePath = request.objectPath,
+                metadata = request.metadata,
+                contentHash = request.contentHash,
+                dataSourceId = request.dataSourceId,
+            ),
         )
-
-        val saved = documentRepository.save(document)
         return Pair(saved.toResponse(), false)
     }
 
@@ -228,7 +273,12 @@ class DocumentService(
         val doc = fetchDocumentForIngestion(documentId, tenantId)
             ?: throw IllegalArgumentException("Document not found: $documentId")
 
-        markDocumentProcessing(documentId, tenantId)
+        if (!markDocumentProcessing(documentId, tenantId)) {
+            // Deleted, finished or failed since it was read: nothing to ingest.
+            val current = fetchDocumentForIngestion(documentId, tenantId)?.status ?: ProcessingStatus.DELETING
+            logger.info("Not queued for ingestion, document is {}: document_id={} tenant={}", current, documentId, tenantId)
+            return ProcessingResult(documentId = documentId, chunkCount = 0, status = current)
+        }
 
         return try {
             streamPublisher.publishDocumentReady(
@@ -259,50 +309,74 @@ class DocumentService(
     fun fetchDocumentForIngestion(documentId: UUID, tenantId: String): Document? =
         documentRepository.findByIdAndTenantId(documentId, tenantId)
 
+    // ---- Status transitions -------------------------------------------------------------------
+    //
+    // Each returns whether the document moved. It does not when the document is gone or in a
+    // status the move may not start from (domain/DocumentLifecycle): the late writer loses, the
+    // row and the event stream stay as they were.
+
+    /** PENDING or PROCESSING → PROCESSING: queued for ingestion, one more attempt counted. */
     @Transactional
-    fun markDocumentProcessing(documentId: UUID, tenantId: String) {
-        val doc = documentRepository.findByIdAndTenantId(documentId, tenantId) ?: return
-        doc.status = ProcessingStatus.PROCESSING
-        documentRepository.save(doc)
-        eventPublisher.publishEvent(DocumentStatusEvent(
-            documentId = documentId.toString(),
-            tenantId   = tenantId,
-            status     = "PROCESSING",
-            stage      = "Processing",
-            filename   = doc.filename,
-        ))
+    fun markDocumentProcessing(documentId: UUID, tenantId: String): Boolean {
+        val moved = documentRepository.markProcessing(
+            documentId, tenantId, DocumentLifecycle.allowedFrom(ProcessingStatus.PROCESSING), clock.instant()
+        ) == 1
+        return announce(moved, documentId, tenantId, ProcessingStatus.PROCESSING, "Processing")
     }
 
+    /** PROCESSING → COMPLETED. An `ingestion.complete` for a deleted document changes nothing. */
     @Transactional
-    fun markDocumentCompleted(documentId: UUID, tenantId: String, chunkCount: Int) {
-        val doc = documentRepository.findByIdAndTenantId(documentId, tenantId) ?: return
-        doc.status = ProcessingStatus.COMPLETED
-        doc.chunkCount = chunkCount
-        documentRepository.save(doc)
-        eventPublisher.publishEvent(DocumentStatusEvent(
-            documentId = documentId.toString(),
-            tenantId   = tenantId,
-            status     = "COMPLETED",
-            stage      = "Indexed",
-            filename   = doc.filename,
-            chunkCount = chunkCount,
-        ))
+    fun markDocumentCompleted(documentId: UUID, tenantId: String, chunkCount: Int): Boolean {
+        val moved = documentRepository.markCompleted(
+            documentId, tenantId, chunkCount, DocumentLifecycle.allowedFrom(ProcessingStatus.COMPLETED), clock.instant()
+        ) == 1
+        return announce(moved, documentId, tenantId, ProcessingStatus.COMPLETED, "Indexed", chunkCount = chunkCount)
     }
 
+    /** PENDING or PROCESSING → FAILED. */
     @Transactional
-    fun markDocumentFailed(documentId: UUID, tenantId: String, message: String?) {
-        val doc = documentRepository.findByIdAndTenantId(documentId, tenantId) ?: return
-        doc.status = ProcessingStatus.FAILED
-        doc.errorMessage = message
-        documentRepository.save(doc)
+    fun markDocumentFailed(documentId: UUID, tenantId: String, message: String?): Boolean {
+        val moved = documentRepository.markFailed(
+            documentId, tenantId, message, DocumentLifecycle.allowedFrom(ProcessingStatus.FAILED), clock.instant()
+        ) == 1
+        return announce(moved, documentId, tenantId, ProcessingStatus.FAILED, "Failed", errorMessage = message)
+    }
+
+    /** Tell the tenant's event stream about a move that happened; log one that did not. */
+    private fun announce(
+        moved: Boolean,
+        documentId: UUID,
+        tenantId: String,
+        status: ProcessingStatus,
+        stage: String,
+        chunkCount: Int = 0,
+        errorMessage: String? = null,
+    ): Boolean {
+        if (!moved) {
+            logger.debug("Document {} (tenant={}) not moved to {}: gone or not in a status to move from", documentId, tenantId, status)
+            return false
+        }
+        val filename = documentRepository.findByIdAndTenantId(documentId, tenantId)?.filename.orEmpty()
         eventPublisher.publishEvent(DocumentStatusEvent(
             documentId   = documentId.toString(),
             tenantId     = tenantId,
-            status       = "FAILED",
-            stage        = "Failed",
-            filename     = doc.filename,
-            errorMessage = message,
+            status       = status.name,
+            stage        = stage,
+            filename     = filename,
+            chunkCount   = chunkCount,
+            errorMessage = errorMessage,
         ))
+        return true
+    }
+
+    /**
+     * A sign of life from a running ingestion: restarts the stale window so the sweeper does not
+     * queue the document a second time while it is still being worked on.
+     */
+    @Transactional
+    fun recordIngestionProgress(documentId: UUID, tenantId: String) {
+        val now = clock.instant()
+        documentRepository.touchProcessing(documentId, tenantId, now, now.minus(HEARTBEAT_INTERVAL))
     }
 
     @Transactional(readOnly = true)
@@ -347,12 +421,14 @@ class DocumentService(
      */
     @Transactional
     fun markForDeletion(id: UUID, tenantId: String): Boolean {
-        val doc = documentRepository.findByIdAndTenantId(id, tenantId) ?: return false
-        if (doc.status == ProcessingStatus.DELETING) return true  // already queued
+        val doc = documentRepository.findForUpdate(id, tenantId) ?: return false
+        if (!DocumentLifecycle.canMove(doc.status, ProcessingStatus.DELETING)) return true  // already queued
+        val now = clock.instant()
         doc.status = ProcessingStatus.DELETING
+        doc.updatedAt = now
         documentRepository.save(doc)
         deletionTaskRepository.save(
-            DeletionTask(tenantId = tenantId, documentId = id, filePath = doc.filePath)
+            DeletionTask(tenantId = tenantId, documentId = id, filePath = doc.filePath, createdAt = now)
         )
         logger.info("Document {} (tenant={}) queued for deletion", id, tenantId)
         return true
@@ -361,16 +437,6 @@ class DocumentService(
     @Transactional(readOnly = true)
     fun documentExistsForTenant(id: UUID, tenantId: String): Boolean =
         documentRepository.findByIdAndTenantId(id, tenantId) != null
-
-    /**
-     * Directly delete document records from PG (called by [DeletionTaskWorker] after
-     * Qdrant + the object store have been cleaned up). Each repository call has its own
-     * [Transactional] and is idempotent — safe to retry.
-     */
-    fun deleteDocumentRecords(id: UUID, tenantId: String) {
-        chunkRepository.deleteByDocumentId(id)
-        documentRepository.deleteByIdAndTenantId(id, tenantId)
-    }
 
     fun getDocumentChunks(documentId: UUID, tenantId: String): List<ChunkResponse> {
         documentRepository.findByIdAndTenantId(documentId, tenantId)
@@ -387,40 +453,51 @@ class DocumentService(
      * document DELETING and inserts a [DeletionTask] with [DeletionTask.qdrantDone]
      * set based on whether the Qdrant collection drop succeeded.
      * [DeletionTaskWorker] then handles per-document object-store cleanup and PG removal.
+     *
+     * Not a suspending function on purpose: the tenant of the request lives in a thread-local
+     * that the datasource reads for row-level security. After a suspension the work resumed on
+     * another thread without it, matched no row and marked nothing, with the vectors already
+     * gone. The remote call blocks this thread instead, and is over before the transaction
+     * that marks the rows starts.
      */
-    suspend fun deleteAllDocuments(tenantId: String): Int {
+    fun deleteAllDocuments(tenantId: String): Int {
         val qdrantDone = try {
-            vectorStoreClient.deleteTenantVectors(tenantId)
+            runBlocking { vectorStoreClient.deleteTenantVectors(tenantId) }
         } catch (e: Exception) {
             logger.warn("Failed to delete Qdrant collection for tenant {}: {}", tenantId, e.message)
             false
         }
-        val count = markAllDocumentsForDeletion(tenantId, qdrantAlreadyDeleted = qdrantDone)
+        // Through the template, not @Transactional: a call from inside this class bypasses the
+        // proxy, and the locking read below needs a transaction.
+        val count = transactions.execute { markAllDocumentsForDeletion(tenantId, qdrantAlreadyDeleted = qdrantDone) }!!
         logger.info("Queued {} documents for deletion for tenant={} (qdrantCollectionDropped={})", count, tenantId, qdrantDone)
         return count
     }
 
-    @Transactional
-    fun markAllDocumentsForDeletion(tenantId: String, qdrantAlreadyDeleted: Boolean = false): Int {
+    /** Runs in the caller's transaction: the rows it reads stay locked until that commits. */
+    private fun markAllDocumentsForDeletion(tenantId: String, qdrantAlreadyDeleted: Boolean): Int {
         var total = 0
+        val now = clock.instant()
         while (true) {
-            val page = documentRepository.findByTenantIdAndStatusNot(
-                tenantId, ProcessingStatus.DELETING, PageRequest.of(0, 200)
+            // Always the first page: the rows of the previous one are DELETING and no longer match.
+            val page = documentRepository.findForUpdateByTenantIdAndStatusNot(
+                tenantId, ProcessingStatus.DELETING, PageRequest.of(0, DELETE_ALL_PAGE_SIZE)
             )
-            if (page.content.isEmpty()) break
-            val tasks = page.content.map { doc ->
+            if (page.isEmpty()) break
+            val tasks = page.map { doc ->
                 doc.status = ProcessingStatus.DELETING
+                doc.updatedAt = now
                 DeletionTask(
                     tenantId = tenantId,
                     documentId = doc.id,
                     filePath = doc.filePath,
                     qdrantDone = qdrantAlreadyDeleted,
+                    createdAt = now,
                 )
             }
-            documentRepository.saveAll(page.content)
+            documentRepository.saveAllAndFlush(page)
             deletionTaskRepository.saveAll(tasks)
-            total += page.content.size
-            if (!page.hasNext()) break
+            total += page.size
         }
         return total
     }
@@ -474,6 +551,7 @@ class DocumentService(
 
         chunkRepository.deleteByDocumentId(documentId)
 
+        val now = clock.instant()
         val entities = requests.map { req ->
             Chunk(
                 id          = req.chunkId,
@@ -485,6 +563,7 @@ class DocumentService(
                 endChar     = req.endChar,
                 tokenCount  = req.tokenCount,
                 metadata    = req.metadata,
+                createdAt   = now,
             )
         }
         chunkRepository.saveAll(entities)
@@ -518,6 +597,7 @@ class DocumentService(
             chunkRepository.deleteByDocumentId(documentId)
         }
 
+        val now = clock.instant()
         val entities = requests.map { req ->
             Chunk(
                 id          = req.chunkId,
@@ -529,6 +609,7 @@ class DocumentService(
                 endChar     = req.endChar,
                 tokenCount  = req.tokenCount,
                 metadata    = req.metadata,
+                createdAt   = now,
             )
         }
         chunkRepository.saveAll(entities)
@@ -549,7 +630,8 @@ class DocumentService(
             tenantId = tenantId,
             sourceType = request.sourceType,
             sourceConfig = request.sourceConfig,
-            status = DataSourceStatus.LOADING
+            status = DataSourceStatus.LOADING,
+            createdAt = clock.instant(),
         )
         return dataSourceRepository.save(dataSource).toResponse()
     }
@@ -560,7 +642,7 @@ class DocumentService(
             ?: throw IllegalArgumentException("DataSource not found: $id")
         dataSource.status = DataSourceStatus.COMPLETED
         dataSource.documentCount = documentCount
-        dataSource.completedAt = Instant.now()
+        dataSource.completedAt = clock.instant()
         return dataSourceRepository.save(dataSource).toResponse()
     }
 
@@ -569,7 +651,7 @@ class DocumentService(
         val dataSource = dataSourceRepository.findByIdAndTenantId(id, tenantId)
             ?: throw IllegalArgumentException("DataSource not found: $id")
         dataSource.status = DataSourceStatus.FAILED
-        dataSource.completedAt = Instant.now()
+        dataSource.completedAt = clock.instant()
         return dataSourceRepository.save(dataSource).toResponse()
     }
 

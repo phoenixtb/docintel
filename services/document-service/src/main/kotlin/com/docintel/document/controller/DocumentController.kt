@@ -220,7 +220,7 @@ class DocumentController(
     }
 
     @DeleteMapping("/all")
-    suspend fun deleteAllDocuments(
+    fun deleteAllDocuments(
         @RequestHeader("X-Tenant-Id") tenantId: String
     ): ResponseEntity<Map<String, Any>> {
         val count = documentService.deleteAllDocuments(tenantId)

@@ -3,6 +3,10 @@ package com.docintel.document.messaging
 import com.docintel.document.sse.DocumentStatusEvent
 import com.docintel.document.sse.ProgressPayload
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.docintel.document.service.DocumentService
+import com.docintel.document.tenant.TenantContext
+import com.docintel.document.tenant.TenantContextHolder
+import java.util.UUID
 import org.slf4j.LoggerFactory
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.data.redis.connection.stream.MapRecord
@@ -23,6 +27,7 @@ import org.springframework.stereotype.Component
 @Component
 class DocumentProgressConsumer(
     private val eventPublisher: ApplicationEventPublisher,
+    private val documentService: DocumentService,
     private val redisTemplate: StringRedisTemplate,
     private val objectMapper: ObjectMapper,
 ) : StreamListener<String, MapRecord<String, String, String>> {
@@ -55,6 +60,8 @@ class DocumentProgressConsumer(
                 return
             }
 
+            recordHeartbeat(documentId, tenantId)
+
             eventPublisher.publishEvent(
                 DocumentStatusEvent(
                     documentId = documentId,
@@ -74,6 +81,21 @@ class DocumentProgressConsumer(
         }
 
         ack(message)
+    }
+
+    /**
+     * Progress is a sign of life: it keeps the sweeper from queueing a long ingestion a second
+     * time. A failure here must not cost the tenant its progress event.
+     */
+    private fun recordHeartbeat(documentId: String, tenantId: String) {
+        try {
+            TenantContextHolder.set(TenantContext(tenantId = tenantId, userRole = "tenant_user", userId = ""))
+            documentService.recordIngestionProgress(UUID.fromString(documentId), tenantId)
+        } catch (e: Exception) {
+            logger.warn("Could not record ingestion progress for document {}: {}", documentId, e.message)
+        } finally {
+            TenantContextHolder.clear()
+        }
     }
 
     private fun ack(message: MapRecord<String, String, String>) {

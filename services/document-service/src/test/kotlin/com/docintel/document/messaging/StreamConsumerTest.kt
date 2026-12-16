@@ -198,7 +198,7 @@ class StreamConsumerTest {
         )
         val message = mockMessage(StreamTopics.INGESTION_COMPLETE, event)
 
-        every { documentService.markDocumentCompleted(docId, "tenant-a", 15) } just Runs
+        every { documentService.markDocumentCompleted(docId, "tenant-a", 15) } returns true
 
         ingestionConsumer.onMessage(message)
 
@@ -219,7 +219,7 @@ class StreamConsumerTest {
         )
         val message = mockMessage(StreamTopics.INGESTION_COMPLETE, event)
 
-        every { documentService.markDocumentFailed(docId, "tenant-b", "pipeline error") } just Runs
+        every { documentService.markDocumentFailed(docId, "tenant-b", "pipeline error") } returns true
 
         ingestionConsumer.onMessage(message)
 

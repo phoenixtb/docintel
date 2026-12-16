@@ -46,7 +46,7 @@ class TenantIdentityTest : BaseIntegrationTest() {
     @AfterEach
     fun tearDown() {
         TenantContextHolder.clear()
-        documentRepository.deleteAll()
+        documentRepository.deleteAllInBatch()
         jdbcTemplate.update("DELETE FROM documents.documents WHERE filename LIKE 'rls-%'")
     }
 
@@ -175,6 +175,8 @@ class TenantIdentityTest : BaseIntegrationTest() {
         status = ProcessingStatus.COMPLETED,
         chunkCount = 0,
         metadata = mutableMapOf(),
+        createdAt = java.time.Instant.now(),
+        updatedAt = java.time.Instant.now(),
     )
 
     private companion object {

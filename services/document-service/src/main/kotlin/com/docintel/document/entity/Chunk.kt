@@ -38,5 +38,5 @@ data class Chunk(
     val metadata: Map<String, Any> = emptyMap(),
 
     @Column(name = "created_at")
-    val createdAt: Instant = Instant.now()
+    val createdAt: Instant,
 )

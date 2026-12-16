@@ -16,6 +16,13 @@ spring:
   flyway:
     enabled: false
 
+  task:
+    scheduling:
+      pool:
+        # The deletion worker, both sweepers, the stream watchdog and the SSE heartbeat each
+        # get a thread: a long nightly reconciliation no longer delays deletions.
+        size: 4
+
   jpa:
     hibernate:
       ddl-auto: update
@@ -32,6 +39,13 @@ server:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+
+docintel:
+  ingestion:
+    # An unfinished document untouched this long is queued again; progress events restart it.
+    stale-after: ${INGESTION_STALE_AFTER:10m}
+    # Times a document is queued before the sweeper fails it.
+    max-attempts: ${INGESTION_MAX_ATTEMPTS:3}
 
 messaging:
   streams:
