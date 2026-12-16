@@ -237,6 +237,17 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   wrap the key in `Secret.from_token`.
 - **qdrant-client warns "Api key is used with an insecure connection".** True and expected: the
   compose network is plain HTTP. Python shows it once per place a client is built, per process.
+- **`redis-cli` exits 0 when authentication fails.** The Redis healthcheck used to pass a
+  variable the container did not have and was healthy whatever happened. It now takes the
+  password from `REDISCLI_AUTH` and greps for `PONG`.
+- **Traefik and a container on two networks.** The Zitadel proxy asks Docker for the address of
+  zitadel-api and zitadel-login; on two networks it may pick one it is not on. Both stay on
+  `identity` only, so no network name is configured (a name would have to carry the compose
+  project prefix).
+- **`host.docker.internal` reaches every loopback-published port from any container** on Docker
+  Desktop and OrbStack: the compose networks do not stop a container that goes through the host.
+- **"Name does not resolve" between two compose services** means they share no network: see the
+  network table in [mechanisms](mechanisms.md) and `tests/scripts/test_compose_networks.py`.
 - **Compose secrets from the environment need Docker Compose 2.23.1 or newer.** The
   `qdrant_api_key` secret uses `environment:`; an older Compose rejects the whole file.
 - **A sensitive tofu variable hides provisioner output.** The `infra` stack's curl calls run with
@@ -252,6 +263,8 @@ Runbook:
 | Back up the object store | `./scripts/backup.sh` → `backups/<ts>/object-store.tar.gz` |
 | Restore it | stop `object-store`; `docker run --rm -v <volume>:/data -v <dir>:/backup:ro debian:13-slim tar --xattrs --xattrs-include='user.*' -xzf /backup/object-store.tar.gz -C /data`; start it |
 | Rotate object-store keys | change both keys in `.env`; `docker compose up -d` recreates the gateway and every client |
+| `stop.sh`, `logs.sh` or `docker compose` refuse with "required variable … is missing a value" after an upgrade | a new required secret is not in `.env` yet: run setup once (it generates or backfills it and changes nothing else), then repeat the command |
+| Tidy up after upgrading from the single-network layout | `docker network rm docintel_docintel-network` once `start.sh` has recreated the containers; Langfuse's old queue keys (`bull:*`) stay in the shared Redis until deleted or until `cleanup.sh --data` |
 | Rotate the Qdrant API key | empty `QDRANT_API_KEY=` in `.env`, run `./scripts/setup.sh` (or `setup-lmforge.sh`), then `./scripts/start.sh`, which recreates Qdrant and its four client services, and `docker compose up -d --force-recreate prometheus`: compose does not see a changed secret file as a change to Prometheus, which would keep scraping with the old key (401). Qdrant stores no copy of the key, so no data changes |
 | Upgrade an installation from before Qdrant had a key | run setup once: it generates the key into `.env`; `start.sh` and `docker compose` refuse to run until it is there |
 | Call Qdrant by hand | `PROJECT_DIR=$PWD bash -c 'source scripts/lib/qdrant.sh; qdrant_curl -s http://localhost:6333/collections'` keeps the key off the command line; the dashboard asks for the same key |

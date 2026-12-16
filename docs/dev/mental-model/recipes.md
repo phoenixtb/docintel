@@ -67,6 +67,12 @@ breaker (`localhost:<port>`). A test that needs a dependency down overrides its 
 `registerProperties` (`UpstreamFailureAttributionTest`). Examples: `GatewayIntegrationTest`,
 `UpstreamResilienceTest`, `JwtValidationTest`.
 
+**Add a compose service:** give it `networks:` with only the groups it talks to (table in
+[mechanisms](mechanisms.md), Config and secrets), a memory limit, and add it to `MEMBERS` in
+`tests/scripts/test_compose_networks.py`; that file fails when a host named in the service's
+environment is not on a shared network. A new published port binds to `DATA_PLANE_BIND`
+(`test_compose_exposure.py`). Example: `langfuse-redis` in `docker-compose.yml`.
+
 **Call Qdrant from a new place:** never build a client without the key. Kotlin: inject
 `QdrantProperties` and use `restTemplate()` (example: `QdrantRestClient` in document-service).
 rag-service: `create_qdrant_client(settings)` or `create_document_store` from `src/stores.py`.

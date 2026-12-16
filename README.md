@@ -192,6 +192,10 @@ someone deciding whether to reuse this code:
   instance role (`IAM_ORG_MANAGER`) can change any user's credentials and roles in every
   organisation, so a leak of its token compromises every organisation of the instance
   ([contract](docs/contracts/admin-authorisation.md#identity-provider-accounts)).
+- **The compose networks are not a security boundary.** Services are grouped into networks, but
+  Zitadel and Langfuse connect to PostgreSQL as its superuser, Langfuse holds the object store's
+  root keys and shares a ClickHouse user with analytics, and on Docker Desktop or OrbStack any
+  container reaches the loopback-published development ports through the host.
 - **One Qdrant key opens every tenant's vectors.** All four services that call Qdrant, and the
   scripts, share one API key with full access; which tenant's collection a call touches is decided
   by the calling service. The key travels over plain HTTP inside the compose network.

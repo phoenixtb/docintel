@@ -154,6 +154,9 @@ jobs:
       - name: Compose exposure tests (published ports, required secrets)
         run: uv run --no-project --with pytest --with pyyaml pytest -v tests/scripts/test_compose_exposure.py
 
+      - name: Compose network membership
+        run: uv run --no-project --with pytest --with pyyaml pytest -v tests/scripts/test_compose_networks.py
+
       - name: Qdrant API key wiring (compose, Prometheus, tofu, scripts)
         run: uv run --no-project --with pytest --with pyyaml pytest -v tests/scripts/test_qdrant_api_key.py
 

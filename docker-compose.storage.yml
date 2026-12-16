@@ -37,6 +37,13 @@ volumes:
       o: bind
       device: ${DOCINTEL_DATA_DIR}/redis
 
+  langfuse-redis-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${DOCINTEL_DATA_DIR}/langfuse-redis
+
   object-store-data:
     driver: local
     driver_opts:

@@ -77,6 +77,13 @@ env_value() {
     [ "$(grep -c '^QDRANT_API_KEY=' "$PROJECT_DIR/.env")" -eq 1 ]
 }
 
+@test "a fresh setup gives Langfuse's Redis a password of its own" {
+    setup_common_env > /dev/null
+    local password; password=$(env_value LANGFUSE_REDIS_PASSWORD)
+    [[ "$password" =~ ^[0-9a-f]{64}$ ]]
+    [ "$password" != "$(env_value REDIS_PASSWORD)" ]
+}
+
 @test "an .env from before a key existed is backfilled and keeps its own values" {
     printf 'POSTGRES_PASSWORD=mine\nZITADEL_MASTERKEY=0123456789abcdef0123456789abcdef\n' > "$PROJECT_DIR/.env"
 
