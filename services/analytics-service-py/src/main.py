@@ -14,8 +14,9 @@ Endpoints:
 
 Auth: every route on `api` (all but /health and /metrics) requires a valid
 X-Internal-Service-Token (gateway- or service-style HMAC, verified with
-docintel_common.internal_auth). Events are recorded under the X-Tenant-Id the
-token covers, never under a tenant named in the body.
+docintel_common.internal_auth) and a tenant. Events are recorded under the
+X-Tenant-Id and X-User-Id the token covers, never under a tenant or user named
+in the body.
 """
 
 import asyncio
@@ -28,8 +29,8 @@ from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from prometheus_fastapi_instrumentator import Instrumentator
 
-from docintel_common.errors import install_error_handlers
-from docintel_common.internal_auth import verify_request_token
+from docintel_common.errors import ApiError, install_error_handlers
+from docintel_common.internal_auth import VerifiedCaller, verify_caller
 
 from .config import Settings, get_settings
 from .db import ensure_schema, get_client
@@ -99,6 +100,10 @@ def _settings() -> Settings:
 # Internal auth
 # =============================================================================
 
+TENANT_IDENTITY_MISSING = "TENANT_IDENTITY_MISSING"
+USER_IDENTITY_MISSING = "USER_IDENTITY_MISSING"
+
+
 def require_internal_token(
     x_internal_service_token: Annotated[
         str | None, Header(alias="X-Internal-Service-Token")
@@ -106,25 +111,29 @@ def require_internal_token(
     x_request_id: Annotated[str | None, Header(alias="X-Request-Id")] = None,
     x_tenant_id: Annotated[str | None, Header(alias="X-Tenant-Id")] = None,
     x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
-) -> None:
+) -> VerifiedCaller:
     """
-    Verify X-Internal-Service-Token before trusting any X-* header.
+    Verify X-Internal-Service-Token before trusting any X-* header, and refuse a
+    verified request that names no tenant (403 TENANT_IDENTITY_MISSING).
 
     Accepts the gateway form HMAC("{requestId}:{tenantId}:{userId}") and the
-    service form HMAC(":{tenantId}:"), as document-service and admin-service do.
+    service form HMAC(":{tenantId}:"), as document-service and admin-service do,
+    and returns which one matched (docintel_common.internal_auth.verify_caller):
+    only a gateway caller carries a signed user id.
     """
     secret = _settings().internal_gateway_secret
     if not secret:
         logger.error("INTERNAL_GATEWAY_SECRET is not set; rejecting all requests.")
         raise HTTPException(status_code=403, detail="Service misconfiguration.")
 
-    if not verify_request_token(
+    caller = verify_caller(
         token=x_internal_service_token or "",
         request_id=x_request_id or "",
         tenant_id=x_tenant_id or "",
         user_id=x_user_id or "",
         secret=secret,
-    ):
+    )
+    if caller is None:
         logger.warning(
             "Invalid X-Internal-Service-Token — request may have bypassed the gateway "
             "(request_id=%s, tenant=%s, user=%s)",
@@ -139,18 +148,12 @@ def require_internal_token(
                 "All requests must pass through the API Gateway."
             ),
         )
+    if not caller.tenant_id:
+        raise ApiError(403, TENANT_IDENTITY_MISSING, "No tenant in the request identity.")
+    return caller
 
 
-def get_event_tenant(
-    x_tenant_id: Annotated[str | None, Header(alias="X-Tenant-Id")] = None,
-) -> str:
-    """The verified tenant an event is recorded under; there is no fallback."""
-    if not x_tenant_id:
-        raise HTTPException(status_code=403, detail="No tenant in the request identity.")
-    return x_tenant_id
-
-
-EventTenantDep = Annotated[str, Depends(get_event_tenant)]
+CallerDep = Annotated[VerifiedCaller, Depends(require_internal_token)]
 
 # Every route except /health and /metrics hangs off this router.
 api = APIRouter(dependencies=[Depends(require_internal_token)])
@@ -161,13 +164,18 @@ api = APIRouter(dependencies=[Depends(require_internal_token)])
 # =============================================================================
 
 @api.post("/events/query", status_code=202)
-async def ingest_query_event(event: QueryEvent, tenant_id: EventTenantDep):
+async def ingest_query_event(event: QueryEvent, caller: CallerDep):
     """Secondary/manual query-event ingestion path (curl, tests, other producers).
 
     rag-service's production path publishes to the analytics.query Redis
     stream instead (see stream_consumer.py) — batched inserts, survives
     analytics-service downtime. This endpoint does a direct single-row
-    insert and stays available for anything that isn't on the stream.
+    insert and stays available for anything that isn't on the stream; no
+    gateway route leads here.
+
+    Recorded under the verified tenant and the signed user: empty for a
+    service caller, whose X-User-Id is not signed. The body's tenant_id and
+    user_id are ignored.
 
     202 Accepted: fire-and-forget telemetry, not a durable write acknowledgement.
     """
@@ -179,7 +187,7 @@ async def ingest_query_event(event: QueryEvent, tenant_id: EventTenantDep):
         client.insert(
             f"{db}.query_events",
             [[
-                event.query_id, tenant_id, event.user_id,
+                event.query_id, caller.tenant_id, caller.user_id,
                 event.latency_ms, event.model_used,
                 event.cache_hit, event.source_count,
                 event.thinking_truncated,
@@ -207,8 +215,16 @@ async def ingest_query_event(event: QueryEvent, tenant_id: EventTenantDep):
 
 
 @api.post("/events/feedback", status_code=202)
-async def ingest_feedback_event(event: FeedbackEvent, tenant_id: EventTenantDep):
-    """Called by frontend on like/dislike."""
+async def ingest_feedback_event(event: FeedbackEvent, caller: CallerDep):
+    """
+    Called by frontend on like/dislike.
+
+    Recorded under the verified tenant and the signed user; the body's tenant_id and
+    user_id are ignored. Feedback without a signed user (e.g. a service caller) is
+    refused with 403 USER_IDENTITY_MISSING.
+    """
+    if not caller.user_id:
+        raise ApiError(403, USER_IDENTITY_MISSING, "No user in the request identity.")
     settings = _settings()
     db = settings.clickhouse_database
 
@@ -217,7 +233,7 @@ async def ingest_feedback_event(event: FeedbackEvent, tenant_id: EventTenantDep)
         client.insert(
             f"{db}.feedback_events",
             [[
-                event.query_id, tenant_id, event.user_id,
+                event.query_id, caller.tenant_id, caller.user_id,
                 event.liked, event.comment,
                 event.query_text, event.answer_text, event.sources_json,
             ]],
