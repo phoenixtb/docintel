@@ -170,6 +170,18 @@ jobs:
         run: scripts/check-image-pins.sh
 
   # ===========================================================================
+  # Postgres init copies — module test copies of config/postgres init scripts
+  # ===========================================================================
+  postgres-init-copies:
+    name: Postgres init copies
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Diff copies against config/postgres
+        run: scripts/check-postgres-init-copies.sh
+
+  # ===========================================================================
   # OPA policies — opa test with the OPA image compose runs (tag kept equal
   # by scripts/check-image-pins.sh)
   # ===========================================================================

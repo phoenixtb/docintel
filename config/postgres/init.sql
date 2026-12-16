@@ -3,6 +3,12 @@
 -- Runs once when the postgres container initializes a fresh volume.
 -- Creates schemas, tables, roles, RLS policies, and seed data.
 -- Service-specific schema evolution is handled by each service's Flyway migrations.
+--
+-- The admin schema below is frozen at admin-service's Flyway version 6: admin-service baselines
+-- it at V6 and applies V7 onwards (AdminSchemaMigration). Never change an admin table here; add
+-- services/admin-service/src/main/resources/db/migration/V<n>__<name>.sql instead, so fresh and
+-- existing volumes take the same path. config/postgres/migrations/ only brings volumes created
+-- before this file gained those changes up to the V6 baseline; it takes no new files.
 
 -- Separate databases for third-party services (Zitadel, Langfuse manage their own schemas)
 CREATE DATABASE langfuse;

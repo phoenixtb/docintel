@@ -6,7 +6,7 @@ spring:
     password: ${SPRING_DATASOURCE_PASSWORD:docintel_app_secret}
 
   flyway:
-    enabled: false  # configured programmatically in TenantDataSourceConfig
+    enabled: false  # see application.yml; the admin schema is migrated regardless
 
 flyway:
   ddl:

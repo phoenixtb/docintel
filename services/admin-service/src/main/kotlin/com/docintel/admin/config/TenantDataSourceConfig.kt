@@ -3,11 +3,11 @@ package com.docintel.admin.config
 import com.docintel.admin.tenant.TenantAwareDataSource
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
-import org.flywaydb.core.Flyway
+import org.flywaydb.core.api.output.MigrateResult
 import org.springframework.beans.factory.annotation.Value
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.DependsOn
 import org.springframework.context.annotation.Primary
 import javax.sql.DataSource
 
@@ -23,6 +23,7 @@ class TenantDataSourceConfig(
 ) {
 
     @Bean("hikariDataSource")
+    @DependsOn("adminSchemaMigration")
     fun hikariDataSource(): HikariDataSource {
         // Capture outer-class fields into locals before entering the apply block.
         // Inside HikariConfig.apply { }, unqualified 'username'/'password' would
@@ -52,16 +53,20 @@ class TenantDataSourceConfig(
     fun dataSource(hikariDataSource: HikariDataSource): DataSource =
         TenantAwareDataSource(hikariDataSource)
 
-    // Run Flyway migrations with the DDL user (schema owner) rather than the runtime
-    // app user, which has no CREATE privilege on the public schema. Also bypasses
-    // TenantAwareDataSource to avoid RLS interference during DDL.
-    //
-    // The JDBC URL may embed user/password as query params (e.g. ?user=docintel_app).
-    // Those params take priority over HikariCP's username/password setters in the
-    // PostgreSQL driver, so we strip them and pass credentials separately.
+    /**
+     * Migrates the admin schema (see [AdminSchemaMigration]) before any other bean can reach the
+     * database: [hikariDataSource] depends on this bean. It runs in every profile;
+     * `spring.flyway.enabled` stays false only to keep Boot's auto-configured Flyway, which would
+     * use the runtime role and the public schema, out of the way.
+     *
+     * Flyway connects as the DDL user (schema owner), not the runtime role, and bypasses
+     * TenantAwareDataSource so row-level security plays no part in DDL. The JDBC URL may embed
+     * user/password query parameters (e.g. ?user=docintel_admin), which the PostgreSQL driver
+     * prefers over HikariCP's username/password, so they are stripped. The pool is closed once
+     * the migration is done rather than holding DDL-user connections for the life of the service.
+     */
     @Bean
-    @ConditionalOnProperty(name = ["spring.flyway.enabled"], havingValue = "true", matchIfMissing = true)
-    fun flyway(): Flyway {
+    fun adminSchemaMigration(): MigrateResult {
         val baseUrl = url
             .replace(Regex("[?&]user=[^&]*"), "")
             .replace(Regex("[?&]password=[^&]*"), "")
@@ -69,22 +74,13 @@ class TenantDataSourceConfig(
 
         val fwUsername = flywayUsername
         val fwPassword = flywayPassword
-        val flywayDs = HikariDataSource(HikariConfig().apply {
+        return HikariDataSource(HikariConfig().apply {
             jdbcUrl           = baseUrl
             this.username     = fwUsername
             this.password     = fwPassword
             maximumPoolSize   = 2
             connectionTimeout = 30_000
             connectionInitSql = "SET search_path = admin, documents, conversations, public"
-        })
-        return Flyway.configure()
-            .dataSource(flywayDs)
-            .schemas("admin")
-            .defaultSchema("admin")
-            .locations("classpath:db/migration")
-            .baselineOnMigrate(true)
-            .baselineVersion("0")
-            .load()
-            .also { it.migrate() }
+        }).use { AdminSchemaMigration.migrate(it) }
     }
 }

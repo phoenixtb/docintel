@@ -9,7 +9,9 @@ spring:
     driver-class-name: org.postgresql.Driver
 
   flyway:
-    enabled: false  # Managed programmatically in TenantDataSourceConfig
+    # Boot's own Flyway would migrate the public schema as the runtime role. The admin schema is
+    # migrated on every start by TenantDataSourceConfig.adminSchemaMigration, whatever this says.
+    enabled: false
 
   data:
     redis:
