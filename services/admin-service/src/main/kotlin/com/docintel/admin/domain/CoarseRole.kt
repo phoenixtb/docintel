@@ -20,7 +20,11 @@ enum class CoarseRole(val wireName: String) {
          * action in config/zitadel/actions-v2 does.
          */
         fun highestOf(roleKeys: Collection<String>): CoarseRole =
-            entries.firstOrNull { it.wireName in roleKeys } ?: TENANT_USER
+            highestKnownOf(roleKeys) ?: TENANT_USER
+
+        /** The highest-ranked known key, or null when [roleKeys] holds none of the three roles. */
+        fun highestKnownOf(roleKeys: Collection<String>): CoarseRole? =
+            entries.firstOrNull { it.wireName in roleKeys }
     }
 }
 

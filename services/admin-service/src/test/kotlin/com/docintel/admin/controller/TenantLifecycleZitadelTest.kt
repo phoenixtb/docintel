@@ -9,6 +9,7 @@ import com.docintel.admin.service.DocumentServiceClient
 import com.docintel.admin.service.ModelProfileService
 import com.docintel.admin.service.ProvisioningService
 import com.docintel.admin.service.RagServiceClient
+import com.docintel.admin.service.ZitadelService.Companion.GRANT_ACTIVE
 import com.github.tomakehurst.wiremock.WireMockServer
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder
 import com.github.tomakehurst.wiremock.client.WireMock.aResponse
@@ -407,7 +408,7 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
                 """{"details": {"totalResult": "1"}, "result": [{"id": "u1", "userName": "ann", "human": {"profile": {"firstName": "Ann", "lastName": "Lee"}, "email": {"email": "ann@gamma.local"}}}]}"""
             )
         )
-        stubUserGrants("u1", okJson("""{"result": [{"id": "g1", "projectId": "$PROJECT", "roleKeys": ["tenant_admin"]}]}"""))
+        stubUserGrants("u1", okJson("""{"result": [{"id": "g1", "projectId": "$PROJECT", "roleKeys": ["tenant_admin"], "state": "$GRANT_ACTIVE"}]}"""))
 
         listGammaUsers()
             .andExpect(status().isOk)
@@ -419,6 +420,21 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
         zitadel.verify(
             postRequestedFor(urlPathEqualTo("/management/v1/users/_search")).withHeader("x-zitadel-orgid", equalTo(GAMMA_ORG))
         )
+    }
+
+    @Test
+    fun `a user whose DocIntel grant is deactivated, or who has none, is listed without a role`() {
+        stubOrgSearch("""[{"id": "$GAMMA_ORG", "name": "gamma", "state": "$ACTIVE"}]""")
+        stubUserSearch(okJson("""{"result": [{"id": "u1", "userName": "ann"}, {"id": "u2", "userName": "bob"}, {"id": "u3", "userName": "cy"}]}"""))
+        stubUserGrants("u1", okJson("""{"result": [{"id": "g1", "projectId": "$PROJECT", "roleKeys": ["tenant_admin"], "state": "USER_GRANT_STATE_INACTIVE"}]}"""))
+        stubUserGrants("u2", okJson("""{"result": [{"id": "g2", "projectId": "other-project", "roleKeys": ["tenant_admin"], "state": "$GRANT_ACTIVE"}]}"""))
+        stubUserGrants("u3", okJson("""{"result": [{"id": "g3", "projectId": "$PROJECT", "roleKeys": ["unknown_key"], "state": "$GRANT_ACTIVE"}]}"""))
+
+        listGammaUsers()
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$[0].role").value(""))
+            .andExpect(jsonPath("$[1].role").value(""))
+            .andExpect(jsonPath("$[2].role").value(""))
     }
 
     @Test

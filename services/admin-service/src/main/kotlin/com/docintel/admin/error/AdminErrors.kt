@@ -28,6 +28,16 @@ class TenantOrganisationNotFoundException(val tenantId: String) :
 class TenantUserNotFoundException(val tenantId: String) :
     RuntimeException("No user with that id in tenant '$tenantId'.")
 
+/**
+ * The user's DocIntel grant in the identity provider is deactivated. Deactivating a grant is how
+ * an operator revokes a user's access, so admin-service does not rewrite or reactivate it.
+ */
+class RoleGrantInactiveException(val tenantId: String) :
+    RuntimeException(
+        "The user's DocIntel grant in tenant '$tenantId' is deactivated in the identity provider. " +
+            "Reactivate it there before changing the role."
+    )
+
 /** A tenant with this id already exists. */
 class TenantAlreadyExistsException(val tenantId: String) :
     RuntimeException("Tenant '$tenantId' already exists.")

@@ -3,6 +3,7 @@ package com.docintel.admin.service
 import com.docintel.admin.domain.CoarseRole
 import com.docintel.admin.dto.TenantUser
 import com.docintel.admin.error.IdentityProviderException
+import com.docintel.admin.error.RoleGrantInactiveException
 import com.docintel.admin.error.TenantOrganisationConflictException
 import com.docintel.admin.error.TenantOrganisationNotFoundException
 import com.docintel.admin.error.TenantOrganisationProtectedException
@@ -116,9 +117,11 @@ class ZitadelService(
     }
 
     /**
-     * The users of the tenant's organisation with their coarse role; empty when the tenant has
-     * no organisation. Users are read in pages of [USER_PAGE_SIZE]; each user's role costs one
-     * grant search, so the list takes 1 + pages + users calls.
+     * The users of the tenant's organisation with the coarse role their tokens carry permissions
+     * for; empty when the tenant has no organisation. A user without an active DocIntel grant
+     * holding a known role key gets no permissions from the claims action, so their `role` is
+     * empty rather than `tenant_user`. Users are read in pages of [USER_PAGE_SIZE]; each user's
+     * role costs one grant search, so the list takes 1 + pages + users calls.
      *
      * @throws IdentityProviderException Zitadel not configured or failing, including a failed
      *   grant lookup for any one user: a user listed with a guessed role would be wrong
@@ -132,7 +135,7 @@ class ZitadelService(
                 email = user.human?.email?.email ?: "",
                 username = user.userName,
                 name = "${user.human?.profile?.firstName ?: ""} ${user.human?.profile?.lastName ?: ""}".trim(),
-                role = CoarseRole.highestOf(searchUserGrant(user.id, orgId)?.roleKeys.orEmpty()).wireName,
+                role = effectiveRole(searchUserGrant(user.id, orgId)),
                 tenantId = tenantId
             )
         }
@@ -157,12 +160,22 @@ class ZitadelService(
         if (projectId.isBlank()) throw IdentityProviderException("Zitadel project id not configured; cannot change roles")
         val orgId = findOrg(tenantId)?.id ?: throw TenantOrganisationNotFoundException(tenantId)
         if (!userBelongsToOrg(userId, orgId)) throw TenantUserNotFoundException(tenantId)
-        return RoleGrantTarget(orgId = orgId, userId = userId, grant = searchUserGrant(userId, orgId))
+        return RoleGrantTarget(tenantId = tenantId, orgId = orgId, userId = userId, grant = searchUserGrant(userId, orgId))
     }
 
-    /** Replaces the roles of the target's existing grant, or adds a grant if it has none. */
+    /**
+     * Replaces the roles of the target's existing grant, or adds a grant if it has none.
+     *
+     * @throws RoleGrantInactiveException the existing grant is not active: rewriting its roles
+     *   would answer success while the user still has no access, and reactivating it would undo
+     *   an operator's revoke
+     */
     fun writeRoleGrant(target: RoleGrantTarget, role: String) {
         val grant = target.grant
+        if (grant != null && !grant.isActive) {
+            log.warn("Refused a role change for user {} in org {}: grant {} is {}", target.userId, target.orgId, grant.id, grant.state)
+            throw RoleGrantInactiveException(target.tenantId)
+        }
         if (grant != null) {
             remote("grant update for user ${target.userId}") {
                 client.put().uri("/management/v1/users/{userId}/grants/{grantId}", target.userId, grant.id)
@@ -324,8 +337,13 @@ class ZitadelService(
         return resp?.user?.details?.resourceOwner == orgId
     }
 
+    /** `""` unless [grant] is active and names a known role: what the claims action would count. */
+    private fun effectiveRole(grant: ZitadelGrant?): String =
+        grant?.takeIf { it.isActive }?.let { CoarseRole.highestKnownOf(it.roleKeys)?.wireName } ?: ""
+
     /**
-     * The user's grant on the DocIntel project inside [orgId], or null if it has none.
+     * The user's grant on the DocIntel project inside [orgId], in any state, or null if it has none.
+     * Zitadel holds one grant per user and project; should it ever list more, an active one wins.
      * Zitadel lists grants only through the search endpoint; `GET /management/v1/users/{id}/grants`
      * answers 405.
      */
@@ -339,7 +357,8 @@ class ZitadelService(
                 .timeout(timeout)
                 .block()
         }
-        return resp?.result.orEmpty().firstOrNull { it.projectId == projectId }
+        val grants = resp?.result.orEmpty().filter { it.projectId == projectId }
+        return grants.firstOrNull { it.isActive } ?: grants.firstOrNull()
     }
 
     /** The project grant through which [orgId] holds the DocIntel project; null if it holds none or owns the project. */
@@ -377,11 +396,12 @@ class ZitadelService(
             throw IdentityProviderException("Zitadel $what failed", e)
         }
 
-    private companion object {
-        const val ORG_HEADER = "x-zitadel-orgid"
-        const val ORG_ACTIVE = "ORGANIZATION_STATE_ACTIVE"
-        const val ORG_INACTIVE = "ORGANIZATION_STATE_INACTIVE"
-        const val USER_PAGE_SIZE = 100
+    companion object {
+        const val GRANT_ACTIVE = "USER_GRANT_STATE_ACTIVE"
+        private const val ORG_HEADER = "x-zitadel-orgid"
+        private const val ORG_ACTIVE = "ORGANIZATION_STATE_ACTIVE"
+        private const val ORG_INACTIVE = "ORGANIZATION_STATE_INACTIVE"
+        private const val USER_PAGE_SIZE = 100
     }
 
     // ─── Zitadel API response models ──────────────────────────────────────────
@@ -437,12 +457,16 @@ class ZitadelService(
     @JsonIgnoreProperties(ignoreUnknown = true)
     data class ZitadelGrantListResponse(val result: List<ZitadelGrant> = emptyList())
 
+    /** `state` is `USER_GRANT_STATE_ACTIVE` or `_INACTIVE` (v1UserGrantState); anything else is not active. */
     @JsonIgnoreProperties(ignoreUnknown = true)
     data class ZitadelGrant(
         val id: String = "",
         val projectId: String = "",
-        val roleKeys: List<String> = emptyList()
-    )
+        val roleKeys: List<String> = emptyList(),
+        val state: String = "",
+    ) {
+        val isActive: Boolean get() = state == GRANT_ACTIVE
+    }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     data class ZitadelGrantedProjectListResponse(val result: List<ZitadelGrantedProject> = emptyList())
@@ -452,6 +476,6 @@ class ZitadelService(
 }
 
 /** What a role change acts on, read from Zitadel before the policy decides. */
-data class RoleGrantTarget(val orgId: String, val userId: String, val grant: ZitadelService.ZitadelGrant?) {
+data class RoleGrantTarget(val tenantId: String, val orgId: String, val userId: String, val grant: ZitadelService.ZitadelGrant?) {
     val currentRoleKeys: List<String> get() = grant?.roleKeys.orEmpty()
 }

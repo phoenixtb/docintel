@@ -2,6 +2,7 @@ package com.docintel.admin.controller
 
 import com.docintel.admin.BaseIntegrationTest
 import com.docintel.admin.filter.HmacUtils
+import com.docintel.admin.service.ZitadelService.Companion.GRANT_ACTIVE
 import com.github.tomakehurst.wiremock.WireMockServer
 import com.github.tomakehurst.wiremock.client.WireMock.aResponse
 import com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor
@@ -18,6 +19,7 @@ import com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo
 import com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration
 import com.github.tomakehurst.wiremock.http.Fault
+import org.hamcrest.Matchers.containsString
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -68,7 +70,7 @@ class RoleAssignmentZitadelTest : BaseIntegrationTest() {
         zitadel.resetAll()
         stubOrgSearch("""[{"id": "$ALPHA_ORG", "name": "alpha"}]""")
         stubUser(USER, owner = ALPHA_ORG)
-        stubGrants(ALPHA_ORG, """[{"id": "grant-1", "projectId": "$PROJECT_ID", "roleKeys": ["tenant_admin"]}]""")
+        stubGrants(ALPHA_ORG, """[{"id": "grant-1", "projectId": "$PROJECT_ID", "roleKeys": ["tenant_admin"], "state": "$GRANT_ACTIVE"}]""")
         stubGrantedProjects(ALPHA_ORG, """[{"projectId": "$PROJECT_ID", "grantId": "$ALPHA_PROJECT_GRANT"}]""")
         zitadel.stubFor(put(urlPathMatching("/management/v1/users/.*/grants/.*")).willReturn(okJson("{}")))
         zitadel.stubFor(post(urlPathMatching("/management/v1/users/[^/]+/grants")).willReturn(okJson("""{"userGrantId": "new"}""")))
@@ -129,7 +131,7 @@ class RoleAssignmentZitadelTest : BaseIntegrationTest() {
 
     @Test
     fun `tenant admin cannot change the role of a user who currently is a platform admin`() {
-        stubGrants(ALPHA_ORG, """[{"id": "grant-1", "projectId": "$PROJECT_ID", "roleKeys": ["platform_admin"]}]""")
+        stubGrants(ALPHA_ORG, """[{"id": "grant-1", "projectId": "$PROJECT_ID", "roleKeys": ["platform_admin"], "state": "$GRANT_ACTIVE"}]""")
 
         assignAsAdminOfAlpha("tenant_user")
             .andExpect(status().isForbidden)
@@ -139,8 +141,31 @@ class RoleAssignmentZitadelTest : BaseIntegrationTest() {
     }
 
     @Test
+    fun `a role change on a deactivated grant is 409 ROLE_GRANT_INACTIVE and the grant is neither rewritten nor reactivated`() {
+        stubGrants(ALPHA_ORG, """[{"id": "grant-1", "projectId": "$PROJECT_ID", "roleKeys": ["tenant_user"], "state": "USER_GRANT_STATE_INACTIVE"}]""")
+
+        assignAsAdminOfAlpha("tenant_admin")
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.error.code").value("ROLE_GRANT_INACTIVE"))
+            .andExpect(jsonPath("$.error.message").value(containsString("Reactivate it")))
+
+        assertNothingWritten()
+    }
+
+    @Test
+    fun `a grant without a known state is treated as not active`() {
+        stubGrants(ALPHA_ORG, """[{"id": "grant-1", "projectId": "$PROJECT_ID", "roleKeys": ["tenant_user"]}]""")
+
+        assign(callerTenant = "platform", callerRole = "platform_admin", targetTenant = "alpha", role = "tenant_admin")
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.error.code").value("ROLE_GRANT_INACTIVE"))
+
+        assertNothingWritten()
+    }
+
+    @Test
     fun `a platform admin can change the role of a platform admin`() {
-        stubGrants(ALPHA_ORG, """[{"id": "grant-1", "projectId": "$PROJECT_ID", "roleKeys": ["platform_admin"]}]""")
+        stubGrants(ALPHA_ORG, """[{"id": "grant-1", "projectId": "$PROJECT_ID", "roleKeys": ["platform_admin"], "state": "$GRANT_ACTIVE"}]""")
 
         assign(callerTenant = "platform", callerRole = "platform_admin", targetTenant = "alpha", role = "tenant_user")
             .andExpect(status().isOk)

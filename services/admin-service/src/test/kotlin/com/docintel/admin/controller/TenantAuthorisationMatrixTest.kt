@@ -150,7 +150,10 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
         }
         every { zitadelService.getUsersByTenant(any()) } returns emptyList()
         every { zitadelService.findRoleGrantTarget(any(), any()) } answers {
-            RoleGrantTarget("org-${firstArg<String>()}", secondArg(), ZitadelService.ZitadelGrant("grant-1", "project-1", listOf("tenant_user")))
+            RoleGrantTarget(
+                firstArg(), "org-${firstArg<String>()}", secondArg(),
+                ZitadelService.ZitadelGrant("grant-1", "project-1", listOf("tenant_user"), ZitadelService.GRANT_ACTIVE),
+            )
         }
         every { zitadelService.writeRoleGrant(any(), any()) } just runs
         every { zitadelService.deactivateTenantOrganisation(any()) } just runs

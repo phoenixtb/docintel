@@ -75,6 +75,11 @@ class GlobalExceptionHandler {
         ResponseEntity.status(HttpStatus.CONFLICT)
             .body(errorEnvelope("TENANT_ALREADY_EXISTS", e.message!!))
 
+    @ExceptionHandler(RoleGrantInactiveException::class)
+    fun handleRoleGrantInactive(e: RoleGrantInactiveException): ResponseEntity<ErrorEnvelope> =
+        ResponseEntity.status(HttpStatus.CONFLICT)
+            .body(errorEnvelope("ROLE_GRANT_INACTIVE", e.message!!))
+
     @ExceptionHandler(ProtectedTenantException::class)
     fun handleProtectedTenant(e: ProtectedTenantException): ResponseEntity<ErrorEnvelope> {
         log.warn("Refused to delete protected tenant={}", e.tenantId)
