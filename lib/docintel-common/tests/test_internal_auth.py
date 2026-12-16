@@ -472,6 +472,44 @@ def test_refuses_the_gateways_identity_token_as_a_service_token_and_the_reverse(
     )
 
 
+def with_header(token: str, header_json: str) -> str:
+    """`token` under exactly this header text; its signature is not what refuses it."""
+    header = base64.urlsafe_b64encode(header_json.encode()).rstrip(b"=").decode()
+    return header + token[token.index(".") :]
+
+
+def test_refuses_a_header_that_names_the_token_type_twice():
+    # PyJWT would read the last `typ`; the Kotlin verifiers' parser refuses the header.
+    twice = '{"alg":"ES256","typ":"docintel-identity+jwt","typ":"docintel-service+jwt"}'
+    token = with_header(ADMIN.token(audience=AUDIENCE, now=NOW), twice)
+
+    assert service_refusal(token) == "not a signed JWT"
+    assert refusal(with_header(GATEWAY.sign(claims()), twice[:-1] + ',"alg":"ES256"}')) == (
+        "not a signed JWT"
+    )
+
+
+@pytest.mark.parametrize("crit", ['["exp"]', "[]", '""', "0", "false", "null", "{}"])
+def test_refuses_a_header_with_critical_parameters_whatever_their_value(crit):
+    header = '{"alg":"ES256","typ":"docintel-service+jwt","crit":' + crit + "}"
+
+    assert service_refusal(with_header(ADMIN.token(audience=AUDIENCE, now=NOW), header)) == (
+        "critical header parameters"
+    )
+
+
+def test_the_signer_leaves_out_a_tenant_that_is_only_spaces():
+    token = sign_service_token(
+        issuer="admin-service",
+        audience=AUDIENCE,
+        tenant_id="  ",
+        private_key=ADMIN.private_key,
+        now=NOW,
+    )
+
+    assert "tenant" not in jwt.decode(token, options={"verify_signature": False})
+
+
 def test_refuses_every_service_token_when_no_service_is_trusted():
     token = ADMIN.token(audience=AUDIENCE, now=NOW)
 
@@ -574,6 +612,14 @@ def test_refuses_a_malformed_service_key_list(value, message):
 def test_refuses_a_service_named_twice():
     with pytest.raises(ValueError, match="names admin-service twice"):
         load_service_public_keys(f"{ADMIN.public_keys_entry};{ADMIN.public_keys_entry}")
+
+
+def test_refuses_one_key_listed_for_two_services():
+    # The caller is named by whose key verified: the second service could never be reached.
+    key = ADMIN.public_keys_entry.split("=", 1)[1]
+
+    with pytest.raises(ValueError, match="lists one key for admin-service and data-loader"):
+        load_service_public_keys(f"admin-service={key};data-loader={key}")
 
 
 def test_loads_this_services_private_key():

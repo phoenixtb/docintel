@@ -15,6 +15,9 @@ command only, so it runs before any project environment exists. The private key 
 openssl through a pipe: it is never a command-line argument and never written to disk.
 """
 
+# The system python3 of a Mac is 3.9, which cannot evaluate `X | None` in a signature.
+from __future__ import annotations
+
 import base64
 import json
 import os
@@ -63,7 +66,10 @@ def _raw_signature(der: bytes) -> bytes:
     # A P-256 signature is at most 72 bytes, so the sequence length is one byte.
     r, after_r = integer(2)
     s, _ = integer(after_r)
-    return r.to_bytes(32, "big") + s.to_bytes(32, "big")
+    try:
+        return r.to_bytes(32, "big") + s.to_bytes(32, "big")
+    except OverflowError:
+        raise ValueError("not a P-256 signature") from None
 
 
 def _sign(signing_input: bytes, private_key: str) -> bytes:
@@ -75,8 +81,10 @@ def _sign(signing_input: bytes, private_key: str) -> bytes:
     ).encode("ascii")
     read_end, write_end = os.pipe()
     try:
-        os.write(write_end, pem)
-        os.close(write_end)
+        try:
+            os.write(write_end, pem)
+        finally:
+            os.close(write_end)
         result = subprocess.run(
             ["openssl", "dgst", "-sha256", "-sign", f"/dev/fd/{read_end}"],
             input=signing_input,
@@ -89,7 +97,11 @@ def _sign(signing_input: bytes, private_key: str) -> bytes:
     if result.returncode != 0:
         # openssl's message names the file descriptor, not the key.
         sys.exit(f"{KEY_VARIABLE} is not a usable EC P-256 PKCS#8 key (openssl could not sign).")
-    return _raw_signature(result.stdout)
+    try:
+        return _raw_signature(result.stdout)
+    except (ValueError, IndexError):
+        # A key on a larger curve signs, with integers that do not fit 32 bytes.
+        sys.exit(f"{KEY_VARIABLE} is not an EC P-256 key.")
 
 
 def sign_service_token(
@@ -102,7 +114,7 @@ def sign_service_token(
         "iat": issued_at,
         "exp": issued_at + TTL_SECONDS,
     }
-    if tenant_id:
+    if tenant_id.strip():
         claims["tenant"] = tenant_id
     header = {"alg": "ES256", "typ": TOKEN_TYPE}
     signing_input = ".".join(

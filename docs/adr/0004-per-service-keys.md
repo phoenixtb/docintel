@@ -75,8 +75,9 @@ The calls that exist:
 - **The operator key is a credential for data-loader's host port** and lives in `.env`. Anyone who
   can read `.env` can load datasets into any tenant. The data-loader port is bound to loopback by
   default (`DATA_PLANE_BIND`).
-- **Adding a caller is a configuration change in two places** (the callee's list in
-  `docker-compose.yml`, the name in `SERVICE_KEY_NAMES`) and is pinned by
+- **Adding a caller is configuration, not code in the callee**: the callee's list in
+  `docker-compose.yml`, and for a service that signs for the first time its key pair
+  (`docs/dev/mental-model/recipes.md`). It is pinned by
   `tests/scripts/test_internal_identity_wiring.py`, which fails when a container holds a key the
   call graph does not give it.
 - **Two Kotlin copies remain.** `ServiceToken.kt` and `SignedTokenChecks.kt` exist in

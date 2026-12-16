@@ -66,6 +66,13 @@ class InternalServiceProperties(publicKeys: String = "", privateKey: String = ""
                     InternalKeys.publicKey(encoded, "internal.service.public-keys $issuer[$index]")
                 }
             require(keys.isNotEmpty()) { "internal.service.public-keys has no key for $issuer" }
+            // The verifier names the caller by whose key verified: a shared key would make
+            // one of the two issuers unreachable.
+            keys.forEach { key ->
+                entries.firstOrNull { (_, listed) -> listed.any { it.w == key.w } }?.let { (owner, _) ->
+                    throw IllegalArgumentException("internal.service.public-keys lists one key for $owner and $issuer")
+                }
+            }
             put(issuer, keys)
         }
     }

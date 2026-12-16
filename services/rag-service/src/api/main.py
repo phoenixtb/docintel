@@ -1177,7 +1177,7 @@ async def delete_conversation_endpoint(conversation_id: str, owner: OwnerContext
 
 
 # =============================================================================
-# Internal service-to-service endpoints — no JWT, HMAC token only
+# Internal service-to-service endpoints — reached with a service token only
 # =============================================================================
 
 

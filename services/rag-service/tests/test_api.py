@@ -41,7 +41,7 @@ def client() -> Generator[TestClient, None, None]:
     mock_rag = MagicMock()
     mock_rag.query = AsyncMock(side_effect=RuntimeError("LLM not available in test"))
     app.state.rag_service = mock_rag
-    # Bypass HMAC internal-token auth so validation/routing tests reach their target:
+    # Bypass internal-token auth so validation/routing tests reach their target:
     # every request is a gateway-forwarded user of test_tenant.
     from docintel_common.internal_auth import CallerKind, VerifiedCaller
 

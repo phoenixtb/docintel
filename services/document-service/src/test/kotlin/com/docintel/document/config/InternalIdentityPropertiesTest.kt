@@ -69,6 +69,17 @@ class InternalIdentityPropertiesTest {
     }
 
     @Test
+    fun `does not start with one key listed for two backends`() {
+        val key = TestServices.publicKeysProperty("data-loader").substringAfter('=')
+
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            InternalServiceProperties("data-loader=$key;ingestion-service=$key", ownKey)
+        }
+
+        assertEquals("internal.service.public-keys lists one key for data-loader and ingestion-service", error.message)
+    }
+
+    @Test
     fun `an empty list means no backend may call this service`() {
         assertEquals(emptyMap<String, Any>(), InternalServiceProperties("", ownKey).trustedServices)
     }

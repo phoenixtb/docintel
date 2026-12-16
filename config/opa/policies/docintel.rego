@@ -257,7 +257,7 @@ route_requires_role(method, path, "user.preferences:rw") {
 # ---------------------------------------------------------------------------
 # Internal-only paths — deny backstop (G7.6c)
 #
-# These document-service endpoints are service-to-service only (HMAC via
+# These document-service endpoints are service-to-service only (service token,
 # InternalAuthFilter) and are NOT exposed as gateway routes (G7.6a). This is
 # the third layer of defense in depth: if a route is ever mis-configured to
 # proxy one of these paths, OPA still denies it for any end-user token.

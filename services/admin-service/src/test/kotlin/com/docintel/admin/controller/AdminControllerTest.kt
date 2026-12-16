@@ -62,7 +62,7 @@ class AdminControllerTest : BaseIntegrationTest() {
         )
     }
 
-    // All test endpoints are /internal/**, which InternalAuthFilter validates via HMAC: each
+    // All test endpoints are /internal/**, which InternalAuthFilter authenticates: each
     // request is a gateway-proxied user with an explicit tenant and role. The platform-wide
     // routes need a platform admin; tenant routes are called by a tenant admin of that tenant.
     private fun get(url: String, tenantId: String = "platform", role: String = "platform_admin", userId: String = "user-caller") =

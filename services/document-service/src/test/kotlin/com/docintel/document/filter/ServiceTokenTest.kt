@@ -115,6 +115,42 @@ class ServiceTokenTest {
     }
 
     @Test
+    fun `refuses a time chosen to wrap into the validity window when Nimbus converts it to milliseconds`() {
+        // Nimbus computes seconds * 1000 as a long without an overflow check: this iat lands on
+        // `now` after the wrap. The Python verifier compares the number itself and refuses it.
+        val wrapsToNow = now.epochSecond + 18_446_744_073_709_552L // 2^64 / 1000, rounded up
+        val base = claims().toJSONObject()
+
+        assertRefused(
+            signedPayload(base + ("iat" to wrapsToNow) + ("exp" to wrapsToNow + 60)), "a claim has the wrong type",
+        )
+        assertRefused(
+            signedPayload(base + ("exp" to SignedTokenChecks.MAX_EPOCH_SECONDS + 1)), "a claim has the wrong type",
+        )
+        assertRefused(signedPayload(base + ("iat" to -1L)), "a claim has the wrong type")
+    }
+
+    @Test
+    fun `refuses a token whose header names critical parameters, even an empty list of them`() {
+        val header = JWSHeader.Builder(JWSAlgorithm.ES256)
+            .type(com.nimbusds.jose.JOSEObjectType(ServiceToken.TOKEN_TYPE))
+        val critical = header.criticalParams(setOf("exp")).customParam("exp", 1).build()
+        val signed = JWSObject(critical, Payload(claims().toJSONObject()))
+            .apply { sign(ECDSASigner(TestServices.keys.values.first())) }.serialize()
+        val emptyList = rawHeaderToken("""{"alg":"ES256","typ":"docintel-service+jwt","crit":[]}""")
+
+        assertRefused(signed, "critical header parameters")
+        assertRefused(emptyList, "critical header parameters")
+    }
+
+    /** A token with exactly this header text; its signature is not what refuses it. */
+    private fun rawHeaderToken(headerJson: String): String {
+        val encoder = java.util.Base64.getUrlEncoder().withoutPadding()
+        val parts = TestServices.sign(claims()).split(".")
+        return encoder.encodeToString(headerJson.toByteArray()) + "." + parts[1] + "." + parts[2]
+    }
+
+    @Test
     fun `refuses text that is not a token`() {
         assertRefused("not-a-token", "not a signed JWT")
         assertRefused("5f2b6c1d".repeat(8), "not a signed JWT")

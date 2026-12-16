@@ -3,6 +3,7 @@ package com.docintel.admin.filter
 import com.nimbusds.jose.JOSEException
 import com.nimbusds.jose.JWSAlgorithm
 import com.nimbusds.jose.JWSVerifier
+import com.nimbusds.jose.util.JSONObjectUtils
 import com.nimbusds.jwt.JWTClaimsSet
 import com.nimbusds.jwt.SignedJWT
 import java.text.ParseException
@@ -45,7 +46,10 @@ object SignedTokenChecks {
         if (jwt.header.algorithm != JWSAlgorithm.ES256) return Parsed.Refused("algorithm is not ES256")
         // Compared as a string: Nimbus compares token types without regard to case.
         if (jwt.header.type?.type != tokenType) return Parsed.Refused("token type is not $tokenType")
-        if (jwt.header.criticalParams?.isNotEmpty() == true) return Parsed.Refused("critical header parameters")
+        // Present at all, whatever its value: no token of ours carries one.
+        if (jwt.header.toBase64URL().decodeToString().let { JSONObjectUtils.parse(it) }.containsKey("crit")) {
+            return Parsed.Refused("critical header parameters")
+        }
         return Parsed.Token(jwt)
     }
 
@@ -57,12 +61,24 @@ object SignedTokenChecks {
         }
     }
 
+    /** 9999-12-31T23:59:59Z. Beyond it Nimbus's seconds-to-milliseconds multiplication can wrap. */
+    const val MAX_EPOCH_SECONDS = 253_402_300_799L
+
     /**
      * `iat` and `exp` as whole epoch seconds, checked on the payload as it was signed: Nimbus
-     * would truncate a fraction, the Python verifier refuses it, and the two must agree.
+     * would truncate a fraction, the Python verifier refuses it, and the two must agree. The
+     * range matters as much as the type: Nimbus multiplies by 1000 without an overflow check,
+     * so a number chosen to wrap would read as a time near now, where Python compares it exactly.
      */
     fun hasWholeSecondTimes(payload: Map<String, Any?>): Boolean =
-        listOf("iat", "exp").all { name -> payload[name].let { it == null || it is Long || it is Int } }
+        listOf("iat", "exp").all { name ->
+            when (val value = payload[name]) {
+                null -> true
+                is Long -> value in 0..MAX_EPOCH_SECONDS
+                is Int -> value >= 0
+                else -> false
+            }
+        }
 
     /** Why the registered claims refuse the token, or null when they hold. */
     fun registeredClaimsRefusal(claims: JWTClaimsSet, issuer: String, audience: String, now: Instant): String? {

@@ -58,18 +58,19 @@ token is refused unless every row holds, checked in this order:
 | shape | not a three-part compact JWS |
 | `alg` | anything but `ES256` (so `none`, and HMAC keyed with the public key, never reach a key) |
 | `typ` | anything but `docintel-identity+jwt`, compared exactly, case included (a user's access token is not an identity token) |
-| `crit` | present and non-empty |
+| `crit` | present, whatever its value |
 | signature | matches none of the configured public keys |
 | `iss` | not `docintel-gateway` |
 | `aud` | not exactly this backend: a string equal to its name, or a one-element array holding it |
-| payload | not a JSON object; a member name repeated; `NaN` or `Infinity` anywhere |
-| `iat`, `exp` | missing or not an integer (whole epoch seconds; a fraction is refused, not rounded); `exp` ≤ now − 5 s; `iat` > now + 5 s; `exp` − `iat` > 300 s |
+| header, payload | not a JSON object; a member name repeated; `NaN` or `Infinity` anywhere |
+| `iat`, `exp` | missing or not an integer (whole epoch seconds; a fraction is refused, not rounded); negative or past 9999-12-31 (253402300799); `exp` ≤ now − 5 s; `iat` > now + 5 s; `exp` − `iat` > 300 s |
 | `role` | missing or blank |
 | types | `tenant`, `sub`, `role`, `clearance`, `email`, `name`, `rid` present and not a string; `roles` present and not an array of strings (`null` included) |
 
 The table holds for both implementations: where a library is more lenient than a row (Nimbus
 turns a numeric `sub` into a string and truncates a fractional time; `json.loads` keeps the last
-of two members and reads `NaN`), the verifier checks the signed payload itself. The payload row
+of two members and reads `NaN`), the verifier checks the signed text itself: the header before any key is tried, the payload
+after the signature. The payload row
 is checked after the signature and reported as the same refusal.
 
 A token without `tenant` verifies and yields an empty tenant, which the backend then refuses with
@@ -137,7 +138,7 @@ none. Compose builds both variables from one pair per caller in `.env`
 | api-gateway | — (it sends the identity token) | — |
 
 `SERVICE_KEY_OPERATOR` is passed to no container. Every backend validates both variables at
-startup and does not start with a malformed list, an issuer named twice, an issuer without a key,
+startup and does not start with a malformed list, an issuer named twice, an issuer without a key, one key listed for two issuers,
 or a key that is not EC P-256; a backend that calls another does not start without its private
 key. `tests/scripts/test_internal_identity_wiring.py` holds compose to the table.
 
@@ -145,7 +146,8 @@ key. `tests/scripts/test_internal_identity_wiring.py` holds compose to the table
 
 Implementations: `ServiceTokenVerifier` in document-service and admin-service;
 `verify_service_token` in `docintel_common.internal_auth`. The checks are those of the identity
-token (same order, same limits, same code: `SignedTokenChecks` in Kotlin), with these rows
+token (same limits, same code: `SignedTokenChecks` in Kotlin; where two checks fail at once the
+logged reason may differ between the implementations), with these rows
 replaced:
 
 | Check | Refused when |
@@ -217,8 +219,8 @@ records which request the token was issued for and is not compared with the head
   names a `conversation_id` and `DELETE /internal/user-settings-cache`; in analytics-service-py,
   `POST /events/feedback`; in admin-service, `/internal/users/me/preferences`.
 - **A SERVICE caller has a tenant, the name of its service, and nothing else**: wherever a
-  backend decides on a role, a permission, a clearance or a user, it gets the lowest answer. It
-  cannot name another tenant in a path. It is not refused on tenant routes for its own tenant,
+  backend decides on a role, a permission, a clearance or a user, it gets the lowest answer. In
+  ingestion-service it cannot name another tenant in a path. It is not refused on tenant routes for its own tenant,
   whatever the operation: backends leave the question of which role may perform an operation to
   OPA at the gateway, which a service call does not pass (see Limitations). One route is written
   for one service: rag-service `DELETE /internal/conversations/tenant` accepts only a SERVICE

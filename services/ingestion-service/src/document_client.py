@@ -12,7 +12,6 @@ from dataclasses import dataclass
 from typing import Any
 
 import httpx
-
 from docintel_common.internal_auth import load_service_private_key, sign_service_token
 from docintel_common.tracing import TraceContext
 

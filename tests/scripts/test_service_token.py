@@ -63,10 +63,46 @@ def test_signs_a_token_the_backends_library_verifies(key):
 
 
 def test_every_signature_verifies_whatever_the_size_of_r_and_s(key):
-    # DER drops leading zero bytes and adds one for a high bit; 64 tokens cover both cases.
     for tenant in range(64):
         token = service_token.sign_service_token("data-loader", f"t{tenant}", private_value(key))
         jwt.decode(token, key.public_key(), algorithms=["ES256"], audience="data-loader")
+
+
+def der_signature(r: bytes, s: bytes) -> bytes:
+    body = b"".join(b"\x02" + bytes([len(n)]) + n for n in (r, s))
+    return b"\x30" + bytes([len(body)]) + body
+
+
+@pytest.mark.parametrize(
+    ("r", "s"),
+    [
+        # DER adds a zero byte in front of a high bit: 33 bytes for a 32-byte number.
+        (b"\x00" + b"\xff" * 32, b"\x00" + b"\x80" + b"\x01" * 31),
+        # DER drops leading zero bytes: a number that happens to be small is shorter.
+        (b"\x7f" * 30, b"\x01"),
+        (b"\x11" * 32, b"\x22" * 32),
+    ],
+)
+def test_pads_and_trims_each_integer_of_the_der_signature_to_32_bytes(r, s):
+    raw = service_token._raw_signature(der_signature(r, s))
+
+    assert len(raw) == 64
+    assert int.from_bytes(raw[:32], "big") == int.from_bytes(r, "big")
+    assert int.from_bytes(raw[32:], "big") == int.from_bytes(s, "big")
+
+
+def test_refuses_a_signature_whose_integers_do_not_fit_p256():
+    with pytest.raises(ValueError, match="not a P-256 signature"):
+        service_token._raw_signature(der_signature(b"\x01" * 48, b"\x01" * 48))
+
+
+def test_the_script_loads_on_the_python_a_mac_ships():
+    # 3.9 cannot evaluate `Path | None` in a signature; postponed evaluation keeps
+    # annotations as text. The script runs under the system python3, not a project's.
+    assert all(isinstance(a, str) for a in service_token.load_key.__annotations__.values())
+    assert all(
+        isinstance(a, str) for a in service_token.sign_service_token.__annotations__.values()
+    )
 
 
 def test_leaves_the_tenant_out_when_there_is_none(key):
@@ -117,6 +153,17 @@ def test_a_key_that_is_no_key_stops_the_command_without_echoing_it():
     assert result.stdout == ""
     assert "bm90LWEta2V5" not in result.stderr
     assert "SERVICE_KEY_OPERATOR is not a usable" in result.stderr
+
+
+def test_a_key_on_another_curve_stops_the_command_and_says_so():
+    p384 = ec.generate_private_key(ec.SECP384R1())
+
+    result = run_script("data-loader", "alpha", env={"SERVICE_KEY_OPERATOR": private_value(p384)})
+
+    assert result.returncode != 0
+    assert result.stdout == ""
+    assert "SERVICE_KEY_OPERATOR is not an EC P-256 key" in result.stderr
+    assert "Traceback" not in result.stderr
 
 
 def test_the_command_needs_an_audience_and_a_tenant(key):

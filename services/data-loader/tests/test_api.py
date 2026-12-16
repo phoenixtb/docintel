@@ -85,6 +85,7 @@ def test_rejects_a_service_this_backend_was_not_given_a_key_for(client: TestClie
 
 
 def test_signs_its_calls_to_document_service_as_data_loader_for_one_minute() -> None:
+    import jwt
     from docintel_common.internal_auth import load_service_public_keys, verify_service_token
 
     from src.document_client import _headers
@@ -98,6 +99,8 @@ def test_signs_its_calls_to_document_service_as_data_loader_for_one_minute() -> 
 
     assert (caller.service, caller.tenant_id) == ("data-loader", "tenant-1")
     assert "X-Tenant-Id" not in headers
+    signed = jwt.decode(headers["X-Internal-Service-Token"], options={"verify_signature": False})
+    assert signed["exp"] - signed["iat"] == 60
 
 
 def test_rejects_an_identity_token_issued_for_another_service(client: TestClient) -> None:

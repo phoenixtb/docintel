@@ -2,15 +2,14 @@
 Document service client.
 
 Calls document-service /internal/documents/* to register files, manage data
-sources, and persist chunks. Authenticates with HMAC service tokens so
-document-service can validate the caller without a JWT.
+sources, and persist chunks. Each call carries a service token signed as data-loader
+for document-service and the tenant of the call.
 """
 
 import logging
 from uuid import UUID
 
 import httpx
-
 from docintel_common.internal_auth import load_service_private_key, sign_service_token
 from docintel_common.tracing import TraceContext
 

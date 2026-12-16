@@ -123,8 +123,7 @@ private key) in compose, and add it to `AUDIENCE_SOURCES` in
   `ACCEPTED_CALLERS` in `tests/scripts/test_internal_identity_wiring.py` and to the trust table in
   `docs/contracts/internal-auth.md`.
 - Caller signs for the first time: also add its name to `SERVICE_KEY_NAMES`
-  (`scripts/lib/setup-common.sh`), to `.env.example`, to the required list in `scripts/start.sh`
-  and to `.github/workflows/integration-tests.yml`, and give its container
+  (`scripts/lib/setup-common.sh`), to `.env.example` and to the required list in `scripts/start.sh`, and give its container
   `INTERNAL_SERVICE_PRIVATE_KEY`.
 - In the caller, sign per call: `ServiceTokenSigner.sign(audience, tenantId)` (Kotlin, as
   `VectorStoreClient` does) or `sign_service_token` (Python, as

@@ -146,9 +146,12 @@ def load_service_public_keys(value: str) -> Mapping[str, tuple[ec.EllipticCurveP
     one key per issuer only while that service's key is being rotated).
 
     An empty value is valid and means no service may call this backend. Raises
-    ValueError on a malformed entry, an issuer without a key or one named twice.
+    ValueError on a malformed entry, an issuer without a key or one named twice, and
+    on a key listed under two issuers: the verifier names the caller by whose key
+    verified, so a shared key would make one of the two unreachable.
     """
     services: dict[str, tuple[ec.EllipticCurvePublicKey, ...]] = {}
+    owners: dict[ec.EllipticCurvePublicNumbers, str] = {}
     for entry in (part.strip() for part in value.split(";")):
         if not entry:
             continue
@@ -161,6 +164,12 @@ def load_service_public_keys(value: str) -> Mapping[str, tuple[ec.EllipticCurveP
         keys = _public_keys(encoded, f"INTERNAL_SERVICE_PUBLIC_KEYS {issuer}")
         if not keys:
             raise ValueError(f"INTERNAL_SERVICE_PUBLIC_KEYS has no key for {issuer}")
+        for key in keys:
+            owner = owners.setdefault(key.public_numbers(), issuer)
+            if owner != issuer:
+                raise ValueError(
+                    f"INTERNAL_SERVICE_PUBLIC_KEYS lists one key for {owner} and {issuer}"
+                )
         services[issuer] = keys
     return MappingProxyType(services)
 
@@ -211,15 +220,24 @@ def _check_header(token: str, token_type: str) -> None:
     if len(token) > MAX_TOKEN_LENGTH:
         raise CallerRefused("token too long")
     try:
-        header = jwt.get_unverified_header(token)
-    except jwt.InvalidTokenError as e:
+        # Parsed without json.loads' leniency: of two `typ` members PyJWT would read the
+        # last, and the Kotlin verifiers refuse the token.
+        header = _strict_json(token.split(".")[0])
+    except (ValueError, RecursionError) as e:
         raise CallerRefused("not a signed JWT") from e
+    if not isinstance(header, dict):
+        raise CallerRefused("not a signed JWT")
     if header.get("alg") != ALGORITHM:
         raise CallerRefused(f"algorithm is not {ALGORITHM}")
     if header.get("typ") != token_type:
         raise CallerRefused(f"token type is not {token_type}")
-    if header.get("crit"):
+    # Present at all, whatever its value: no token of ours carries one.
+    if "crit" in header:
         raise CallerRefused("critical header parameters")
+    try:
+        jwt.get_unverified_header(token)
+    except jwt.InvalidTokenError as e:
+        raise CallerRefused("not a signed JWT") from e
 
 
 def _verified_claims(token: str, public_keys: Sequence[ec.EllipticCurvePublicKey]) -> dict | None:
@@ -248,12 +266,11 @@ def _verified_claims(token: str, public_keys: Sequence[ec.EllipticCurvePublicKey
     return None
 
 
-def _strict_claims(token: str) -> dict:
+def _strict_json(segment: str) -> object:
     """
-    The signed payload, parsed without the leniency of json.loads: a repeated member
-    name and the non-JSON literals NaN and Infinity refuse the token. The Kotlin
-    verifiers' parser refuses both, and the two must refuse the same tokens; an `exp`
-    of NaN would also compare false against every time and so never expire.
+    A base64url JSON segment of a token, parsed without the leniency of json.loads: a
+    repeated member name and the non-JSON literals NaN and Infinity raise ValueError.
+    The Kotlin verifiers' parser refuses both, and the two must refuse the same tokens.
     """
 
     def unique(pairs: list[tuple[str, object]]) -> dict:
@@ -265,10 +282,17 @@ def _strict_claims(token: str) -> dict:
     def not_json(literal: str) -> float:
         raise ValueError(f"{literal} is not JSON")
 
-    segment = token.split(".")[1]
+    raw = base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4))
+    return json.loads(raw, object_pairs_hook=unique, parse_constant=not_json)
+
+
+def _strict_claims(token: str) -> dict:
+    """
+    The signed payload under the strict parser; an `exp` of NaN would compare false
+    against every time and so never expire.
+    """
     try:
-        raw = base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4))
-        claims = json.loads(raw, object_pairs_hook=unique, parse_constant=not_json)
+        claims = _strict_json(token.split(".")[1])
     except (ValueError, RecursionError) as e:
         raise CallerRefused("claims are not a JSON object") from e
     if not isinstance(claims, dict):
@@ -367,7 +391,7 @@ def sign_service_token(
         "iat": issued_at,
         "exp": issued_at + SERVICE_TOKEN_TTL_SECONDS,
     }
-    if tenant_id:
+    if tenant_id.strip():
         claims["tenant"] = tenant_id
     return jwt.encode(claims, private_key, algorithm=ALGORITHM, headers={"typ": SERVICE_TOKEN_TYPE})
 
