@@ -7,8 +7,11 @@ carries none on the DocIntel project, they are searched through the Management A
 service-account PAT and cached per user for a few seconds. Grants on any other project are
 ignored in both paths: a role key such as `platform_admin` means something only on the
 DocIntel project, and other projects (Zitadel's own, or one an org owner creates) can define
-the same key. Without a configured project id no grant counts. A user without a counted
-grant gets `role` tenant_user, an empty `roles` (no permissions) and clearance `public`.
+the same key. Without a configured project id no grant counts. The payload carries active
+grants only; the search returns grants in every state, so there only a grant whose state is
+USER_GRANT_STATE_ACTIVE counts: a deactivated grant is an operator's revoke, and the search
+runs exactly when the payload has no active DocIntel grant. A user without a counted grant
+gets `role` tenant_user, an empty `roles` (no permissions) and clearance `public`.
 
 Expanded claims embedded in every JWT:
   tenant_id  — lowercased org name
@@ -144,18 +147,25 @@ _GRANT_CACHE: dict[str, tuple[list[str], float]] = {}
 _CACHE_TTL = 30  # seconds
 
 
-def _project_roles(grants: list, project_key: str, roles_key: str) -> list[str]:
+_GRANT_ACTIVE = "USER_GRANT_STATE_ACTIVE"
+
+
+def _project_roles(grants: list, project_key: str, roles_key: str, active_only: bool = False) -> list[str]:
     """Role keys of the grants on the DocIntel project; none when no project id is configured.
 
-    The Management API names the fields projectId/roleKeys, the webhook payload
-    project_id/roles.
+    The Management API names the fields projectId/roleKeys/state, the webhook payload
+    project_id/roles. With active_only, a grant counts only when its state is
+    USER_GRANT_STATE_ACTIVE; a missing or unknown state does not count.
     """
     if not _PROJECT_ID:
         return []
     roles: list[str] = []
     for grant in grants:
-        if isinstance(grant, dict) and grant.get(project_key) == _PROJECT_ID:
-            roles.extend(grant.get(roles_key) or [])
+        if not isinstance(grant, dict) or grant.get(project_key) != _PROJECT_ID:
+            continue
+        if active_only and grant.get("state") != _GRANT_ACTIVE:
+            continue
+        roles.extend(grant.get(roles_key) or [])
     return roles
 
 
@@ -183,7 +193,7 @@ def _fetch_grants_from_api(user_id: str, org_id: str) -> list[str] | None:
     if not isinstance(data, dict):
         log.warning("Management API answered an unexpected body")
         return None
-    return _project_roles(data.get("result") or [], "projectId", "roleKeys")
+    return _project_roles(data.get("result") or [], "projectId", "roleKeys", active_only=True)
 
 
 def get_coarse_roles(user_id: str, org_id: str) -> list[str]:

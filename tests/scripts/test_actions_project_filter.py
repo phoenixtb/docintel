@@ -1,4 +1,4 @@
-"""The claims webhook counts only grants on the DocIntel project.
+"""The claims webhook counts only active grants on the DocIntel project.
 
 A role key means something only on the DocIntel project: Zitadel's own project, or one an
 organisation owner creates, can define `platform_admin` too, and a grant there must never
@@ -15,6 +15,9 @@ import pytest
 MAIN = Path(__file__).resolve().parents[2] / "config" / "zitadel" / "actions-v2" / "main.py"
 DOCINTEL = "docintel-project"
 OTHER = "someone-elses-project"
+# The JSON value Zitadel v4.12.1's Management API writes for an active user grant
+# (v1UserGrantState in its management.swagger.json; seen in a live grant search).
+ACTIVE = "USER_GRANT_STATE_ACTIVE"
 
 
 @pytest.fixture
@@ -75,7 +78,7 @@ def test_a_payload_grant_on_the_docintel_project_counts(actions, monkeypatch):
 # ---- Management API path -------------------------------------------------------------------
 
 def test_an_api_grant_on_another_project_is_ignored(actions, monkeypatch):
-    calls = _api_answers(actions, monkeypatch, [{"projectId": OTHER, "roleKeys": ["platform_admin"]}])
+    calls = _api_answers(actions, monkeypatch, [{"projectId": OTHER, "roleKeys": ["platform_admin"], "state": ACTIVE}])
     claims = _claims(actions, _body())
     assert calls, "the payload carried no grants, so the API must have been asked"
     assert claims["roles"] == []
@@ -84,8 +87,39 @@ def test_an_api_grant_on_another_project_is_ignored(actions, monkeypatch):
 
 def test_an_api_grant_on_the_docintel_project_counts(actions, monkeypatch):
     _api_answers(actions, monkeypatch, [
-        {"projectId": OTHER, "roleKeys": ["platform_admin"]},
-        {"projectId": DOCINTEL, "roleKeys": ["tenant_user"]},
+        {"projectId": OTHER, "roleKeys": ["platform_admin"], "state": ACTIVE},
+        {"projectId": DOCINTEL, "roleKeys": ["tenant_user"], "state": ACTIVE},
+    ])
+    assert actions.get_coarse_roles("u1", "org-1") == ["tenant_user"]
+
+
+# ---- Grant state (Management API path) -----------------------------------------------------
+
+def test_a_deactivated_api_grant_gives_no_role(actions, monkeypatch):
+    _api_answers(actions, monkeypatch, [
+        {"projectId": DOCINTEL, "roleKeys": ["platform_admin"], "state": "USER_GRANT_STATE_INACTIVE"},
+    ])
+    claims = _claims(actions, _body())
+    assert claims["roles"] == []
+    assert claims["role"] == "tenant_user"
+    assert claims["clearance"] == "public"
+
+
+@pytest.mark.parametrize("grant", [
+    {"projectId": DOCINTEL, "roleKeys": ["tenant_admin"]},
+    {"projectId": DOCINTEL, "roleKeys": ["tenant_admin"], "state": "USER_GRANT_STATE_UNSPECIFIED"},
+    {"projectId": DOCINTEL, "roleKeys": ["tenant_admin"], "state": None},
+    {"projectId": DOCINTEL, "roleKeys": ["tenant_admin"], "state": 1},
+], ids=["missing", "unspecified", "null", "numeric"])
+def test_an_api_grant_without_the_active_state_does_not_count(actions, monkeypatch, grant):
+    _api_answers(actions, monkeypatch, [grant])
+    assert actions.get_coarse_roles("u1", "org-1") == []
+
+
+def test_an_active_grant_counts_beside_a_deactivated_one(actions, monkeypatch):
+    _api_answers(actions, monkeypatch, [
+        {"projectId": DOCINTEL, "roleKeys": ["platform_admin"], "state": "USER_GRANT_STATE_INACTIVE"},
+        {"projectId": DOCINTEL, "roleKeys": ["tenant_user"], "state": ACTIVE},
     ])
     assert actions.get_coarse_roles("u1", "org-1") == ["tenant_user"]
 
@@ -94,7 +128,7 @@ def test_an_api_grant_on_the_docintel_project_counts(actions, monkeypatch):
 
 def test_without_a_project_id_no_grant_counts_in_either_path(actions, monkeypatch):
     monkeypatch.setattr(actions, "_PROJECT_ID", "")
-    _api_answers(actions, monkeypatch, [{"projectId": DOCINTEL, "roleKeys": ["platform_admin"]}])
+    _api_answers(actions, monkeypatch, [{"projectId": DOCINTEL, "roleKeys": ["platform_admin"], "state": ACTIVE}])
     claims = _claims(actions, _body([{"project_id": DOCINTEL, "roles": ["platform_admin"]}]))
     assert claims["roles"] == []
     assert claims["role"] == "tenant_user"
