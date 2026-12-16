@@ -70,6 +70,7 @@ def test_the_secret_pattern_sees_the_references_it_guards():
         "INTERNAL_GATEWAY_SECRET",
         "ZITADEL_MASTERKEY",
         "QDRANT_API_KEY",
+        "INTERNAL_IDENTITY_PRIVATE_KEY",
     } <= names
 
 

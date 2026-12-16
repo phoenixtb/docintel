@@ -86,9 +86,23 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 - **Retired MinIO OpenTofu state.** `removed {}` blocks cannot drop `minio_s3_bucket` entries,
   because OpenTofu still configures the provider. `forget_retired_minio_state` in `start.sh` runs
   `tofu state rm` once instead.
-- **A secret read with `System.getenv` cannot be set by a test.** The gateway's
-  `InternalAuthFilter` did this, so every routed request in tests got its fail-secure 503. Read
-  secrets through `@Value("\${NAME:}")`; the env var still feeds it in deployments.
+- **A secret read with `System.getenv` cannot be set by a test.** A gateway filter once did this,
+  so every routed request in tests got its fail-secure 503. Read secrets through
+  `@Value("\${NAME:}")` or `@ConfigurationProperties`; the env var still feeds it in deployments.
+- **PyJWT's `audience=` accepts a token that lists the audience among others.** A token for
+  several backends could then be replayed at each. `verify_identity_token` therefore checks
+  `aud` itself (exactly this backend) and uses PyJWT for the signature only; Nimbus is used the
+  same way in Kotlin. PyJWT also has no clock parameter, another reason the time checks are ours.
+- **Identity tokens fail closed on clock drift.** A backend whose clock is more than 5 s behind
+  the gateway's refuses every request as "issued in the future"; more than 65 s ahead, as
+  "expired". The reason is in the backend's WARN log; the client sees only 403 `FORBIDDEN`.
+- **A 403 `FORBIDDEN` from a backend never says why.** Look for "refused:" / "rejected:" with
+  the request id in that backend's log: wrong audience means a gateway route names the wrong
+  backend; "signature matches no configured key" means the backend's
+  `INTERNAL_IDENTITY_PUBLIC_KEYS` does not hold the gateway's current key (setup was run without
+  restarting the backends, or the reverse).
+- **`.env` is mode 600 after setup.** Setup rewrites it when it stores the identity key and
+  narrows the permissions, since the file now holds a private key.
 - **Annotating a FastAPI route changes its serialization.** A return annotation (even `-> Any`)
   makes FastAPI build a response model and validate through pydantic instead of
   `jsonable_encoder`. rag-service routes without a `response_model` therefore declare
@@ -266,6 +280,8 @@ Runbook:
 | `stop.sh`, `logs.sh` or `docker compose` refuse with "required variable … is missing a value" after an upgrade | a new required secret is not in `.env` yet: run setup once (it generates or backfills it and changes nothing else), then repeat the command |
 | Tidy up after upgrading from the single-network layout | `docker network rm docintel_docintel-network` once `start.sh` has recreated the containers; Langfuse's old queue keys (`bull:*`) stay in the shared Redis until deleted or until `cleanup.sh --data` |
 | Rotate the Qdrant API key | empty `QDRANT_API_KEY=` in `.env`, run `./scripts/setup.sh` (or `setup-lmforge.sh`), then `./scripts/start.sh`, which recreates Qdrant and its four client services, and `docker compose up -d --force-recreate prometheus`: compose does not see a changed secret file as a change to Prometheus, which would keep scraping with the old key (401). Qdrant stores no copy of the key, so no data changes |
+| Rotate the gateway's identity key | 1. remove the `INTERNAL_IDENTITY_PRIVATE_KEY=` line's value in `.env` and run setup: it generates a new key and puts its public key in front of the old one in `INTERNAL_IDENTITY_PUBLIC_KEYS`. 2. `./scripts/start.sh` recreates the gateway and the six backends; backends accept both keys, so requests signed either way pass while containers restart. 3. once every container is up, delete the old key (the entry after the comma) from `INTERNAL_IDENTITY_PUBLIC_KEYS` and run `./scripts/start.sh` again. After a suspected leak do step 3 immediately: tokens are valid 60 s, so nothing legitimate still uses the old key |
+| Upgrade an installation from before the identity key existed | run setup once: it generates the pair into `.env`; `start.sh` and `docker compose` refuse to run until both values are there |
 | Upgrade an installation from before Qdrant had a key | run setup once: it generates the key into `.env`; `start.sh` and `docker compose` refuse to run until it is there |
 | Call Qdrant by hand | `PROJECT_DIR=$PWD bash -c 'source scripts/lib/qdrant.sh; qdrant_curl -s http://localhost:6333/collections'` keeps the key off the command line; the dashboard asks for the same key |
 | Shrink a ClickHouse volume that grew before `system-logs.xml` existed | for each of `metric_log`, `asynchronous_metric_log`, `trace_log`, `text_log`, `processors_profile_log`, `query_metric_log`, `opentelemetry_span_log`, `error_log`: `docker compose exec clickhouse clickhouse-client --user … --password … -q "DROP TABLE IF EXISTS system.<table> SYNC SETTINGS max_table_size_to_drop=0"`. Langfuse (`default.*`) and analytics (`docintel_analytics.*`) tables are not touched. `system.query_log_0` is the pre-TTL `query_log`, renamed by the server; it can be dropped the same way |

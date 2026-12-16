@@ -29,7 +29,9 @@ Gradle 8.11.1 does not start on JDK 25 or newer: run `./gradlew` with a JDK 21 `
 | AWS SDK for Java v2 (BOM) | 2.55.11 | document-service, admin-service — `s3`, `apache-client` |
 | Testcontainers (Java) | 1.21.4 | document-service, admin-service tests (first line with Docker Engine 29 API support) |
 | MockK / springmockk | 1.13.13 / 4.0.2 | Kotlin tests |
+| Nimbus JOSE + JWT | 9.37.4 | document-service, admin-service (identity token verification); api-gateway gets the 9.37 line through `spring-security-oauth2-jose` |
 | boto3 | ≥ 1.43.108 (lock: 1.43.108) | `docintel-common[s3]` |
+| PyJWT (with `cryptography`) | ≥ 2.15.1 (lock: 2.15.1) | `docintel-common` (identity token verification) |
 | testcontainers (Python) | ≥ 4.15.0 | `docintel-common[dev]`, `rag-service[dev]` |
 | SvelteKit / Svelte | ^2 / ^5 | `services/web-ui/package.json` |
 | Playwright (`@playwright/test`) | 1.66.0 (exact) | web UI e2e; first line checked to ship browsers for Ubuntu 26.04, the `ubuntu-latest` runner image |

@@ -85,7 +85,41 @@ would also match it. A synchronous call that can outlast 60 s (large upload, LLM
 tenant provisioning) gets metadata `response-timeout: <ms>`; to give one method of a catch-all a
 longer timeout, add a route ahead of it with the same URI and rewrite (`admin-tenants-lifecycle`).
 An SSE stream gets `response-timeout: -1` (no bound on the wait for its headers), which also
-keeps it out of the circuit breaker. Add the path's rule to `docintel.rego`.
+keeps it out of the circuit breaker. Add the path's rule to `docintel.rego`. Give the route
+`metadata.audience` = the backend its URI points at (one of `InternalIdentityFilter.AUDIENCES`):
+the identity token is issued for that name, the gateway does not start without it
+(`RouteAudienceCheck`), and `tests/scripts/test_internal_identity_wiring.py` checks it against
+the URI.
+
+**Read the caller's identity in a backend:** never from a request header as sent.
+- Kotlin (document-service, admin-service): `@RequestHeader("X-Tenant-Id")`, `X-User-Id`,
+  `X-User-Role`, `X-User-Roles` on a controller, or `TenantContextHolder`; behind
+  `InternalAuthFilter` these are the verified values (`IdentityHeaderRequest`). A new signed
+  attribute needs a claim in `InternalIdentitySigner`, a field in `VerifiedIdentity` and a line
+  in `IdentityHeaderRequest.of`.
+- Python: the `VerifiedCaller` that `require_internal_token` returns (`tenant_id`, `user_id`,
+  `role`, `roles`, `clearance`, `kind`). Do not add a `Header(alias="X-User-…")` parameter.
+- A route that needs a user refuses a caller without one with 403 `USER_IDENTITY_MISSING`.
+
+**Write a backend test that needs an authenticated request:**
+- Kotlin: `asGatewayUser(tenantId, role, …)` and `asService(tenantId)` from
+  `support/TestIdentity.kt`; the integration base class configures `TestIdentity`'s public key.
+  `TestIdentity.sign(TestIdentity.claims(…))` builds a token to be refused.
+- Python: `TestGateway` from `docintel_common.identity_testing` (`headers(audience=…, …)`,
+  `claims`, `sign`); set `INTERNAL_IDENTITY_PUBLIC_KEYS` to its `public_keys_value`, as each
+  service's `tests/auth_headers.py` or fixture does.
+
+**Add a backend the gateway routes to:** add its name to `InternalIdentityFilter.AUDIENCES`, fix
+the same name as the audience it accepts, pass it `INTERNAL_IDENTITY_PUBLIC_KEYS` (never the
+private key) in compose, and add it to `AUDIENCE_SOURCES` in
+`tests/scripts/test_internal_identity_wiring.py` and to the audience table in
+`docs/contracts/internal-auth.md`.
+
+**Change the identity token's claims or header:** change `InternalIdentitySigner`, both
+`InternalIdentityVerifier`s and `internal_auth.py` together, regenerate
+`docs/contracts/internal-auth.vectors.json` (a token from the gateway's signer and one from
+`TestGateway`, with a throwaway key), copy it to the four module copies
+(`scripts/check-identity-vector-copies.sh` lists them) and update the contract's claim table.
 
 **Add a tenant-scoped admin endpoint:**
 1. Name the path variable `tenantId` in `AdminController`; `TenantScopeInterceptor` then guards
@@ -106,8 +140,8 @@ keeps it out of the circuit breaker. Add the path's rule to `docintel.rego`.
 the platform routes are @PlatformOnly" fails until both agree. Add the OPA rule (`admin:rw`).
 
 **Add a rag-service route:** take the identity from a dependency in `src/api/dependencies.py`,
-never from a header or the body: `UserContextDep` (tenant), `OwnerContextDep` (tenant and signed
-user), `PathTenantDep` (a `{tenant_id}` path), `PLATFORM_SCOPE`, `ServiceCallerDep`. Each runs
+never from a header or the body: `UserContextDep` (tenant, permissions, clearance),
+`OwnerContextDep` (tenant and signed user), `PathTenantDep` (a `{tenant_id}` path), `PLATFORM_SCOPE`, `ServiceCallerDep`. Each runs
 `require_tenant`, which binds the row-level-security variables.
 
 **Write a web-ui e2e test:** import `test`/`expect` from `tests/support/fixtures.ts`. Then:
