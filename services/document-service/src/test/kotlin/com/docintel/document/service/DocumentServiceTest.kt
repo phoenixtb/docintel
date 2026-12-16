@@ -447,8 +447,8 @@ class DocumentServiceTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `markDocumentCompleted moves only a document being processed and announces it`() {
-        every { documentRepository.markCompleted(testDocumentId, testTenantId, 42, setOf(ProcessingStatus.PROCESSING), now) } returns 1
+    fun `markDocumentCompleted moves a document being processed, or reported failed, and announces it`() {
+        every { documentRepository.markCompleted(testDocumentId, testTenantId, 42, setOf(ProcessingStatus.PROCESSING, ProcessingStatus.FAILED), now) } returns 1
         every { documentRepository.findByIdAndTenantId(testDocumentId, testTenantId) } returns
             createTestDocument(status = ProcessingStatus.COMPLETED)
         val announced = slot<DocumentStatusEvent>()

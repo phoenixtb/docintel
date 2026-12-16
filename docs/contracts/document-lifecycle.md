@@ -23,7 +23,7 @@ A move not listed does not happen: the writer changes nothing and no event is se
 | To | From | Caused by |
 |---|---|---|
 | `PROCESSING` | `PENDING`, `PROCESSING` | upload queued; stale document queued again |
-| `COMPLETED` | `PROCESSING` | `ingestion.complete` with status `COMPLETED` |
+| `COMPLETED` | `PROCESSING`, `FAILED` | `ingestion.complete` with status `COMPLETED`; from `FAILED` when a redelivered or late attempt succeeds after a failure was reported |
 | `FAILED` | `PENDING`, `PROCESSING` | `ingestion.complete` with status `FAILED`; queueing failed; attempts used up |
 | `PENDING` | `FAILED`, `DELETING` | the same content uploaded again |
 | `PENDING` | `COMPLETED`, `FAILED` | `POST /documents/{id}/reprocess` |
@@ -33,6 +33,8 @@ Consequences a caller can rely on:
 
 - A document whose deletion was accepted is never reported `COMPLETED`, `PROCESSING` or `FAILED`
   afterwards, whatever ingestion was doing.
+- A completion is final for that ingestion: a failure report that arrives after it changes
+  nothing. A failure is not: `FAILED` becomes `COMPLETED` if the ingestion succeeds on a retry.
 - Uploading the same content again while it is `DELETING` cancels the deletion; the document keeps
   its id and is ingested again.
 - Uploading content whose document is `PENDING`, `PROCESSING` or `COMPLETED` returns that document
@@ -44,10 +46,6 @@ Consequences a caller can rely on:
   count.
 - An unfinished document untouched for `docintel.ingestion.stale-after` (default 10 min) is queued
   again; `documents.progress` events count as a touch.
-
-Known gap: an ingestion result carries no attempt number. When a stale document was queued a
-second time and the first attempt reports late, its result is applied and the second attempt's is
-refused.
 
 ## Error codes
 

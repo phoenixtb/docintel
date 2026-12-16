@@ -23,6 +23,7 @@ import com.docintel.document.entity.ProcessingStatus.PROCESSING
  *    └──► PENDING (re-upload) ◄─┼──┘ re-upload cancels the deletion
  *    └──────────────────────────┘
  * COMPLETED ──► PENDING only by an explicit reprocess.
+ * FAILED ──► COMPLETED when a retry of the failed ingestion succeeds after all.
  * ```
  */
 object DocumentLifecycle {
@@ -30,8 +31,11 @@ object DocumentLifecycle {
     private val allowed: Map<ProcessingStatus, Set<ProcessingStatus>> = mapOf(
         // Queued for ingestion; PROCESSING → PROCESSING is the sweeper queueing it again.
         PROCESSING to setOf(PENDING, PROCESSING),
-        // Only a document being ingested can finish; a duplicate completion is a no-op.
-        COMPLETED to setOf(PROCESSING),
+        // A completion says chunks and vectors are written, so it also overrules a failure
+        // reported earlier: ingestion-service reports FAILED and leaves the message to be
+        // redelivered, and the retry may succeed; likewise an attempt the sweeper gave up on
+        // may still finish. A duplicate completion is a no-op.
+        COMPLETED to setOf(PROCESSING, FAILED),
         // Queueing failed, ingestion failed, or the sweeper gave up.
         FAILED to setOf(PENDING, PROCESSING),
         // Uploaded again after a failure or while its deletion was still queued, or reprocessed

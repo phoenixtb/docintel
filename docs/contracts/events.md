@@ -26,7 +26,7 @@ Producer: `services/data-loader/src/api/main.py` (`_load_dataset_background`).
 Consumer: `FilesAvailableConsumer` → `FilesAvailableEvent`.
 Proved by:
 - `test_publishes_object_path_of_the_uploaded_file` (producer);
-- `StreamConsumerTest` "FilesAvailableConsumer should carry the data-loader objectPath into registration and DocumentReady"
+- `StreamConsumerTest` "FilesAvailableConsumer carries the data-loader objectPath into registration and the domain hint into queueing"
   and "FilesAvailableConsumer should ack and skip a payload still using the retired minioPath field" (consumer).
 
 ## `documents.ready` — document-service → ingestion-service

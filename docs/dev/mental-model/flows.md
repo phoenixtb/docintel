@@ -41,7 +41,9 @@ sequenceDiagram
    and publishes `documents.progress` on the way and `ingestion.complete` at the end.
 6. `DocumentProgressConsumer` forwards progress to SSE and restarts the document's stale window
    (`touchProcessing`, at most one write per 30 s per document). `IngestionCompleteConsumer` moves
-   PROCESSING to COMPLETED or FAILED; any other current status leaves the row alone.
+   PROCESSING to COMPLETED or FAILED, and FAILED to COMPLETED (ingestion-service reports a
+   failure, leaves the message unacked, and the redelivery may succeed); any other current
+   status leaves the row alone.
 7. `PendingDocumentSweeper` (every 5 min) claims PENDING/PROCESSING documents untouched for
    `docintel.ingestion.stale-after` and queues them again; after `max-attempts` queueings it
    fails the document instead.
@@ -73,6 +75,7 @@ stateDiagram-v2
   PROCESSING --> PROCESSING: queued again (sweeper)
   PROCESSING --> COMPLETED: ingestion.complete
   PROCESSING --> FAILED: ingestion.complete / attempts used up
+  FAILED --> COMPLETED: a retry succeeded
   PENDING --> FAILED: could not be queued
   FAILED --> PENDING: uploaded again
   DELETING --> PENDING: uploaded again (deletion cancelled)
