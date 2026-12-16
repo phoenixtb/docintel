@@ -502,6 +502,48 @@ def test_accepts_either_key_of_a_service_while_it_rotates():
     )
 
 
+@pytest.mark.parametrize("signer", ["kotlin", "python"])
+def test_verifies_the_service_contract_vector_whichever_library_signed_it(signer):
+    vector = VECTORS["service"]
+    keys = load_service_public_keys(f"{vector['issuer']}={vector['public_key']}")
+    token = vector["tokens"][signer]
+
+    caller = verify_service_token(
+        token, audience=vector["audience"], service_keys=keys, now=VECTORS["valid_at"]
+    )
+
+    assert caller == VerifiedCaller(
+        kind=CallerKind.SERVICE, tenant_id=vector["tenant"], service=vector["issuer"]
+    )
+    with pytest.raises(CallerRefused, match="expired"):
+        verify_service_token(
+            token, audience=vector["audience"], service_keys=keys, now=VECTORS["expired_at"]
+        )
+    with pytest.raises(CallerRefused, match="audience is not rag-service"):
+        verify_service_token(
+            token, audience="rag-service", service_keys=keys, now=VECTORS["valid_at"]
+        )
+
+
+def test_the_python_signer_produces_the_claims_of_the_service_contract_vector():
+    vector = VECTORS["service"]
+    signed = sign_service_token(
+        issuer=vector["issuer"],
+        audience=vector["audience"],
+        tenant_id=vector["tenant"],
+        private_key=ADMIN.private_key,
+        now=VECTORS["issued_at"],
+    )
+
+    for token in (vector["tokens"]["kotlin"], vector["tokens"]["python"]):
+        assert jwt.decode(signed, options={"verify_signature": False}) == jwt.decode(
+            token, options={"verify_signature": False}
+        )
+        assert jwt.get_unverified_header(signed) == {
+            k: jwt.get_unverified_header(token)[k] for k in ("alg", "typ")
+        }
+
+
 # ---- Service keys -----------------------------------------------------------------------
 
 

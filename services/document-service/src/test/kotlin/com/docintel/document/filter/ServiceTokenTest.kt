@@ -129,6 +129,51 @@ class ServiceTokenTest {
             .apply { sign(ECDSASigner(TestServices.adminService)) }.serialize()
     }
 
+    // ---- Contract vectors: the same tokens every signer and verifier is tested against --------
+
+    private val vectors = ObjectMapper().readTree(javaClass.getResource("/internal-auth.vectors.json"))
+    private val vector = vectors["service"]
+    private val vectorKeys = mapOf(
+        vector["issuer"].asText() to listOf(
+            java.security.KeyFactory.getInstance("EC").generatePublic(
+                java.security.spec.X509EncodedKeySpec(java.util.Base64.getDecoder().decode(vector["public_key"].asText()))
+            ) as java.security.interfaces.ECPublicKey
+        )
+    )
+
+    private fun vectorVerifier(at: String, audience: String = vector["audience"].asText()) = ServiceTokenVerifier(
+        vectorKeys, audience, Clock.fixed(Instant.ofEpochSecond(vectors[at].asLong()), ZoneOffset.UTC),
+    )
+
+    @org.junit.jupiter.params.ParameterizedTest(name = "signed by {0}")
+    @org.junit.jupiter.params.provider.ValueSource(strings = ["kotlin", "python"])
+    fun `verifies the service contract vector whichever library signed it`(signer: String) {
+        val token = vector["tokens"][signer].asText()
+
+        assertEquals(
+            VerifiedService(vector["issuer"].asText(), vector["tenant"].asText()),
+            verified(token, vectorVerifier(at = "valid_at")),
+        )
+        assertRefused(token, "expired", vectorVerifier(at = "expired_at"))
+        assertRefused(token, "audience is not rag-service", vectorVerifier(at = "valid_at", audience = "rag-service"))
+    }
+
+    @Test
+    fun `the signer produces the header and claims of the service contract vector`() {
+        val issuedAt = Clock.fixed(Instant.ofEpochSecond(vectors["issued_at"].asLong()), ZoneOffset.UTC)
+        val signed = SignedJWT.parse(
+            ServiceTokenSigner(vector["issuer"].asText(), TestServices.self.toECPrivateKey(), issuedAt)
+                .sign(vector["audience"].asText(), vector["tenant"].asText())
+        )
+
+        for (signer in listOf("kotlin", "python")) {
+            val expected = SignedJWT.parse(vector["tokens"][signer].asText())
+            assertEquals(expected.jwtClaimsSet.toJSONObject(), signed.jwtClaimsSet.toJSONObject())
+            assertEquals(expected.header.algorithm, signed.header.algorithm)
+            assertEquals(expected.header.type.type, signed.header.type.type)
+        }
+    }
+
     // ---- Signer -------------------------------------------------------------------------------
 
     @Test
