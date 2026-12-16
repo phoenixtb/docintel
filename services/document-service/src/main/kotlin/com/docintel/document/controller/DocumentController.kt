@@ -173,8 +173,11 @@ class DocumentController(
         @RequestHeader("X-Tenant-Id") tenantId: String,
         @RequestParam("domain", defaultValue = "auto") domain: String
     ): ResponseEntity<ProcessingResult> {
-        val result = documentService.processDocument(id, tenantId, domain)
-        return ResponseEntity.ok(result)
+        return try {
+            ResponseEntity.ok(documentService.reprocessDocument(id, tenantId, domain))
+        } catch (e: IllegalArgumentException) {
+            ResponseEntity.notFound().build()
+        }
     }
 
     /**

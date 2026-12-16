@@ -19,8 +19,8 @@ spring:
   task:
     scheduling:
       pool:
-        # The deletion worker, both sweepers, the stream watchdog and the SSE heartbeat each
-        # get a thread: a long nightly reconciliation no longer delays deletions.
+        # Five scheduled jobs share four threads: a long nightly reconciliation or a slow
+        # deletion batch no longer delays the others.
         size: 4
 
   jpa:

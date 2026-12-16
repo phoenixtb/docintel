@@ -35,7 +35,8 @@ sequenceDiagram
    refused (deleted meanwhile) nothing is published.
 4. The data-loader path is the same from step 3:
    - data-loader uploads with `docintel_common.object_store`, then publishes `files.available`;
-   - `FilesAvailableConsumer` registers the document and publishes `documents.ready`.
+   - `FilesAvailableConsumer` registers the document and calls `processDocument`, never the
+     publisher directly: a document published while still PENDING has its result refused.
 5. ingestion-service downloads through `ObjectStoreAdapter`, runs the pipeline, persists chunks
    and publishes `documents.progress` on the way and `ingestion.complete` at the end.
 6. `DocumentProgressConsumer` forwards progress to SSE and restarts the document's stale window
@@ -75,6 +76,7 @@ stateDiagram-v2
   PENDING --> FAILED: could not be queued
   FAILED --> PENDING: uploaded again
   DELETING --> PENDING: uploaded again (deletion cancelled)
+  COMPLETED --> PENDING: reprocess
   PENDING --> DELETING: DELETE
   PROCESSING --> DELETING: DELETE
   COMPLETED --> DELETING: DELETE
@@ -84,9 +86,9 @@ stateDiagram-v2
 
 | File | Role |
 |---|---|
-| `domain/DocumentLifecycle.kt` | the table: `allowedFrom(target)`, `UNFINISHED` |
+| `domain/DocumentLifecycle.kt` | the table: `allowedFrom(target)`, `UNFINISHED`, `RESTARTED_BY_UPLOAD`, `REPROCESSABLE` |
 | `repository/DocumentRepository.kt` | `markProcessing/Completed/Failed` (guarded updates), `findForUpdate` (row lock), `claimStale`, `touchProcessing`, `deleteIfDeleting` |
-| `service/DocumentService.kt` | `register` (upload and re-upload), `mark*` returning whether the move happened, `markForDeletion`, `deleteAllDocuments` |
+| `service/DocumentService.kt` | `register` (upload and re-upload), `reprocessDocument`, `mark*` returning whether the move happened, `markForDeletion`, `deleteAllDocuments` |
 | `entity/Document.kt` | `@Version`, `ingestAttempts`, `Persistable` so a new document always INSERTs |
 
 Which protection applies where: a status move that needs no prior read is a guarded UPDATE; a
@@ -99,22 +101,25 @@ Trigger: `DELETE /internal/documents/{id}` (202), or `DELETE /internal/documents
 
 1. `markForDeletion` locks the row, sets `DELETING` and inserts a `deletion_tasks` row in one
    transaction. Delete-all drops the tenant's vectors, then marks its documents page by page
-   (200 per transaction), each with a task.
+   (200 per transaction, so the tenant's rows are not all locked at once), each with a task.
 2. `DeletionTaskWorker` runs every 30 s. It claims due tasks with `FOR UPDATE SKIP LOCKED` and
-   sets a 5-minute lease (`claimed_until`), commits, then works outside any transaction:
+   sets a lease (`claimed_until`), commits, then works outside any transaction, one task at a
+   time. Before each task it renews that task's lease to 15 min (`renewLease`); a task that was
+   cancelled or taken over is skipped:
    - deletes the Qdrant vectors (`qdrant_done`);
    - calls `StorageService.deleteDocumentFiles`, which lists `docs/{hash}/` and runs batched
      `DeleteObjects` (`object_store_done`);
-   - when both flags are set, deletes chunks and the row only if it is still `DELETING`
+   - when both flags are set, deletes the chunks, then the row only if it is still `DELETING`
      (`deleteIfDeleting`); a document uploaded again meanwhile is kept and the task `CANCELLED`.
 3. A failed step releases the lease and retries after a backoff (2^attempts min, capped at 60).
-   After 10 attempts the task is `DEAD`.
+   After 10 attempts the task is `DEAD`. Every outcome is written with `release`, which matches
+   only a task still PENDING under this worker's lease: an overtaken worker writes nothing.
 4. A missing tenant bucket counts as deleted. A per-key failure throws `ObjectDeletionException`
    and is retried.
 
 | When things go wrong | Effect |
 |---|---|
-| the worker dies holding a task | the lease runs out after 5 min; any replica picks the task up |
+| the worker dies holding a task | the lease runs out after 15 min; any replica picks the task up |
 | two replicas poll at once | each claims different tasks; neither waits |
 | the same content is uploaded during deletion | deletion cancelled, document re-ingested under the same id |
 

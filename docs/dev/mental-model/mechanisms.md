@@ -45,7 +45,7 @@ running it at once; the database serialises them, there is no lock library.
 | Job (document-service) | Every | Safe in parallel because |
 |---|---|---|
 | `PendingDocumentSweeper.sweep` | 5 min | `claimStale`: `FOR UPDATE SKIP LOCKED` + `updated_at` bumped in the claiming transaction |
-| `DeletionTaskWorker.process` | 30 s | `claimDue`: `SKIP LOCKED` + lease `claimed_until`; final delete guarded by status |
+| `DeletionTaskWorker.process` | 30 s | `claimDue`: `SKIP LOCKED` + lease `claimed_until`, renewed per task; outcome written only under the held lease; final delete guarded by status |
 | `ReconciliationSweeper.reconcile` | daily 02:00 | read-mostly; repairs are idempotent |
 | `SseEmitterRegistry.sendHeartbeat`, `RedisStreamConfig.healthCheck` | 20 s / 30 s | per-instance state only |
 

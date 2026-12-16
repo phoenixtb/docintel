@@ -16,6 +16,7 @@ import io.mockk.every
 import io.mockk.justRun
 import io.mockk.mockk
 import io.mockk.verify
+import io.mockk.verifyOrder
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.BeforeEach
@@ -46,12 +47,21 @@ class DeletionTaskWorkerTest {
         createdAt = now, updatedAt = now,
     )
 
+    private val lease: Instant = now.plus(DeletionTaskWorker.LEASE)
+
+    /** What the worker wrote when it gave a task up: status, vectors done, file done, attempts. */
+    private data class Outcome(val status: DeletionTaskStatus, val qdrantDone: Boolean, val objectStoreDone: Boolean, val attempts: Int, val lastAttemptAt: Instant?)
+    private val outcomes = mutableListOf<Outcome>()
+
     @BeforeEach
     fun setUp() {
         every { tasks.claimDue(now, DeletionTaskWorker.BATCH_SIZE) } returns listOf(task)
         every { tasks.saveAll(any<List<DeletionTask>>()) } answers { firstArg() }
-        every { tasks.save(any<DeletionTask>()) } answers { firstArg() }
-        every { tasks.findById(task.id) } returns Optional.of(task)
+        every { tasks.renewLease(task.id, lease, lease) } returns 1
+        every { tasks.release(task.id, lease, any(), any(), any(), any(), any()) } answers {
+            outcomes += Outcome(thirdArg(), arg(3), arg(4), arg(5), arg(6))
+            1
+        }
         every { tasks.countByTaskStatus(any()) } returns 0
         every { documents.findByIdAndTenantId(documentId, "tenant-a") } returns document(ProcessingStatus.DELETING)
         coEvery { vectors.deleteDocumentVectors("tenant-a", documentId) } returns true
@@ -61,7 +71,7 @@ class DeletionTaskWorkerTest {
     }
 
     @Test
-    fun `holds a claimed task for the lease, then removes vectors, file and row and releases it`() {
+    fun `holds a claimed task for the lease, then removes vectors, file, chunks and row and releases it`() {
         var leaseWhileWorking: Instant? = null
         coEvery { vectors.deleteDocumentVectors("tenant-a", documentId) } answers {
             leaseWhileWorking = task.claimedUntil
@@ -70,11 +80,13 @@ class DeletionTaskWorkerTest {
 
         worker.process()
 
-        assertEquals(now.plus(DeletionTaskWorker.LEASE), leaseWhileWorking)
+        assertEquals(lease, leaseWhileWorking)
         verify { storage.deleteDocumentFiles("tenant-a", task.filePath) }
-        verify { documents.deleteIfDeleting(documentId, "tenant-a") }
-        assertEquals(DeletionTaskStatus.DONE, task.taskStatus)
-        assertNull(task.claimedUntil)
+        verifyOrder {
+            chunks.deleteByDocumentId(documentId)
+            documents.deleteIfDeleting(documentId, "tenant-a")
+        }
+        assertEquals(listOf(Outcome(DeletionTaskStatus.DONE, true, true, 0, null)), outcomes)
     }
 
     @Test
@@ -83,11 +95,7 @@ class DeletionTaskWorkerTest {
 
         worker.process()
 
-        assertEquals(listOf(true, false), listOf(task.qdrantDone, task.objectStoreDone))
-        assertEquals(1, task.attempts)
-        assertEquals(now, task.lastAttemptAt)
-        assertNull(task.claimedUntil)
-        assertEquals(DeletionTaskStatus.PENDING, task.taskStatus)
+        assertEquals(listOf(Outcome(DeletionTaskStatus.PENDING, true, false, 1, now)), outcomes)
         verify(exactly = 0) { documents.deleteIfDeleting(any(), any()) }
     }
 
@@ -98,7 +106,8 @@ class DeletionTaskWorkerTest {
 
         worker.process()
 
-        assertEquals(DeletionTaskStatus.DEAD, task.taskStatus)
+        assertEquals(DeletionTaskStatus.DEAD, outcomes.single().status)
+        assertEquals(DeletionTaskWorker.MAX_ATTEMPTS, outcomes.single().attempts)
     }
 
     @Test
@@ -107,7 +116,7 @@ class DeletionTaskWorkerTest {
 
         worker.process()
 
-        assertEquals(DeletionTaskStatus.CANCELLED, task.taskStatus)
+        assertEquals(DeletionTaskStatus.CANCELLED, outcomes.single().status)
         coVerify(exactly = 0) { vectors.deleteDocumentVectors(any(), any()) }
         verify(exactly = 0) { storage.deleteDocumentFiles(any(), any()) }
     }
@@ -115,26 +124,46 @@ class DeletionTaskWorkerTest {
     @Test
     fun `a document uploaded again while its stores were cleaned keeps its row and chunks`() {
         // DELETING when the task started, PENDING again by the time the row would be removed.
-        every { documents.deleteIfDeleting(documentId, "tenant-a") } returns 0
         every { documents.findByIdAndTenantId(documentId, "tenant-a") } returnsMany
             listOf(document(ProcessingStatus.DELETING), document(ProcessingStatus.PENDING))
 
         worker.process()
 
-        assertEquals(DeletionTaskStatus.CANCELLED, task.taskStatus)
+        assertEquals(DeletionTaskStatus.CANCELLED, outcomes.single().status)
         verify(exactly = 0) { chunks.deleteByDocumentId(any()) }
+        verify(exactly = 0) { documents.deleteIfDeleting(any(), any()) }
     }
 
     @Test
-    fun `a task cancelled after it was claimed is skipped`() {
-        every { tasks.findById(task.id) } returns Optional.of(
-            DeletionTask(id = task.id, tenantId = "tenant-a", documentId = documentId, filePath = task.filePath,
-                taskStatus = DeletionTaskStatus.CANCELLED, createdAt = task.createdAt)
-        )
+    fun `a task cancelled or taken over since it was claimed is not worked on and nothing is written`() {
+        every { tasks.renewLease(task.id, lease, lease) } returns 0
 
         worker.process()
 
         coVerify(exactly = 0) { vectors.deleteDocumentVectors(any(), any()) }
         verify(exactly = 0) { documents.deleteIfDeleting(any(), any()) }
+        assertEquals(emptyList<Outcome>(), outcomes)
+    }
+
+    @Test
+    fun `each task of a batch gets its own lease, counted from when its work starts`() {
+        val second = DeletionTask(tenantId = "tenant-a", documentId = UUID.randomUUID(), filePath = "docs/y/original.txt", createdAt = now)
+        every { tasks.claimDue(now, DeletionTaskWorker.BATCH_SIZE) } returns listOf(task, second)
+        every { tasks.renewLease(second.id, lease, lease) } returns 1
+        every { documents.findByIdAndTenantId(second.documentId, "tenant-a") } returns null
+        coEvery { vectors.deleteDocumentVectors("tenant-a", second.documentId) } returns true
+        justRun { storage.deleteDocumentFiles("tenant-a", second.filePath) }
+        every { chunks.deleteByDocumentId(second.documentId) } returns 0
+        every { documents.deleteIfDeleting(second.documentId, "tenant-a") } returns 0
+        every { tasks.release(second.id, lease, any(), any(), any(), any(), any()) } returns 1
+
+        worker.process()
+
+        verifyOrder {
+            tasks.renewLease(task.id, lease, lease)
+            tasks.release(task.id, lease, DeletionTaskStatus.DONE, true, true, 0, null)
+            tasks.renewLease(second.id, lease, lease)
+            tasks.release(second.id, lease, DeletionTaskStatus.DONE, true, true, 0, null)
+        }
     }
 }

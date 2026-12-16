@@ -31,7 +31,6 @@ import kotlin.test.assertEquals
 class StreamConsumerTest {
 
     @MockK private lateinit var documentService: DocumentService
-    @MockK private lateinit var streamPublisher: DocumentStreamPublisher
     @MockK private lateinit var redisTemplate: StringRedisTemplate
     @MockK private lateinit var streamOps: StreamOperations<String, String, String>
     @MockK private lateinit var eventPublisher: ApplicationEventPublisher
@@ -51,7 +50,6 @@ class StreamConsumerTest {
 
         filesConsumer = FilesAvailableConsumer(
             documentService = documentService,
-            streamPublisher = streamPublisher,
             redisTemplate = redisTemplate,
             objectMapper = objectMapper,
             eventPublisher = eventPublisher,
@@ -68,7 +66,7 @@ class StreamConsumerTest {
     // =========================================================================
 
     @Test
-    fun `FilesAvailableConsumer should register new document and publish DocumentReady`() {
+    fun `FilesAvailableConsumer registers a new document and queues it through processDocument`() {
         val docId = UUID.randomUUID()
         val event = FilesAvailableEvent(
             objectPath   = "docs/abc/original.txt",
@@ -82,12 +80,14 @@ class StreamConsumerTest {
         val docResponse = docResponse(docId)
 
         every { documentService.registerFromPath(any(), any()) } returns Pair(docResponse, false)
-        every { streamPublisher.publishDocumentReady(any()) } returns mockk()
+        every { documentService.processDocument(docId, "test-tenant", "auto") } returns mockk()
 
         filesConsumer.onMessage(message)
 
         verify { documentService.registerFromPath(any<FromPathRequest>(), "test-tenant") }
-        verify { streamPublisher.publishDocumentReady(any()) }
+        // Not a publish of its own: only processDocument moves the document to PROCESSING, and
+        // an ingestion result for a document still PENDING is refused.
+        verify { documentService.processDocument(docId, "test-tenant", "auto") }
         verify { streamOps.acknowledge(StreamTopics.FILES_AVAILABLE, FilesAvailableConsumer.CONSUMER_GROUP, any<RecordId>()) }
     }
 
@@ -100,18 +100,16 @@ class StreamConsumerTest {
     """.trimIndent()
 
     @Test
-    fun `FilesAvailableConsumer should carry the data-loader objectPath into registration and DocumentReady`() {
+    fun `FilesAvailableConsumer carries the data-loader objectPath into registration and the domain hint into queueing`() {
         val request = slot<FromPathRequest>()
-        val ready = slot<DocumentReadyEvent>()
-        every { documentService.registerFromPath(capture(request), any()) } returns Pair(docResponse(UUID.randomUUID()), false)
-        every { streamPublisher.publishDocumentReady(capture(ready)) } returns mockk()
+        val docId = UUID.randomUUID()
+        every { documentService.registerFromPath(capture(request), any()) } returns Pair(docResponse(docId), false)
+        every { documentService.processDocument(any(), any(), any()) } returns mockk()
 
         filesConsumer.onMessage(mockRawMessage(StreamTopics.FILES_AVAILABLE, dataLoaderPayload))
 
         assertEquals("docs/abc/original.txt", request.captured.objectPath)
-        assertEquals("docs/abc/original.txt", ready.captured.objectPath)
-        assertEquals("docintel-alpha", ready.captured.bucket)
-        assertEquals("hr_policy", ready.captured.domainHint)
+        verify { documentService.processDocument(docId, "alpha", "hr_policy") }
     }
 
     @Test
@@ -125,7 +123,7 @@ class StreamConsumerTest {
     }
 
     @Test
-    fun `FilesAvailableConsumer should skip publishDocumentReady on dedup hit`() {
+    fun `FilesAvailableConsumer does not queue a document it already knows`() {
         val docId = UUID.randomUUID()
         val event = FilesAvailableEvent(
             objectPath   = "docs/dup/original.txt",
@@ -139,7 +137,7 @@ class StreamConsumerTest {
 
         filesConsumer.onMessage(message)
 
-        verify(exactly = 0) { streamPublisher.publishDocumentReady(any()) }
+        verify(exactly = 0) { documentService.processDocument(any(), any(), any()) }
         verify { streamOps.acknowledge(StreamTopics.FILES_AVAILABLE, FilesAvailableConsumer.CONSUMER_GROUP, any<RecordId>()) }
     }
 

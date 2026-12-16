@@ -80,6 +80,37 @@ class DocumentLifecycleIntegrationTest : BaseIntegrationTest() {
 
     private fun reloaded(id: UUID): Document = documentRepository.findById(id).orElseThrow()
 
+    // ---- Paths into ingestion -----------------------------------------------------------------
+
+    @Test
+    fun `a document registered from the object store is queued as PROCESSING, so its ingestion result is accepted`() {
+        val hash = "c7".repeat(32)
+        val (registered, duplicate) = documentService.registerFromPath(
+            FromPathRequest(contentHash = hash, objectPath = "docs/$hash/original.txt", filename = "loaded.txt"), tenant,
+        )
+        assertFalse(duplicate)
+
+        documentService.processDocument(registered.id, tenant, "hr_policy")
+
+        assertEquals(ProcessingStatus.PROCESSING, reloaded(registered.id).status)
+        assertTrue(documentService.markDocumentCompleted(registered.id, tenant, chunkCount = 4))
+        assertEquals(ProcessingStatus.COMPLETED, reloaded(registered.id).status)
+    }
+
+    @Test
+    fun `a reprocess starts a finished document over, and leaves one being deleted alone`() {
+        val finished = documentRepository.saveAndFlush(document(ProcessingStatus.COMPLETED).apply { ingestAttempts = 3 })
+        val deleting = document(ProcessingStatus.DELETING)
+
+        assertEquals(ProcessingStatus.PROCESSING, documentService.reprocessDocument(finished.id, tenant).status)
+        assertEquals(ProcessingStatus.DELETING, documentService.reprocessDocument(deleting.id, tenant).status)
+
+        val after = reloaded(finished.id)
+        assertEquals(ProcessingStatus.PROCESSING, after.status)
+        assertEquals(1, after.ingestAttempts)  // reset by the reprocess, then counted once
+        assertEquals(ProcessingStatus.DELETING, reloaded(deleting.id).status)
+    }
+
     // ---- Late writers -------------------------------------------------------------------------
 
     @Test
@@ -304,5 +335,32 @@ class DocumentLifecycleIntegrationTest : BaseIntegrationTest() {
         val due = transactions.execute { deletionTaskRepository.claimDue(now, 50).map { it.id }.toSet() }
 
         assertEquals(setOf(fresh, backedOffLongEnough, cappedAtAnHour, leaseRanOut), due)
+    }
+
+    @Test
+    fun `a worker writes its outcome only while it holds the task and the task is still pending`() {
+        val held = now.plusSeconds(900)
+        fun task(status: DeletionTaskStatus = DeletionTaskStatus.PENDING, claimedUntil: Instant? = held) =
+            deletionTaskRepository.saveAndFlush(
+                DeletionTask(tenantId = tenant, documentId = UUID.randomUUID(), filePath = "docs/x/original.txt",
+                    taskStatus = status, claimedUntil = claimedUntil, createdAt = now)
+            )
+        fun release(t: DeletionTask) = deletionTaskRepository.release(t.id, held, DeletionTaskStatus.PENDING, true, false, 1, now)
+
+        val mine = task()
+        val cancelled = task(status = DeletionTaskStatus.CANCELLED)       // the document was uploaded again
+        val takenOver = task(claimedUntil = held.plusSeconds(60))        // another worker's lease
+
+        assertEquals(1, release(mine))
+        assertEquals(0, release(cancelled))
+        assertEquals(0, release(takenOver))
+        assertEquals(0, deletionTaskRepository.renewLease(cancelled.id, held, held.plusSeconds(900)))
+        assertEquals(1, deletionTaskRepository.renewLease(takenOver.id, held.plusSeconds(60), held.plusSeconds(900)))
+
+        val after = deletionTaskRepository.findById(mine.id).orElseThrow()
+        assertEquals(listOf(true, false), listOf(after.qdrantDone, after.objectStoreDone))
+        assertEquals(1, after.attempts)
+        assertNull(after.claimedUntil)
+        assertEquals(DeletionTaskStatus.CANCELLED, deletionTaskRepository.findById(cancelled.id).orElseThrow().taskStatus)
     }
 }

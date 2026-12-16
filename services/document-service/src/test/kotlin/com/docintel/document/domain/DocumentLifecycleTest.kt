@@ -22,6 +22,7 @@ class DocumentLifecycleTest {
         PROCESSING to FAILED,
         FAILED to PENDING,
         DELETING to PENDING,
+        COMPLETED to PENDING,
         PENDING to DELETING,
         PROCESSING to DELETING,
         COMPLETED to DELETING,
@@ -53,8 +54,16 @@ class DocumentLifecycleTest {
     }
 
     @Test
-    fun `only a re-upload brings a failed or deleting document back to pending`() {
-        assertEquals(setOf(FAILED, DELETING), DocumentLifecycle.allowedFrom(PENDING))
+    fun `an upload restarts a failed or deleting document and treats a finished or running one as a duplicate`() {
+        assertEquals(setOf(FAILED, DELETING), DocumentLifecycle.RESTARTED_BY_UPLOAD)
+        assertTrue(DocumentLifecycle.RESTARTED_BY_UPLOAD.all { DocumentLifecycle.canMove(it, PENDING) })
+    }
+
+    @Test
+    fun `a reprocess restarts a finished or failed document and never one being deleted`() {
+        assertEquals(setOf(COMPLETED, FAILED), DocumentLifecycle.REPROCESSABLE)
+        assertTrue(DocumentLifecycle.REPROCESSABLE.all { DocumentLifecycle.canMove(it, PENDING) })
+        assertFalse(DELETING in DocumentLifecycle.REPROCESSABLE)
     }
 
     @Test

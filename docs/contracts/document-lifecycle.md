@@ -2,7 +2,7 @@
 
 What a caller of document-service may rely on: the statuses a document can have, which moves
 between them happen, and the error codes of the service's envelope
-(`{"error": {"code", "message", "request_id"}}`).
+(`{"error": {"code", "message", "requestId"}}`).
 
 ## Statuses
 
@@ -26,6 +26,7 @@ A move not listed does not happen: the writer changes nothing and no event is se
 | `COMPLETED` | `PROCESSING` | `ingestion.complete` with status `COMPLETED` |
 | `FAILED` | `PENDING`, `PROCESSING` | `ingestion.complete` with status `FAILED`; queueing failed; attempts used up |
 | `PENDING` | `FAILED`, `DELETING` | the same content uploaded again |
+| `PENDING` | `COMPLETED`, `FAILED` | `POST /documents/{id}/reprocess` |
 | `DELETING` | `PENDING`, `PROCESSING`, `COMPLETED`, `FAILED` | `DELETE` of the document or of all documents |
 
 Consequences a caller can rely on:
@@ -34,10 +35,19 @@ Consequences a caller can rely on:
   afterwards, whatever ingestion was doing.
 - Uploading the same content again while it is `DELETING` cancels the deletion; the document keeps
   its id and is ingested again.
+- Uploading content whose document is `PENDING`, `PROCESSING` or `COMPLETED` returns that document
+  unchanged (a duplicate).
+- A reprocess of a `DELETING` document changes nothing and answers with its status; of an
+  unfinished one it queues it again.
 - A document is queued for ingestion at most `docintel.ingestion.max-attempts` times (default 3),
-  then `FAILED` with `Ingestion did not finish after N attempts.`
+  then `FAILED` with `Ingestion did not finish after N attempts.` A re-upload or reprocess resets the
+  count.
 - An unfinished document untouched for `docintel.ingestion.stale-after` (default 10 min) is queued
   again; `documents.progress` events count as a touch.
+
+Known gap: an ingestion result carries no attempt number. When a stale document was queued a
+second time and the first attempt reports late, its result is applied and the second attempt's is
+refused.
 
 ## Error codes
 
@@ -47,21 +57,22 @@ Consequences a caller can rely on:
 | 404 | `DATA_SOURCE_NOT_FOUND` | a document names a data source that does not exist |
 | 404 | `DOCUMENT_NOT_FOUND` | chunks were sent for a document that does not exist |
 | 404 | `NOT_FOUND` | the addressed resource does not exist |
-| 409 | `DOCUMENT_CONFLICT` | two requests changed or created the same document at once; retry |
+| 409 | `DOCUMENT_CONFLICT` | two requests changed the same document at once (retry), or a document with this content already exists or is being created |
 | 409 | `CONFLICT` | a cleanup job is already running for the tenant |
 | 403 | `FORBIDDEN` | the caller may not perform the operation (see [internal-auth.md](internal-auth.md)) |
 | 413 | `PAYLOAD_TOO_LARGE` | the upload exceeds the size limit |
-| 500 | `INTERNAL_ERROR` | anything else; details are in the log under `request_id` |
+| 500 | `INTERNAL_ERROR` | anything else; details are in the log under `requestId` |
 
 The three `*_NOT_FOUND` codes and `DOCUMENT_CONFLICT` for a creation are mapped from the name of
 the database constraint that refused the write; a constraint without a mapping is a 500.
 
-## Schema (Flyway V7)
+## Schema (Flyway V7, V8)
 
 | Column / constraint | Purpose |
 |---|---|
 | `documents.version` | optimistic lock; bumped by every status move |
-| `documents.ingest_attempts` | times queued; reset by a re-upload |
+| `documents.ingest_attempts` | times queued; reset by a re-upload or reprocess |
 | `documents_status_check`, `deletion_tasks_status_check` | status strings limited to the known sets |
 | `idx_documents_unfinished` | partial index on `updated_at` for the stale-document sweep |
 | `deletion_tasks.claimed_until` | lease of the worker that holds the task |
+| trigger `documents_updated_at` | dropped (V8): `updated_at` is written by the application only |

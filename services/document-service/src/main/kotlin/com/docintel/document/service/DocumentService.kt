@@ -115,7 +115,7 @@ class DocumentService(
         val (documentId, contentHash) = computeContentId(tenantId, fileBytes)
 
         val existing = documentRepository.findForUpdate(documentId, tenantId)
-        if (existing != null && !DocumentLifecycle.canMove(existing.status, ProcessingStatus.PENDING)) {
+        if (existing != null && existing.status !in DocumentLifecycle.RESTARTED_BY_UPLOAD) {
             logger.info("Dedup hit ({}): document_id={} tenant={}", existing.status, documentId, tenantId)
             return Pair(existing.toResponse(), true)
         }
@@ -236,7 +236,7 @@ class DocumentService(
         val documentId = uuidFromContentHash(request.contentHash)
 
         val existing = documentRepository.findForUpdate(documentId, tenantId)
-        if (existing != null && !DocumentLifecycle.canMove(existing.status, ProcessingStatus.PENDING)) {
+        if (existing != null && existing.status !in DocumentLifecycle.RESTARTED_BY_UPLOAD) {
             logger.info("Dedup hit ({}) from-path: document_id={} tenant={}", existing.status, documentId, tenantId)
             return Pair(existing.toResponse(), true)
         }
@@ -303,6 +303,26 @@ class DocumentService(
             markDocumentFailed(documentId, tenantId, e.message)
             ProcessingResult(documentId = documentId, chunkCount = 0, status = ProcessingStatus.FAILED, errorMessage = e.message)
         }
+    }
+
+    /**
+     * Ingest a finished or failed document again, on request. Under the row lock it goes back
+     * to PENDING with its attempts reset, then it is queued like an upload. A document that is
+     * unfinished is simply queued again; one being deleted is left alone.
+     */
+    fun reprocessDocument(documentId: UUID, tenantId: String, domainHint: String = "auto"): ProcessingResult {
+        transactions.execute {
+            val doc = documentRepository.findForUpdate(documentId, tenantId)
+                ?: throw IllegalArgumentException("Document not found: $documentId")
+            if (doc.status in DocumentLifecycle.REPROCESSABLE) {
+                doc.status = ProcessingStatus.PENDING
+                doc.errorMessage = null
+                doc.ingestAttempts = 0
+                doc.updatedAt = clock.instant()
+                documentRepository.save(doc)
+            }
+        }
+        return processDocument(documentId, tenantId, domainHint)
     }
 
     @Transactional(readOnly = true)
@@ -457,8 +477,8 @@ class DocumentService(
      * Not a suspending function on purpose: the tenant of the request lives in a thread-local
      * that the datasource reads for row-level security. After a suspension the work resumed on
      * another thread without it, matched no row and marked nothing, with the vectors already
-     * gone. The remote call blocks this thread instead, and is over before the transaction
-     * that marks the rows starts.
+     * gone. The remote call blocks this thread instead, and is over before the transactions
+     * that mark the rows start.
      */
     fun deleteAllDocuments(tenantId: String): Int {
         val qdrantDone = try {
@@ -467,39 +487,43 @@ class DocumentService(
             logger.warn("Failed to delete Qdrant collection for tenant {}: {}", tenantId, e.message)
             false
         }
-        // Through the template, not @Transactional: a call from inside this class bypasses the
-        // proxy, and the locking read below needs a transaction.
-        val count = transactions.execute { markAllDocumentsForDeletion(tenantId, qdrantAlreadyDeleted = qdrantDone) }!!
+        // One transaction per page, through the template (a call from inside this class bypasses
+        // the @Transactional proxy): a tenant with many documents does not keep every row locked,
+        // and its ingestion results waiting, until the last page. Each page is complete in
+        // itself: its rows are DELETING and have their task, so a failure half-way leaves
+        // nothing half-marked and a second call carries on.
+        var count = 0
+        while (true) {
+            val marked = transactions.execute { markPageForDeletion(tenantId, qdrantAlreadyDeleted = qdrantDone) }!!
+            if (marked == 0) break
+            count += marked
+        }
         logger.info("Queued {} documents for deletion for tenant={} (qdrantCollectionDropped={})", count, tenantId, qdrantDone)
         return count
     }
 
     /** Runs in the caller's transaction: the rows it reads stay locked until that commits. */
-    private fun markAllDocumentsForDeletion(tenantId: String, qdrantAlreadyDeleted: Boolean): Int {
-        var total = 0
+    private fun markPageForDeletion(tenantId: String, qdrantAlreadyDeleted: Boolean): Int {
         val now = clock.instant()
-        while (true) {
-            // Always the first page: the rows of the previous one are DELETING and no longer match.
-            val page = documentRepository.findForUpdateByTenantIdAndStatusNot(
-                tenantId, ProcessingStatus.DELETING, PageRequest.of(0, DELETE_ALL_PAGE_SIZE)
+        // Always the first page: the rows of the previous one are DELETING and no longer match.
+        val page = documentRepository.findForUpdateByTenantIdAndStatusNot(
+            tenantId, ProcessingStatus.DELETING, PageRequest.of(0, DELETE_ALL_PAGE_SIZE)
+        )
+        if (page.isEmpty()) return 0
+        val tasks = page.map { doc ->
+            doc.status = ProcessingStatus.DELETING
+            doc.updatedAt = now
+            DeletionTask(
+                tenantId = tenantId,
+                documentId = doc.id,
+                filePath = doc.filePath,
+                qdrantDone = qdrantAlreadyDeleted,
+                createdAt = now,
             )
-            if (page.isEmpty()) break
-            val tasks = page.map { doc ->
-                doc.status = ProcessingStatus.DELETING
-                doc.updatedAt = now
-                DeletionTask(
-                    tenantId = tenantId,
-                    documentId = doc.id,
-                    filePath = doc.filePath,
-                    qdrantDone = qdrantAlreadyDeleted,
-                    createdAt = now,
-                )
-            }
-            documentRepository.saveAllAndFlush(page)
-            deletionTaskRepository.saveAll(tasks)
-            total += page.size
         }
-        return total
+        documentRepository.saveAllAndFlush(page)
+        deletionTaskRepository.saveAll(tasks)
+        return page.size
     }
 
     // ==========================================================================

@@ -20,7 +20,8 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 - document-service schema: Flyway `services/document-service/src/main/resources/db/migration/`.
   - `deletion_tasks.object_store_done` comes from V6.
   - V7: `documents.version`, `documents.ingest_attempts`, `deletion_tasks.claimed_until`, status
-    check constraints, partial index for the stale sweep.
+    check constraints, partial index for the stale sweep. V8 drops the `documents_updated_at`
+    trigger of `config/postgres/init.sql`, which overwrote the application's timestamp.
   - The constraint names of the V1 baseline are an interface: `GlobalExceptionHandler` maps them
     to error codes.
 - admin-service schema: `config/postgres/init.sql` up to V6, Flyway

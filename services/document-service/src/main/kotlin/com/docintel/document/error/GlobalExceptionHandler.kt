@@ -35,9 +35,11 @@ class GlobalExceptionHandler {
                 Triple(HttpStatus.NOT_FOUND, "DATA_SOURCE_NOT_FOUND", "The data source does not exist."),
             "chunks_document_id_fkey" to
                 Triple(HttpStatus.NOT_FOUND, "DOCUMENT_NOT_FOUND", "The document does not exist."),
-            // The id is the content hash: two uploads of the same bytes raced to insert it.
+            // The id comes from the content hash: two uploads of the same bytes raced to insert
+            // it, or the caller named a hash whose document it cannot see. The message does not
+            // say which, and does not invite a retry that could never succeed.
             "documents_pkey" to
-                Triple(HttpStatus.CONFLICT, "DOCUMENT_CONFLICT", "The same document is being uploaded by another request. Retry."),
+                Triple(HttpStatus.CONFLICT, "DOCUMENT_CONFLICT", "A document with this content already exists or is being created."),
         )
     }
 

@@ -22,6 +22,7 @@ import com.docintel.document.entity.ProcessingStatus.PROCESSING
  *    │  └── PENDING/PROCESSING  │  │
  *    └──► PENDING (re-upload) ◄─┼──┘ re-upload cancels the deletion
  *    └──────────────────────────┘
+ * COMPLETED ──► PENDING only by an explicit reprocess.
  * ```
  */
 object DocumentLifecycle {
@@ -33,8 +34,9 @@ object DocumentLifecycle {
         COMPLETED to setOf(PROCESSING),
         // Queueing failed, ingestion failed, or the sweeper gave up.
         FAILED to setOf(PENDING, PROCESSING),
-        // Uploaded again after a failure or while its deletion was still queued.
-        PENDING to setOf(FAILED, DELETING),
+        // Uploaded again after a failure or while its deletion was still queued, or reprocessed
+        // on request. Which of the three a caller may use: RESTARTED_BY_UPLOAD, REPROCESSABLE.
+        PENDING to setOf(FAILED, DELETING, COMPLETED),
         // Anything that exists can be deleted; deleting twice is a no-op.
         DELETING to setOf(PENDING, PROCESSING, COMPLETED, FAILED),
     )
@@ -46,4 +48,10 @@ object DocumentLifecycle {
 
     /** A document that ingestion has not finished with: what the sweeper watches. */
     val UNFINISHED: Set<ProcessingStatus> = setOf(PENDING, PROCESSING)
+
+    /** Uploading the same content again starts these over; in any other status it is a duplicate. */
+    val RESTARTED_BY_UPLOAD: Set<ProcessingStatus> = setOf(FAILED, DELETING)
+
+    /** An explicit reprocess starts these over; it never brings back a document being deleted. */
+    val REPROCESSABLE: Set<ProcessingStatus> = setOf(COMPLETED, FAILED)
 }

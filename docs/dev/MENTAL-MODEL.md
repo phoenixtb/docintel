@@ -109,6 +109,9 @@ Open decisions:
   S3 PUT inside it, holding a DB transaction (and now the document's row lock) across a remote
   call; `documents.ready` is published directly, not through an outbox. Both are the next change
   to this flow.
+- **Ingestion results carry no attempt number.** A late result of an attempt the sweeper already
+  replaced is applied, and the replacement's result refused. Needs the attempt in
+  `documents.ready` and `ingestion.complete` (an events contract change).
 - **Tests do not run the Flyway schema.** document-service tests use Hibernate `create-drop`, so
   row-level security, foreign keys and check constraints are absent there; constraint-name
   mappings are proven against a constructed exception, not the database.
@@ -420,7 +423,9 @@ Open decisions:
     `docintel.ingestion.max-attempts` queueings a document is `FAILED`.
   - A from-path registration that names another tenant's content hash is 409
     `DOCUMENT_CONFLICT`; it used to be merged onto that tenant's row.
-  - New: Flyway V7, `docintel.ingestion.*`, `spring.task.scheduling.pool.size`, error codes
+  - `POST /documents/{id}/reprocess` is an explicit move (COMPLETED/FAILED → PENDING, attempts
+    reset) and 404 for an unknown document.
+  - New: Flyway V7 and V8 (drops the `documents_updated_at` trigger), `docintel.ingestion.*`, `spring.task.scheduling.pool.size`, error codes
     `TENANT_NOT_FOUND`, `DATA_SOURCE_NOT_FOUND`, `DOCUMENT_NOT_FOUND`, `DOCUMENT_CONFLICT`,
     [contracts/document-lifecycle.md](../contracts/document-lifecycle.md). All time in
     document-service comes from the injected `Clock`.
