@@ -20,7 +20,7 @@ import com.docintel.document.entity.DeletionTask
 import com.docintel.document.repository.ChunkRepository
 import com.docintel.document.repository.DataSourceRepository
 import com.docintel.document.messaging.DocumentReadyEvent
-import com.docintel.document.messaging.DocumentStreamPublisher
+import com.docintel.document.messaging.DocumentOutbox
 import com.docintel.document.repository.DeletionTaskRepository
 import com.docintel.document.repository.DocumentRepository
 import io.mockk.*
@@ -67,7 +67,7 @@ class DocumentServiceTest {
     private lateinit var vectorStoreClient: VectorStoreClient
 
     @MockK(relaxed = true)
-    private lateinit var streamPublisher: DocumentStreamPublisher
+    private lateinit var outbox: DocumentOutbox
 
     @MockK(relaxed = true)
     private lateinit var eventPublisher: ApplicationEventPublisher
@@ -88,11 +88,16 @@ class DocumentServiceTest {
             deletionTaskRepository,
             storageService,
             vectorStoreClient,
-            streamPublisher,
+            outbox,
             eventPublisher,
             clock,
             TransactionTemplate(NoTransactions),
         )
+        // What a test saves can be read back, as the upload path does after queueing.
+        val saved = mutableMapOf<UUID, Document>()
+        every { documentRepository.save(any()) } answers { firstArg<Document>().also { saved[it.id] = it } }
+        every { documentRepository.findByIdAndTenantId(any(), any()) } answers { saved[firstArg()] }
+        every { documentRepository.markProcessing(any(), any(), any(), any()) } returns 1
     }
 
     /** The unit under test runs its transactional callbacks directly; nothing is committed. */
@@ -108,7 +113,6 @@ class DocumentServiceTest {
 
         every { documentRepository.findForUpdate(any(), any()) } returns null
         every { storageService.storeFile(any(), any(), any()) } returns "docs/abc/original.txt"
-        every { documentRepository.save(any()) } answers { firstArg() }
 
         val (result, deduplicated) = documentService.uploadDocument(file, testTenantId, emptyMap())
 
@@ -127,13 +131,15 @@ class DocumentServiceTest {
         val (expectedId, _) = DocumentService.computeContentId(testTenantId, "Same content".toByteArray())
         val existing = createTestDocument(id = expectedId, status = ProcessingStatus.COMPLETED)
 
-        every { documentRepository.findForUpdate(expectedId, testTenantId) } returns existing
+        every { documentRepository.findByIdAndTenantId(expectedId, testTenantId) } returns existing
 
         val (result, deduplicated) = documentService.uploadDocument(file, testTenantId, emptyMap())
 
         assertTrue(deduplicated)
         assertEquals(expectedId, result.id)
+        // Known before anything is stored or locked: a duplicate costs one read.
         verify(exactly = 0) { storageService.storeFile(any(), any(), any()) }
+        verify(exactly = 0) { documentRepository.findForUpdate(any(), any()) }
     }
 
     @Test
@@ -143,7 +149,6 @@ class DocumentServiceTest {
 
         every { documentRepository.findForUpdate(any(), any()) } returns null
         every { storageService.storeFile(any(), any(), any()) } returns "docs/abc/original.txt"
-        every { documentRepository.save(any()) } answers { firstArg() }
 
         val (result, _) = documentService.uploadDocument(file, testTenantId, metadata)
 
@@ -226,7 +231,6 @@ class DocumentServiceTest {
         val document = createTestDocument()
 
         every { documentRepository.findForUpdate(testDocumentId, testTenantId) } returns document
-        every { documentRepository.save(any()) } answers { firstArg() }
         every { deletionTaskRepository.save(any<DeletionTask>()) } answers { firstArg() }
 
         val result = documentService.markForDeletion(testDocumentId, testTenantId)
@@ -276,7 +280,6 @@ class DocumentServiceTest {
         )
         every { documentRepository.findForUpdate(any(), any()) } returns null
         every { storageService.storeFile(any(), any(), any()) } returns "docs/abc/original.txt"
-        every { documentRepository.save(any()) } answers { firstArg() }
 
         val (result, _) = documentService.uploadDocument(file, testTenantId)
 
@@ -290,7 +293,6 @@ class DocumentServiceTest {
         )
         every { documentRepository.findForUpdate(any(), any()) } returns null
         every { storageService.storeFile(any(), any(), any()) } returns "docs/abc/original.txt"
-        every { documentRepository.save(any()) } answers { firstArg() }
 
         val (result, _) = documentService.uploadDocument(file, testTenantId)
 
@@ -304,7 +306,6 @@ class DocumentServiceTest {
         )
         every { documentRepository.findForUpdate(any(), any()) } returns null
         every { storageService.storeFile(any(), any(), any()) } returns "docs/abc/original.pdf"
-        every { documentRepository.save(any()) } answers { firstArg() }
 
         val (result, _) = documentService.uploadDocument(file, testTenantId)
 
@@ -331,27 +332,28 @@ class DocumentServiceTest {
     }
 
     // -------------------------------------------------------------------------
-    // Object-store cleanup on ingestion trigger failure
+    // Queueing for ingestion
     // -------------------------------------------------------------------------
 
     @Test
-    fun `processDocument should mark document FAILED when stream publish fails`() {
+    fun `processDocument moves the document to PROCESSING and stores its event in the outbox`() {
         val document = createTestDocument(status = ProcessingStatus.PENDING)
         every { documentRepository.findByIdAndTenantId(testDocumentId, testTenantId) } returns document
         every { documentRepository.markProcessing(testDocumentId, testTenantId, any(), now) } returns 1
-        every { documentRepository.markFailed(testDocumentId, testTenantId, "Redis is down", any(), now) } returns 1
-        every {
-            streamPublisher.publishDocumentReady(any())
-        } throws RuntimeException("Redis is down")
+        val queued = slot<DocumentReadyEvent>()
+        every { outbox.documentReady(capture(queued)) } returns Unit
 
-        val result = documentService.processDocument(testDocumentId, testTenantId, "auto")
+        val result = documentService.processDocument(testDocumentId, testTenantId, "hr_policy")
 
-        assertEquals(ProcessingStatus.FAILED, result.status)
-        verify { documentRepository.markFailed(testDocumentId, testTenantId, "Redis is down", setOf(ProcessingStatus.PENDING, ProcessingStatus.PROCESSING), now) }
+        assertEquals(ProcessingStatus.PROCESSING, result.status)
+        assertEquals(testDocumentId.toString(), queued.captured.documentId)
+        assertEquals("docintel-$testTenantId", queued.captured.bucket)
+        assertEquals(document.filePath, queued.captured.objectPath)
+        assertEquals("hr_policy", queued.captured.domainHint)
     }
 
     @Test
-    fun `processDocument publishes nothing for a document that may not be queued`() {
+    fun `processDocument queues nothing for a document that may not be queued`() {
         val deleting = createTestDocument(status = ProcessingStatus.DELETING)
         every { documentRepository.findByIdAndTenantId(testDocumentId, testTenantId) } returns deleting
         every { documentRepository.markProcessing(testDocumentId, testTenantId, any(), now) } returns 0
@@ -359,7 +361,7 @@ class DocumentServiceTest {
         val result = documentService.processDocument(testDocumentId, testTenantId, "auto")
 
         assertEquals(ProcessingStatus.DELETING, result.status)
-        verify(exactly = 0) { streamPublisher.publishDocumentReady(any()) }
+        verify(exactly = 0) { outbox.documentReady(any()) }
         verify(exactly = 0) { eventPublisher.publishEvent(any<DocumentStatusEvent>()) }
     }
 
@@ -379,7 +381,6 @@ class DocumentServiceTest {
         )
 
         every { documentRepository.findForUpdate(any(), any()) } returns null
-        every { documentRepository.save(any()) } answers { firstArg() }
 
         val (result, deduplicated) = documentService.registerFromPath(request, testTenantId)
 
@@ -418,7 +419,6 @@ class DocumentServiceTest {
         val existing = createTestDocument(id = expectedId, status = ProcessingStatus.FAILED)
 
         every { documentRepository.findForUpdate(expectedId, testTenantId) } returns existing
-        every { documentRepository.save(any()) } answers { firstArg() }
 
         val request = FromPathRequest(
             objectPath = "docs/$hash/original.txt",
@@ -497,6 +497,7 @@ class DocumentServiceTest {
             errorMessage = "boom"; chunkCount = 7; ingestAttempts = 3; version = 5
         }
         every { documentRepository.findForUpdate(id, testTenantId) } returns failed
+        every { documentRepository.findByIdAndTenantId(id, testTenantId) } returns failed
         val saved = slot<Document>()
         every { documentRepository.save(capture(saved)) } answers { firstArg() }
 
@@ -522,7 +523,6 @@ class DocumentServiceTest {
         every { documentRepository.findForUpdate(id, testTenantId) } returns
             createTestDocument(id = id, status = ProcessingStatus.DELETING)
         every { deletionTaskRepository.cancelPendingForDocument(id, testTenantId) } returns 1
-        every { documentRepository.save(any()) } answers { firstArg() }
 
         val (result, deduplicated) = documentService.registerFromPath(
             FromPathRequest(objectPath = "docs/$hash/original.txt", contentHash = hash, filename = "back.txt", fileSize = 9L),

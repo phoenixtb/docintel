@@ -7,13 +7,7 @@ import com.docintel.document.service.DocumentService
 import com.docintel.document.service.cleanup.CleanupJobService
 import com.docintel.document.sse.CleanupSseRegistry
 import com.docintel.document.sse.SseEmitterRegistry
-import com.docintel.document.tenant.TenantCoroutineContext
 import com.fasterxml.jackson.databind.ObjectMapper
-import kotlinx.coroutines.CoroutineExceptionHandler
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import org.slf4j.LoggerFactory
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.Pageable
@@ -37,10 +31,6 @@ class DocumentController(
     private val sseRegistry: SseEmitterRegistry,
 ) {
     private val logger = LoggerFactory.getLogger(DocumentController::class.java)
-    private val processingScope = CoroutineScope(
-        SupervisorJob() + Dispatchers.Default +
-        CoroutineExceptionHandler { _, t -> logger.error("Background processing error", t) }
-    )
 
     /**
      * Upload a new document (browser multipart upload path).
@@ -63,16 +53,8 @@ class DocumentController(
         }
         idempotencyKey?.let { metadata["idempotency_key"] = it }
 
-        val (document, deduplicated) = documentService.uploadDocument(file, tenantId, metadata)
-
-        if (!deduplicated) {
-            // processDocument publishes to the documents.ready stream — non-blocking.
-            // Still runs in a background coroutine so the HTTP response returns immediately
-            // and tenant context (for the markDocumentProcessing DB call) is preserved.
-            processingScope.launch(TenantCoroutineContext(tenantId)) {
-                documentService.processDocument(document.id, tenantId, domain)
-            }
-        }
+        // Stores the file, registers the document and queues it for ingestion (outbox).
+        val (document, deduplicated) = documentService.uploadDocument(file, tenantId, metadata, domain)
 
         val status = if (deduplicated) HttpStatus.OK else HttpStatus.CREATED
         return ResponseEntity.status(status).body(document)
@@ -92,12 +74,6 @@ class DocumentController(
         @RequestBody request: FromPathRequest
     ): ResponseEntity<FromPathResponse> {
         val (document, deduplicated) = documentService.registerFromPath(request, tenantId)
-
-        if (!deduplicated) {
-            processingScope.launch(TenantCoroutineContext(tenantId)) {
-                documentService.processDocument(document.id, tenantId, request.domainHint)
-            }
-        }
 
         val status = if (deduplicated) HttpStatus.OK else HttpStatus.CREATED
         return ResponseEntity.status(status).body(FromPathResponse(document = document, deduplicated = deduplicated))

@@ -9,6 +9,7 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 | Content hash | SHA-256 of tenant id + file bytes; names the object key and derives the document id |
 | Path-style addressing | `http://host/bucket/key` rather than `http://bucket.host/key` |
 | Outbox (deletion task) | `deletion_tasks` row written with the state change and driven later by a worker |
+| Outbox (events) | `document_outbox`: an event stored in the transaction of the change it announces, published afterwards by `OutboxRelay`, at least once |
 | Tenant bucket | `docintel-{tenantId}` |
 | PKCE | Proof Key for Code Exchange: the SPA sends `S256(code_verifier)` with the authorization request and the verifier with the code exchange |
 | JWKS | the IdP's published public keys; the gateway verifies JWT signatures against it |

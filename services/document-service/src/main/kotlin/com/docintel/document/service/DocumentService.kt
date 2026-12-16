@@ -9,7 +9,7 @@ import com.docintel.document.entity.DeletionTask
 import com.docintel.document.entity.Document
 import com.docintel.document.entity.ProcessingStatus
 import com.docintel.document.messaging.DocumentReadyEvent
-import com.docintel.document.messaging.DocumentStreamPublisher
+import com.docintel.document.messaging.DocumentOutbox
 import com.docintel.document.repository.ChunkRepository
 import com.docintel.document.repository.DataSourceRepository
 import com.docintel.document.repository.DeletionTaskRepository
@@ -41,7 +41,7 @@ class DocumentService(
     private val deletionTaskRepository: DeletionTaskRepository,
     private val storageService: StorageService,
     private val vectorStoreClient: VectorStoreClient,
-    private val streamPublisher: DocumentStreamPublisher,
+    private val outbox: DocumentOutbox,
     private val eventPublisher: ApplicationEventPublisher,
     private val clock: Clock,
     private val transactions: TransactionTemplate,
@@ -96,56 +96,63 @@ class DocumentService(
     }
 
     /**
-     * Upload and store a document, then return the saved record.
-     * Caller is responsible for triggering ingestion via processDocument().
+     * Store an uploaded file, register its document and queue it for ingestion.
      *
-     * Dedup semantics on content_hash collision:
-     *  - COMPLETED  → return existing (second value = true = deduplicated)
-     *  - PROCESSING → return in-flight record (deduplicated)
-     *  - PENDING    → return existing (sweeper will re-trigger)
+     * The object-store PUT runs before the transaction, never inside it: no database
+     * transaction or row lock is held across the remote call. Registering and queueing are then
+     * one transaction, so the document is never saved without its `documents.ready` event. If
+     * that transaction fails, the object stays behind at its content-addressed key; the same
+     * upload overwrites it and deleting the document removes it.
+     *
+     * Same content again (the id is its hash):
+     *  - PENDING, PROCESSING, COMPLETED → the existing document, second value true (duplicate)
      *  - FAILED, DELETING → the upload starts the document over (see [register])
      */
-    @Transactional
     fun uploadDocument(
         file: MultipartFile,
         tenantId: String,
-        metadata: Map<String, String> = emptyMap()
+        metadata: Map<String, String> = emptyMap(),
+        domainHint: String = "auto",
     ): Pair<DocumentResponse, Boolean> {
         val fileBytes = file.bytes
         val (documentId, contentHash) = computeContentId(tenantId, fileBytes)
 
-        val existing = documentRepository.findForUpdate(documentId, tenantId)
-        if (existing != null && existing.status !in DocumentLifecycle.RESTARTED_BY_UPLOAD) {
-            logger.info("Dedup hit ({}): document_id={} tenant={}", existing.status, documentId, tenantId)
-            return Pair(existing.toResponse(), true)
+        // Unlocked look first, so a duplicate costs no PUT. Decided again under the lock below.
+        documentRepository.findByIdAndTenantId(documentId, tenantId)?.let { known ->
+            if (known.status !in DocumentLifecycle.RESTARTED_BY_UPLOAD) {
+                logger.info("Dedup hit ({}): document_id={} tenant={}", known.status, documentId, tenantId)
+                return Pair(known.toResponse(), true)
+            }
         }
 
         // Object-store PUT is idempotent for content-addressable keys.
         val filePath = storageService.storeFile(file, tenantId, contentHash)
         val safeFilename = java.nio.file.Paths.get(file.originalFilename ?: "unknown").fileName.toString()
 
-        val saved = register(
-            existing,
-            NewDocument(
-                id = documentId,
-                tenantId = tenantId,
-                filename = safeFilename,
-                contentType = file.contentType,
-                fileSize = file.size,
-                filePath = filePath,
-                metadata = metadata,
-                contentHash = contentHash,
-                dataSourceId = null,
-            ),
-        )
-        eventPublisher.publishEvent(DocumentStatusEvent(
-            documentId = saved.id.toString(),
-            tenantId   = tenantId,
-            status     = "PENDING",
-            stage      = "Queued",
-            filename   = safeFilename,
-        ))
-        return Pair(saved.toResponse(), false)
+        return transactions.execute {
+            val existing = documentRepository.findForUpdate(documentId, tenantId)
+            if (existing != null && existing.status !in DocumentLifecycle.RESTARTED_BY_UPLOAD) {
+                // Another upload of the same content got here while this one was storing the file.
+                logger.info("Dedup hit ({}): document_id={} tenant={}", existing.status, documentId, tenantId)
+                return@execute Pair(existing.toResponse(), true)
+            }
+            register(
+                existing,
+                NewDocument(
+                    id = documentId,
+                    tenantId = tenantId,
+                    filename = safeFilename,
+                    contentType = file.contentType,
+                    fileSize = file.size,
+                    filePath = filePath,
+                    metadata = metadata,
+                    contentHash = contentHash,
+                    dataSourceId = null,
+                ),
+            )
+            processDocument(documentId, tenantId, domainHint)
+            Pair(documentRepository.findByIdAndTenantId(documentId, tenantId)!!.toResponse(), false)
+        }!!
     }
 
     /** What an upload knows about the document it registers. */
@@ -255,62 +262,52 @@ class DocumentService(
                 dataSourceId = request.dataSourceId,
             ),
         )
-        return Pair(saved.toResponse(), false)
+        // Queued in the same transaction as the registration: never one without the other.
+        processDocument(saved.id, tenantId, request.domainHint)
+        return Pair(documentRepository.findByIdAndTenantId(documentId, tenantId)!!.toResponse(), false)
     }
 
     /**
-     * Trigger ingestion for a document by publishing to the [documents.ready] Redis stream.
+     * Queue a document for ingestion: move it to PROCESSING and store its `documents.ready`
+     * event in the outbox, in one transaction (the caller's, when there is one). The relay puts
+     * the event on the stream after the commit; if Redis is down the event waits there and the
+     * document stays PROCESSING.
      *
-     * The stream worker in ingestion-service picks up the event and runs the full pipeline.
-     * This eliminates the direct REST /ingest call, giving a single ingress path for both
-     * user uploads and data-loader documents.
+     * Nothing is queued when the move is refused (the document was deleted or has finished).
      */
     fun processDocument(
         documentId: UUID,
         tenantId: String,
         domainHint: String = "auto"
-    ): ProcessingResult {
-        val doc = fetchDocumentForIngestion(documentId, tenantId)
+    ): ProcessingResult = transactions.execute {
+        val doc = documentRepository.findByIdAndTenantId(documentId, tenantId)
             ?: throw IllegalArgumentException("Document not found: $documentId")
+        val event = DocumentReadyEvent(
+            documentId = documentId.toString(),
+            tenantId   = tenantId,
+            bucket     = StorageService.bucketFor(tenantId),
+            objectPath = doc.filePath,
+            filename   = doc.filename,
+            domainHint = if (domainHint.isBlank()) "auto" else domainHint,
+            metadata   = doc.metadata.mapValues { it.value }
+        )
 
         if (!markDocumentProcessing(documentId, tenantId)) {
-            // Deleted, finished or failed since it was read: nothing to ingest.
-            val current = fetchDocumentForIngestion(documentId, tenantId)?.status ?: ProcessingStatus.DELETING
+            val current = documentRepository.findByIdAndTenantId(documentId, tenantId)?.status ?: ProcessingStatus.DELETING
             logger.info("Not queued for ingestion, document is {}: document_id={} tenant={}", current, documentId, tenantId)
-            return ProcessingResult(documentId = documentId, chunkCount = 0, status = current)
+            return@execute ProcessingResult(documentId = documentId, chunkCount = 0, status = current)
         }
-
-        return try {
-            streamPublisher.publishDocumentReady(
-                DocumentReadyEvent(
-                    documentId = documentId.toString(),
-                    tenantId   = tenantId,
-                    bucket     = StorageService.bucketFor(tenantId),
-                    objectPath = doc.filePath,
-                    filename   = doc.filename,
-                    domainHint = if (domainHint.isBlank()) "auto" else domainHint,
-                    metadata   = doc.metadata.mapValues { it.value }
-                )
-            )
-            logger.info(
-                "Queued for ingestion via stream: document_id={} tenant={} file={}",
-                documentId, tenantId, doc.filename
-            )
-            ProcessingResult(documentId = documentId, chunkCount = 0, status = ProcessingStatus.PROCESSING)
-
-        } catch (e: Exception) {
-            logger.error("Failed to queue document {} for ingestion: {}", documentId, e.message, e)
-            markDocumentFailed(documentId, tenantId, e.message)
-            ProcessingResult(documentId = documentId, chunkCount = 0, status = ProcessingStatus.FAILED, errorMessage = e.message)
-        }
-    }
+        outbox.documentReady(event)
+        logger.info("Queued for ingestion: document_id={} tenant={} file={}", documentId, tenantId, event.filename)
+        ProcessingResult(documentId = documentId, chunkCount = 0, status = ProcessingStatus.PROCESSING)
+    }!!
 
     /**
      * Ingest a finished or failed document again, on request. Under the row lock it goes back
      * to PENDING with its attempts reset, then it is queued like an upload. A document that is
      * unfinished is simply queued again; one being deleted is left alone.
      */
-    fun reprocessDocument(documentId: UUID, tenantId: String, domainHint: String = "auto"): ProcessingResult {
+    fun reprocessDocument(documentId: UUID, tenantId: String, domainHint: String = "auto"): ProcessingResult =
         transactions.execute {
             val doc = documentRepository.findForUpdate(documentId, tenantId)
                 ?: throw IllegalArgumentException("Document not found: $documentId")
@@ -321,13 +318,8 @@ class DocumentService(
                 doc.updatedAt = clock.instant()
                 documentRepository.save(doc)
             }
-        }
-        return processDocument(documentId, tenantId, domainHint)
-    }
-
-    @Transactional(readOnly = true)
-    fun fetchDocumentForIngestion(documentId: UUID, tenantId: String): Document? =
-        documentRepository.findByIdAndTenantId(documentId, tenantId)
+            processDocument(documentId, tenantId, domainHint)
+        }!!
 
     // ---- Status transitions -------------------------------------------------------------------
     //
@@ -450,6 +442,8 @@ class DocumentService(
         deletionTaskRepository.save(
             DeletionTask(tenantId = tenantId, documentId = id, filePath = doc.filePath, createdAt = now)
         )
+        // Not on the stream yet: then it never needs to be.
+        outbox.discardFor(id, tenantId)
         logger.info("Document {} (tenant={}) queued for deletion", id, tenantId)
         return true
     }
@@ -523,6 +517,7 @@ class DocumentService(
         }
         documentRepository.saveAllAndFlush(page)
         deletionTaskRepository.saveAll(tasks)
+        outbox.discardForAll(page.map { it.id }, tenantId)
         return page.size
     }
 

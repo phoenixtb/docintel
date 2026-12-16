@@ -33,7 +33,6 @@ class StreamConsumerTest {
     @MockK private lateinit var documentService: DocumentService
     @MockK private lateinit var redisTemplate: StringRedisTemplate
     @MockK private lateinit var streamOps: StreamOperations<String, String, String>
-    @MockK private lateinit var eventPublisher: ApplicationEventPublisher
 
     private val objectMapper = jacksonObjectMapper()
 
@@ -44,15 +43,11 @@ class StreamConsumerTest {
     fun setUp() {
         every { redisTemplate.opsForStream<String, String>() } returns streamOps
         every { streamOps.acknowledge(any(), any(), any<RecordId>()) } returns 1L
-        // any<Any>(): DocumentStatusEvent is not an ApplicationEvent, so it goes through
-        // the publishEvent(Object) overload; plain any() binds to publishEvent(ApplicationEvent).
-        every { eventPublisher.publishEvent(any<Any>()) } just Runs
 
         filesConsumer = FilesAvailableConsumer(
             documentService = documentService,
             redisTemplate = redisTemplate,
             objectMapper = objectMapper,
-            eventPublisher = eventPublisher,
         )
         ingestionConsumer = IngestionCompleteConsumer(
             documentService = documentService,
@@ -66,7 +61,7 @@ class StreamConsumerTest {
     // =========================================================================
 
     @Test
-    fun `FilesAvailableConsumer registers a new document and queues it through processDocument`() {
+    fun `FilesAvailableConsumer registers a new document, which queues it, and publishes nothing itself`() {
         val docId = UUID.randomUUID()
         val event = FilesAvailableEvent(
             objectPath   = "docs/abc/original.txt",
@@ -80,14 +75,13 @@ class StreamConsumerTest {
         val docResponse = docResponse(docId)
 
         every { documentService.registerFromPath(any(), any()) } returns Pair(docResponse, false)
-        every { documentService.processDocument(docId, "test-tenant", "auto") } returns mockk()
 
         filesConsumer.onMessage(message)
 
         verify { documentService.registerFromPath(any<FromPathRequest>(), "test-tenant") }
-        // Not a publish of its own: only processDocument moves the document to PROCESSING, and
-        // an ingestion result for a document still PENDING is refused.
-        verify { documentService.processDocument(docId, "test-tenant", "auto") }
+        // Registration moves the document to PROCESSING and stores its event in the same
+        // transaction; a second queueing from here would count a second attempt.
+        verify(exactly = 0) { documentService.processDocument(any(), any(), any()) }
         verify { streamOps.acknowledge(StreamTopics.FILES_AVAILABLE, FilesAvailableConsumer.CONSUMER_GROUP, any<RecordId>()) }
     }
 
@@ -100,16 +94,15 @@ class StreamConsumerTest {
     """.trimIndent()
 
     @Test
-    fun `FilesAvailableConsumer carries the data-loader objectPath into registration and the domain hint into queueing`() {
+    fun `FilesAvailableConsumer carries the data-loader objectPath and domain hint into registration`() {
         val request = slot<FromPathRequest>()
         val docId = UUID.randomUUID()
         every { documentService.registerFromPath(capture(request), any()) } returns Pair(docResponse(docId), false)
-        every { documentService.processDocument(any(), any(), any()) } returns mockk()
 
         filesConsumer.onMessage(mockRawMessage(StreamTopics.FILES_AVAILABLE, dataLoaderPayload))
 
         assertEquals("docs/abc/original.txt", request.captured.objectPath)
-        verify { documentService.processDocument(docId, "alpha", "hr_policy") }
+        assertEquals("hr_policy", request.captured.domainHint)
     }
 
     @Test
@@ -123,7 +116,7 @@ class StreamConsumerTest {
     }
 
     @Test
-    fun `FilesAvailableConsumer does not queue a document it already knows`() {
+    fun `FilesAvailableConsumer acks a document it already knows`() {
         val docId = UUID.randomUUID()
         val event = FilesAvailableEvent(
             objectPath   = "docs/dup/original.txt",

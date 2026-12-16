@@ -99,6 +99,13 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   bypassed. `DocumentService` and the schedulers use `TransactionTemplate` for inner units.
 - **A `@Modifying` query does not update entities already loaded.** The guarded updates use
   `clearAutomatically` and `flushAutomatically`; read the row again after one.
+- **Events stuck in the outbox.** `docintel.outbox.pending` above zero for minutes, or
+  `SELECT topic, aggregate_id, attempts, last_attempt_at FROM documents.document_outbox`, means
+  the relay cannot publish: check Redis and the "Outbox: publishing … failed" warnings. Nothing
+  needs replaying by hand; rows are published when Redis answers. Deleting a row cancels that
+  ingestion (the sweeper queues the document again after the stale window).
+- **A mock `TaskScheduler` bean turns all `@Scheduled` jobs off in a test context**, including the
+  relay's poll; `OutboxIntegrationTest` relies on it to run the relay by hand.
 - **A secret read with `System.getenv` cannot be set by a test.** A gateway filter once did this,
   so every routed request in tests got its fail-secure 503. Read secrets through
   `@Value("\${NAME:}")` or `@ConfigurationProperties`; the env var still feeds it in deployments.

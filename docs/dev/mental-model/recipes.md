@@ -7,6 +7,14 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 2. Map the specific SDK exceptions it can raise; never `catch (Exception)`.
 3. Add a test in `StorageServiceTest` (real VersityGW through `BaseIntegrationTest`).
 
+**Publish an event from document-service:**
+1. Add the payload class and topic to `messaging/StreamTopics.kt`, and the topic to
+   `docs/contracts/events.md`.
+2. Add a method to `DocumentOutbox` next to `documentReady` and call it inside the transaction
+   that makes the change. Never call `DocumentStreamPublisher` from application code.
+3. Decide what a repeat of the event does at the consumer; delivery is at least once.
+4. Test in `OutboxIntegrationTest`: the row exists exactly when the change committed.
+
 **Add an object-store operation (Python):**
 1. Add a method to `ObjectStore` in `docintel_common/object_store.py` that translates
    `ClientError` codes through `_translate`.
