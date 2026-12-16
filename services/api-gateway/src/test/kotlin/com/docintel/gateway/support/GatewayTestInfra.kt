@@ -74,8 +74,8 @@ object GatewayTestInfra {
 
     /**
      * A port nothing listens on: analytics-service routes point here, so a request to them is
-     * refused at connect. Its host (127.0.0.1) differs from WireMock's (localhost), so it has a
-     * circuit breaker of its own.
+     * refused at connect. Its authority (127.0.0.1:port) differs from WireMock's
+     * (localhost:port), so it has a circuit breaker of its own.
      */
     val closedPort: Int = ServerSocket(0).use { it.localPort }
 

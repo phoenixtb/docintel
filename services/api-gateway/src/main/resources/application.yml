@@ -6,9 +6,11 @@ spring:
     gateway:
       # Proxied-call timeouts. connect-timeout (ms) bounds reaching a backend; response-timeout
       # bounds the wait for its response headers, measured from the start of the request, so it
-      # includes sending the request body. Routes override either in their metadata:
-      # response-timeout -1 = none (SSE streams), a larger value for slow synchronous calls.
-      # A timeout answers 504 UPSTREAM_TIMEOUT, an unreachable backend 503 UPSTREAM_UNAVAILABLE.
+      # includes sending the request body. Neither bounds how long a response body streams.
+      # Routes override either in their metadata: a larger value for slow synchronous calls;
+      # response-timeout -1 = no bound on the wait for the headers, used by the SSE routes,
+      # whose backends may answer only once there is something to send. A timeout answers 504
+      # UPSTREAM_TIMEOUT, an unreachable backend 503 UPSTREAM_UNAVAILABLE.
       httpclient:
         connect-timeout: ${GATEWAY_CONNECT_TIMEOUT_MS:2000}
         response-timeout: ${GATEWAY_RESPONSE_TIMEOUT:60s}
@@ -39,8 +41,8 @@ spring:
         # route below, or Path=/api/v1/documents/* would swallow them first.
         # ---------------------------------------------------------------
 
-        # SSE — document lifecycle events. response-timeout=-1 prevents the
-        # gateway from closing the long-lived connection.
+        # SSE — document lifecycle events. response-timeout=-1: no bound on the wait for
+        # the response headers, and no circuit breaker (UpstreamCallFilter).
         - id: document-service-events
           uri: ${DOCUMENT_SERVICE_URL:http://localhost:8081}
           predicates:
@@ -169,8 +171,8 @@ spring:
           metadata:
             response-timeout: 400000
 
-        # SSE — the chat answer stream. response-timeout=-1 prevents the gateway
-        # from closing the long-lived connection.
+        # SSE — the chat answer stream. response-timeout=-1: no bound on the wait for the
+        # response headers, and no circuit breaker (UpstreamCallFilter).
         - id: rag-service-query-stream
           uri: ${RAG_SERVICE_URL:http://localhost:8000}
           predicates:
@@ -192,8 +194,8 @@ spring:
           filters:
             - RewritePath=/api/v1/ingest(?<segment>/?.*), /ingest${segment}
 
-        # data-loader: SSE progress stream — long-lived connection, no response timeout.
-        # Must come before data-loader-datasets below.
+        # data-loader: SSE progress stream — no bound on the wait for the response headers,
+        # no circuit breaker. Must come before data-loader-datasets below.
         - id: data-loader-dataset-progress
           uri: ${DATA_LOADER_URL:http://localhost:8002}
           predicates:
@@ -344,9 +346,10 @@ management:
 resilience4j:
   circuitbreaker:
     configs:
-      # Per-backend breakers around proxied calls (UpstreamCircuitBreakerFilter). Opens when
-      # half of the last 20 calls (at least 10) timed out or failed on the connection; then
-      # answers 503 UPSTREAM_UNAVAILABLE for 15 s before letting 3 trial calls through.
+      # Per-backend (host:port) breakers around proxied calls (UpstreamCallFilter). Opens when
+      # half of the last 20 calls (at least 10) failed on the connection or, for GET, HEAD,
+      # DELETE and OPTIONS only, timed out; then answers 503 UPSTREAM_UNAVAILABLE for 15 s
+      # before letting 3 trial calls through. SSE routes are not behind it.
       upstream:
         sliding-window-type: COUNT_BASED
         sliding-window-size: 20

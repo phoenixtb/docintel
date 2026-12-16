@@ -10,13 +10,14 @@ import org.springframework.web.server.WebExceptionHandler
 import reactor.core.publisher.Mono
 
 /**
- * Answers a proxied request whose backend timed out (504 `UPSTREAM_TIMEOUT`), could not be
- * reached or has an open circuit breaker (503 `UPSTREAM_UNAVAILABLE`) with the gateway's error
- * envelope. Without it these surface as Boot's default error JSON.
+ * Answers a proxied call whose backend timed out (504 `UPSTREAM_TIMEOUT`), could not be reached
+ * or has an open circuit breaker (503 `UPSTREAM_UNAVAILABLE`) with the gateway's error envelope.
  *
- * Runs before Boot's `DefaultErrorWebExceptionHandler` (order -1). Only requests that matched a
- * route are handled, so a failure of the gateway's own endpoints is never labelled an upstream
- * one; every other exception, and a response already committed, is passed on unchanged.
+ * Only [UpstreamCallException] is handled; `UpstreamCallFilter` raises it for errors of the
+ * proxied call alone, so a failure of the gateway's own dependencies (Redis, OPA) is never
+ * labelled an upstream one. A failure without a code of its own ([UpstreamFailure.CONNECTION_LOST])
+ * and a response already committed are passed on as the original exception, to Boot's
+ * `DefaultErrorWebExceptionHandler` (order -1), as before this handler existed.
  */
 @Component
 @Order(-2)
@@ -25,11 +26,18 @@ class UpstreamErrorHandler : WebExceptionHandler {
     private val log = LoggerFactory.getLogger(javaClass)
 
     override fun handle(exchange: ServerWebExchange, ex: Throwable): Mono<Void> {
-        val route = exchange.getAttribute<Route>(GATEWAY_ROUTE_ATTR) ?: return Mono.error(ex)
-        if (exchange.response.isCommitted) return Mono.error(ex)
-        val failure = UpstreamFailure.classify(ex) ?: return Mono.error(ex)
+        if (ex !is UpstreamCallException) return Mono.error(ex)
+        val original = ex.cause ?: ex
+        val failure = ex.failure
+        val status = failure.status
+        val code = failure.code
+        val message = failure.message
+        if (status == null || code == null || message == null || exchange.response.isCommitted) {
+            return Mono.error(original)
+        }
 
-        log.warn("Upstream failure on route {}: {} ({})", route.id, failure, ex.toString())
-        return writeErrorEnvelope(exchange, failure.status, failure.code, failure.message)
+        val routeId = exchange.getAttribute<Route>(GATEWAY_ROUTE_ATTR)?.id
+        log.warn("Upstream failure on route {}: {} ({})", routeId, failure, original.toString())
+        return writeErrorEnvelope(exchange, status, code, message)
     }
 }
