@@ -12,6 +12,7 @@ import com.docintel.admin.error.TenantNotFoundException
 import com.docintel.admin.repository.TenantOrganisationRepository
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
+import org.springframework.dao.DataAccessException
 import org.springframework.dao.DuplicateKeyException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Service
@@ -54,7 +55,13 @@ class TenantManagementService(
      */
     fun createTenant(req: CreateTenantRequest): TenantSummary {
         if (tenantExists(req.id)) throw TenantAlreadyExistsException(req.id)
-        val orgId = tenantOrganisations.reserve(req.id)
+        val orgId = try {
+            tenantOrganisations.reserve(req.id)
+        } catch (e: DataAccessException) {
+            // The generic 500 handler logs only "Unhandled exception"; name the step that failed.
+            log.error("Tenant {} creation failed reserving its Zitadel organisation id in admin.tenant_zitadel_orgs", req.id, e)
+            throw e
+        }
         zitadelService.ensureTenantOrganisation(req.id, orgId)
         transactionTemplate.executeWithoutResult {
             try {
