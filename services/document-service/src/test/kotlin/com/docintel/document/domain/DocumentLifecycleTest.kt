@@ -18,6 +18,7 @@ class DocumentLifecycleTest {
         PENDING to PROCESSING,
         PROCESSING to PROCESSING,
         PROCESSING to COMPLETED,
+        FAILED to COMPLETED,
         PENDING to FAILED,
         PROCESSING to FAILED,
         FAILED to PENDING,
@@ -50,7 +51,12 @@ class DocumentLifecycleTest {
         assertFalse(DocumentLifecycle.canMove(COMPLETED, PROCESSING))
         assertFalse(DocumentLifecycle.canMove(COMPLETED, COMPLETED))
         assertFalse(DocumentLifecycle.canMove(COMPLETED, FAILED))
-        assertFalse(DocumentLifecycle.canMove(FAILED, COMPLETED))
+    }
+
+    @Test
+    fun `a retry that succeeds completes a document reported failed, and a late failure never undoes a completion`() {
+        assertTrue(DocumentLifecycle.canMove(FAILED, COMPLETED))
+        assertFalse(DocumentLifecycle.canMove(COMPLETED, FAILED))
     }
 
     @Test

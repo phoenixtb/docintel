@@ -111,6 +111,21 @@ class DocumentLifecycleIntegrationTest : BaseIntegrationTest() {
         assertEquals(ProcessingStatus.DELETING, reloaded(deleting.id).status)
     }
 
+    @Test
+    fun `an ingestion that failed and then succeeded on redelivery leaves the document completed`() {
+        val doc = document(ProcessingStatus.PROCESSING)
+
+        assertTrue(documentService.markDocumentFailed(doc.id, tenant, "object store unavailable"))
+        assertTrue(documentService.markDocumentCompleted(doc.id, tenant, chunkCount = 9))
+        // The failure report of yet another delivery arrives last: it does not undo the result.
+        assertFalse(documentService.markDocumentFailed(doc.id, tenant, "late failure"))
+
+        val after = reloaded(doc.id)
+        assertEquals(ProcessingStatus.COMPLETED, after.status)
+        assertEquals(9, after.chunkCount)
+        assertNull(after.errorMessage)
+    }
+
     // ---- Late writers -------------------------------------------------------------------------
 
     @Test
