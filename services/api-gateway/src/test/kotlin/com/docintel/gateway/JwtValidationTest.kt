@@ -8,6 +8,7 @@ import com.github.tomakehurst.wiremock.client.WireMock.get
 import com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor
 import com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo
 import com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching
+import com.nimbusds.jose.jwk.gen.RSAKeyGenerator
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -21,8 +22,9 @@ import java.time.Duration
 import java.time.Instant
 
 /**
- * Which tokens the gateway accepts, through the production security chain: signature, expiry,
- * issuer and audience are all checked, and the verification cache never outlives `exp`.
+ * Which tokens the gateway accepts, through the production security chain: signature, expiry
+ * (required), issuer and audience are all checked, the verification cache never outlives `exp`,
+ * and an IdP whose keys cannot be fetched is answered 503, not 401 or 500.
  * The gateway's clock is a [MutableClock], so expiry is tested without waiting.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -106,6 +108,38 @@ class JwtValidationTest {
     fun `refuses an expired token with 401`() {
         assertRefusedWithoutReachingABackend(
             GatewayTestInfra.token(issuedAt = clock.instant().minus(Duration.ofMinutes(10)), lifetime = Duration.ofMinutes(5))
+        )
+    }
+
+    @Test
+    fun `refuses a token without an expiry with 401`() {
+        assertRefusedWithoutReachingABackend(GatewayTestInfra.token(issuedAt = clock.instant(), lifetime = null))
+    }
+
+    @Test
+    fun `answers 503 SERVICE_UNAVAILABLE while the signing keys cannot be fetched, then accepts the token once they can`() {
+        // A key id the decoder has not seen forces a JWKS fetch, as after a rotation at the IdP.
+        val token = GatewayTestInfra.token(signedBy = GatewayTestInfra.rotatedKey, issuedAt = clock.instant())
+        GatewayTestInfra.failKeySet(503)
+
+        listDocuments(token)
+            .expectStatus().isEqualTo(503)
+            .expectBody()
+            .jsonPath("$.error.code").isEqualTo("SERVICE_UNAVAILABLE")
+        wireMock.verify(0, getRequestedFor(urlPathEqualTo("/internal/documents")))
+
+        GatewayTestInfra.publishKeys(GatewayTestInfra.rotatedKey)
+
+        listDocuments(token).expectStatus().isOk
+    }
+
+    @Test
+    fun `still refuses an unknown signing key with 401 when the signing keys can be fetched`() {
+        assertRefusedWithoutReachingABackend(
+            GatewayTestInfra.token(
+                signedBy = RSAKeyGenerator(2048).keyID("never-published").generate(),
+                issuedAt = clock.instant(),
+            )
         )
     }
 

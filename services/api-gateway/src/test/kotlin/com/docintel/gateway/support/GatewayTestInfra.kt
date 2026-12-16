@@ -59,6 +59,12 @@ object GatewayTestInfra {
     /** Same key id as the published key but different key material: signatures must not verify. */
     val foreignKey: RSAKey = RSAKeyGenerator(2048).keyID("test-key").generate()
 
+    /**
+     * A key with an id the JWKS does not publish until a test calls [publishKeys] with it: a
+     * token it signs makes the decoder refetch the JWKS, as after a key rotation at the IdP.
+     */
+    val rotatedKey: RSAKey = RSAKeyGenerator(2048).keyID("rotated-key").generate()
+
     val wireMockUrl: String get() = "http://localhost:${wireMock.port()}"
 
     /**
@@ -90,14 +96,24 @@ object GatewayTestInfra {
     /** Clears every stub and request log, then re-adds the JWKS and OPA-allow stubs. */
     fun resetStubs() {
         wireMock.resetAll()
+        publishKeys(signingKey)
+        stubOpa(allow = true)
+    }
+
+    /** Serves the public halves of [keys] as the IdP's JWKS. */
+    fun publishKeys(vararg keys: RSAKey) {
         wireMock.stubFor(
             get(urlPathEqualTo(JWKS_PATH)).willReturn(
                 aResponse()
                     .withHeader("Content-Type", "application/json")
-                    .withBody(JWKSet(signingKey.toPublicJWK()).toString())
+                    .withBody(JWKSet(keys.map { it.toPublicJWK() }).toString())
             )
         )
-        stubOpa(allow = true)
+    }
+
+    /** Makes the IdP's JWKS endpoint answer [status], as during an IdP outage. */
+    fun failKeySet(status: Int) {
+        wireMock.stubFor(get(urlPathEqualTo(JWKS_PATH)).willReturn(aResponse().withStatus(status)))
     }
 
     fun stubOpa(allow: Boolean) {
@@ -113,7 +129,8 @@ object GatewayTestInfra {
     /**
      * A JWT signed with the key behind the stubbed JWKS, accepted by the test profile's issuer and
      * audience checks unless told otherwise. Pass null for tenantId or audience to leave that
-     * claim out. Like a Zitadel token, `aud` lists the client id next to the project id.
+     * claim out, and null for lifetime to leave out `exp`. Like a Zitadel token, `aud` lists the
+     * client id next to the project id.
      */
     fun token(
         tenantId: String? = "acme",
@@ -123,13 +140,13 @@ object GatewayTestInfra {
         issuer: String = ISSUER,
         audience: List<String>? = listOf(WEB_CLIENT_ID, AUDIENCE),
         issuedAt: Instant = Instant.now(),
-        lifetime: Duration = Duration.ofMinutes(5),
+        lifetime: Duration? = Duration.ofMinutes(5),
     ): String {
         val claims = JWTClaimsSet.Builder()
             .subject(subject)
             .issuer(issuer)
             .issueTime(Date.from(issuedAt))
-            .expirationTime(Date.from(issuedAt.plus(lifetime)))
+            .apply { if (lifetime != null) expirationTime(Date.from(issuedAt.plus(lifetime))) }
             .claim("roles", listOf("documents:r", "query:execute"))
             .apply { if (audience != null) audience(audience) }
             .apply { if (tenantId != null) claim("tenant_id", tenantId) }

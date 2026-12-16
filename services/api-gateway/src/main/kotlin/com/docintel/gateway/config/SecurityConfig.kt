@@ -1,6 +1,8 @@
 package com.docintel.gateway.config
 
 import com.docintel.gateway.error.writeErrorEnvelope
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.web.context.WebServerApplicationContext
 import org.springframework.context.annotation.Bean
@@ -11,6 +13,8 @@ import org.springframework.security.config.web.server.ServerHttpSecurity
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder
 import org.springframework.security.web.server.SecurityWebFilterChain
 import org.springframework.security.web.server.ServerAuthenticationEntryPoint
+import org.springframework.security.web.server.authentication.ServerAuthenticationEntryPointFailureHandler
+import org.springframework.security.web.server.authentication.ServerAuthenticationFailureHandler
 import org.springframework.security.web.server.util.matcher.AndServerWebExchangeMatcher
 import org.springframework.security.web.server.util.matcher.PathPatternParserServerWebExchangeMatcher
 import org.springframework.security.web.server.util.matcher.ServerWebExchangeMatcher
@@ -26,7 +30,8 @@ import org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource
  *   are open, anything else is denied.
  *
  * Both 401 paths, no token (exception handling) and a token the decoder refuses (resource
- * server), answer with the gateway's error envelope.
+ * server), answer with the gateway's error envelope; so does the 503 when the IdP's keys are
+ * unavailable.
  */
 @Configuration
 @EnableWebFluxSecurity
@@ -58,6 +63,7 @@ class SecurityConfig {
             .oauth2ResourceServer { oauth2 ->
                 oauth2
                     .authenticationEntryPoint(unauthorized)
+                    .authenticationFailureHandler(tokenFailureHandler(unauthorized))
                     .jwt { it.jwtDecoder(jwtDecoder) }
             }
             .authorizeExchange { auth ->
@@ -70,7 +76,35 @@ class SecurityConfig {
             .build()
     }
 
+    /**
+     * A refused token answers 401 through [unauthorized]. When the IdP's keys could not be
+     * fetched ([KeySetUnavailableException]) the token was never checked, so the client is not
+     * at fault: 503 `SERVICE_UNAVAILABLE`. Anything else keeps Spring Security's default (an
+     * unexpected decoder error is rethrown, Boot's 500).
+     */
+    private fun tokenFailureHandler(unauthorized: ServerAuthenticationEntryPoint): ServerAuthenticationFailureHandler {
+        val default = ServerAuthenticationEntryPointFailureHandler(unauthorized)
+        return ServerAuthenticationFailureHandler { webFilterExchange, exception ->
+            val keySetUnavailable = generateSequence<Throwable>(exception) { it.cause?.takeIf { cause -> cause !== it } }
+                .take(10)
+                .any { it is KeySetUnavailableException }
+            if (keySetUnavailable) {
+                log.error("Token not checked: the identity provider's signing keys are unavailable", exception)
+                writeErrorEnvelope(
+                    webFilterExchange.exchange,
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "SERVICE_UNAVAILABLE",
+                    "The identity provider is unavailable.",
+                )
+            } else {
+                default.onAuthenticationFailure(webFilterExchange, exception)
+            }
+        }
+    }
+
     private companion object {
+        val log: Logger = LoggerFactory.getLogger(SecurityConfig::class.java)
+
         val ACTUATOR_PATHS = PathPatternParserServerWebExchangeMatcher("/actuator/**")
 
         /**
