@@ -1,0 +1,311 @@
+# 3. Cross-cutting mechanisms
+
+Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N) refer to its outline.
+
+### Object storage
+
+The idea to own: **the S3 API is the contract; the server is configuration**
+([ADR-0001](../../adr/0001-object-storage-versitygw.md)).
+- Locally the `object-store` compose service runs VersityGW. It stores each object as a plain file
+  under `/data/<bucket>/<key>`, with `Content-Type`/`ETag` in xattrs.
+- Pointing `OBJECT_STORE_ENDPOINT` at AWS S3, R2 or Ceph RGW replaces it; nothing else changes.
+
+| File | Role |
+|---|---|
+| `services/document-service/.../config/ObjectStoreProperties.kt` | validated `object-store.*` settings; startup fails on a blank key or a non-http endpoint |
+| `services/document-service/.../config/ObjectStoreConfig.kt` | `S3Client`: endpoint override, path style, Apache HTTP client timeouts, SDK `STANDARD` retries |
+| `services/document-service/.../service/StorageService.kt` | bucket naming, content-addressable keys, ensure-bucket, upload, prefix delete in 1000-key batches |
+| `services/admin-service/.../service/ProvisioningService.kt` | best-effort tenant bucket create/delete with error-code mapping |
+| `lib/docintel-common/docintel_common/object_store.py` | Python adapter: `ObjectStoreConfig.from_env`, `ObjectStore`, `ObjectNotFoundError` / `ObjectStoreError` |
+| `services/data-loader/src/storage.py` | hash, key and upload for sample datasets |
+| `services/ingestion-service/src/adapters/object_store_adapter.py` | download one object to a temp file; cleans up on failure |
+| `docker-compose.yml` (`object-store`, `object-store-init`) | server, healthcheck, Langfuse bucket bootstrap |
+| `scripts/check-image-pins.sh` | keeps each image tag (VersityGW, Qdrant) identical in compose and the tests that start their own container |
+
+Errors are typed at the edge:
+- Python callers see `ObjectNotFoundError` (missing bucket or key: terminal) or `ObjectStoreError`
+  (retryable from the caller's point of view).
+- Kotlin callers see the SDK's `NoSuchKeyException`, `NoSuchBucketException` and `S3Exception`.
+
+Timeouts: connect 5 s, socket/read 60 s; a Kotlin call is capped at 5 min including retries in document-service (uploads) and 30 s in admin-service.
+
+### Messaging
+
+Redis Streams with consumer groups. Topic names live in `docintel_common.messaging` and Kotlin
+`StreamTopics`. A consumer acks only on terminal outcomes; unacked entries are reclaimed
+(`XAUTOCLAIM`) and retried up to a delivery limit. Payload contracts:
+[contracts/events.md](../../contracts/events.md).
+
+### Config and secrets
+
+Settings come from the environment. `.env.example` holds labelled dev defaults, and `setup.sh` /
+`setup-lmforge.sh` backfill any key missing from `.env` (`setup_common_env` in
+`scripts/lib/setup-common.sh`). Object-store credentials have no in-code defaults: services and
+`start.sh` refuse to start without them.
+
+Zitadel values are not in `.env`: `start.sh` Phase 6 writes them from the identity stack's outputs
+into one file per secret holder, because a container that loads a file gets every secret in it.
+
+| File (`config/zitadel/`) | Holds | Loaded by (`env_file`) |
+|---|---|---|
+| `generated.env` | `ZITADEL_CLIENT_ID`, `ZITADEL_PROJECT_ID`, e2e settings; no secret | api-gateway, web-ui, admin-service; read by `tests/integration/run_tests.py` |
+| `actions.env` | `ZITADEL_SERVICE_ACCOUNT_PAT` of `docintel-admin-sa` (`IAM_OWNER_VIEWER`), `ZITADEL_ACTIONS_SIGNING_KEY`, `ZITADEL_PROJECT_ID` | docintel-actions |
+| `admin-service.env` | `ZITADEL_SERVICE_ACCOUNT_PAT` of `docintel-admin-writer` (`IAM_ORG_MANAGER`) | admin-service |
+
+- All three are gitignored and written by `write_private_file` (`scripts/lib/zitadel_env.sh`):
+  a temp file, mode 600, then `mv`, the temp file removed if either step fails. Mode 600 keeps
+  other local users (root excepted) from reading a file on disk. It does not protect the values
+  once loaded: they are environment variables of the container, readable by anyone who can
+  `docker inspect` or `docker exec` it. `config/zitadel/actions-signing-key` is written the same
+  way. Both PATs keep the variable name the services already read; no container loads both files.
+- The PATs also sit in the identity stack's OpenTofu state, and Zitadel writes its IAM_OWNER
+  token to `config/zitadel/bootstrap/admin.pat`. OpenTofu creates state with the process umask and
+  keeps the mode of an existing file, so every tofu call in `start_helpers.sh` goes through
+  `_tofu` (umask 077), and Phase 4 runs `restrict_secret_files`: every stack's
+  `terraform.tfstate*` and `admin.pat` to mode 600. chmod works only for the file's owner; on a
+  Linux host `admin.pat` belongs to the uid zitadel-api wrote it as, and a file start.sh's user
+  does not own is reported and left as is. `login-client.pat` stays 644: zitadel-login reads it
+  through the bind mount as its own uid, which on Linux differs from the writer's.
+- `validate_identity_outputs` (`scripts/lib/start_helpers.sh`) stops Phase 6 before writing when
+  a value is missing or holds a character Zitadel does not emit for it (ids numeric or
+  `id@project`, PATs base64url, signing key alphanumeric). Compose interpolates `$VAR` and strips
+  quotes and comments in `env_file` values, so any other character would reach the container
+  altered. The value itself is never printed.
+- Compose refuses to load a project whose `env_file` is missing, so every shell script that runs
+  compose (`start`, `stop`, `logs`, `build`, `cleanup`, `backup`, and `setup-common.sh`) calls
+  `ensure_zitadel_env_files` first. It stubs missing files and strips the PAT and signing key
+  from a `generated.env` written before the split. `scripts/generate-openapi.py` and
+  `tests/integration/run_tests.py` only `exec` into a stack that `start.sh` has brought up, so
+  the files exist. `cleanup.sh` resets all three to stubs after a data wipe
+  (`reset_zitadel_env_files`).
+- A container's environment is fixed at creation. `docker compose restart` keeps the old values;
+  `up -d` recreates a service whose env-file contents changed, because they are part of the
+  config hash it compares. Phase 6 therefore recreates docintel-actions with `up -d --no-deps`,
+  and Phase 7's `up -d` recreates the rest.
+- `tests/scripts/test_compose_env_files.py` pins which service loads which file.
+
+### Tenancy and internal auth
+
+The idea to own: **identity is decided once, at the gateway, from the validated JWT; a backend
+trusts identity headers only on a request that carries a valid internal token.**
+
+Gateway filter chain for a routed request (order values in brackets):
+1. `RequestCorrelationFilter` [WebFilter, `HIGHEST_PRECEDENCE`, ahead of the security chain's
+   -100] keeps a client `X-Request-Id` only if it is 1–64 characters of `[A-Za-z0-9._-]`, else
+   sets a UUID: the id is signed (step 4), and a `:` in it would shift the signed fields. It runs
+   first so that every error, a 401 from security included, carries the same id: it is stored in
+   the exchange attribute `REQUEST_ID_ATTRIBUTE`, which `writeErrorEnvelope` reads, and set as the
+   response header at commit.
+2. Spring Security verifies the bearer JWT: signature against the IdP's JWKS
+   (`ZITADEL_JWK_SET_URI`, the in-network address), `exp` (required)/`nbf`, `iss` equal to
+   `ZITADEL_ISSUER_URI` (the public URL, `http://localhost:9095` in compose) and
+   `ZITADEL_PROJECT_ID` among the `aud` values. None or invalid → 401 `UNAUTHORIZED`; JWKS
+   unreachable for a key not yet cached → 503 `SERVICE_UNAVAILABLE`, since the token was never
+   checked. A blank issuer, audience or key-set URI stops the gateway at startup
+   (`JwtProperties`): a blank value would switch its check off. A verified token is cached by hash
+   and served from the cache only while its `exp` is after the injected `Clock`. There is one
+   security chain for every profile.
+3. `TenantFilter` [-100] removes every inbound header named `X-User-*`, `X-Tenant-*`, `X-Org-*`
+   or `X-Internal-*` (any case), then sets `X-Tenant-Id`, `X-User-Id/-Email/-Name`,
+   `X-User-Role`, `X-User-Roles` and `X-User-Clearance` from the claims. Prefix stripping, not a
+   list, because backends read headers the gateway never sets (`X-User-Department`, `X-Org-Id`);
+   a named list would let a client supply them. `X-User-Role` is the action's `role` claim when it is
+   `platform_admin`, `tenant_admin` or `tenant_user`, else `tenant_user` (`CoarseRole`). A JWT
+   without a non-blank `tenant_id` gets 403 `TENANT_CLAIM_MISSING`: a fallback tenant would pool
+   every such caller into one tenant's data.
+4. `InternalAuthFilter` [-99] adds `X-Internal-Service-Token` = HMAC-SHA256 of
+   `{requestId}:{tenantId}:{userId}` keyed with `INTERNAL_GATEWAY_SECRET`; without the secret
+   every request gets 503 (fail-secure).
+5. `OpaAuthorizationFilter` [-98] asks OPA whether the caller's permissions (`X-User-Roles`)
+   open the method and path, and whether a tenant path (`/api/v1/tenants/{tenant}/...`,
+   `/api/v1/admin/cache/clear/{tenant}`) names the caller's own tenant. Decisions are cached
+   60 s by method, path with id segments replaced by `*` (the tenant segment kept verbatim),
+   permissions and tenant. A denial or an OPA outage → 403 `FORBIDDEN`. OPA reads the raw path;
+   it can, because Spring Security's firewall has already answered 400 to `//`, `/./`, `/../`,
+   `;` and encoded `/` or `.`.
+6. `QuotaEnforcementFilter` [-97] checks Redis quotas on uploads and queries → 429.
+7. Route filters (rate limiter), then `UpstreamCallFilter` [10001] and the proxied call
+   ([Gateway edge](#gateway-edge-timeouts-breakers-actuator)).
+
+Service-to-service calls sign the tenant alone: HMAC of `:{tenantId}:`. Every backend accepts
+either form (`verify_request_token` in Python, the same pair of checks in the Kotlin
+`InternalAuthFilter`); anything else is 403 `FORBIDDEN`. Only health, metrics and API docs are
+open, plus rag-service's `/` and `/models`. That closes the network, not just the gateway: a
+container on the compose network can no longer act as a tenant by naming a user in a header.
+Every verifier refuses a `:` in the request id, tenant id or user id, because the fields are
+joined by an unescaped `:`; Zitadel user ids are numeric, and a tenant id with `:` fails closed.
+The token signs neither the role nor the other headers and never expires; header set, forms, open
+paths and limitations are in [contracts/internal-auth.md](../../contracts/internal-auth.md).
+
+`X-User-Role` decides how far a request reaches:
+
+| `X-User-Role` | Postgres (RLS via `TenantContextFilter` → `app.user_role`) | analytics `/analytics/*` reads |
+|---|---|---|
+| `platform_admin` | every policy lets it through: all tenants' rows | global aggregates |
+| anything else, or absent (service calls) | the `X-Tenant-Id` tenant only | the `X-Tenant-Id` tenant; none → 403 |
+
+Because the gateway forwards the `role` claim, platform admins see global admin-service stats, the
+full tenant list and global analytics, not only their own tenant's. `default` is an ordinary tenant
+id everywhere. data-loader and analytics take the
+tenant of a write only from the verified `X-Tenant-Id`; a body `tenant_id` is ignored.
+
+Per-tenant isolation behind the gateway:
+- PostgreSQL row-level security, with session variables set by `TenantAwareDataSource`;
+- per-tenant Qdrant collections (`documents_{tenant}`);
+- per-tenant buckets.
+
+Admin authorisation answers two separate questions
+([contracts/admin-authorisation.md](../../contracts/admin-authorisation.md)):
+- **Which tenant may a request name?** Its own, unless the caller is a platform admin
+  (`admin:rw`). OPA checks the path (`tenant_scope_satisfied`). admin-service checks again in
+  `TenantScopeInterceptor` for every handler with a `{tenantId}` path variable → 403
+  `TENANT_SCOPE_VIOLATION`. The three tenant routes that go to rag-service
+  (`settings/invalidate-cache`, `model-profiles-cache`, `model-profiles/resolve`) have the OPA
+  check only.
+- **Which role may a caller grant?** OPA sees neither the body nor the target user, so
+  admin-service decides with `RoleAssignmentPolicy`: platform admins any role in any tenant,
+  tenant admins `tenant_admin`/`tenant_user` in their own tenant and never on a user who is
+  currently a platform admin, tenant users nothing → 403 `ROLE_ASSIGNMENT_FORBIDDEN`. The rules
+  that need no lookup run first; then `ZitadelService.findRoleGrantTarget` reads the tenant's
+  organisation, checks the user belongs to it (else 404 `TENANT_USER_NOT_FOUND`) and reads the
+  current grant; the full rule runs; only then `writeRoleGrant`. Any failed Zitadel call → 502
+  `IDENTITY_PROVIDER_ERROR`.
+- **What does a deactivated grant mean?** A revoke: an operator deactivates a user grant in
+  Zitadel to take a user's access away. The webhook payload carries active grants only, and the
+  Management API search returns every state, so the claims action counts a searched grant only
+  when its `state` is `USER_GRANT_STATE_ACTIVE`. `writeRoleGrant` refuses a grant that is not
+  active with 409 `ROLE_GRANT_INACTIVE` instead of rewriting it (200 with no access) or
+  reactivating it (undoing the revoke). The user list shows `role` `""` for a user without an
+  active DocIntel grant naming a known role: their token carries `tenant_user` with no
+  permissions, so `tenant_user` would overstate their access.
+
+admin-service reaches Zitadel as `docintel-admin-writer`, an instance member with
+`IAM_ORG_MANAGER`: the narrowest built-in role with `org.write`, which Zitadel checks to create and
+to deactivate an organisation. Tenant orgs are created at runtime, so no org-level membership could
+cover them. The role reaches much further than admin-service's calls: instance-wide it also holds
+`user.write`, `user.credential.write`, `user.delete`, `user.grant.write`, `org.member.write`,
+`org.delete`, `org.idp.write`, `policy.write`, `project.write`, `project.app.write` and
+`session.read/delete`. Whoever reads `admin-service.env` or admin-service's environment can
+therefore take over any user or org of the instance. A narrower custom role is an open decision
+(§8). The claims webhook keeps the read-only `docintel-admin-sa`, which holds no DocIntel role.
+
+**Which org belongs to a tenant.** Zitadel keeps org names unique per instance, ignoring case, so a
+tenant's name finds at most one org. A name match alone does not make that org the tenant's: anyone
+able to create an org named after a future tenant would get it granted the DocIntel project.
+admin-service therefore reserves a random org id per tenant in `admin.tenant_zitadel_orgs` (V7),
+committed on its own before any remote call, and creates the org with that id
+(`organizationId` of v2 AddOrganization). An existing org is used only when its id is the reserved
+one: no one else can know that id before admin-service creates the org. Org metadata would not do,
+because an org owner can write it. Public org registration and user self-registration are off
+(`zitadel_instance_restrictions`, `zitadel_default_login_policy` in
+`terraform/modules/zitadel/project/main.tf`). Tenants that exist already (`default`, `alpha`,
+`beta`, `e2e`) have a row, so creating them again is refused before Zitadel is called; their orgs
+come from Terraform and are found by name for role changes, user lists and deletion.
+
+Tenant create, tenant delete and the user list hold to the role-change rule, never success on a
+Zitadel failure:
+
+| Request | Steps (`TenantManagementService`, `ZitadelService`) | Refused with | A Zitadel failure leaves |
+|---|---|---|---|
+| create tenant | row exists? → reserve org id (none for a retired id) → `ensureTenantOrganisation`: find the org by name or create it with the reserved id; grant it the project unless it holds the grant → one transaction: tenant row + model profiles → Qdrant, bucket (best-effort) | 409 `TENANT_ALREADY_EXISTS` (row exists), 409 `TENANT_ID_RETIRED` (a deleted tenant's id), both before any remote call; 409 `TENANT_ORG_CONFLICT` (an org of that name with another id, or deactivated; never granted) | 502; no tenant row; an org created before a failed grant stays and a retry, reusing the reserved id, finds it and adds only the grant |
+| delete tenant | `default`? row exists? → `deactivateTenantOrganisation` (skipped if no org or already inactive) → data deletion → one transaction: row deleted, id retired | 409 `TENANT_PROTECTED` (`default`); 404 `TENANT_NOT_FOUND`; 409 `TENANT_ORG_PROTECTED` (the org owns the DocIntel project, read as the project's `resourceOwner`, or holds no grant of it) | 502; nothing deleted |
+| list users | org lookup, user search paged 100 at a time until a page holds fewer (`totalResult` is not read), one grant search per user | — | 502; never `[]` or a guessed role |
+
+**Tenant ids are never reused.** Tokens issued before a deletion stay valid for up to 15 minutes
+and can write rows under the dead tenant id after its data is deleted. A new tenant given that id
+would see them, so deletion keeps the reservation as a tombstone (`deleted_at`, V8), set in the
+transaction that deletes the tenant row, and creation refuses a retired id with 409
+`TENANT_ID_RETIRED` before any remote call. A tenant without a reservation (created before V7)
+gets a tombstone with a placeholder org id. The runtime role can set `deleted_at` but cannot
+delete a row or change `zitadel_org_id`. Reusing an id is the manual procedure in §9.
+
+No database transaction spans a remote call in `createTenant`. A concurrent creation of the same
+tenant reads the same reserved id; Zitadel answers the second AddOrganization with 409, the org
+found afterwards has the reserved id and is followed; the second request then ends in 409
+`TENANT_ALREADY_EXISTS`, or in 502 if its project grant collides with the first one's.
+Deactivating an org stops new sign-ins; an access token already issued stays valid until it
+expires (15 minutes), because the gateway validates JWTs locally and never asks Zitadel.
+
+Which endpoints a role may call at all is decided by OPA only. admin-service does not repeat that
+check: a tenant user's request for their own tenant passes its guard, except role assignment, and
+platform-only handlers (`POST /tenants`, `PUT,DELETE /tenants/{id}`, platform settings,
+`/admin/model-profiles/{id}`, the all-tenants cache clear) rely on OPA's `admin:rw` alone. The
+per-route list is in the contract.
+
+Qdrant (no API key) and data-loader publish their host ports on `DATA_PLANE_BIND`, loopback by
+default (`docker-compose.yml`, `docker-compose.override.yml`).
+
+| File | Role |
+|---|---|
+| `services/api-gateway/.../config/SecurityConfig.kt` | the one security chain: JWT everywhere on 8080 but `/health` and `/openapi.json`; actuator only on the management port; 401/403 envelopes, 503 when the JWKS is unreachable; CORS |
+| `services/api-gateway/.../config/JwtDecoderConfig.kt` | the one `ReactiveJwtDecoder`: Nimbus with `exp`-required, timestamp, issuer and audience validators; JWKS fetch failure → `KeySetUnavailableException` |
+| `services/api-gateway/.../config/JwtProperties.kt` | `docintel.security.jwt.{issuer,audience,jwk-set-uri}`; blank → startup failure |
+| `services/api-gateway/.../config/CachingReactiveJwtDecoder.kt` | Caffeine cache of verified tokens keyed by hash; never serves one past `exp` |
+| `services/api-gateway/.../filter/RequestCorrelationFilter.kt` | `X-Request-Id` shape check or a fresh UUID; the one id for forwarding, signing, response header and envelopes |
+| `services/api-gateway/.../filter/TenantFilter.kt` | header stripping by prefix; claims → identity headers; `TENANT_CLAIM_MISSING` |
+| `services/api-gateway/.../filter/CoarseRole.kt` | `role` claim → the three values forwarded as `X-User-Role` |
+| `services/api-gateway/.../filter/InternalAuthFilter.kt` | gateway-style token |
+| `services/api-gateway/.../error/ErrorEnvelope.kt` | `{"error":{"code","message","request_id"}}` for every gateway-emitted error |
+| `services/{document,admin}-service/.../filter/InternalAuthFilter.kt` | token required on every non-actuator, non-docs path |
+| `services/{document,admin}-service/.../tenant/TenantContextFilter.kt` | `X-Tenant-Id`, `X-User-Role`, `X-User-Id` → RLS session variables |
+| `services/data-loader/src/api/main.py`, `services/analytics-service-py/src/main.py`, `services/ingestion-service/src/api/main.py`, `services/rag-service/src/api/dependencies.py` | `require_internal_token`, a thin dependency over `verify_request_token` |
+| `services/analytics-service-py/src/main.py` `_resolve_tenant` | tenant scope of aggregate reads |
+| `services/api-gateway/.../filter/OpaAuthorizationFilter.kt` | OPA call behind a circuit breaker; decision cache and its key |
+| `config/opa/policies/docintel.rego` | route → permission rules, internal-only backstop, `tenant_scope_satisfied` |
+| `config/opa/tests/*.rego` | `opa test` suites; CI job `opa-policies` runs them with the compose OPA image |
+| `services/admin-service/.../domain/TenantScopePolicy.kt`, `RoleAssignmentPolicy.kt` | the two admin rules as plain Kotlin, typed results |
+| `services/admin-service/.../tenant/TenantScopeInterceptor.kt` | applies `TenantScopePolicy` to any handler with a `{tenantId}` path variable |
+| `services/admin-service/.../service/ZitadelService.kt` | tenant org provisioning (reserved id only) and deactivation (tenant orgs only), paged user list, grant lookups and writes; every call fails loudly (`remote`) |
+| `services/admin-service/.../service/TenantManagementService.kt` | tenant create/delete order; no transaction across a remote call; `default` never deleted |
+| `services/admin-service/.../repository/TenantOrganisationRepository.kt`, `db/migration/V7__tenant_zitadel_orgs.sql`, `V8__retire_deleted_tenant_ids.sql` | the org id reserved per tenant, committed before the Zitadel call; the tombstone that retires a deleted tenant's id |
+| `terraform/modules/zitadel/users/main.tf` | the two machine accounts, their PATs and instance roles |
+| `terraform/modules/zitadel/project/main.tf` | the DocIntel project (`project_role_check`), its grants to the seeded tenant orgs, instance restrictions and default login policy (no public sign-up) |
+| `scripts/lib/zitadel_env.sh` | writes, stubs and resets the per-container Zitadel env files |
+| `services/admin-service/.../error/GlobalExceptionHandler.kt` | maps the typed denials and failures to 403/400/404/502 codes |
+| `lib/docintel-common/docintel_common/internal_auth.py` | Python token compute; one-form and either-form verify; the `:` rule |
+| `config/zitadel/actions-v2/main.py` | Zitadel action that puts `tenant_id`, `role`, `roles`, `clearance` into every token from the user's active grants on the DocIntel project only (`ZITADEL_PROJECT_ID`; none configured → no permissions); `GROUP_ROLES` maps roles to permissions |
+
+### Gateway edge: timeouts, breakers, actuator
+
+The idea to own: **a slow or dead backend costs the caller a bounded wait and a stable error
+code, never a hang, and a backend that keeps failing is not called at all until it recovers.**
+
+A proxied call, after the filters above:
+1. `UpstreamCallFilter` [10001] wraps what follows it, the routing filters and nothing else. It
+   takes the breaker named after the route URI's `host:port` (`document-service:8081`, …): all
+   routes to one backend share it, and it cannot collide with the `opa` breaker. Open →
+   `CallNotPermittedException`, nothing is sent. SSE routes (metadata `response-timeout: -1`)
+   skip the breaker.
+2. `NettyRoutingFilter` connects (2 s) and waits for the response headers (60 s by default;
+   400 s for `POST /api/v1/query`, 300 s for uploads, delete-all and tenant creation/deletion;
+   no bound for SSE). The wait starts with the request, so it includes the upload body; once
+   the headers arrive, neither the timeout nor the breaker limits the body.
+3. `UpstreamCallFilter` classifies an error of that call (`UpstreamFailure`) and rethrows it as
+   `UpstreamCallException`, on SSE routes too. A connection failure counts against the breaker
+   for every method; a response timeout only for GET, HEAD, DELETE and OPTIONS, because for a
+   request with a body it also measures the client's upload. A backend's own 4xx/5xx never
+   counts. Nothing is retried.
+4. `UpstreamErrorHandler` (a `WebExceptionHandler` ahead of Boot's) answers only an
+   `UpstreamCallException`: 504 `UPSTREAM_TIMEOUT`, or 503 `UPSTREAM_UNAVAILABLE` for a refused or
+   unresolvable backend or an open breaker. A failure raised before routing (Redis in the quota
+   filter, OPA) never passes through `UpstreamCallFilter`, so it keeps Boot's 500 even when it is
+   a refused connection; so does a connection reset mid-call.
+
+Accepted trade-off: the breaker is per backend, not per tenant. One tenant's bodiless requests
+that stall a backend open its breaker for every tenant for 15 s; slow uploads cannot.
+
+Codes, values and the responses outside the envelope:
+[contracts/gateway-errors.md](../../contracts/gateway-errors.md).
+
+Actuator is on the management port 9080, which compose does not publish: Prometheus scrapes
+`api-gateway:9080/actuator/prometheus`, the image healthcheck polls `localhost:9080/actuator/health`.
+The public health check is `GET /health` on 8080 (OPA and Redis status, no token); `start.sh`,
+`test.sh`, the integration harness and `integration-tests.yml` poll it.
+
+| File | Role |
+|---|---|
+| `services/api-gateway/src/main/resources/application.yml` | the one route table (every profile), timeouts, `resilience4j.circuitbreaker.configs.upstream`, management port |
+| `services/api-gateway/.../filter/UpstreamCallFilter.kt` | marks errors of the proxied call; per-backend breaker around it (SSE routes excluded); breaker name |
+| `services/api-gateway/.../error/UpstreamFailure.kt` | which error is a timeout, an unreachable backend, a lost connection or an open breaker; which counts against the breaker, by method; `UpstreamCallException` |
+| `services/api-gateway/.../error/UpstreamErrorHandler.kt` | 504/503 envelopes for `UpstreamCallException` only |
+| `services/api-gateway/Dockerfile`, `config/prometheus/prometheus.yml` | healthcheck and scrape on 9080 |

@@ -1,0 +1,116 @@
+# 6. Recipes
+
+Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N) refer to its outline.
+
+**Add an object-store operation (Kotlin):**
+1. Add a method to `StorageService` (or `ProvisioningService`) using the injected `S3Client`.
+2. Map the specific SDK exceptions it can raise; never `catch (Exception)`.
+3. Add a test in `StorageServiceTest` (real VersityGW through `BaseIntegrationTest`).
+
+**Add an object-store operation (Python):**
+1. Add a method to `ObjectStore` in `docintel_common/object_store.py` that translates
+   `ClientError` codes through `_translate`.
+2. Add a Stubber test in `tests/test_object_store.py` and a container test in
+   `tests/test_object_store_integration.py`.
+
+**Add a bucket a third-party service needs:** append its name to the `for bucket in …` list in
+`object-store-init` (`docker-compose.yml`).
+
+**Run against managed S3:**
+- Set `OBJECT_STORE_ENDPOINT`, `OBJECT_STORE_REGION` and the keys in `.env`.
+- Set `OBJECT_STORE_FORCE_PATH_STYLE=false` only if the provider rejects path style.
+- The `object-store` service can then be removed from the deployment's compose chain.
+
+**Add or upgrade a Python dependency:**
+1. Edit `pyproject.toml` in the service, or use `uv lock --upgrade-package <name>`.
+2. Run `uv lock` there and commit `uv.lock`.
+3. Rebuild the image.
+
+A stale lock fails the image build (`uv export --locked`) and the CI job `python-locks`.
+
+**Add an interactive menu to a script:** source `scripts/lib/menu.sh` and call
+`menu_select <var> <title> KEYS LABELS [preselect] [--cancel]` or
+`menu_multiselect <array> <title> KEYS LABELS`. Do not hand-roll key loops. Add a pty case to
+`tests/scripts/test_menus.py`.
+
+**Write an integration test that needs S3:** start `versity/versitygw:<pinned tag>` with
+`--port :7070 --health /health --quiet posix /tmp`, then wait for HTTP 200 on `/health`:
+- Kotlin: `BaseIntegrationTest`;
+- Python: `lib/docintel-common/tests/test_object_store_integration.py`.
+
+Use the tag from compose; CI fails otherwise.
+
+**Write a rag-service test that needs Qdrant:** take the `qdrant_settings` fixture
+(`services/rag-service/tests/conftest.py`). It points `Settings` at a session-wide Testcontainers
+Qdrant and clears the per-tenant retriever cache. Size vectors with
+`qdrant_settings.qdrant_embedding_dim`. Example: `TestSecureRetriever` in `tests/test_components.py`.
+
+**Write an api-gateway integration test:** annotate `@SpringBootTest(RANDOM_PORT)`,
+`@ActiveProfiles("test")`, and call `GatewayTestInfra.registerProperties` from a
+`@DynamicPropertySource`. Then:
+- sign tokens with `GatewayTestInfra.token(tenantId = …)`; its defaults carry the test profile's
+  issuer and audience, and `issuer`, `audience`, `issuedAt`, `lifetime` override them (`null`
+  leaves the claim out);
+- stub the backend path on `GatewayTestInfra.wireMock`, which also serves the JWKS and OPA;
+  analytics routes point at a closed port (`closedPort`); `publishKeys`, `failKeySet` and
+  `rotatedKey` simulate key rotation and an IdP outage;
+- check an error envelope with `assertEnvelopeRequestIdMatchesHeader(response, code)`;
+- call `resetStubs()` in `@BeforeEach`, and `resetCircuitBreakers(registry)` if the test makes
+  backends fail;
+- to move time, `@Import(MutableClock.Config::class)` and inject `MutableClock`;
+- reach the management port over real HTTP (`WebTestClient.bindToServer()` with
+  `@LocalManagementPort`), never through `@AutoConfigureWebTestClient`.
+
+The routes are the real ones from `application.yml`; the test profile shortens the response
+timeout to 2 s and opens a breaker after 3 failures; every WireMock-backed route shares one
+breaker (`localhost:<port>`). A test that needs a dependency down overrides its property after
+`registerProperties` (`UpstreamFailureAttributionTest`). Examples: `GatewayIntegrationTest`,
+`UpstreamResilienceTest`, `JwtValidationTest`.
+
+**Add a gateway route:** add it to the one table in `application.yml`, before any glob route that
+would also match it. A synchronous call that can outlast 60 s (large upload, LLM generation,
+tenant provisioning) gets metadata `response-timeout: <ms>`; to give one method of a catch-all a
+longer timeout, add a route ahead of it with the same URI and rewrite (`admin-tenants-lifecycle`).
+An SSE stream gets `response-timeout: -1` (no bound on the wait for its headers), which also
+keeps it out of the circuit breaker. Add the path's rule to `docintel.rego`.
+
+**Add a tenant-scoped admin endpoint:**
+1. Name the path variable `tenantId` in `AdminController`; `TenantScopeInterceptor` then guards
+   it with no further code.
+2. Add it to `TenantEndpoint` and a row to `matrix()` in `TenantAuthorisationMatrixTest`; the
+   test "the matrix covers every handler that has a tenantId path variable" fails until you do.
+3. Add the gateway route rule to `docintel.rego`; `tenant_scope_satisfied` applies to every
+   path under `tenant_path_prefixes` by itself. Add the route to `tenant_admin_routes` or
+   `platform_only_routes` in `config/opa/tests/docintel_tenant_scope_test.rego`.
+4. A tenant path outside `/api/v1/tenants/` needs its prefix in both `tenant_path_prefixes`
+   (`docintel.rego`) and `TENANT_PATH_PREFIXES` (`OpaAuthorizationFilter.kt`), plus a test in
+   `OpaAuthorizationFilterTest` that a numeric tenant's decision is not reused for another.
+
+**Write a web-ui e2e test:** import `test`/`expect` from `tests/support/fixtures.ts`. Then:
+- `await signIn('/path')` drives the real OIDC login against the fake IdP;
+- `api.on(method, path, handler)` overrides a gateway response, and `api.requestsTo(...)`
+  returns what the UI sent;
+- end the page test with `expectNoA11yViolations(page)`;
+- `test.use({ user: userWithRole('platform_admin') })` switches role.
+
+Examples: `tests/chat.spec.ts`, `tests/auth.spec.ts`.
+
+**Add an admin-schema migration:**
+1. Add `services/admin-service/src/main/resources/db/migration/V<next>__<name>.sql` with
+   schema-qualified names (`admin.<table>`). Never edit init.sql's admin tables or add a file to
+   `config/postgres/migrations/`; fresh and existing volumes must take the same path.
+2. A new table inherits init.sql's default privileges (`docintel_admin` ALL, `docintel_app`
+   read/write). Revoke and grant exactly what the runtime role needs, as V7 does.
+3. Leave `src/test/resources/schema.sql` alone: it stands for init.sql (V6) in
+   `BaseIntegrationTest`, and the context start applies V7 onwards to it.
+4. Add assertions to `AdminSchemaMigrationTest`, which migrates a database built by the real
+   init scripts with the compose roles.
+
+**Change or add a `config/postgres` init file (`*.sh`, `*.sql`):** copy it to
+`services/admin-service/src/test/resources/postgres-init/`; CI job `postgres-init-copies`
+(`scripts/check-postgres-init-copies.sh`) compares the two directories' top-level `*.sh`/`*.sql`
+files and fails on any difference, and `AdminSchemaMigrationTest` loads the whole directory. An existing volume never sees the
+change: a change to a service schema belongs in that service's Flyway migrations.
+
+**Keep rag-service CI green locally** (CI runs exactly these):
+`uv run ruff check src/ && uv run ruff format --check src/ && uv run mypy src/ --ignore-missing-imports && uv run pytest tests/`.

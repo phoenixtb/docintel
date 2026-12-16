@@ -1,0 +1,247 @@
+# 9. Gotchas and runbook
+
+Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N) refer to its outline.
+
+- **Reranker scores are probabilities, and only they meet the relevance gate.**
+  - `rag_min_relevance_score` (0.70) is calibrated on LMForge's `score_type: "probability"`.
+  - It applies only when the reranker actually scored the documents. Reranking off, G5-skipped
+    or degraded means fused RRF scores, and gating those turned every answer into "no relevant
+    documents" (incident 2026-10-05).
+  - Tau gates answerability on the **top** chunk; supporting chunks are kept down to
+    `rag_min_context_score` (0.20). Tau per chunk left one chunk, and the small generation model
+    then abstained on multi-clause answers.
+  - The same model gives different probability scales on llama.cpp (GGUF) and oMLX (mxfp8), so
+    calibrate on both ([contract](../../contracts/reranker.md)).
+- **Small generation models read a refusal rule as all-or-nothing.**
+  - With "say *I don't have that information* if not found", `qwen3.5:2b` refused when the
+    context held a related but not literal answer (a blockchain-administrator fee for "crypto
+    payment provisions").
+  - `SYSTEM_PROMPT_SECURE` therefore asks for the part the context answers plus one sentence on
+    what it does not cover. The refusal (`REFUSAL_SENTENCE` in `src/prompts.py`) is framed as
+    "the whole reply"; phrased as a rule ("say X only when…", "never after an answer") the
+    model appended it to answers more often.
+  - It still sometimes ends a cited answer with the refusal. `src/pipelines/answer_guard.py`
+    holds back stream text that could start that sentence and drops it only when the stream
+    ends on it after real content.
+  - The harness judges abstention from the **opening** sentence (`tests/integration/metrics.py`
+    `is_abstention`): partial answers close with a "not covered" note, and near-miss answers
+    open with "the documents do not contain…". A prompt change needs a full-generation run on
+    both engines, not only `--retrieval-only`, and the normal run's teardown deletes the
+    `e2e` corpus, so compare runs with `--no-setup` on one seeding.
+- **Memory budget: everything shares one 16 GB host (Ubuntu) or a 10 GiB Docker VM (Mac).**
+  - Measured peaks (2026-10-11, harness seeding 715 documents, then a 40-page PDF with tables):
+    the stack totals about 6 GB.
+
+    | Service | Peak | Limit |
+    |---|---|---|
+    | ingestion-service (docling, OCR off) | 1.9 GB | `INGESTION_MEMORY_LIMIT`, default 3G |
+    | clickhouse | 1.0 GB | 1536M |
+    | langfuse-web | 1.0 GB | 2G |
+    | rag-service | 0.7 GB | 1536M |
+    | document-service | 0.6 GB | 1G |
+    | api-gateway | 0.4 GB | 768M |
+    | admin-service | 0.35 GB | 768M |
+    | data-loader | 0.3 GB | 1G |
+
+  - Limits sit at about 1.5–2 times the peak, so a runaway service is OOM-killed inside its own
+    container instead of taking the host's memory, where the kernel would pick LMForge's
+    `llama-server` (seen 2026-10-11).
+  - The Ubuntu host also runs LMForge: about 6 GB with qwen3.5:2b, of which 2 GiB is the chat
+    prompt cache (`LMFORGE_LLAMACPP_CACHE_RAM_MIB`).
+  - JVM services size their heap from the limit: `JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=70`.
+    Without a limit the JVM takes 25% of host RAM, about 4 GB each on Ubuntu.
+  - Reservations must stay below limits, including `docker-compose.gpu.yml`'s; Docker refuses
+    otherwise. `tests/scripts/test_compose_memory_limits.py` checks both.
+  - Raise `INGESTION_MEMORY_LIMIT` before enabling OCR or VLM page routing, and re-measure.
+- **ClickHouse fills its own memory limit with its diagnostic logs.** The server writes
+  `system.metric_log` and a dozen similar tables with no retention. After weeks of uptime
+  `metric_log` had about 49,000 parts (3.5 GB); merging it needed more than the container limit,
+  so merges and ordinary queries failed with `MEMORY_LIMIT_EXCEEDED` (code 241) and the container
+  sat at 1.5 GiB of 1.5 GiB. `config/clickhouse/system-logs.xml` disables the logs nobody reads
+  and keeps `query_log` and `part_log` for seven days; ClickHouse then idles near 0.4 GB. The
+  file does not delete tables that already exist (runbook below).
+- **Images ignore `pyproject.toml` ranges.**
+  - What a Python image contains is exactly `uv.lock`, so a dependency added without `uv lock`
+    fails the build.
+  - torch is the exception: it comes from `TORCH_INDEX`/`TORCH_VERSION`, and `uv pip check`
+    guards compatibility.
+  - Before ADR-0002, images re-resolved at build time. SQLAlchemy 2.1, whose `postgresql://` now
+    means psycopg v3, broke rag-service conversations on any fresh build.
+- **Gradle needs JDK 21.** Gradle 8.11.1 fails on JDK 25+ with a bare version string as the error.
+  Set `JAVA_HOME` to a 21 JDK before `./gradlew`; `scripts/test.sh` finds one itself (JAVA_HOME,
+  `java_home -v 21`, `/usr/lib/jvm`, sdkman, Gradle-provisioned JDKs).
+- **`set -e` and shell arithmetic.** `((x++))` returns status 1 when `x` was 0, and
+  `[[ … ]] && cmd` returns 1 when the test is false. As the last command of a list, either kills a
+  `set -e` script on bash 5; bash 3.2 (macOS) often does not, which hid the menu crash on macOS.
+  Use `x=$((x + 1))` and `if`.
+- **Container recreation needs the compose chain.** A bare `docker compose up` drops the GPU and
+  `DOCINTEL_DATA_DIR` overlays, and the `PROFILE_TAG` image tags. Recreate through
+  `compose_file_chain` + `torch_vars_for_profile`, as `scripts/logs.sh` (`load_compose_env`) does.
+- **Testcontainers ≥ 1.21.4 (Java).** Older versions speak Docker API 1.32, which Docker Engine 29
+  rejects ("client version 1.32 is too old"), so every container test fails.
+- **VersityGW data directory.** Every top-level directory under its root is served as a bucket.
+  Never store anything else in `object-store-data` / `${DOCINTEL_DATA_DIR}/object-store`.
+- **xattrs are metadata.** Copy object-store data only with xattr-preserving tools. busybox `tar`
+  inside the gateway image drops them; `scripts/backup.sh` uses GNU tar from `debian:13-slim`.
+- **Retired MinIO OpenTofu state.** `removed {}` blocks cannot drop `minio_s3_bucket` entries,
+  because OpenTofu still configures the provider. `forget_retired_minio_state` in `start.sh` runs
+  `tofu state rm` once instead.
+- **A secret read with `System.getenv` cannot be set by a test.** The gateway's
+  `InternalAuthFilter` did this, so every routed request in tests got its fail-secure 503. Read
+  secrets through `@Value("\${NAME:}")`; the env var still feeds it in deployments.
+- **Annotating a FastAPI route changes its serialization.** A return annotation (even `-> Any`)
+  makes FastAPI build a response model and validate through pydantic instead of
+  `jsonable_encoder`. rag-service routes without a `response_model` therefore declare
+  `response_model=None` explicitly.
+- **`TYPE_CHECKING` imports in runtime annotations.** rag-service modules mostly lack
+  `from __future__ import annotations`, so a function annotation naming a `TYPE_CHECKING`-only
+  import raises `NameError` at import time; quote it. `tests/test_imports.py` catches this.
+- **mypy targets 3.12, the image runs 3.11.** numpy's stubs use 3.12-only syntax that mypy rejects
+  under `python_version = "3.11"`. ruff's `target-version = "py311"` still guards syntax until the
+  image moves to 3.12.
+- **`env-config.js` is only filled in by the container.** `docker-entrypoint.sh` substitutes the
+  `__PUBLIC_*__` placeholders at nginx start. Under `vite preview` (and so in Playwright) the SPA
+  sees the literal placeholders and OIDC discovery 404s; the e2e fixture routes `/env-config.js`.
+- **Retries turned failures into a "hang".** 54 failing Playwright specs × 3 attempts × a 30 s
+  timeout ran the Web UI job for 47 minutes. Playwright now runs with `retries: 0`, a 20 s test
+  timeout, and the job with `timeout-minutes: 15`.
+- **`ubuntu-latest` moves; Playwright's browser builds are per OS release.** When the runner
+  image became Ubuntu 26.04, `playwright install` failed with "does not support chromium on
+  ubuntu26.04" although no code had changed. `@playwright/test` is pinned to an exact version
+  (`docs/versions.md`); a new runner image needs a Playwright release that lists it.
+- **A red first step hides the steps after it.** RAG CI stopped at lint for months, so its mypy
+  step (188 errors), its tests and `rag-service.yml`'s Docker build (wrong build context) were
+  broken without anyone seeing it. After fixing a gate, check that every later step really ran.
+- **A skipping fixture hid broken tests.** rag-service's old `qdrant_url` fixture skipped when
+  Qdrant was unreachable, which was always the case in CI. The tests had been sending 768-dim
+  vectors to 1024-dim collections. Integration fixtures now start their dependency or fail.
+- **OPA `glob.match(p, [], s)` uses `.` as delimiter.** An empty delimiter list means the
+  default `["."]`: `*` crosses `/` but not `.`, so `/api/v1/tenants/*/users*` also matches
+  `/api/v1/tenants/a/b/users`. Route globs do not pin a path's shape; `tenant_scope_satisfied`
+  reads the tenant with `split` after the prefix, and relies on the gateway firewall to have
+  rejected empty, dot and encoded segments.
+- **The OPA decision cache key normalises ids.** UUID and numeric segments become `*`, so a rule
+  that compares a path segment with the caller must keep that segment verbatim in
+  `OpaAuthorizationFilter.normalizePath` (`TENANT_PATH_PREFIXES`). Otherwise tenant `1001`'s
+  "allow" answers for `/api/v1/tenants/2002/...` or `/api/v1/admin/cache/clear/2002`.
+- **Zitadel API shapes admin-service depends on** (checked against Zitadel v4):
+  - a user's grants are only listed by `POST /management/v1/users/grants/_search`;
+    `GET /management/v1/users/{id}/grants` answers 405;
+  - organisation names keep their case (`DocIntel` for tenant `docintel`), so the org search uses
+    `TEXT_QUERY_METHOD_EQUALS_IGNORE_CASE`;
+  - `GET /management/v1/users/{id}` with `x-zitadel-orgid` answers 404 for a user of another
+    org, exactly as for a user that does not exist;
+  - a new grant in a tenant org needs that org's `projectGrantId`
+    (`POST /management/v1/granted_projects/_search`); the project owner org needs none;
+  - a tenant org's project grant offers only `tenant_admin` and `tenant_user`, so a
+    `platform_admin` grant there is rejected by Zitadel (502 `IDENTITY_PROVIDER_ERROR`);
+  - v2 `AddOrganization` checks `org.write`, not `org.create` (`CheckPermissionOrganizationCreate`
+    in Zitadel's `internal/command/permission_checks.go`), so `IAM_USER_MANAGER`, which lacks
+    `org.write`, cannot create tenant orgs;
+  - the v2 org search drops orgs the caller may not `org.read` instead of answering 403: a
+    credential without the permission reads as "no organisation" (404 `TENANT_ORG_NOT_FOUND`);
+  - organisation names are unique per instance ignoring case (the `org_name` unique constraint
+    is lowercased in `internal/eventstore/v3/unique_constraints.go`), and deactivation keeps the
+    name; admin-service refuses a deleted tenant's id before Zitadel is asked
+    (`TENANT_ID_RETIRED`), and a name held by any other org is 409 `TENANT_ORG_CONFLICT`;
+  - `POST /management/v1/users/grants/_search` returns grants in every state, `state` being
+    `USER_GRANT_STATE_ACTIVE` or `USER_GRANT_STATE_INACTIVE` (`v1UserGrantState` in the served
+    `management.swagger.json`); the Actions v2 payload's `user_grants` holds active grants only;
+  - v2 `AddOrganization` takes a caller-chosen `organizationId` (`org_service.proto`) and answers
+    409 when an org with that id or name exists; the response's `organizationId` is that id;
+  - `POST /management/v1/users/_search` pages through `query.offset`/`query.limit` and reports
+    `details.totalResult` as a JSON string; a top-level `limit` is ignored and the default page is
+    Zitadel's search limit (1000). admin-service pages until a short page rather than trusting
+    `totalResult`, whose absence would end the listing after one page;
+  - the Actions v2 payload's `user_grants` (`ContextInfo` in `internal/api/oidc/userinfo.go`) is
+    filtered by the token's role audience, which a client can widen with project scopes, so it
+    is not limited to the DocIntel project; each grant names `project_id` and `roles`, which the
+    Management API calls `projectId` and `roleKeys`.
+- **A changed env file reaches a container only when compose recreates it.** `docker compose
+  restart` keeps the environment the container was created with; `up -d` recreates a service
+  whose env-file contents changed. A missing `env_file` stops every compose command, `config` and
+  `stop` included (§3 Config and secrets).
+- **After pulling a change to the Zitadel env files, run `./scripts/start.sh` before any other
+  script.** Until one start completes, the other scripts only stub missing files: docintel-actions
+  stays key-pending (every `/claims` call 503) and admin-service has no PAT (every Zitadel call
+  502). An `actions.env` written before it carried `ZITADEL_PROJECT_ID` makes the webhook count no
+  grant, so tokens carry no permissions until start.sh rewrites it.
+- **A role change reaches the user's tokens with a delay.** docintel-actions caches a user's
+  grants for 30 s (`_CACHE_TTL` in `config/zitadel/actions-v2/main.py`; Zitadel calls the webhook
+  three times per login) and an access token lives 15 minutes, so a demoted user keeps the old
+  role for up to 15 minutes and 30 seconds. There is no token revocation.
+- **A token minted while the grant lookup fails carries no permissions for its whole life.** The
+  webhook does not cache the failure, but the token it answered for keeps `roles: []` for 15
+  minutes (fail closed); signing in again after Zitadel recovers gives a correct token.
+- **Deleting a tenant does not end its sessions at once.** The org is deactivated first, which
+  stops new sign-ins, but the gateway validates JWTs locally, so tokens already issued work for
+  up to 15 minutes while the tenant's data is being deleted.
+- **A bats negative assertion mid-test (`! grep …`) never fails the test**: bash exempts `!` from
+  errexit. `tests/scripts/test_zitadel_env_files.bats` uses a `refute_match` helper instead.
+- **A custom `ReactiveJwtDecoder` drops Boot's issuer and audience checks.**
+  `spring.security.oauth2.resourceserver.jwt.issuer-uri`/`audiences` configure only the decoder
+  Boot builds itself; `NimbusReactiveJwtDecoder.withJwkSetUri(...).build()` validates timestamps
+  only. The gateway accepted any token signed by the Zitadel instance until its validators were
+  set explicitly (`JwtDecoderConfig`).
+- **Zitadel puts the project in `aud` only for app clients.** A web-client token's `aud` holds
+  the client id and its project id. A machine user's JWT bearer grant has no client, so its token
+  names the project only if the request asks for
+  `urn:zitadel:iam:org:project:id:<projectId>:aud` (`token_scopes` in
+  `tests/integration/run_tests.py`). Any new service-account caller needs the same scope.
+- **A WebFlux management port is not isolated.** With `management.server.port` set, the
+  management server's handler sees the parent context's handler mappings and the security
+  chain: it proxied gateway routes and demanded a JWT for `/actuator/prometheus`.
+  `SecurityConfig` opens `/actuator/**` on that server only (by its `management` server
+  namespace) and denies everything else there.
+- **Boot disables metrics export in tests.** `/actuator/prometheus` is 404 under
+  `@SpringBootTest` unless the class has `@AutoConfigureObservability`.
+- **`@AutoConfigureWebTestClient` never opens a socket.** Its client is bound to the application
+  context, so "requests to the management port" through it are served by the main context.
+- **The gateway's response timeout includes the upload.** It runs from the start of the request
+  to the response headers, so a 100 MB upload over a slow link needs the 300 s of
+  `document-service-root`, not the 60 s default. For the same reason a POST, PUT or PATCH
+  timeout does not count against the breaker.
+- **Key rotation window.** A token already verified stays valid in `CachingReactiveJwtDecoder`
+  for up to 5 minutes, capped at its `exp`, even if the IdP has since removed its key. Nimbus
+  caches the JWKS and refetches it only when a token names a `kid` it does not hold: a new key is
+  picked up on first use, a removed key is not noticed. Revoking a key therefore takes effect
+  for the gateway only on restart or when the old tokens expire.
+- **A JWKS outage is a 500 by default.** Nimbus reports a failed key fetch as
+  `IllegalStateException`, which Spring Security passes through, and its default failure handler
+  rethrows `AuthenticationServiceException`. `JwtDecoderConfig` turns the first into
+  `KeySetUnavailableException` and `SecurityConfig`'s failure handler answers it 503.
+- **Request mutations do not reach a `WebExceptionHandler`.** It receives the exchange as it was
+  before the WebFilters mutated it, so a header set by `RequestCorrelationFilter` is absent there;
+  exchange attributes are shared, which is why the request id travels as one.
+- **Gateway filters before routing can fail with the same exceptions as the proxied call.** Redis
+  (quota) and OPA raise `ConnectException` too; matching the cause chain globally labelled a Redis
+  outage `UPSTREAM_UNAVAILABLE`. Only `UpstreamCallFilter` may classify.
+- **Profile files replace lists.** A `routes:` list in `application-docker.yml` replaced the whole
+  base table, and the two copies drifted (order, rate limiters). The table lives only in
+  `application.yml`.
+- **Flyway in admin-service and `spring.flyway.enabled`.** The switch is false in every profile
+  so Boot's own Flyway (runtime role, `public` schema) stays off. A bean conditional on it never
+  ran in a deployment; `TenantDataSourceConfig.adminSchemaMigration` takes no condition, and
+  `hikariDataSource` depends on it.
+- **Default privileges reach Flyway's tables.** init.sql's `ALTER DEFAULT PRIVILEGES IN SCHEMA
+  admin` grants `docintel_admin` ALL and `docintel_app` read/write on every table the DDL user
+  creates later, `admin.flyway_schema_history` included (as in `documents`). A migration that
+  wants less revokes first (V7).
+- **document-service tests and the JDBC URL.** `TenantDataSourceConfig.flyway()` strips
+  `user`/`password` with a regex that also eats the `?` when other parameters follow them.
+  `BaseIntegrationTest` appends credentials after the container's own parameters for this reason.
+
+Runbook:
+
+| Task | Procedure |
+|---|---|
+| Wipe all local data | `./scripts/cleanup.sh --data` (also removes a leftover `minio-data` volume) |
+| Back up the object store | `./scripts/backup.sh` → `backups/<ts>/object-store.tar.gz` |
+| Restore it | stop `object-store`; `docker run --rm -v <volume>:/data -v <dir>:/backup:ro debian:13-slim tar --xattrs --xattrs-include='user.*' -xzf /backup/object-store.tar.gz -C /data`; start it |
+| Rotate object-store keys | change both keys in `.env`; `docker compose up -d` recreates the gateway and every client |
+| Shrink a ClickHouse volume that grew before `system-logs.xml` existed | for each of `metric_log`, `asynchronous_metric_log`, `trace_log`, `text_log`, `processors_profile_log`, `query_metric_log`, `opentelemetry_span_log`, `error_log`: `docker compose exec clickhouse clickhouse-client --user … --password … -q "DROP TABLE IF EXISTS system.<table> SYNC SETTINGS max_table_size_to_drop=0"`. Langfuse (`default.*`) and analytics (`docintel_analytics.*`) tables are not touched. `system.query_log_0` is the pre-TTL `query_log`, renamed by the server; it can be dropped the same way |
+| Browse objects | WebUI `http://localhost:19001`, S3 API `http://localhost:19000` (keys from `.env`) |
+| See the admin schema version | `docker exec docintel-postgres-1 psql -U docintel docintel -c "SELECT version, type, success FROM admin.flyway_schema_history ORDER BY installed_rank"`; a volume migrated by this rule shows `6 BASELINE`, then `7 SQL`, `8 SQL` |
+| admin-service stops with "Schema admin has neither Flyway history nor a tenants table" | the database was not initialised from `config/postgres`; point it at one that was, or start from an empty volume so `00-roles.sh` and `init.sql` run |
+| Reuse a deleted tenant's id (deliberate; the id is retired) | as the DB owner, delete every row of the id in `documents.*`, `conversations.*` and `admin.users`/`user_preferences`/`model_profiles`; delete its analytics data (analytics-service `DELETE /internal/analytics/tenant/<id>`, which needs the internal token), the Qdrant collection `documents_<id>` and the bucket `docintel-<id>`; remove the deactivated org in Zitadel; then `docker exec docintel-postgres-1 psql -U docintel docintel -c "DELETE FROM admin.tenant_zitadel_orgs WHERE tenant_id = '<id>' AND deleted_at IS NOT NULL"`. Wait at least the access-token lifetime (15 min) after the deletion before starting, so no token of the old tenant can still write |
+| An old volume lacks a column or policy init.sql has | apply the `config/postgres/migrations/*.sql` files it lacks by hand, in file-name order. Their DDL is guarded, but the `UPDATE`s of the 2026-04 files rewrite the `*` profiles' sampling values, so a file already applied is not run again. A baseline at V6 does not check the schema |
