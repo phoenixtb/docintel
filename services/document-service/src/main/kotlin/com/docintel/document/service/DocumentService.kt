@@ -49,6 +49,8 @@ class DocumentService(
     private val logger = LoggerFactory.getLogger(DocumentService::class.java)
 
     companion object {
+        /** Where the domain hint asked for with an upload or a reprocess is kept. */
+        const val DOMAIN_HINT_KEY = "domain_hint"
         /** Maximum IDs fetched in a single cleanup snapshot. Protects memory on huge tenants. */
         const val MAX_SNAPSHOT_IDS = 10_000
 
@@ -274,30 +276,39 @@ class DocumentService(
      * document stays PROCESSING.
      *
      * Nothing is queued when the move is refused (the document was deleted or has finished).
+     *
+     * Without a [domainHint] the event carries the one stored with the document
+     * (`metadata.domain_hint`, `auto` if none): what the sweeper wants, which queues a run
+     * again and must not replace a stored hint. The HTTP upload and a reprocess store theirs;
+     * a document registered from a path does not, and is queued again with `auto`.
      */
     fun processDocument(
         documentId: UUID,
         tenantId: String,
-        domainHint: String = "auto"
+        domainHint: String? = null
     ): ProcessingResult = transactions.execute {
-        val doc = documentRepository.findByIdAndTenantId(documentId, tenantId)
+        documentRepository.findByIdAndTenantId(documentId, tenantId)
             ?: throw IllegalArgumentException("Document not found: $documentId")
         if (!markDocumentProcessing(documentId, tenantId)) {
             val current = documentRepository.findByIdAndTenantId(documentId, tenantId)?.status ?: ProcessingStatus.DELETING
             logger.info("Not queued for ingestion, document is {}: document_id={} tenant={}", current, documentId, tenantId)
             return@execute ProcessingResult(documentId = documentId, chunkCount = 0, status = current)
         }
-        // Read after the move, which decides it: a new run's id, or the one a run in progress has.
-        val attemptId = documentRepository.findByIdAndTenantId(documentId, tenantId)?.ingestAttemptId
+        // The event is built from the row as it is after the move, which decides the attempt:
+        // a new run's id, or the one a run in progress has. The move also waited for a
+        // reprocess that was changing the stored hint, so what was read before it may be old.
+        val doc = documentRepository.findByIdAndTenantId(documentId, tenantId)
+            ?: throw IllegalStateException("Document gone after it was queued: $documentId")
+        val hint = domainHint ?: doc.metadata[DOMAIN_HINT_KEY]
         val event = DocumentReadyEvent(
             documentId = documentId.toString(),
             tenantId   = tenantId,
             bucket     = StorageService.bucketFor(tenantId),
             objectPath = doc.filePath,
             filename   = doc.filename,
-            domainHint = if (domainHint.isBlank()) "auto" else domainHint,
+            domainHint = if (hint.isNullOrBlank()) "auto" else hint,
             metadata   = doc.metadata.mapValues { it.value },
-            attemptId  = attemptId?.toString(),
+            attemptId  = doc.ingestAttemptId?.toString(),
         )
         outbox.documentReady(event)
         logger.info("Queued for ingestion: document_id={} tenant={} file={}", documentId, tenantId, event.filename)
@@ -305,18 +316,26 @@ class DocumentService(
     }!!
 
     /**
-     * Ingest a finished or failed document again, on request. Under the row lock it goes back
-     * to PENDING with its attempts reset, then it is queued like an upload. A document that is
-     * unfinished is simply queued again; one being deleted is left alone.
+     * Ingest a document again, on request: a new run, whatever the document was doing. Under
+     * the row lock its attempts are reset and the attempt id of the run it had is dropped, so
+     * the queueing that follows gives it a new one and the earlier run's result no longer
+     * applies (it may have been started with another domain hint). The hint asked for is
+     * stored with the document, so the sweeper queues the new run again with it. A finished or
+     * failed document goes through PENDING, as after an upload; an unfinished one stays where
+     * it is. One being deleted is left alone.
      */
     fun reprocessDocument(documentId: UUID, tenantId: String, domainHint: String = "auto"): ProcessingResult =
         transactions.execute {
             val doc = documentRepository.findForUpdate(documentId, tenantId)
                 ?: throw IllegalArgumentException("Document not found: $documentId")
-            if (doc.status in DocumentLifecycle.REPROCESSABLE) {
-                doc.status = ProcessingStatus.PENDING
+            if (doc.status in DocumentLifecycle.STARTED_BY_REPROCESS) {
+                if (doc.status in DocumentLifecycle.REPROCESSABLE) doc.status = ProcessingStatus.PENDING
+                // As an upload stores it: only a hint that is one. `auto` removes an earlier one.
+                doc.metadata = if (domainHint.isBlank() || domainHint == "auto") doc.metadata - DOMAIN_HINT_KEY
+                               else doc.metadata + (DOMAIN_HINT_KEY to domainHint)
                 doc.errorMessage = null
                 doc.ingestAttempts = 0
+                doc.ingestAttemptId = null
                 doc.updatedAt = clock.instant()
                 documentRepository.save(doc)
             }
@@ -332,7 +351,8 @@ class DocumentService(
     /**
      * PENDING or PROCESSING → PROCESSING: queued for ingestion, one more queueing counted.
      * From PENDING a run starts under a new attempt id and results of earlier runs no longer
-     * apply; a document already PROCESSING keeps its id (`documents.ingest_attempt_id`).
+     * apply; a document already PROCESSING keeps its id (`documents.ingest_attempt_id`) unless
+     * [reprocessDocument] dropped it.
      */
     @Transactional
     fun markDocumentProcessing(documentId: UUID, tenantId: String): Boolean {

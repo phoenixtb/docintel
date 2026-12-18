@@ -41,9 +41,9 @@ A pipeline stream entry was one field, `payload`. After
    exist only until a tracer supplies the context.
 5. **Attempt identity is per run, not per queueing.** A run starts when a document goes from
    PENDING to PROCESSING (upload, upload over a failed or deleting document, reprocess of a
-   completed or failed one): `documents.ingest_attempt_id` gets a new UUID. A document already
-   PROCESSING that is queued again keeps it: the sweeper after a silent stale window, and
-   also a reprocess requested while the document is unfinished, which is a re-queue. The id is sent as
+   completed or failed one) and when a reprocess is requested for an unfinished document:
+   `documents.ingest_attempt_id` gets a new UUID. A document already PROCESSING that the
+   sweeper queues again after a silent stale window keeps it. The id is sent as
    `documents.ready.attemptId` and echoed in `ingestion.complete.attemptId`. A result that
    names an attempt is applied only if the document still waits for that run (the condition is
    in the `WHERE` clause of the status update); a result without one is judged by status
@@ -73,9 +73,15 @@ A pipeline stream entry was one field, `payload`. After
 - A completed or failed document that is reprocessed or uploaded again while an earlier
   ingestion of it has not reported yet (a redelivery, a run the sweeper gave up on) stays
   PROCESSING until the new run reports; the earlier result, COMPLETED or FAILED, is ignored.
-- A reprocess requested while the document is PENDING or PROCESSING does not start a run: it
-  queues the current one again, and the first result finishes the document even if it comes
-  from the entry queued before the request. Unchanged by this decision.
+- A reprocess requested while the document is PENDING or PROCESSING starts a run as well
+  (amended after acceptance; first it queued the current run again, so with another domain
+  hint the first result, from the earlier hint, finished the document). `reprocessDocument`
+  drops the attempt id under the row lock and the queueing assigns a new one; the hint asked
+  for is stored in the document's metadata, which is what the sweeper queues the run again
+  with. The earlier run is not stopped: it ingests to the end and its result does not change
+  the status. Its chunk and vector writes are not refused, and they use the same ids
+  (ingestion-service keys them and its checkpoint by document, not by attempt), so if it
+  writes last the content is the earlier run's. Keying those by attempt is future work.
 - Within a run nothing changes: a document the sweeper queued again is finished by whichever
   entry reports first, and one failed by the sweeper's limit is still completed by a late
   success of that run.

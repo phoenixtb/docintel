@@ -73,6 +73,12 @@ class DocumentLifecycleTest {
     }
 
     @Test
+    fun `a reprocess starts a new run for every document except one being deleted`() {
+        assertEquals(setOf(PENDING, PROCESSING, COMPLETED, FAILED), DocumentLifecycle.STARTED_BY_REPROCESS)
+        assertFalse(DELETING in DocumentLifecycle.STARTED_BY_REPROCESS)
+    }
+
+    @Test
     fun `the sweeper watches exactly the statuses that can still be queued`() {
         assertEquals(DocumentLifecycle.allowedFrom(PROCESSING), DocumentLifecycle.UNFINISHED)
         assertTrue(DocumentLifecycle.UNFINISHED.all { DocumentLifecycle.canMove(it, FAILED) })

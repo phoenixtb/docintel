@@ -37,6 +37,7 @@ import org.springframework.transaction.support.TransactionTemplate
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import org.springframework.jdbc.core.JdbcTemplate
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.UUID
@@ -63,6 +64,7 @@ class OutboxIntegrationTest : BaseIntegrationTest() {
     @Autowired private lateinit var relay: OutboxRelay
     @Autowired private lateinit var redis: StringRedisTemplate
     @Autowired private lateinit var transactions: TransactionTemplate
+    @Autowired private lateinit var jdbc: JdbcTemplate
     @Autowired private lateinit var objectMapper: ObjectMapper
     @Autowired private lateinit var redisProperties: RedisProperties
     @Autowired private lateinit var outboxProperties: OutboxProperties
@@ -141,7 +143,7 @@ class OutboxIntegrationTest : BaseIntegrationTest() {
     fun `queueing an unfinished document again publishes the same attempt, starting it over a new one`() {
         val doc = upload("same run")
         relay.relay()
-        documentService.processDocument(doc.id, tenant, "hr_policy")  // the sweeper
+        documentService.processDocument(doc.id, tenant)  // the sweeper
         relay.relay()
         val (first, again) = published().map { it.attemptId }
         assertEquals(first, again)
@@ -151,6 +153,105 @@ class OutboxIntegrationTest : BaseIntegrationTest() {
         relay.relay()
 
         assertTrue(published().last().attemptId != first)
+    }
+
+    @Test
+    fun `a reprocess while the document is being ingested publishes a new attempt with the requested hint`() {
+        val doc = upload("reprocessed early")  // its event says hr_policy
+        relay.relay()
+        val first = published().single().attemptId
+
+        documentService.reprocessDocument(doc.id, tenant, "contracts")
+        relay.relay()
+
+        val again = published().last()
+        assertTrue(again.attemptId != first)
+        assertEquals("contracts", again.domainHint)
+        assertEquals(again.attemptId, documentRepository.findById(doc.id).orElseThrow().ingestAttemptId.toString())
+    }
+
+    @Test
+    fun `a reprocess before the first event was relayed replaces it, so only the new run is published`() {
+        val doc = upload("reprocessed before relay")  // its event says hr_policy
+        val first = documentRepository.findById(doc.id).orElseThrow().ingestAttemptId
+
+        documentService.reprocessDocument(doc.id, tenant, "contracts")
+        relay.relay()
+
+        val only = published().single()
+        assertEquals("contracts", only.domainHint)
+        assertTrue(only.attemptId != first.toString())
+        assertEquals(only.attemptId, documentRepository.findById(doc.id).orElseThrow().ingestAttemptId.toString())
+    }
+
+    @Test
+    fun `the sweeper queues a reprocessed run again with the hint the reprocess asked for, and keeps the run`() {
+        val doc = upload("swept after reprocess")  // its event says hr_policy; nothing is stored
+        documentService.reprocessDocument(doc.id, tenant, "contracts")
+        relay.relay()
+
+        documentService.processDocument(doc.id, tenant)  // the sweeper: no hint of its own
+        relay.relay()
+
+        val (reprocessed, swept) = published().takeLast(2)
+        assertEquals("contracts", swept.domainHint)
+        assertEquals(reprocessed.attemptId, swept.attemptId)
+    }
+
+    @Test
+    fun `a reprocess with no hint forgets the stored one, so a later sweep queues with auto`() {
+        val doc = upload("hint dropped")
+        documentService.reprocessDocument(doc.id, tenant, "contracts")
+        documentService.reprocessDocument(doc.id, tenant)
+
+        documentService.processDocument(doc.id, tenant)  // the sweeper
+        relay.relay()
+
+        assertEquals("auto", published().last().domainHint)
+        assertTrue(DocumentService.DOMAIN_HINT_KEY !in documentRepository.findById(doc.id).orElseThrow().metadata)
+    }
+
+    @Test
+    fun `a sweep that waited for a reprocess to commit queues with the hint and metadata it committed`() {
+        val doc = upload("raced")
+        relay.relay()
+        val holding = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            // What a reprocess does to the row, held open: the lock and the new hint.
+            val reprocess = pool.submit {
+                transactions.execute {
+                    val row = documentRepository.findForUpdate(doc.id, tenant)!!
+                    row.metadata = row.metadata + (DocumentService.DOMAIN_HINT_KEY to "contracts")
+                    documentRepository.save(row)
+                    holding.countDown()
+                    assertTrue(release.await(30, TimeUnit.SECONDS))
+                }
+            }
+            assertTrue(holding.await(30, TimeUnit.SECONDS))
+            val sweep = pool.submit { documentService.processDocument(doc.id, tenant) }
+            awaitSessionWaitingForLock()
+            release.countDown()
+            reprocess.get(30, TimeUnit.SECONDS)
+            sweep.get(30, TimeUnit.SECONDS)
+        } finally {
+            pool.shutdownNow()
+        }
+        relay.relay()
+
+        val swept = published().last()
+        assertEquals("contracts", swept.domainHint)
+        assertEquals("contracts", swept.metadata[DocumentService.DOMAIN_HINT_KEY])
+    }
+
+    /** Until PostgreSQL reports a session blocked on a lock: the sweep has reached its update. */
+    private fun awaitSessionWaitingForLock() {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        while (jdbc.queryForObject("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'", Int::class.java) == 0) {
+            check(System.nanoTime() < deadline) { "no session waited for the row lock" }
+            Thread.onSpinWait()
+        }
     }
 
     @Test
@@ -250,7 +351,7 @@ class OutboxIntegrationTest : BaseIntegrationTest() {
         val document = register("ef".repeat(32))
         val first = outboxRepository.findAll().single().id
 
-        documentService.processDocument(document.id, tenant, "contracts")  // the sweeper, during a Redis outage
+        documentService.processDocument(document.id, tenant, "contracts")  // queued again during a Redis outage; the hint tells the events apart
 
         val second = outboxRepository.findAll().single()
         assertTrue(second.id != first)

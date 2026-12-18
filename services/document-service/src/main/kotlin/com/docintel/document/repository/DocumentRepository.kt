@@ -58,7 +58,8 @@ interface DocumentRepository : JpaRepository<Document, UUID>, JpaSpecificationEx
     /**
      * Queue for ingestion: counts the queueing and restarts the stale window. A document that
      * is started (from PENDING) gets [attemptId]; one already PROCESSING is the same run queued
-     * again and keeps the id it has, so a result of either queueing still applies.
+     * again and keeps the id it has, so a result of either queueing still applies. A PROCESSING
+     * document without an id (a reprocess dropped it) is started: it gets [attemptId].
      */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Transactional

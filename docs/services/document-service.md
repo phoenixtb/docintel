@@ -79,7 +79,7 @@ All routes are under `/internal/documents/`.
 | `domain` | string | `auto` | Domain hint: `auto`, `technical`, `hr_policy`, `contracts`, `general` |
 | `metadata` | JSON string | `{}` | Arbitrary key-value metadata |
 
-When `domain = auto`, the RAG service's `/classify-domain` endpoint classifies the document. When explicitly set, the domain is stored as `domain_hint` in metadata and forwarded to the indexing pipeline.
+When `domain = auto`, the RAG service's `/classify-domain` endpoint classifies the document. When explicitly set, the domain is stored as `domain_hint` in metadata and forwarded to the indexing pipeline. `POST /documents/{id}/reprocess?domain=…` replaces the stored `domain_hint`; with `auto` it removes it.
 
 ---
 

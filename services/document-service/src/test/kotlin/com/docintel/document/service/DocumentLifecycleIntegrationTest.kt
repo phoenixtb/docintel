@@ -214,6 +214,49 @@ class DocumentLifecycleIntegrationTest : BaseIntegrationTest() {
     }
 
     @Test
+    fun `reprocessing a document that is still being ingested starts a new run with its attempts reset`() {
+        val (doc, earlier) = started()
+        assertTrue(documentService.markDocumentProcessing(doc.id, tenant), "queued twice already")
+
+        assertEquals(ProcessingStatus.PROCESSING, documentService.reprocessDocument(doc.id, tenant, "hr_policy").status)
+
+        val after = reloaded(doc.id)
+        val current = after.ingestAttemptId!!
+        assertTrue(current != earlier)
+        assertEquals(1, after.ingestAttempts)
+        assertFalse(documentService.markDocumentCompleted(doc.id, tenant, chunkCount = 1, attemptId = earlier))
+        assertFalse(documentService.markDocumentFailed(doc.id, tenant, "the earlier run crashed", attemptId = earlier))
+        assertEquals(ProcessingStatus.PROCESSING, reloaded(doc.id).status)
+        assertTrue(documentService.markDocumentCompleted(doc.id, tenant, chunkCount = 6, attemptId = current))
+        assertEquals(6, reloaded(doc.id).chunkCount)
+    }
+
+    @Test
+    fun `reprocessing a document that waits to be queued starts a new run with its attempts reset`() {
+        val earlier = UUID.randomUUID()
+        val doc = documentRepository.saveAndFlush(
+            document(ProcessingStatus.PENDING).apply { ingestAttempts = 2; ingestAttemptId = earlier }
+        )
+
+        assertEquals(ProcessingStatus.PROCESSING, documentService.reprocessDocument(doc.id, tenant).status)
+
+        val after = reloaded(doc.id)
+        assertEquals(1, after.ingestAttempts)
+        assertTrue(after.ingestAttemptId != earlier)
+        assertTrue(documentService.markDocumentCompleted(doc.id, tenant, chunkCount = 2, attemptId = after.ingestAttemptId))
+    }
+
+    @Test
+    fun `a give-up for the run the sweeper claimed changes nothing once the document was reprocessed`() {
+        val (doc, claimed) = started()
+        documentService.reprocessDocument(doc.id, tenant)
+
+        assertFalse(documentService.markDocumentFailed(doc.id, tenant, "Ingestion did not finish after 3 attempts.", claimed))
+
+        assertEquals(ProcessingStatus.PROCESSING, reloaded(doc.id).status)
+    }
+
+    @Test
     fun `a failure naming the current run is applied`() {
         val (doc, attempt) = started()
 

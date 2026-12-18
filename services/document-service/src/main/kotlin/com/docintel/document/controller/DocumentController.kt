@@ -49,7 +49,7 @@ class DocumentController(
     ): ResponseEntity<DocumentResponse> {
         val metadata = parseMetadata(metadataJson).toMutableMap()
         if (domain.isNotBlank() && domain != "auto") {
-            metadata["domain_hint"] = domain
+            metadata[DocumentService.DOMAIN_HINT_KEY] = domain
         }
         idempotencyKey?.let { metadata["idempotency_key"] = it }
 
