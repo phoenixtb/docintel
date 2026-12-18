@@ -16,6 +16,8 @@ from docintel_common.messaging import (
     TOPIC_DOCUMENTS_PROGRESS,
     TOPIC_DOCUMENTS_READY,
     TOPIC_INGESTION_COMPLETE,
+    Delivered,
+    Envelope,
     RedisStreamBus,
 )
 from docintel_common.object_store import ObjectNotFoundError, ObjectStoreError
@@ -397,10 +399,10 @@ class FakeBus:
     async def delivery_count(self, topic, group, message_id):
         return self.deliveries.get(message_id, 1)
 
-    async def publish(self, topic, message, *, maxlen=None):
+    async def publish(self, topic, message, *, maxlen=None, event_id=None, traceparent=None):
         self.published.append((topic, message))
 
-    async def dead_letter(self, topic, group, message_id, payload, reason, deliveries=1):
+    async def dead_letter(self, topic, group, message_id, payload, reason, deliveries=1, *, envelope=None):
         self.dead.append((message_id, reason, deliveries))
 
 
@@ -883,3 +885,80 @@ def test_progress_is_published_with_the_shared_length_bound():
     (topic, _fields), kwargs = client.xadd.call_args
     assert topic == TOPIC_DOCUMENTS_PROGRESS
     assert kwargs == {"maxlen": DEFAULT_MAXLEN[TOPIC_DOCUMENTS_PROGRESS], "approximate": True}
+
+
+# ── attempt, trace and event id of what the worker publishes ────────────────
+
+
+def _delivered(payload: dict, traceparent: str | None = None) -> Delivered:
+    delivered = Delivered(payload)
+    delivered.envelope = Envelope(id="ready-1", traceparent=traceparent)
+    return delivered
+
+
+async def _run_successfully(bus, pool, mock_paths, msg_id, payload):
+    with (
+        patch("src.stream_worker.ObjectStoreAdapter") as adapter,
+        patch("src.stream_worker.default_object_store"),
+        patch("src.stream_worker.run_ingestion", return_value=MOCK_RESULT),
+        patch("src.stream_worker.DocumentServiceClient", return_value=MagicMock()),
+    ):
+        adapter.return_value.fetch = AsyncMock(return_value=mock_paths)
+        await _handle_message(bus, msg_id, payload, SETTINGS, pool)
+
+
+@pytest.mark.asyncio
+async def test_the_result_names_the_attempt_and_continues_the_trace_of_its_entry(bus, pool, mock_paths):
+    trace = "00-" + "ab" * 16 + "-" + "cd" * 8 + "-01"
+    payload = _delivered({**READY_PAYLOAD, "attemptId": "attempt-7"}, trace)
+
+    await _run_successfully(bus, pool, mock_paths, "1-1", payload)
+
+    call = bus.publish.call_args
+    assert call.args[1]["attemptId"] == "attempt-7"
+    assert call.kwargs["traceparent"] == trace
+
+
+@pytest.mark.asyncio
+async def test_a_result_for_an_entry_without_an_attempt_carries_none(bus, pool, mock_paths):
+    await _run_successfully(bus, pool, mock_paths, "1-1", READY_PAYLOAD.copy())
+
+    assert "attemptId" not in bus.publish.call_args.args[1]
+    assert bus.publish.call_args.kwargs["traceparent"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_result_published_again_has_the_same_event_id_another_outcome_or_entry_another(bus, pool, mock_paths):
+    # The first publish times out after Redis took it: the retry must be recognisable as the
+    # same event, or document-service would apply the result twice.
+    bus.publish = AsyncMock(side_effect=[ConnectionError("timeout"), "9-1"])
+    with patch("src.stream_worker._pause", AsyncMock()):
+        await _run_successfully(bus, pool, mock_paths, "1-1", READY_PAYLOAD.copy())
+    first, second = [call.kwargs["event_id"] for call in bus.publish.call_args_list]
+    assert first == second and uuid.UUID(first)
+
+    bus.publish = AsyncMock(return_value="9-2")
+    await _run_successfully(bus, pool, mock_paths, "2-1", READY_PAYLOAD.copy())
+    assert bus.publish.call_args.kwargs["event_id"] != first
+
+    bus.publish = AsyncMock(return_value="9-3")
+    bus.delivery_count = AsyncMock(return_value=4)
+    await _handle_message(bus, "1-1", READY_PAYLOAD.copy(), SETTINGS, pool)
+    assert bus.publish.call_args.args[1]["status"] == "FAILED"
+    assert bus.publish.call_args.kwargs["event_id"] != first
+
+
+@pytest.mark.asyncio
+async def test_the_retry_notice_continues_the_trace(bus, pool, mock_paths):
+    trace = "00-" + "12" * 16 + "-" + "34" * 8 + "-01"
+    with (
+        patch("src.stream_worker.ObjectStoreAdapter") as adapter,
+        patch("src.stream_worker.default_object_store"),
+        patch("src.stream_worker.run_ingestion", side_effect=RuntimeError("parser crashed")),
+        patch("src.stream_worker.DocumentServiceClient", return_value=MagicMock()),
+    ):
+        adapter.return_value.fetch = AsyncMock(return_value=mock_paths)
+        await _handle_message(bus, "1-1", _delivered(READY_PAYLOAD.copy(), trace), SETTINGS, pool)
+
+    assert bus.publish.call_args.args[0] == TOPIC_DOCUMENTS_PROGRESS
+    assert bus.publish.call_args.kwargs["traceparent"] == trace

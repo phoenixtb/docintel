@@ -26,6 +26,9 @@ class DocumentOutbox(
     /**
      * Queue `documents.ready` for a document. Must be called in the transaction that moved the
      * document to PROCESSING. An event still waiting for the same document is replaced.
+     *
+     * The event continues the trace of what caused it (the `files.available` entry being
+     * handled); an upload or a sweep has none yet and starts one.
      */
     fun documentReady(event: DocumentReadyEvent) {
         val documentId = UUID.fromString(event.documentId)
@@ -37,6 +40,7 @@ class DocumentOutbox(
             aggregateId = documentId,
             payload = objectMapper.writeValueAsString(event),
             createdAt = clock.instant(),
+            traceparent = EventTrace.current() ?: EventTrace.start(),
         )
         eventPublisher.publishEvent(OutboxQueued(StreamTopics.DOCUMENTS_READY))
     }

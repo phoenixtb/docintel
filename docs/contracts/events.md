@@ -5,6 +5,48 @@ live in `docintel_common.messaging` (Python) and `StreamTopics` (Kotlin). This p
 three topics that carry document and object-store references. `documents.progress` and
 `analytics.query` are not catalogued yet.
 
+## Envelope
+
+Stream fields beside `payload`, the same on every topic
+([ADR-0007](../adr/0007-event-envelope-and-attempt-identity.md)). All are strings.
+
+| Field | Written | Meaning |
+|---|---|---|
+| `v` | always | major version of envelope and payload together; `1`. Absent means 1 (written before the envelope) |
+| `id` | always | identity of the event (UUID). The same on every publish of the same event; a different stream entry id each time |
+| `occurredAt` | always | ISO-8601 UTC instant the fact happened: outbox row creation for `documents.ready`, publish time elsewhere |
+| `traceparent` | by Python publishers always; on `documents.ready` unless the event was queued before the field existed | W3C trace context, `00-<32 hex trace id>-<16 hex span id>-<2 hex flags>`, ids not all zero |
+| `payload` | always | the event, JSON |
+
+Rules for a consumer:
+
+- Read `payload` whether or not the other fields are there; ignore fields it does not know.
+- `v` other than `1` (a higher number, or not a number): do not read the payload; move the
+  entry to `<stream>.dlq` with reason `unsupported version: <v>`.
+- A malformed `traceparent` is treated as absent. A consumer publishes what it publishes
+  because of an entry with that entry's `traceparent`; with none, it starts a trace.
+- An optional payload field can be added without a new version; a removed or re-typed field,
+  or a changed meaning, is a new `v`.
+
+Who starts what:
+
+| Topic | `id` | `traceparent` |
+|---|---|---|
+| `files.available` | new per file | new per file |
+| `documents.ready` | the outbox row's id; the relay's republish repeats it (its consumer does not deduplicate) | that of the `files.available` entry being handled; new for an upload or a sweep |
+| `ingestion.complete` | derived from the `documents.ready` entry id and the outcome; a retried publish repeats it | that of the `documents.ready` entry |
+
+Proved by `test_an_event_is_read_with_the_envelope_it_was_published_with`,
+`test_an_entry_written_before_the_envelope_is_read_as_version_1`,
+`test_an_entry_of_a_version_the_reader_does_not_know_is_dead_lettered_unread` (Python);
+`EventEnvelopeTest`, `StreamConsumerTest` "an entry of a version the consumer does not know is
+dead-lettered unread, on both streams", `OutboxIntegrationTest` "the published entry carries the
+outbox row's id, time and trace, and names the document's attempt" and "an event queued while a
+stream entry is handled continues that entry's trace" (Kotlin);
+`test_files_available_starts_the_pipeline_with_an_event_id_a_time_and_a_trace`,
+`test_the_result_names_the_attempt_and_continues_the_trace_of_its_entry`,
+`test_a_result_published_again_has_the_same_event_id_another_outcome_or_entry_another`.
+
 ## `files.available` — data-loader → document-service
 
 | Field | Type | Required | Meaning |
@@ -40,6 +82,7 @@ Proved by:
 | `filename` | string | yes | original name; its suffix selects the parser |
 | `domainHint` | string | no (`auto`) | routing hint |
 | `metadata` | object | no (`{}`) | copied from the document |
+| `attemptId` | UUID string | no | the ingestion run this event belongs to: new when the document is started (upload, upload over a failed or deleting document, reprocess of a completed or failed one), the same when an unfinished document is queued again (stale-document sweep, reprocess while unfinished). The consumer returns it in `ingestion.complete` |
 
 Delivery: at least once. The event is stored with the status change and published by a relay
 ([ADR-0005](../adr/0005-document-outbox-polling-relay.md)); the same event can arrive twice, and
@@ -47,6 +90,12 @@ a stale document is announced again with a new entry. The consumer must reach th
 for a repeat: ingestion overwrites the document's chunks and vectors, whose ids derive from the
 document id and chunk index. An event may arrive for a document deleted meanwhile; its
 `ingestion.complete` is then ignored. Proved by `OutboxIntegrationTest` (producer side).
+
+The stream is a work queue with one consumer group, `ingestion-service`: the consumer deletes
+an entry when it acknowledges or dead-letters it, so the stream holds what waits or is being
+ingested. A second group must not be added: it would not see the entries the first one finished.
+Proved by `test_acknowledging_on_a_work_queue_deletes_the_entry_elsewhere_it_stays`,
+`test_documents_ready_is_the_only_work_queue`.
 
 At the consumer (ingestion-service, [ADR-0006](../adr/0006-stream-redelivery-and-dead-letter.md)):
 
@@ -78,16 +127,46 @@ below. Proved by:
 | `domain` | string | yes | classified domain |
 | `status` | `COMPLETED` \| `FAILED` | yes | outcome |
 | `errorMessage` | string | no | failure reason |
+| `attemptId` | UUID string | no | `attemptId` of the `documents.ready` event this answers; left out if that event had none |
+
+document-service applies a result that names an attempt only while the document waits for that
+run: once a finished document is reprocessed or uploaded again, the earlier run's result changes nothing, whatever its
+status. Results of two queueings of one run both name it, and either applies. A result without
+`attemptId` is judged by the document's status alone
+([document lifecycle](document-lifecycle.md)). In every case the entry is acknowledged.
+Proved by `DocumentLifecycleIntegrationTest` "a run queued again keeps its attempt, so the
+result of either queueing completes the document", "reprocessing starts a new run and the
+result of the earlier one changes nothing, whatever it says", "a failure naming the current run
+is applied", "a document the sweeper gave up on is still completed by the run it was waiting
+for", "a result without an attempt is judged by the status alone"; `StreamConsumerTest`
+"IngestionCompleteConsumer passes the attempt the result names".
 
 ## Stream length
 
 Publishers trim with `XADD MAXLEN ~`, by length and regardless of consumption:
-`files.available` and `ingestion.complete` 20 000 entries, `documents.progress` 5 000
-(`DEFAULT_MAXLEN` in `docintel_common/messaging.py`), every dead-letter stream 10 000.
-`documents.ready` is not trimmed yet. An entry trimmed before it was consumed is gone. Proved by
+`files.available` and `ingestion.complete` 20 000 entries, `documents.progress` 5 000,
+`documents.ready` 50 000 (`DEFAULT_MAXLEN` in `docintel_common/messaging.py`;
+`messaging.streams.documents-ready-max-length` in document-service, which publishes it), every
+dead-letter stream 10 000. An entry trimmed before it was consumed is gone.
+
+| Stream | Bytes per entry (measured, with envelope) | At its bound |
+|---|---|---|
+| `files.available` | about 780 | 16 MB |
+| `documents.ready` | about 710 | 35 MB, reached only with 50 000 documents waiting |
+| `ingestion.complete` | about 390 | 8 MB |
+
+The first and third are consumed in milliseconds per entry, so their bound is history kept, not
+backlog. `documents.ready` is consumed at ingestion speed and holds no history (work queue,
+above): its bound is a ceiling on the backlog. Past it the oldest entries are dropped, waiting or
+in flight; document-service queues those documents again after the stale window, which uses
+one of their attempts. Proved by
 `test_a_stream_with_a_default_length_is_trimmed_and_one_without_is_not`,
+`test_every_pipeline_stream_has_a_length_bound`,
 `test_files_available_is_published_with_the_shared_length_bound`,
-`test_progress_is_published_with_the_shared_length_bound`.
+`test_progress_is_published_with_the_shared_length_bound`, `EventEnvelopeTest` "documents ready
+is trimmed to its bound in the publish, other streams are not trimmed",
+`test_a_heartbeat_for_an_entry_the_stream_no_longer_holds_drops_its_pending_record`,
+`test_a_deleted_entry_still_pending_elsewhere_is_dropped_by_the_next_claim`.
 
 ## Redelivery and dead letters (document-service consumers)
 
@@ -98,13 +177,18 @@ acknowledged whatever happens and never redelivered.
 | Outcome at the consumer | What happens to the entry |
 |---|---|
 | processed | acknowledged |
-| the same entry delivered again after its effect committed | acknowledged; the effect is not repeated (`stream_inbox`) |
+| the same event delivered again after its effect committed | acknowledged; the effect is not repeated (`stream_inbox`) |
+| `v` the consumer does not know | copied to `<stream>.dlq`, acknowledged; never retried |
 | `payload` field missing, or not JSON of the contract's shape | copied to `<stream>.dlq`, acknowledged; never retried |
 | any other failure (including a parsed payload with an invalid value), or the instance stopped | stays pending; delivered again after 60 s idle, at most 5 deliveries in all, then copied to `<stream>.dlq` and acknowledged |
 
-"The same entry" is the same stream entry id. The same payload published twice is two entries
-and is processed twice; producers that may publish twice rely on the consumer's own rules
-([document lifecycle](document-lifecycle.md)).
+"The same event" is the same envelope `id`, whichever entry carries it; for an entry without
+`id`, the same stream entry id. An id is remembered for 7 days
+(`messaging.streams.inbox-retention`) and only once its effect committed: a dead-lettered event
+was never applied, so replaying it with its `id` processes it. Proved by
+`StreamInboxIntegrationTest` "two entries carrying one event id are one event, two without an id
+are two" and `StreamConsumerTest` "the event id is what the inbox remembers, the entry id when
+the entry has none".
 
 Dead-letter entry (`files.available.dlq`, `ingestion.complete.dlq`, `documents.ready.dlq`; flat
 string fields, trimmed to about 10 000 entries; written alike by `DeadLetters` in
@@ -114,8 +198,9 @@ document-service and `RedisStreamBus.dead_letter` in Python):
 |---|---|
 | `payload` | the original `payload` field, unchanged (empty if there was none) |
 | `stream`, `group` | where it was consumed |
-| `originalId` | the entry's id in `stream`; the original is not deleted |
-| `reason` | `no payload`, `malformed payload…`, `not processed after N deliveries`, `failed on delivery N of M: …`, `no tenant` |
+| `originalId` | the entry's id in `stream`; the original stays in the stream, except in `documents.ready`, where it is deleted |
+| `id`, `traceparent` | the entry's envelope fields, when it had them (also for an entry that could not be read) |
+| `reason` | `no payload`, `malformed payload…`, `unsupported version: …`, `not processed after N deliveries`, `failed on delivery N of M: …`, `no tenant` |
 | `deliveries` | deliveries counted by Redis when it was given up; `1` for an unreadable payload |
 | `deadAt` | ISO-8601 UTC instant |
 

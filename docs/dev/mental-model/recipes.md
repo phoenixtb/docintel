@@ -11,20 +11,35 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 1. Add the payload class and topic to `messaging/StreamTopics.kt`, and the topic to
    `docs/contracts/events.md`.
 2. Add a method to `DocumentOutbox` next to `documentReady` and call it inside the transaction
-   that makes the change. Never call `DocumentStreamPublisher` from application code.
+   that makes the change. Never call `DocumentStreamPublisher` from application code. The
+   relay adds the envelope from the row (id, creation time, trace); nothing to do for it.
 3. Decide what a repeat of the event does at the consumer; delivery is at least once.
-4. Test in `OutboxIntegrationTest`: the row exists exactly when the change committed.
+4. If the stream needs a bound, add it to `StreamProperties.maxLengthOf` and to the "Stream
+   length" table of the contract.
+5. Test in `OutboxIntegrationTest`: the row exists exactly when the change committed.
 
 **Consume a stream in document-service:**
 1. Add the topic and payload class to `messaging/StreamTopics.kt` and the topic to
    `docs/contracts/events.md`.
-2. Write the listener like `IngestionCompleteConsumer`: unreadable payload → `DeadLetters`;
-   tenant context, then the effect inside `StreamInbox.once`, then acknowledge; on any other
-   failure log and return without acknowledging.
+2. Write the listener like `IngestionCompleteConsumer`: run under the entry's trace
+   (`EventTrace.under`); unknown version or unreadable payload → `DeadLetters`; tenant
+   context, then the effect inside `StreamInbox.once` keyed by `StreamInbox.keyOf`, then
+   acknowledge; on any other failure log and return without acknowledging.
 3. Add a `StreamBinding` in `StreamConsumerStarter.bindings()`; that gives it the group,
    the subscription and redelivery.
 4. Keep ten effects (one read batch) well under `messaging.streams.redeliver-after`.
 5. Test the listener in `StreamConsumerTest`, a repeat in `StreamInboxIntegrationTest`.
+
+**Change an event's payload:** an optional field is added in place (payload class, contract
+table, producer, a test at each end). Removing or re-typing a field, or changing what one
+means, is a new `v`: raise `ENVELOPE_VERSION` / `EventEnvelope.VERSION` only after every
+consumer reads both versions, because a consumer dead-letters a version it does not know.
+
+**Publish an event from a Python service:** `RedisStreamBus.publish(topic, payload,
+traceparent=envelope_of(cause).traceparent)` when it answers a delivered entry, and a fixed
+`event_id` if the same event may be published twice (`_publish_complete` in
+`services/ingestion-service/src/stream_worker.py`). A service that keeps its own Redis client
+takes the fields from `envelope_fields` (`services/data-loader/src/stream_publisher.py`).
 
 **Add an object-store operation (Python):**
 1. Add a method to `ObjectStore` in `docintel_common/object_store.py` that translates

@@ -97,7 +97,7 @@ class DocumentServiceTest {
         val saved = mutableMapOf<UUID, Document>()
         every { documentRepository.save(any()) } answers { firstArg<Document>().also { saved[it.id] = it } }
         every { documentRepository.findByIdAndTenantId(any(), any()) } answers { saved[firstArg()] }
-        every { documentRepository.markProcessing(any(), any(), any(), any()) } returns 1
+        every { documentRepository.markProcessing(any(), any(), any(), any(), any()) } returns 1
     }
 
     /** The unit under test runs its transactional callbacks directly; nothing is committed. */
@@ -339,7 +339,7 @@ class DocumentServiceTest {
     fun `processDocument moves the document to PROCESSING and stores its event in the outbox`() {
         val document = createTestDocument(status = ProcessingStatus.PENDING)
         every { documentRepository.findByIdAndTenantId(testDocumentId, testTenantId) } returns document
-        every { documentRepository.markProcessing(testDocumentId, testTenantId, any(), now) } returns 1
+        every { documentRepository.markProcessing(testDocumentId, testTenantId, any(), now, any()) } returns 1
         val queued = slot<DocumentReadyEvent>()
         every { outbox.documentReady(capture(queued)) } returns Unit
 
@@ -356,7 +356,7 @@ class DocumentServiceTest {
     fun `processDocument queues nothing for a document that may not be queued`() {
         val deleting = createTestDocument(status = ProcessingStatus.DELETING)
         every { documentRepository.findByIdAndTenantId(testDocumentId, testTenantId) } returns deleting
-        every { documentRepository.markProcessing(testDocumentId, testTenantId, any(), now) } returns 0
+        every { documentRepository.markProcessing(testDocumentId, testTenantId, any(), now, any()) } returns 0
 
         val result = documentService.processDocument(testDocumentId, testTenantId, "auto")
 

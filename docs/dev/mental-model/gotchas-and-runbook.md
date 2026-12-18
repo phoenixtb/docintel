@@ -289,8 +289,8 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   `RedisStreamBus.heartbeat` checks the owner in the same script.
 - **A Redis client without a socket timeout waits for ever on a half-open connection.**
   `RedisStreamBus` sets 15 s (above its longest blocking read) and a 5 s connect timeout.
-- **`XGROUP CREATE … 0` on a stream with history replays the history** (all of
-  `documents.ready`, up to 20 000 entries of the trimmed streams). To move a group use `XGROUP SETID <stream> document-service '$'`; do not destroy and
+- **`XGROUP CREATE … 0` on a stream with history replays the history** (up to 20 000 entries
+  of the trimmed streams; on `documents.ready` only what waits). To move a group use `XGROUP SETID <stream> document-service '$'`; do not destroy and
   re-create it.
 - **`redis-cli` exits 0 when authentication fails.** The Redis healthcheck used to pass a
   variable the container did not have and was healthy whatever happened. It now takes the
@@ -333,7 +333,11 @@ Runbook:
 | See what ingestion-service gave up on | `docker compose exec redis redis-cli XRANGE documents.ready.dlq - +`; the document is FAILED with the same reason. After fixing the cause, reprocess the document (`POST /documents/{id}/reprocess`) instead of replaying the entry |
 | See which ingestion instance holds what | `docker compose exec redis redis-cli XPENDING documents.ready ingestion-service - + 20`: consumer is `ingestion-service-<host>`, idle stays under 20 s while the worker lives. "has run for more than … s" in the ingestion log means a hung document still occupies a slot: restart the container to free it |
 | See what document-service could not process | `docker compose exec redis redis-cli XRANGE files.available.dlq - +` (or `ingestion.complete.dlq`); `reason` says why, `originalId` names the entry in the source stream. `docker compose exec redis redis-cli XPENDING ingestion.complete document-service` shows what is still being retried |
-| Replay a dead-lettered entry | fix the cause first, then publish its payload again: `docker compose exec redis redis-cli XADD <stream> '*' payload '<payload field of the dead letter>'`, and remove the dead letter with `XDEL <stream>.dlq <its id>`. A replay is a new entry with a fresh delivery count |
+| Replay a dead-lettered entry | fix the cause first, then publish its payload again: `docker compose exec redis redis-cli XADD <stream> '*' payload '<payload field of the dead letter>'`, and remove the dead letter with `XDEL <stream>.dlq <its id>`. A replay is a new entry with a fresh delivery count; add `traceparent '<its traceparent>'` to keep the trace when the dead letter has one |
+| Follow one file through the pipeline | take the trace id from the document's `Queued for ingestion` line in the document-service log (second bracket) or from the entry's `traceparent` field (`XREVRANGE ingestion.complete + - COUNT 1`; the 32 hex digits); `docker compose logs document-service ingestion-service \| grep <trace id>`. A document queued again by the sweeper or a reprocess continues under a new trace: search by document id across that boundary |
+| See the ingestion backlog | `docker compose exec redis redis-cli XLEN documents.ready`: entries waiting plus in flight. `XPENDING documents.ready ingestion-service` gives the in-flight part |
+| `RedisMemoryHigh` fires | `docker compose exec redis redis-cli --bigkeys` and `XLEN` of each stream and `.dlq`. A stream at its bound is expected; `documents.ready` near 50 000 means ingestion is down or far behind (`docker compose logs ingestion-service`); a dead-letter stream filling means a producer bug. Raise `--maxmemory` in `docker-compose.yml` only once the cause is known |
+| Remove `documents.ready` history written before entries were deleted on acknowledge | only when nothing waits and nothing is in flight: `XINFO GROUPS documents.ready` shows `lag` 0 and `pending` 0 for `ingestion-service`, and no document is PENDING or PROCESSING. Then `docker compose exec redis redis-cli XTRIM documents.ready MAXLEN 0`. With work in flight or waiting, leave it: the 50 000 cap removes the old entries first |
 | Browse objects | WebUI `http://localhost:19001`, S3 API `http://localhost:19000` (keys from `.env`) |
 | See the admin schema version | `docker exec docintel-postgres-1 psql -U docintel docintel -c "SELECT version, type, success FROM admin.flyway_schema_history ORDER BY installed_rank"`; a volume migrated by this rule shows `6 BASELINE`, then `7 SQL`, `8 SQL` |
 | admin-service stops with "Schema admin has neither Flyway history nor a tenants table" | the database was not initialised from `config/postgres`; point it at one that was, or start from an empty volume so `00-roles.sh` and `init.sql` run |

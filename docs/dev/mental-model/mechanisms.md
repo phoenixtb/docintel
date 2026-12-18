@@ -69,13 +69,23 @@ where a reclaimer runs. Both sides follow
 [ADR-0006](../../adr/0006-stream-redelivery-and-dead-letter.md): bounded deliveries, then
 `<stream>.dlq`. document-service first, the Python consumers after its table.
 
+An entry is `payload` plus an envelope of sibling fields
+([ADR-0007](../../adr/0007-event-envelope-and-attempt-identity.md)): `v` (a consumer
+dead-letters a version it does not know), `id` (the event, whichever entry carries it),
+`occurredAt`, `traceparent`. Who writes it: `DocumentStreamPublisher` from the outbox row
+(`EventEnvelope`), `RedisStreamBus.publish`, and `envelope_fields` for data-loader's own client.
+The trace is carried by hand: a consumer runs under the entry's `traceparent`
+(`EventTrace.under` in Kotlin, which also sets `traceId` in the log context), and what it
+publishes meanwhile continues it; with none, the publisher starts one.
+
 Life of an entry in document-service:
 1. `StreamConsumerStarter` creates the group (at the end of the stream) and subscribes the
    listener; the container thread reads new entries, ten per read, as consumer
    `messaging.streams.consumer-name`.
-2. The listener runs its effect through `StreamInbox.once`, which records the entry id in the
-   same transaction, then acknowledges. An entry seen before skips the effect. An unparseable
-   payload goes to `DeadLetters` at once. Any other failure is logged and not acknowledged.
+2. The listener runs its effect through `StreamInbox.once`, which records the event's `id`
+   (the entry id for an entry without one) in the same transaction, then acknowledges. An
+   event seen before skips the effect. An unknown `v` or an unparseable payload goes to
+   `DeadLetters` at once. Any other failure is logged and not acknowledged.
 3. Every 30 s `PendingEntryReclaimer` reads the pending list. An entry idle for 60 s is claimed
    (`XCLAIM` with the idle time as condition, so one replica wins) and given to the same
    listener; one already delivered 5 times is dead-lettered instead. On `documents.progress`
@@ -88,7 +98,9 @@ Life of an entry in document-service:
 | `config/RedisStreamConfig.kt` | listener container; `StreamConsumerStarter`: bindings, subscribe, re-subscribe dead subscriptions, schedule the reclaim |
 | `messaging/PendingEntryReclaimer.kt` | `StreamBinding`, group creation, the reclaim pass |
 | `messaging/DeadLetters.kt` | copy to `<stream>.dlq`, trim, acknowledge, count `docintel.stream.dead_lettered` |
-| `messaging/StreamInbox.kt`, `repository/StreamInboxRepository.kt`, `entity/StreamInboxEntry.kt`, `V10__stream_inbox.sql` | once-per-entry: insert-or-skip in the effect's transaction; purge |
+| `messaging/EventEnvelope.kt` | `EventEnvelope`: read and write the envelope fields; `EventTrace`: the trace the thread works under |
+| `messaging/DocumentStreamPublisher.kt` | the one `XADD` of an outbox event: envelope, payload, length bound |
+| `messaging/StreamInbox.kt`, `repository/StreamInboxRepository.kt`, `entity/StreamInboxEntry.kt`, `V10__stream_inbox.sql` | once-per-event: insert-or-skip in the effect's transaction; purge |
 | `config/StreamProperties.kt` | `messaging.streams.*`, validated at startup |
 | `messaging/FilesAvailableConsumer.kt`, `IngestionCompleteConsumer.kt` | retried listeners |
 | `messaging/DocumentProgressConsumer.kt` | acknowledges whatever happens; never redelivered |
@@ -100,7 +112,11 @@ Life of a `documents.ready` entry in ingestion-service (`src/stream_worker.py`):
 2. Every 20 s the worker heartbeats the entries it still owns (`RedisStreamBus.heartbeat`, a
    script that checks the owner first). One that another instance took, or that has run past
    `STREAM_DOCUMENT_DEADLINE_S`, is marked lost: no more heartbeats, and its result is discarded.
-3. Success: `ingestion.complete` COMPLETED, acknowledge (three tries). Failure on delivery 1 or
+3. Success: `ingestion.complete` COMPLETED, acknowledge (three tries). The result echoes the
+   entry's `attemptId`, continues its trace, and has an event id derived from the entry id and
+   the outcome, so a retried publish is one event. Acknowledging deletes the entry:
+   `documents.ready` is a work queue (`WORK_QUEUES`) and holds only what waits or is in
+   flight. Failure on delivery 1 or
    2: not acknowledged, a "Retrying" progress event is published, the heartbeat stops with the
    task and the entry is claimed after 120 s (`XAUTOCLAIM`, looked for every 30 s, after
    refreshing the worker's own entries). Failure on delivery 3: FAILED and `documents.ready.dlq`.
@@ -108,7 +124,7 @@ Life of a `documents.ready` entry in ingestion-service (`src/stream_worker.py`):
 
 | File (Python) | Role |
 |---|---|
-| `lib/docintel-common/docintel_common/messaging.py` | `RedisStreamBus`: `publish` (default `MAXLEN`), `read`, `consume`, `claim_idle` (cursor), `heartbeat`, `delivery_count`, `dead_letter`, `forget_idle_consumers`; `consumer_name` |
+| `lib/docintel-common/docintel_common/messaging.py` | `RedisStreamBus`: `publish` (envelope, default `MAXLEN`), `read`, `consume`, `claim_idle` (cursor), `heartbeat`, `delivery_count`, `ack` (deletes on a work queue), `dead_letter`, `forget_idle_consumers`; `consumer_name`; `Envelope`, `Delivered`, `envelope_of`, `envelope_fields` |
 | `services/ingestion-service/src/stream_worker.py` | `StreamWorker` loop; `_handle_message`: one entry, retry or terminal |
 | `services/analytics-service-py/src/stream_consumer.py` | batches `analytics.query` into ClickHouse; acknowledges after the insert |
 | `services/data-loader/src/stream_publisher.py` | publishes `files.available` |

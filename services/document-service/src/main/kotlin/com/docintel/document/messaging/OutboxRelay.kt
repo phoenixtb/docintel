@@ -25,7 +25,8 @@ import java.util.concurrent.locks.ReentrantLock
  * Puts outbox events on their stream and removes them.
  *
  * Delivery is at least once: a relay that stops between publishing and removing publishes the
- * event again after its lease. Consumers must tolerate a repeat (see docs/contracts/events.md).
+ * event again after its lease, as a new stream entry with the same event `id`. Consumers must
+ * tolerate a repeat (see docs/contracts/events.md).
  *
  * Safe with several replicas: a pass claims its rows with `FOR UPDATE SKIP LOCKED` and a lease,
  * commits, and publishes with no transaction open; the row is removed only by the relay that
@@ -134,6 +135,7 @@ class OutboxRelay(
     private fun OutboxEvent.heldUntil(until: Instant) = OutboxEvent(
         id = id, tenantId = tenantId, topic = topic, aggregateId = aggregateId, payload = payload,
         createdAt = createdAt, attempts = attempts, lastAttemptAt = lastAttemptAt, claimedUntil = until,
+        traceparent = traceparent,
     )
 
     /** Whole milliseconds: the lease is compared for equality with what the database stored. */
@@ -148,7 +150,11 @@ class OutboxRelay(
         batch.forEachIndexed { index, event ->
             val held = event.claimedUntil!!
             try {
-                streamPublisher.publish(event.topic, event.payload)
+                streamPublisher.publish(
+                    event.topic, event.payload,
+                    // The row's id and time, not this publish's: a repeat is the same event.
+                    EventEnvelope(id = event.id.toString(), occurredAt = event.createdAt, traceparent = event.traceparent),
+                )
             } catch (e: Exception) {
                 failures.increment()
                 outboxRepository.recordFailure(event.id, held, clock.instant())

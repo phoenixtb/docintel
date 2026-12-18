@@ -40,6 +40,19 @@ class FilesAvailableConsumer(
     }
 
     override fun onMessage(message: MapRecord<String, String, String>) {
+        val envelope = EventEnvelope.of(message)
+        // Log lines and any event queued while handling this one carry the entry's trace.
+        EventTrace.under(envelope.traceparent) { handle(message, envelope) }
+    }
+
+    private fun handle(message: MapRecord<String, String, String>, envelope: EventEnvelope) {
+        if (!envelope.supported) {
+            // A newer producer: the payload may mean something else. Kept, not guessed at.
+            deadLetters.deadLetter(
+                StreamTopics.FILES_AVAILABLE, CONSUMER_GROUP, message, "unsupported version: ${message.value["v"]?.take(40)}"
+            )
+            return
+        }
         val raw = message.value["payload"]
         if (raw.isNullOrBlank()) {
             // Nothing to retry and nothing to read: kept for inspection instead of dropped.
@@ -72,7 +85,7 @@ class FilesAvailableConsumer(
             // Once per entry: a repeat must not register again a document that failed or was
             // deleted since the first delivery.
             var registered: Pair<DocumentResponse, Boolean>? = null
-            inbox.once(StreamTopics.FILES_AVAILABLE, message.id) {
+            inbox.once(StreamTopics.FILES_AVAILABLE, StreamInbox.keyOf(message, envelope)) {
                 registered = documentService.registerFromPath(request, event.tenantId)
             }
             // Logged here, after the commit: inside, a failed commit would follow a success line.

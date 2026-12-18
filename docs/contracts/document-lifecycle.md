@@ -23,8 +23,8 @@ A move not listed does not happen: the writer changes nothing and no event is se
 | To | From | Caused by |
 |---|---|---|
 | `PROCESSING` | `PENDING`, `PROCESSING` | upload queued; stale document queued again |
-| `COMPLETED` | `PROCESSING`, `FAILED` | `ingestion.complete` with status `COMPLETED`; from `FAILED` when a redelivered or late attempt succeeds after a failure was reported |
-| `FAILED` | `PENDING`, `PROCESSING` | `ingestion.complete` with status `FAILED`; queueing failed; attempts used up |
+| `COMPLETED` | `PROCESSING`, `FAILED` | `ingestion.complete` with status `COMPLETED` for the run the document waits for; from `FAILED` when that run succeeds after a failure was reported |
+| `FAILED` | `PENDING`, `PROCESSING` | `ingestion.complete` with status `FAILED` for the run the document waits for; queueing failed; attempts used up |
 | `PENDING` | `FAILED`, `DELETING` | the same content uploaded again |
 | `PENDING` | `COMPLETED`, `FAILED` | `POST /documents/{id}/reprocess` |
 | `DELETING` | `PENDING`, `PROCESSING`, `COMPLETED`, `FAILED` | `DELETE` of the document or of all documents |
@@ -35,6 +35,12 @@ Consequences a caller can rely on:
   afterwards, whatever ingestion was doing.
 - A completion is final for that ingestion: a failure report that arrives after it changes
   nothing. A failure is not: `FAILED` becomes `COMPLETED` if the ingestion succeeds on a retry.
+- Every start of a document (upload, upload over a failed or deleting one, reprocess of a
+  completed or failed one) is a run with its own id (`attemptId` in
+  [`documents.ready`](events.md)). Once a document is started again, the result of an earlier
+  run changes nothing, whatever it says. An unfinished document queued again, by the
+  stale-document sweep or by a reprocess, stays in the same run: the first result finishes it. A result that names no attempt is judged
+  by status alone.
 - Uploading the same content again while it is `DELETING` cancels the deletion; the document keeps
   its id and is ingested again.
 - Uploading content whose document is `PENDING`, `PROCESSING` or `COMPLETED` returns that document
@@ -70,6 +76,7 @@ the database constraint that refused the write; a constraint without a mapping i
 |---|---|
 | `documents.version` | optimistic lock; bumped by every status move |
 | `documents.ingest_attempts` | times queued; reset by a re-upload or reprocess |
+| `documents.ingest_attempt_id` | the run the document waits for; new on every start, kept by a re-queue, never reused |
 | `documents_status_check`, `deletion_tasks_status_check` | status strings limited to the known sets |
 | `idx_documents_unfinished` | partial index on `updated_at` for the stale-document sweep |
 | `deletion_tasks.claimed_until` | lease of the worker that holds the task |

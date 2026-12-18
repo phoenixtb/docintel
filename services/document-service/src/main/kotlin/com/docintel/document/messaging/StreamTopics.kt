@@ -34,7 +34,9 @@ data class DocumentReadyEvent(
     val objectPath: String,
     val filename: String,
     val domainHint: String = "auto",
-    val metadata: Map<String, String> = emptyMap()
+    val metadata: Map<String, String> = emptyMap(),
+    /** The ingestion run this event belongs to; ingestion echoes it in its result. */
+    val attemptId: String? = null,
 )
 
 /** Published by ingestion-service on completion; consumed by document-service to update status. */
@@ -44,5 +46,7 @@ data class IngestionCompleteEvent(
     val chunkCount: Int,
     val domain: String,
     val status: String,            // "COMPLETED" | "FAILED"
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    /** `attemptId` of the `documents.ready` this answers; absent from producers that predate it. */
+    val attemptId: String? = null,
 )

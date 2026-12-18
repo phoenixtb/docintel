@@ -136,3 +136,28 @@ async def test_files_available_is_published_with_the_shared_length_bound(publish
     from docintel_common.messaging import DEFAULT_MAXLEN
 
     assert calls == [(TOPIC_FILES_AVAILABLE, {"maxlen": DEFAULT_MAXLEN["files.available"], "approximate": True})]
+
+
+@pytest.mark.asyncio
+async def test_files_available_starts_the_pipeline_with_an_event_id_a_time_and_a_trace(monkeypatch):
+    from datetime import datetime, timezone
+
+    from docintel_common.messaging import trace_id_of
+
+    fake_client = fakeredis.FakeRedis(decode_responses=True)
+    monkeypatch.setattr("src.stream_publisher.aioredis.Redis", lambda **kwargs: fake_client)
+    pub = StreamPublisher(
+        host="localhost", port=6379, clock=lambda: datetime(2026, 12, 17, 9, 30, tzinfo=timezone.utc)
+    )
+
+    await pub.publish_file_available({"filename": "a.txt", "tenantId": "t"})
+    await pub.publish_file_available({"filename": "b.txt", "tenantId": "t"})
+
+    first, second = [fields for _, fields in await fake_client.xrange(TOPIC_FILES_AVAILABLE)]
+    assert first["v"] == "1"
+    assert first["occurredAt"] == "2026-12-17T09:30:00Z"
+    assert json.loads(first["payload"]) == {"filename": "a.txt", "tenantId": "t"}
+    assert trace_id_of(first["traceparent"]) is not None
+    # One event and one trace per file.
+    assert first["id"] != second["id"] and first["traceparent"] != second["traceparent"]
+    await pub.close()

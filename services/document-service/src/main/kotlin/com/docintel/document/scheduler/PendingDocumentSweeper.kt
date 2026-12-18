@@ -35,7 +35,7 @@ class PendingDocumentSweeper(
     private val log = LoggerFactory.getLogger(javaClass)
 
     /** What a sweep needs of a claimed document once the claiming transaction is over. */
-    private data class Stuck(val id: UUID, val tenantId: String, val attempts: Int, val domainHint: String)
+    private data class Stuck(val id: UUID, val tenantId: String, val attempts: Int, val domainHint: String, val attemptId: UUID?)
 
     @Scheduled(fixedDelay = 5 * 60 * 1_000L, initialDelay = 60_000L)
     fun sweep() {
@@ -48,8 +48,10 @@ class PendingDocumentSweeper(
                 TenantContextHolder.setTenantId(doc.tenantId)
                 TenantContextHolder.setUserRole("platform_admin")
                 if (doc.attempts >= properties.maxAttempts) {
+                    // Names the run that was claimed: one started since (re-upload, reprocess)
+                    // has its own attempts and is not failed for this one's.
                     val failed = documentService.markDocumentFailed(
-                        doc.id, doc.tenantId, "Ingestion did not finish after ${doc.attempts} attempts."
+                        doc.id, doc.tenantId, "Ingestion did not finish after ${doc.attempts} attempts.", doc.attemptId
                     )
                     if (failed) {
                         log.warn("Sweeper: gave up on document {} (tenant={}) after {} attempts", doc.id, doc.tenantId, doc.attempts)
@@ -80,7 +82,7 @@ class PendingDocumentSweeper(
                 if (claimed.isEmpty()) return@execute emptyList()
                 claimed.forEach { it.updatedAt = now }
                 documentRepository.saveAll(claimed)
-                claimed.map { Stuck(it.id, it.tenantId, it.ingestAttempts, it.metadata["domain_hint"] ?: "auto") }
+                claimed.map { Stuck(it.id, it.tenantId, it.ingestAttempts, it.metadata["domain_hint"] ?: "auto", it.ingestAttemptId) }
             }!!
         } finally {
             TenantContextHolder.clear()

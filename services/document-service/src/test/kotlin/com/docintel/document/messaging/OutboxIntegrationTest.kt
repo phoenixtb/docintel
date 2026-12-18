@@ -118,6 +118,55 @@ class OutboxIntegrationTest : BaseIntegrationTest() {
         redis.opsForStream<String, String>().range(StreamTopics.DOCUMENTS_READY, Range.unbounded<String>())!!
             .map { objectMapper.readValue(it.value.getValue("payload"), DocumentReadyEvent::class.java) }
 
+    // ---- Envelope -------------------------------------------------------------------------------
+
+    @Test
+    fun `the published entry carries the outbox row's id, time and trace, and names the document's attempt`() {
+        val doc = upload("envelope")
+        val row = transactions.execute { outboxRepository.findAll().single() }!!
+        assertTrue(EventTrace.traceIdOf(row.traceparent!!) != null, "an upload starts a trace")
+
+        relay.relay()
+
+        val entry = redis.opsForStream<String, String>().range(StreamTopics.DOCUMENTS_READY, Range.unbounded<String>())!!.single()
+        assertEquals("1", entry.value["v"])
+        assertEquals(row.id.toString(), entry.value["id"])
+        assertEquals(row.createdAt, Instant.parse(entry.value.getValue("occurredAt")))
+        assertEquals(row.traceparent, entry.value["traceparent"])
+        val attempt = documentRepository.findById(doc.id).orElseThrow().ingestAttemptId
+        assertEquals(attempt.toString(), published().single().attemptId)
+    }
+
+    @Test
+    fun `queueing an unfinished document again publishes the same attempt, starting it over a new one`() {
+        val doc = upload("same run")
+        relay.relay()
+        documentService.processDocument(doc.id, tenant, "hr_policy")  // the sweeper
+        relay.relay()
+        val (first, again) = published().map { it.attemptId }
+        assertEquals(first, again)
+
+        assertTrue(documentService.markDocumentFailed(doc.id, tenant, "parser crashed", UUID.fromString(first)))
+        upload("same run")  // the same content over a failed document
+        relay.relay()
+
+        assertTrue(published().last().attemptId != first)
+    }
+
+    @Test
+    fun `an event queued while a stream entry is handled continues that entry's trace`() {
+        val trace = "00-${"12".repeat(16)}-${"34".repeat(8)}-01"
+        val hash = "e4".repeat(32)
+
+        EventTrace.under(trace) {
+            documentService.registerFromPath(
+                FromPathRequest(contentHash = hash, objectPath = "docs/$hash/original.txt", filename = "traced.txt"), tenant,
+            )
+        }
+
+        assertEquals(trace, transactions.execute { outboxRepository.findAll().single() }!!.traceparent)
+    }
+
     // ---- Upload ---------------------------------------------------------------------------------
 
     @Test
@@ -192,7 +241,7 @@ class OutboxIntegrationTest : BaseIntegrationTest() {
     @Test
     fun `an event cannot be added outside a transaction`() {
         assertThrows(IllegalTransactionStateException::class.java) {
-            outboxRepository.add(UUID.randomUUID(), tenant, StreamTopics.DOCUMENTS_READY, UUID.randomUUID(), "{}", now)
+            outboxRepository.add(UUID.randomUUID(), tenant, StreamTopics.DOCUMENTS_READY, UUID.randomUUID(), "{}", now, null)
         }
     }
 
@@ -240,7 +289,7 @@ class OutboxIntegrationTest : BaseIntegrationTest() {
     @Test
     fun `a publish that fails keeps the event and the document, and is retried after the back-off`() {
         val document = register("34".repeat(32))
-        every { streamPublisher.publish(any(), any()) } throws IllegalStateException("Redis is down")
+        every { streamPublisher.publish(any(), any(), any()) } throws IllegalStateException("Redis is down")
 
         relay.relay()
 
@@ -252,7 +301,7 @@ class OutboxIntegrationTest : BaseIntegrationTest() {
         clearMocks(streamPublisher, answers = true, recordedCalls = true)
         advance(Duration.ofMillis(1500))
         relay.relay()
-        verify(exactly = 0) { streamPublisher.publish(any(), any()) }
+        verify(exactly = 0) { streamPublisher.publish(any(), any(), any()) }
 
         advance(Duration.ofSeconds(1))
         relay.relay()
@@ -264,12 +313,12 @@ class OutboxIntegrationTest : BaseIntegrationTest() {
     @Test
     fun `a pass ends at its first failed publish and gives the rest of the batch back untouched`() {
         listOf("a1", "a2", "a3").forEach { register(it.repeat(32)); advance(Duration.ofMillis(10)) }
-        every { streamPublisher.publish(any(), any()) } throws IllegalStateException("Redis is down")
+        every { streamPublisher.publish(any(), any(), any()) } throws IllegalStateException("Redis is down")
 
         relay.relay()
 
         // One timeout, not one per waiting event; nothing stays claimed.
-        verify(exactly = 1) { streamPublisher.publish(any(), any()) }
+        verify(exactly = 1) { streamPublisher.publish(any(), any(), any()) }
         val rows = outboxRepository.findAll().sortedBy { it.createdAt }
         assertEquals(listOf(1, 0, 0), rows.map { it.attempts })
         assertTrue(rows.all { it.claimedUntil == null })
@@ -277,10 +326,10 @@ class OutboxIntegrationTest : BaseIntegrationTest() {
         // The pause grows with consecutive failed passes: 2 s, then 4 s.
         advance(Duration.ofSeconds(2))
         relay.relay()
-        verify(exactly = 2) { streamPublisher.publish(any(), any()) }
+        verify(exactly = 2) { streamPublisher.publish(any(), any(), any()) }
         advance(Duration.ofSeconds(2))
         relay.relay()
-        verify(exactly = 2) { streamPublisher.publish(any(), any()) }
+        verify(exactly = 2) { streamPublisher.publish(any(), any(), any()) }
 
         clearMocks(streamPublisher, answers = true, recordedCalls = true)
         advance(Duration.ofMinutes(2))
@@ -364,7 +413,7 @@ class OutboxIntegrationTest : BaseIntegrationTest() {
         val ids = (1..6).map { i ->
             val id = UUID.randomUUID()
             transactions.execute {
-                outboxRepository.add(id, tenant, StreamTopics.DOCUMENTS_READY, UUID.randomUUID(), "{}", now.minusSeconds(60L - i))
+                outboxRepository.add(id, tenant, StreamTopics.DOCUMENTS_READY, UUID.randomUUID(), "{}", now.minusSeconds(60L - i), null)
             }
             id
         }

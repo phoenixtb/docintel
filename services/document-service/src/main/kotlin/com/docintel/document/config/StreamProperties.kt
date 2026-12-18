@@ -43,7 +43,19 @@ data class StreamProperties(
     /** Entries a dead-letter stream keeps; older ones are trimmed. */
     @field:Min(100)
     val deadLetterMaxLength: Long = 10_000,
+    /**
+     * Entries `documents.ready` keeps. Its consumer deletes what it acknowledges, so the stream
+     * holds what waits or is being ingested and this is a ceiling on that backlog, not on
+     * history. Past it Redis drops the oldest entries, consumed or not; the sweeper queues
+     * their documents again. About 0.7 kB an entry.
+     */
+    @field:Min(1000)
+    val documentsReadyMaxLength: Long = 50_000,
 ) {
+    /** The length [topic] is trimmed to when this service publishes to it; null: not trimmed. */
+    fun maxLengthOf(topic: String): Long? =
+        if (topic == "documents.ready") documentsReadyMaxLength else null
+
     init {
         require(redeliverAfter >= Duration.ofSeconds(5)) { "messaging.streams.redeliver-after must be at least 5 s" }
         require(reclaimInterval >= Duration.ofSeconds(1)) { "messaging.streams.reclaim-interval must be at least 1 s" }

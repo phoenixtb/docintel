@@ -8,7 +8,8 @@ import java.time.Instant
 import java.util.UUID
 
 /**
- * An event waiting to be put on a stream (table `document_outbox`). Written in the transaction
+ * An event waiting to be put on a stream (table `document_outbox`). Its [id] is the event's id
+ * on the stream, the same on every publish of the row. Written in the transaction
  * of the state change it announces, removed by [com.docintel.document.messaging.OutboxRelay]
  * once published. Rows are inserted and changed with statements in
  * [com.docintel.document.repository.OutboxRepository], never through `save`: this class is only
@@ -47,4 +48,8 @@ class OutboxEvent(
     /** Until when the relay that picked the row holds it; null or past: free to pick. */
     @Column(name = "claimed_until")
     val claimedUntil: Instant? = null,
+
+    /** W3C trace context the event is published with. */
+    @Column(name = "traceparent")
+    val traceparent: String? = null,
 )

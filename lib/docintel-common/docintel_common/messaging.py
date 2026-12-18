@@ -21,9 +21,13 @@ import asyncio
 import json
 import logging
 import os
+import re
+import secrets
 import socket
+import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import AsyncIterator
 
@@ -37,14 +41,74 @@ TOPIC_DOCUMENTS_PROGRESS = "documents.progress"   # per-shard SSE progress event
 TOPIC_ANALYTICS_QUERY    = "analytics.query"      # rag-service query telemetry (A7)
 
 # Entries a stream keeps (XADD MAXLEN ~). Redis trims by length whether or not an entry was
-# consumed, so each bound is far above the backlog its consumer can build up: these three are
-# consumed in milliseconds per entry. A stream not listed is not trimmed by publish().
+# consumed, so each bound is far above the backlog its consumer can build up: the first three
+# are consumed in milliseconds per entry. documents.ready is consumed slowly, so its consumer
+# deletes what it acknowledges and the bound is only a ceiling on the waiting backlog
+# (document-service publishes it; the number is here for tools and tests).
+# A stream not listed is not trimmed by publish().
 DEFAULT_MAXLEN: dict[str, int] = {
     TOPIC_FILES_AVAILABLE:    20_000,
     TOPIC_INGESTION_COMPLETE: 20_000,
     TOPIC_DOCUMENTS_PROGRESS: 5_000,
+    TOPIC_DOCUMENTS_READY:    50_000,
 }
 DEAD_LETTER_MAXLEN = 10_000
+
+# Streams with one consumer group, used as a queue of work: acknowledging an entry also deletes
+# it, so the stream holds what waits or is being worked on and its length is the backlog.
+# Never add a stream a second group reads: that group would lose the entry.
+WORK_QUEUES: frozenset[str] = frozenset({TOPIC_DOCUMENTS_READY})
+
+# The envelope: stream fields beside `payload` (docs/contracts/events.md). ENVELOPE_VERSION is
+# the major version of envelope and payload together; an entry without `v` predates the
+# envelope and is version 1.
+ENVELOPE_VERSION = 1
+_TRACEPARENT = re.compile(r"^00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$")
+
+
+def new_traceparent() -> str:
+    """
+    A W3C trace context for an event nothing upstream supplied one for: a new trace id and a
+    span id for this publish, sampled. Services have no tracer yet; the value links the log
+    lines of every hop, and a tracer can adopt it later.
+    """
+    return f"00-{secrets.token_hex(16)}-{secrets.token_hex(8)}-01"
+
+
+def trace_id_of(traceparent: str | None) -> str | None:
+    """The trace id of a well-formed `traceparent`, else None. All zeros is not an id (W3C)."""
+    match = _TRACEPARENT.match(traceparent or "")
+    if not match or set(match.group(1)) == {"0"} or set(match.group(2)) == {"0"}:
+        return None
+    return match.group(1)
+
+
+@dataclass(frozen=True)
+class Envelope:
+    """What an entry says about its event besides the payload. Every part may be missing."""
+
+    id: str | None = None
+    occurred_at: str | None = None
+    traceparent: str | None = None
+    version: int | None = ENVELOPE_VERSION   # None: the entry's `v` is not a number
+
+    @property
+    def trace_id(self) -> str | None:
+        return trace_id_of(self.traceparent)
+
+
+class Delivered(dict):
+    """
+    A delivered payload: the JSON object, plus the entry's envelope. A dict, so code that only
+    reads the payload is unchanged.
+    """
+
+    envelope: Envelope = Envelope()
+
+
+def envelope_of(payload: dict) -> Envelope:
+    """The envelope a payload was delivered with; an empty one for a plain dict."""
+    return payload.envelope if isinstance(payload, Delivered) else Envelope()
 
 
 def dead_letter_topic(topic: str) -> str:
@@ -61,17 +125,60 @@ def consumer_name(service: str) -> str:
     return f"{service}-{socket.gethostname()}"
 
 
+def envelope_fields(now: datetime, *, event_id: str | None = None, traceparent: str | None = None) -> dict[str, str]:
+    """
+    The envelope of an event published now, as stream fields. For publishers that cannot use
+    RedisStreamBus.publish (a synchronous client); the caller adds `payload`.
+    """
+    return {
+        "v": str(ENVELOPE_VERSION),
+        "id": event_id or str(uuid.uuid4()),
+        "occurredAt": now.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "traceparent": traceparent if trace_id_of(traceparent) else new_traceparent(),
+    }
+
+
+def _envelope_of_fields(fields: dict) -> Envelope:
+    """The envelope of a stream entry; what is missing or unusable is left out."""
+    traceparent = fields.get("traceparent")
+    return Envelope(
+        id=fields.get("id") or None,
+        occurred_at=fields.get("occurredAt") or None,
+        traceparent=traceparent if trace_id_of(traceparent) else None,
+        version=_version_of(fields),
+    )
+
+
+def _version_of(fields: dict) -> int | None:
+    """The entry's version; 1 when it has none (written before the envelope); None if unreadable."""
+    raw = fields.get("v")
+    if raw is None:
+        return ENVELOPE_VERSION
+    return int(raw) if raw.isascii() and raw.isdigit() else None
+
+
 class MessageBus(ABC):
     """Transport-agnostic async message bus interface."""
 
     @abstractmethod
-    async def publish(self, topic: str, message: dict, *, maxlen: int | None = None) -> str:
+    async def publish(
+        self,
+        topic: str,
+        message: dict,
+        *,
+        maxlen: int | None = None,
+        event_id: str | None = None,
+        traceparent: str | None = None,
+    ) -> str:
         """
         Publish a message to a topic. Returns the message ID.
 
         maxlen: if given, approximately trims the stream to this many entries
         (bounds memory for high-volume topics with no durability requirement
         beyond "survives a brief consumer outage").
+        event_id: identity of the event. A caller that may publish the same event twice (a
+        retry after a timeout) passes the same id both times, so a consumer can tell.
+        traceparent: the trace this event belongs to: that of the event that caused it.
         """
         ...
 
@@ -105,7 +212,10 @@ class MessageBus(ABC):
 
     @abstractmethod
     async def ack(self, topic: str, group: str, message_id: str) -> None:
-        """Acknowledge a message so it is removed from the PEL (pending-entry list)."""
+        """
+        Acknowledge a message so it is removed from the PEL (pending-entry list). On a work
+        queue (WORK_QUEUES) the entry is also removed from the stream.
+        """
         ...
 
     @abstractmethod
@@ -160,13 +270,23 @@ class RedisStreamBus(MessageBus):
         password = os.environ.get("REDIS_PASSWORD") or None
         return cls(host=host, port=port, password=password)
 
-    async def publish(self, topic: str, message: dict, *, maxlen: int | None = None) -> str:
+    async def publish(
+        self,
+        topic: str,
+        message: dict,
+        *,
+        maxlen: int | None = None,
+        event_id: str | None = None,
+        traceparent: str | None = None,
+    ) -> str:
         kwargs = {}
         if maxlen is None:
             maxlen = DEFAULT_MAXLEN.get(topic)
         if maxlen is not None:
             kwargs = {"maxlen": maxlen, "approximate": True}
-        msg_id: str = await self._redis.xadd(topic, {"payload": json.dumps(message)}, **kwargs)
+        fields = envelope_fields(self._clock(), event_id=event_id, traceparent=traceparent)
+        fields["payload"] = json.dumps(message)
+        msg_id: str = await self._redis.xadd(topic, fields, **kwargs)
         logger.debug("Published to %s: %s", topic, msg_id)
         return msg_id
 
@@ -259,20 +379,37 @@ class RedisStreamBus(MessageBus):
                 payload = json.loads(raw) if raw is not None else None
             except json.JSONDecodeError:
                 payload = None
-            if not isinstance(payload, dict):
+            reason = None
+            version = _version_of(fields)
+            if version != ENVELOPE_VERSION:
+                # Written by a newer producer: its payload may mean something else, so it
+                # is kept for inspection, not guessed at.
+                reason = f"unsupported version: {str(fields.get('v'))[:40]}"
+            elif not isinstance(payload, dict):
                 reason = "no payload" if raw is None else "malformed payload"
+            if reason is not None:
                 try:
-                    await self.dead_letter(topic, group, msg_id, raw or "", reason)
+                    await self.dead_letter(topic, group, msg_id, raw or "", reason, envelope=_envelope_of_fields(fields))
                 except Exception as e:
                     # Stays pending and comes back with a later claim; the readable entries
                     # of this batch are already delivered and must not be lost with it.
                     logger.error("Could not dead-letter %s entry %s (%s): %s", topic, msg_id, reason, e)
                 continue
-            decoded.append((msg_id, payload))
+            delivered = Delivered(payload)
+            delivered.envelope = _envelope_of_fields(fields)
+            decoded.append((msg_id, delivered))
         return decoded
 
     async def ack(self, topic: str, group: str, message_id: str) -> None:
-        await self._redis.xack(topic, group, message_id)
+        if topic not in WORK_QUEUES:
+            await self._redis.xack(topic, group, message_id)
+            return
+        # One transaction: an entry acknowledged and not deleted would stay in the stream
+        # until the length bound reaches it.
+        async with self._redis.pipeline(transaction=True) as pipe:
+            pipe.xack(topic, group, message_id)
+            pipe.xdel(topic, message_id)
+            await pipe.execute()
 
     async def claim_idle(
         self,
@@ -339,27 +476,33 @@ class RedisStreamBus(MessageBus):
         payload: dict | str,
         reason: str,
         deliveries: int = 1,
+        *,
+        envelope: Envelope | None = None,
     ) -> None:
         """
         Move an entry that will never be processed to `<topic>.dlq` and acknowledge it. Copy
         first, then acknowledge: if the copy fails the entry stays pending; the reverse could
-        lose it. Same fields as document-service writes (docs/contracts/events.md).
+        lose it. Same fields as document-service writes (docs/contracts/events.md); the event's
+        id and trace go with it: those the payload was delivered with, or [envelope] for an entry
+        whose payload could not be read.
         """
         dlq = dead_letter_topic(topic)
-        await self._redis.xadd(
-            dlq,
-            {
-                "payload": payload if isinstance(payload, str) else json.dumps(payload),
-                "stream": topic,
-                "group": group,
-                "originalId": message_id,
-                "reason": reason,
-                "deliveries": str(deliveries),
-                "deadAt": self._clock().isoformat().replace("+00:00", "Z"),
-            },
-            maxlen=DEAD_LETTER_MAXLEN,
-            approximate=True,
-        )
+        fields = {
+            "payload": payload if isinstance(payload, str) else json.dumps(payload),
+            "stream": topic,
+            "group": group,
+            "originalId": message_id,
+            "reason": reason,
+            "deliveries": str(deliveries),
+            "deadAt": self._clock().isoformat().replace("+00:00", "Z"),
+        }
+        if envelope is None:
+            envelope = envelope_of(payload) if isinstance(payload, dict) else Envelope()
+        if envelope.id:
+            fields["id"] = envelope.id
+        if envelope.traceparent:
+            fields["traceparent"] = envelope.traceparent
+        await self._redis.xadd(dlq, fields, maxlen=DEAD_LETTER_MAXLEN, approximate=True)
         await self.ack(topic, group, message_id)
         logger.error("Dead-lettered %s entry %s to %s: %s", topic, message_id, dlq, reason)
 

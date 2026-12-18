@@ -178,11 +178,13 @@ someone deciding whether to reuse this code:
   can be served from cache to another user of the same tenant with lower clearance.
 - **Browser tokens live in `localStorage`** and the UI sets no Content-Security-Policy.
 - **Pipeline delivery is at least once, not exactly-once.** An event or stream entry can be
-  delivered twice. document-service applies a stream entry once, but an ingestion result
-  carries no attempt number, so a late result of an earlier attempt can still complete a
-  document queued again. Entries document-service cannot process end in a dead-letter stream
-  that nothing replays automatically
-  ([ADR-0006](docs/adr/0006-stream-redelivery-and-dead-letter.md)).
+  delivered twice. document-service applies an event once and ignores the result of an
+  ingestion from before a finished document was reprocessed or uploaded again, but a document queued twice is ingested twice.
+  Entries a consumer cannot process end in a dead-letter stream that nothing replays
+  automatically ([ADR-0006](docs/adr/0006-stream-redelivery-and-dead-letter.md),
+  [ADR-0007](docs/adr/0007-event-envelope-and-attempt-identity.md)).
+- **No distributed tracing.** Pipeline events carry a W3C `traceparent` and services log its
+  trace id, but no service exports spans.
 - **Tenant creation and deletion are not atomic** across Zitadel, PostgreSQL, Qdrant and the
   object store. A Zitadel failure answers 502 and leaves the tenant row and data as they were,
   but other failures midway need manual cleanup. A deleted tenant's id is retired and never

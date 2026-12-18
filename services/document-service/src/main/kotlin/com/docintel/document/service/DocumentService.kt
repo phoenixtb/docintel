@@ -282,6 +282,13 @@ class DocumentService(
     ): ProcessingResult = transactions.execute {
         val doc = documentRepository.findByIdAndTenantId(documentId, tenantId)
             ?: throw IllegalArgumentException("Document not found: $documentId")
+        if (!markDocumentProcessing(documentId, tenantId)) {
+            val current = documentRepository.findByIdAndTenantId(documentId, tenantId)?.status ?: ProcessingStatus.DELETING
+            logger.info("Not queued for ingestion, document is {}: document_id={} tenant={}", current, documentId, tenantId)
+            return@execute ProcessingResult(documentId = documentId, chunkCount = 0, status = current)
+        }
+        // Read after the move, which decides it: a new run's id, or the one a run in progress has.
+        val attemptId = documentRepository.findByIdAndTenantId(documentId, tenantId)?.ingestAttemptId
         val event = DocumentReadyEvent(
             documentId = documentId.toString(),
             tenantId   = tenantId,
@@ -289,14 +296,9 @@ class DocumentService(
             objectPath = doc.filePath,
             filename   = doc.filename,
             domainHint = if (domainHint.isBlank()) "auto" else domainHint,
-            metadata   = doc.metadata.mapValues { it.value }
+            metadata   = doc.metadata.mapValues { it.value },
+            attemptId  = attemptId?.toString(),
         )
-
-        if (!markDocumentProcessing(documentId, tenantId)) {
-            val current = documentRepository.findByIdAndTenantId(documentId, tenantId)?.status ?: ProcessingStatus.DELETING
-            logger.info("Not queued for ingestion, document is {}: document_id={} tenant={}", current, documentId, tenantId)
-            return@execute ProcessingResult(documentId = documentId, chunkCount = 0, status = current)
-        }
         outbox.documentReady(event)
         logger.info("Queued for ingestion: document_id={} tenant={} file={}", documentId, tenantId, event.filename)
         ProcessingResult(documentId = documentId, chunkCount = 0, status = ProcessingStatus.PROCESSING)
@@ -327,33 +329,52 @@ class DocumentService(
     // status the move may not start from (domain/DocumentLifecycle): the late writer loses, the
     // row and the event stream stay as they were.
 
-    /** PENDING or PROCESSING → PROCESSING: queued for ingestion, one more attempt counted. */
+    /**
+     * PENDING or PROCESSING → PROCESSING: queued for ingestion, one more queueing counted.
+     * From PENDING a run starts under a new attempt id and results of earlier runs no longer
+     * apply; a document already PROCESSING keeps its id (`documents.ingest_attempt_id`).
+     */
     @Transactional
     fun markDocumentProcessing(documentId: UUID, tenantId: String): Boolean {
         val moved = documentRepository.markProcessing(
-            documentId, tenantId, DocumentLifecycle.allowedFrom(ProcessingStatus.PROCESSING), clock.instant()
+            documentId, tenantId, DocumentLifecycle.allowedFrom(ProcessingStatus.PROCESSING), clock.instant(), UUID.randomUUID()
         ) == 1
         return announce(moved, documentId, tenantId, ProcessingStatus.PROCESSING, "Processing")
     }
 
-    /** PROCESSING → COMPLETED. An `ingestion.complete` for a deleted document changes nothing. */
+    /**
+     * PROCESSING → COMPLETED. An `ingestion.complete` for a deleted document changes nothing.
+     *
+     * With [attemptId] (what `ingestion.complete` echoes) the move happens only if that is the
+     * run the document waits for: the result of a run from before the document was uploaded
+     * again or reprocessed describes an ingestion that is being repeated, and applying it would
+     * report the document finished while the new run still writes its vectors. A silent run
+     * queued again by the sweeper is the same run, so a result of either queueing applies.
+     * Without an attempt (a producer that predates the field) the status alone decides.
+     */
     @Transactional
-    fun markDocumentCompleted(documentId: UUID, tenantId: String, chunkCount: Int): Boolean {
-        val moved = documentRepository.markCompleted(
-            documentId, tenantId, chunkCount, DocumentLifecycle.allowedFrom(ProcessingStatus.COMPLETED), clock.instant()
-        ) == 1
-        // A second queueing that has not been published yet (the sweeper, while the first
-        // attempt was slow) would ingest a finished document again.
+    fun markDocumentCompleted(documentId: UUID, tenantId: String, chunkCount: Int, attemptId: UUID? = null): Boolean {
+        val from = DocumentLifecycle.allowedFrom(ProcessingStatus.COMPLETED)
+        val moved = if (attemptId == null) {
+            documentRepository.markCompleted(documentId, tenantId, chunkCount, from, clock.instant())
+        } else {
+            documentRepository.markCompletedForAttempt(documentId, tenantId, chunkCount, from, clock.instant(), attemptId)
+        } == 1
+        // A second queueing of the run that has not been published yet (the sweeper, while
+        // the first was slow) would ingest a finished document again.
         if (moved) outbox.discardFor(documentId, tenantId)
         return announce(moved, documentId, tenantId, ProcessingStatus.COMPLETED, "Indexed", chunkCount = chunkCount)
     }
 
-    /** PENDING or PROCESSING → FAILED. */
+    /** PENDING or PROCESSING → FAILED. [attemptId] as in [markDocumentCompleted]. */
     @Transactional
-    fun markDocumentFailed(documentId: UUID, tenantId: String, message: String?): Boolean {
-        val moved = documentRepository.markFailed(
-            documentId, tenantId, message, DocumentLifecycle.allowedFrom(ProcessingStatus.FAILED), clock.instant()
-        ) == 1
+    fun markDocumentFailed(documentId: UUID, tenantId: String, message: String?, attemptId: UUID? = null): Boolean {
+        val from = DocumentLifecycle.allowedFrom(ProcessingStatus.FAILED)
+        val moved = if (attemptId == null) {
+            documentRepository.markFailed(documentId, tenantId, message, from, clock.instant())
+        } else {
+            documentRepository.markFailedForAttempt(documentId, tenantId, message, from, clock.instant(), attemptId)
+        } == 1
         return announce(moved, documentId, tenantId, ProcessingStatus.FAILED, "Failed", errorMessage = message)
     }
 

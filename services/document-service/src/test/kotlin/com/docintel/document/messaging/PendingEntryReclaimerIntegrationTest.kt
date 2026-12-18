@@ -241,6 +241,23 @@ class PendingEntryReclaimerIntegrationTest : BaseIntegrationTest() {
     }
 
     @Test
+    fun `a dead letter keeps the event id and trace of its entry`() {
+        val trace = "00-${"ab".repeat(16)}-${"cd".repeat(8)}-01"
+        redis.opsForStream<String, String>().add(
+            StreamRecords.newRecord().`in`(stream).ofMap(mapOf("v" to "9", "id" to "event-3", "traceparent" to trace, "payload" to "{}"))
+        )
+        val record = deliverTo("instance-under-test").single()
+        val deadLetters = DeadLetters(redis, properties, meters, Clock.fixed(now, ZoneOffset.UTC))
+
+        deadLetters.deadLetter(stream, group, record, "unsupported version: 9")
+
+        val dead = deadLetterEntries().single().value
+        assertEquals("event-3", dead["id"])
+        assertEquals(trace, dead["traceparent"])
+        assertEquals("{}", dead["payload"])
+    }
+
+    @Test
     fun `the dead-letter stream is trimmed to about its configured length`() {
         val deadLetters = DeadLetters(redis, properties, meters, Clock.fixed(now, ZoneOffset.UTC))
         repeat(350) { publish("p$it") }
