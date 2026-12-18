@@ -83,9 +83,6 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   Never store anything else in `object-store-data` / `${DOCINTEL_DATA_DIR}/object-store`.
 - **xattrs are metadata.** Copy object-store data only with xattr-preserving tools. busybox `tar`
   inside the gateway image drops them; `scripts/backup.sh` uses GNU tar from `debian:13-slim`.
-- **Retired MinIO OpenTofu state.** `removed {}` blocks cannot drop `minio_s3_bucket` entries,
-  because OpenTofu still configures the provider. `forget_retired_minio_state` in `start.sh` runs
-  `tofu state rm` once instead.
 - **A `suspend` controller or service function loses thread-locals.** After the first suspension
   it resumes on another thread, without `TenantContextHolder`; under row-level security every
   query then sees zero rows and reports success. Delete-all did this. Keep tenant-scoped database
@@ -305,16 +302,13 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   network table in [mechanisms](mechanisms.md) and `tests/scripts/test_compose_networks.py`.
 - **Compose secrets from the environment need Docker Compose 2.23.1 or newer.** The
   `qdrant_api_key` secret uses `environment:`; an older Compose rejects the whole file.
-- **A sensitive tofu variable hides provisioner output.** The `infra` stack's curl calls run with
-  the Qdrant key in their environment, so tofu prints `(output suppressed due to sensitive value
-  in config)`. The scripts have no `set -e`, so a refused call fails the apply (`exit status 22`)
-  only when it is the last one of its provisioner.
 
 Runbook:
 
 | Task | Procedure |
 |---|---|
 | Wipe all local data | `./scripts/cleanup.sh --data` (also removes a leftover `minio-data` volume) |
+| Tidy up an installation from before the OpenTofu `infra` stack was removed | optional: `rm -rf terraform/stacks/infra` (local state only), and delete the shared `documents` collection the stack created and nothing reads: `PROJECT_DIR=$PWD bash -c 'source scripts/lib/qdrant.sh; qdrant_curl -s -X DELETE http://localhost:6333/collections/documents'`. `response_cache` stays: rag-service owns it. |
 | Documents fail with `Vector collection schema mismatch`, or queries fail with `VectorSchemaMismatchError` | `docker compose exec ingestion-service python -m src.tools.vector_schema check` lists each tenant collection and its differences. `… recreate <tenant> --yes` replaces a listed one by an empty conforming collection: the tenant's vectors are gone, so reprocess its documents (`POST /documents/{id}/reprocess`) afterwards. |
 | Back up the object store | `./scripts/backup.sh` → `backups/<ts>/object-store.tar.gz` |
 | Restore it | stop `object-store`; `docker run --rm -v <volume>:/data -v <dir>:/backup:ro debian:13-slim tar --xattrs --xattrs-include='user.*' -xzf /backup/object-store.tar.gz -C /data`; start it |

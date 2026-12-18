@@ -271,7 +271,7 @@ esac
 # Every compose command loads the project, and with it each service's env_file, so
 # the Zitadel env files must exist before the first one (build included). Missing
 # files become stubs; a generated.env from before the per-container split loses its
-# secrets here. Phase 6 writes the real values.
+# secrets here. Phase 5 writes the real values.
 ensure_zitadel_env_files
 
 if [ "$DO_BUILD" = true ]; then
@@ -285,7 +285,7 @@ fi
 # Phase 1: Start backing infrastructure services
 # =============================================================================
 
-phase "1/7" "Starting backing infrastructure services..."
+phase "1/6" "Starting backing infrastructure services..."
 # shellcheck disable=SC2086
 docker compose $COMPOSE_FILES up -d postgres redis object-store object-store-init qdrant clickhouse langfuse-web langfuse-worker
 
@@ -318,30 +318,16 @@ for i in $(seq 1 20); do
 done
 
 # =============================================================================
-# Phase 2: Terraform infra stack (Qdrant collections)
-# =============================================================================
-
-phase "2/7" "Provisioning infrastructure (Qdrant)..."
-check_volume_fingerprint
-forget_retired_minio_state || fail "Could not clean retired MinIO entries from infra state (see above)"
-qdrant_drift_precheck
-# The key reaches tofu as a variable from the environment, never from a tfvars file.
-export TF_VAR_qdrant_api_key="$QDRANT_API_KEY"
-run_tofu infra -var-file="$INFRA_VAR_FILE"
-write_volume_fingerprint
-ok "Infrastructure provisioned."
-
-# =============================================================================
-# Phase 3: Start Zitadel services + docintel-actions in key-pending mode
+# Phase 2: Start Zitadel services + docintel-actions in key-pending mode
 #
 # On first boot (and on the first run after the env-file split) actions.env is
 # still a stub, so docintel-actions starts WITHOUT its signing key and enters
 # key-pending mode: /health returns 200 so Docker marks it healthy and Zitadel's
 # DNS lookup resolves the hostname during target registration, but /claims
-# returns 503 until Phase 6 recreates the container with the real key.
+# returns 503 until Phase 5 recreates the container with the real key.
 # =============================================================================
 
-phase "3/7" "Starting Zitadel services..."
+phase "2/6" "Starting Zitadel services..."
 # shellcheck disable=SC2086
 docker compose $COMPOSE_FILES up -d zitadel-api zitadel-login zitadel-proxy docintel-actions
 
@@ -360,17 +346,17 @@ log "Waiting for docintel-actions (key-pending mode)..."
 for i in $(seq 1 20); do
     status=$(docker inspect --format='{{.State.Health.Status}}' docintel-docintel-actions-1 2>/dev/null || echo "missing")
     if [ "$status" = "healthy" ]; then
-        ok "docintel-actions ready (key-pending until Phase 6 recreates it with the key)"; break
+        ok "docintel-actions ready (key-pending until Phase 5 recreates it with the key)"; break
     fi
     [ $i -eq 20 ] && fail "docintel-actions timed out. Check: docker compose logs docintel-actions"
     sleep 3
 done
 
 # =============================================================================
-# Phase 4: Terraform identity stack (Zitadel orgs, project, users, app)
+# Phase 3: Terraform identity stack (Zitadel orgs, project, users, app)
 # =============================================================================
 
-phase "4/7" "Provisioning Zitadel identity resources..."
+phase "3/6" "Provisioning Zitadel identity resources..."
 ADMIN_PAT_FILE="config/zitadel/bootstrap/admin.pat"
 log "Waiting for bootstrap admin PAT..."
 for i in $(seq 1 30); do
@@ -404,12 +390,12 @@ run_tofu identity \
 ok "Identity resources provisioned."
 
 # =============================================================================
-# Phase 5: Actions v2 setup (feature flag + target + executions)
+# Phase 4: Actions v2 setup (feature flag + target + executions)
 # Requires instance-admin scope — use the bootstrap admin PAT written by
 # zitadel-api first-instance init (ZITADEL_FIRSTINSTANCE_PATPATH).
 # =============================================================================
 
-phase "5/7" "Setting up Zitadel Actions v2..."
+phase "4/6" "Setting up Zitadel Actions v2..."
 
 ADMIN_PAT_FILE="config/zitadel/bootstrap/admin.pat"
 ACTIONS_TARGET_ID_FILE="config/zitadel/actions-target-id"
@@ -489,10 +475,10 @@ for fn in preaccesstoken preuserinfo; do
 done
 
 # =============================================================================
-# Phase 6: Write the Zitadel env files from Terraform outputs + actions signing key
+# Phase 5: Write the Zitadel env files from Terraform outputs + actions signing key
 # =============================================================================
 
-phase "6/7" "Writing config/zitadel/{generated,actions,admin-service}.env..."
+phase "5/6" "Writing config/zitadel/{generated,actions,admin-service}.env..."
 
 TF_OUTPUTS=$(tofu -chdir=terraform/stacks/identity output -json)
 extract_identity_outputs
@@ -508,7 +494,7 @@ ok "e2e-sa-key.json written (mode 600)."
 # keeps the old one. `up -d` compares the service's config hash, which includes the
 # env_file contents, and recreates docintel-actions only when actions.env changed
 # (first boot, a new signing key or PAT); --no-deps leaves Zitadel running.
-# The other services are recreated the same way by `up -d` in Phase 7.
+# The other services are recreated the same way by `up -d` in Phase 6.
 # shellcheck disable=SC2086
 docker compose $COMPOSE_FILES up -d --no-deps docintel-actions > /dev/null
 log "Waiting for docintel-actions to come back with signing key..."
@@ -545,10 +531,10 @@ else
 fi
 
 # =============================================================================
-# Phase 7: Start remaining application services
+# Phase 6: Start remaining application services
 # =============================================================================
 
-phase "7/7" "Starting application services..."
+phase "6/6" "Starting application services..."
 # shellcheck disable=SC2086
 docker compose $COMPOSE_FILES up -d
 

@@ -55,7 +55,8 @@ API with a matching size, before its first upload.
 - A tenant has no collection until its first ingestion; rag-service treats that as "no documents".
 - A collection created before this decision by admin-service or rag-service is refused. An
   operator runs `check`, re-creates what it lists, and reprocesses those tenants' documents.
-- The OpenTofu `infra` stack still creates a shared `documents` collection nobody uses and
-  `response_cache`; removing the stack is future work.
+- The OpenTofu `infra` stack, which created a shared `documents` collection nobody used and
+  `response_cache`, was removed after this decision: no collection is created outside the
+  service that owns it.
 - rag-service's `QDRANT_QUANTIZATION` setting is gone: it only ever applied to a collection
   rag-service created.

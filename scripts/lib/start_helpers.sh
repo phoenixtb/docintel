@@ -2,8 +2,7 @@
 # scripts/lib/start_helpers.sh
 # ==============================================================================
 # Bootstrap helpers for start.sh: phase/ERR context, tofu apply with logs,
-# infra volume-fingerprint stale-state recovery, retired-MinIO state cleanup, Qdrant
-# drift pre-check, identity conflict guidance, Phase 6 output validation.
+# identity conflict guidance, Phase 5 output validation.
 #
 # Source from start.sh (or a unit-test harness). Requires PROJECT_DIR.
 # All functions are bash 3.2 compatible (no mapfile, no assoc arrays, no ${var,,}).
@@ -14,17 +13,12 @@ _START_HELPERS_LOADED=1
 
 # shellcheck source=zitadel_env.sh
 source "$(dirname "${BASH_SOURCE[0]}")/zitadel_env.sh"
-# shellcheck source=qdrant.sh
-source "$(dirname "${BASH_SOURCE[0]}")/qdrant.sh"
 
 : "${TOFU_BIN:=tofu}"
 : "${DOCKER_BIN:=docker}"
 : "${CURRENT_PHASE:=pre-flight}"
 : "${LAST_TOFU_LOG:=}"
 
-# Compose volume names are <project>_<vol>. Project defaults to the directory
-# name (typically "docintel"). Honour COMPOSE_PROJECT_NAME when set.
-INFRA_VAR_FILE="../../environments/dev.infra.tfvars"
 IDENTITY_VAR_FILE="../../environments/dev.identity.tfvars"
 
 # ── log helpers (match start.sh style) ────────────────────────────────────────
@@ -65,27 +59,24 @@ on_error() {
         echo ""
         echo "  Next step:"
         case "$CURRENT_PHASE" in
-            1/7)
+            1/6)
                 echo "    Check docker compose logs <failing service>; free disk/RAM."
                 ;;
-            2/7)
-                echo "    Re-run ./scripts/start.sh (infra apply converges); see tofu log."
-                ;;
-            3/7)
+            2/6)
                 echo "    docker compose logs zitadel-api"
                 echo "    Zitadel masterkey must be exactly 32 characters."
                 ;;
-            4/7)
+            3/6)
                 echo "    See tofu log; if conflicts, see printed guidance above."
                 ;;
-            5/7)
+            4/6)
                 echo "    docker compose logs zitadel-api"
                 echo "    Verify the admin PAT at config/zitadel/bootstrap/admin.pat."
                 ;;
-            6/7)
+            5/6)
                 echo "    tofu -chdir=terraform/stacks/identity output"
                 ;;
-            7/7)
+            6/6)
                 echo "    docker compose ps"
                 echo "    docker compose logs <service>"
                 ;;
@@ -170,26 +161,6 @@ _heal_stale_lock() {
     return 0
 }
 
-# The infra stack used to manage MinIO buckets through the aminueza/minio provider.
-# Local state written before that was removed still lists minio_s3_bucket entries,
-# and apply would try to destroy them through a provider that is no longer
-# configured. Forget them once — state-only, no infrastructure is touched.
-# (`removed` blocks do not help: OpenTofu still configures the provider for them.)
-forget_retired_minio_state() {
-    local state="$PROJECT_DIR/terraform/stacks/infra/terraform.tfstate"
-    [ -f "$state" ] || return 0
-    grep -q '"minio_s3_bucket"' "$state" || return 0
-
-    local stack_dir addrs
-    stack_dir=$(_tofu_stack_dir "infra")
-    log "Forgetting retired MinIO bucket entries in infra state..."
-    _tofu -chdir="$stack_dir" init -input=false > /dev/null || return 1
-    addrs=$(_tofu -chdir="$stack_dir" state list | grep '^minio_s3_bucket\.' || true)
-    [ -n "$addrs" ] || return 0
-    # shellcheck disable=SC2086 # one address per word
-    _tofu -chdir="$stack_dir" state rm $addrs > /dev/null
-}
-
 _fail_identity_conflict() {
     echo "" >&2
     echo "  ✗ Zitadel contains resources not tracked in Terraform state" >&2
@@ -246,130 +217,7 @@ run_tofu() {
     return 1
 }
 
-# ── infra volume-fingerprint ──────────────────────────────────────────────────
-
-compose_project_name() {
-    if [ -n "${COMPOSE_PROJECT_NAME:-}" ]; then
-        echo "$COMPOSE_PROJECT_NAME"
-    else
-        basename "$PROJECT_DIR"
-    fi
-}
-
-# Echo CreatedAt, or "missing" if inspect fails.
-volume_created_at() {
-    local vol="$1"
-    local created
-    created=$("$DOCKER_BIN" volume inspect -f '{{.CreatedAt}}' "$vol" 2>/dev/null) || created="missing"
-    if [ -z "$created" ]; then
-        created="missing"
-    fi
-    echo "$created"
-}
-
-volume_fingerprint_path() {
-    echo "$PROJECT_DIR/terraform/stacks/infra/.volume-fingerprint"
-}
-
-write_volume_fingerprint() {
-    local project
-    project=$(compose_project_name)
-    local fp
-    fp=$(volume_fingerprint_path)
-    mkdir -p "$(dirname "$fp")"
-    echo "qdrant-data=$(volume_created_at "${project}_qdrant-data")" > "$fp"
-}
-
-# BEFORE infra apply: if tfstate + fingerprint exist and the Qdrant volume was
-# recreated (or is missing), clear stale infra state (the stack only manages
-# Qdrant collections). If tfstate exists
-# but fingerprint does not (first run after this feature), leave state.
-check_volume_fingerprint() {
-    local state="$PROJECT_DIR/terraform/stacks/infra/terraform.tfstate"
-    local fp
-    fp=$(volume_fingerprint_path)
-    [ -f "$state" ] || return 0
-    [ -f "$fp" ] || return 0
-
-    local project rec_qdrant cur_qdrant
-    project=$(compose_project_name)
-    rec_qdrant=$(grep '^qdrant-data=' "$fp" 2>/dev/null | head -1 | cut -d= -f2- || true)
-    cur_qdrant=$(volume_created_at "${project}_qdrant-data")
-
-    if [ "$cur_qdrant" = "$rec_qdrant" ]; then
-        return 0
-    fi
-
-    log "Qdrant volume was recreated since last apply — clearing stale infra state"
-    rm -f "$state" "${state}.backup" "$fp"
-}
-
-# ── Qdrant drift pre-check ────────────────────────────────────────────────────
-
-read_qdrant_url() {
-    local tfvars="$PROJECT_DIR/terraform/environments/dev.infra.tfvars"
-    local raw
-    raw=$(grep -E '^[[:space:]]*qdrant_url[[:space:]]*=' "$tfvars" 2>/dev/null | head -1 || true)
-    raw=${raw#*=}
-    raw=$(printf '%s' "$raw" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s/^"//;s/"$//')
-    if [ -z "$raw" ]; then
-        echo "http://localhost:6333"
-    else
-        echo "$raw"
-    fi
-}
-
-# If infra state lists qdrant terraform_data resources but the collection
-# 404s, state-rm so apply re-runs the local-exec PUT. Addresses from qdrant.tf:
-#   terraform_data.qdrant_documents       → documents
-#   terraform_data.qdrant_response_cache  → response_cache
-qdrant_drift_precheck() {
-    local state="$PROJECT_DIR/terraform/stacks/infra/terraform.tfstate"
-    [ -f "$state" ] || return 0
-
-    local stack_dir
-    stack_dir=$(_tofu_stack_dir "infra")
-    local state_list
-    state_list=$(_tofu -chdir="$stack_dir" state list 2>/dev/null || true)
-
-    local have_docs=false have_cache=false
-    if printf '%s\n' "$state_list" | grep -qx 'terraform_data.qdrant_documents'; then
-        have_docs=true
-    fi
-    if printf '%s\n' "$state_list" | grep -qx 'terraform_data.qdrant_response_cache'; then
-        have_cache=true
-    fi
-    if [ "$have_docs" = false ] && [ "$have_cache" = false ]; then
-        return 0
-    fi
-
-    local qurl docs_ok=false cache_ok=false
-    qurl=$(read_qdrant_url)
-    if qdrant_curl -sf "$qurl/collections/documents" >/dev/null 2>&1; then
-        docs_ok=true
-    fi
-    if qdrant_curl -sf "$qurl/collections/response_cache" >/dev/null 2>&1; then
-        cache_ok=true
-    fi
-
-    if [ "$docs_ok" = false ] && [ "$cache_ok" = false ]; then
-        if ! curl -sf "$qurl/healthz" >/dev/null 2>&1; then
-            warn "Qdrant not reachable — skipping collection drift pre-check"
-            return 0
-        fi
-    fi
-
-    if [ "$have_docs" = true ] && [ "$docs_ok" = false ]; then
-        warn "Qdrant collection 'documents' missing but present in state — removing terraform_data.qdrant_documents so apply recreates it"
-        _tofu -chdir="$stack_dir" state rm terraform_data.qdrant_documents >/dev/null 2>&1 || true
-    fi
-    if [ "$have_cache" = true ] && [ "$cache_ok" = false ]; then
-        warn "Qdrant collection 'response_cache' missing but present in state — removing terraform_data.qdrant_response_cache so apply recreates it"
-        _tofu -chdir="$stack_dir" state rm terraform_data.qdrant_response_cache >/dev/null 2>&1 || true
-    fi
-}
-
-# ── Phase 6 identity outputs ──────────────────────────────────────────────────
+# ── Phase 5 identity outputs ──────────────────────────────────────────────────
 
 extract_identity_outputs() {
     CLIENT_ID=$(echo "$TF_OUTPUTS" | jq -r '.client_id.value')
@@ -384,7 +232,7 @@ _tf_output_bad() {
 }
 
 # Fails unless every value write_zitadel_env_files writes is present and safe:
-# the Terraform outputs (extract_identity_outputs) and ACTIONS_SIGNING_KEY (Phase 5).
+# the Terraform outputs (extract_identity_outputs) and ACTIONS_SIGNING_KEY (Phase 4).
 validate_identity_outputs() {
     local missing=""
     if _tf_output_bad "$CLIENT_ID"; then
@@ -420,4 +268,4 @@ validate_identity_outputs() {
     fi
 }
 
-# The Phase 6 writer is write_zitadel_env_files (zitadel_env.sh).
+# The Phase 5 writer is write_zitadel_env_files (zitadel_env.sh).

@@ -45,15 +45,6 @@ def test_prometheus_reads_the_key_from_a_secret_file_for_the_qdrant_scrape():
     }
 
 
-def test_every_tofu_call_to_qdrant_passes_the_key_on_stdin():
-    text = (REPO_ROOT / "terraform/stacks/infra/qdrant.tf").read_text()
-    calls = [line for line in text.splitlines() if "curl " in line and not line.lstrip().startswith("#")]
-    assert len(calls) >= 7
-    assert [c for c in calls if 'printf \'header = "api-key: %s"\\n\' "$QDRANT_API_KEY" | curl -sf -K - ' not in c] == []
-    # The key itself is never interpolated into the rendered command.
-    assert "${var.qdrant_api_key}" not in text
-
-
 def test_host_scripts_reach_qdrant_collections_only_through_the_keyed_helper():
     bare = re.compile(r"(?<!qdrant_)curl\b[^\n]*/collections")
     offenders = []

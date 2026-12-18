@@ -89,7 +89,7 @@ reset_zitadel_env_files() {
 
 # write_zitadel_env_files — writes the real values. Reads CLIENT_ID, PROJECT_ID,
 # ACTIONS_VIEWER_PAT, ADMIN_WRITER_PAT (extract_identity_outputs) and
-# ACTIONS_SIGNING_KEY (start.sh Phase 5). The PAT keeps the name both services
+# ACTIONS_SIGNING_KEY (start.sh Phase 4). The PAT keeps the name both services
 # already read, ZITADEL_SERVICE_ACCOUNT_PAT; each container loads exactly one of the
 # two files that define it.
 write_zitadel_env_files() {

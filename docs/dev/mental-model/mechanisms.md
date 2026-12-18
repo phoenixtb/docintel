@@ -248,14 +248,13 @@ config file or a process list:
 | admin-service, document-service | `qdrant.api-key` ← `QDRANT_API_KEY`; blank fails startup | `QdrantProperties.restTemplate()` (an interceptor sets the `api-key` header) |
 | rag-service | `Settings.qdrant_api_key` | `create_qdrant_client` and `open_tenant_store` in `src/stores.py`; the cache components take it as an argument |
 | ingestion-service | `Settings.qdrant_api_key` | `src/stores.py` |
-| `start.sh` (drift pre-check), `backup.sh` | the environment, else `.env` | `qdrant_curl` in `scripts/lib/qdrant.sh`: the header reaches curl as a config on stdin |
-| tofu `infra` stack | `TF_VAR_qdrant_api_key`, exported by `start.sh`; not in state or tfvars | each provisioner's environment, then curl's stdin |
+| `backup.sh` | the environment, else `.env` | `qdrant_curl` in `scripts/lib/qdrant.sh`: the header reaches curl as a config on stdin |
 | Prometheus | compose secret `qdrant_api_key` (from the same variable), mounted at `/run/secrets/` | `authorization.credentials_file` of the `qdrant` scrape job |
 
 The Python services do not refuse to start without the key: their settings default it to none,
 which only works against a Qdrant that has no key. In the compose stack the variable is required.
 
-Zitadel values are not in `.env`: `start.sh` Phase 6 writes them from the identity stack's outputs
+Zitadel values are not in `.env`: `start.sh` Phase 5 writes them from the identity stack's outputs
 into one file per secret holder, because a container that loads a file gets every secret in it.
 
 | File (`config/zitadel/`) | Holds | Loaded by (`env_file`) |
@@ -273,12 +272,12 @@ into one file per secret holder, because a container that loads a file gets ever
 - The PATs also sit in the identity stack's OpenTofu state, and Zitadel writes its IAM_OWNER
   token to `config/zitadel/bootstrap/admin.pat`. OpenTofu creates state with the process umask and
   keeps the mode of an existing file, so every tofu call in `start_helpers.sh` goes through
-  `_tofu` (umask 077), and Phase 4 runs `restrict_secret_files`: every stack's
+  `_tofu` (umask 077), and Phase 3 runs `restrict_secret_files`: every stack's
   `terraform.tfstate*` and `admin.pat` to mode 600. chmod works only for the file's owner; on a
   Linux host `admin.pat` belongs to the uid zitadel-api wrote it as, and a file start.sh's user
   does not own is reported and left as is. `login-client.pat` stays 644: zitadel-login reads it
   through the bind mount as its own uid, which on Linux differs from the writer's.
-- `validate_identity_outputs` (`scripts/lib/start_helpers.sh`) stops Phase 6 before writing when
+- `validate_identity_outputs` (`scripts/lib/start_helpers.sh`) stops Phase 5 before writing when
   a value is missing or holds a character Zitadel does not emit for it (ids numeric or
   `id@project`, PATs base64url, signing key alphanumeric). Compose interpolates `$VAR` and strips
   quotes and comments in `env_file` values, so any other character would reach the container
@@ -292,8 +291,8 @@ into one file per secret holder, because a container that loads a file gets ever
   (`reset_zitadel_env_files`).
 - A container's environment is fixed at creation. `docker compose restart` keeps the old values;
   `up -d` recreates a service whose env-file contents changed, because they are part of the
-  config hash it compares. Phase 6 therefore recreates docintel-actions with `up -d --no-deps`,
-  and Phase 7's `up -d` recreates the rest.
+  config hash it compares. Phase 5 therefore recreates docintel-actions with `up -d --no-deps`,
+  and Phase 6's `up -d` recreates the rest.
 - `tests/scripts/test_compose_env_files.py` pins which service loads which file.
 
 ### Tenancy and internal auth
