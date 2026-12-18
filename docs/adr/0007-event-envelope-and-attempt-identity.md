@@ -76,8 +76,12 @@ A pipeline stream entry was one field, `payload`. After
 - A reprocess requested while the document is PENDING or PROCESSING starts a run as well
   (amended after acceptance; first it queued the current run again, so with another domain
   hint the first result, from the earlier hint, finished the document). `reprocessDocument`
-  drops the attempt id under the row lock and the queueing assigns a new one. The earlier
-  run is not stopped: it ingests to the end and its result is ignored.
+  drops the attempt id under the row lock and the queueing assigns a new one; the hint asked
+  for is stored in the document's metadata, which is what the sweeper queues the run again
+  with. The earlier run is not stopped: it ingests to the end and its result does not change
+  the status. Its chunk and vector writes are not refused, and they use the same ids
+  (ingestion-service keys them and its checkpoint by document, not by attempt), so if it
+  writes last the content is the earlier run's. Keying those by attempt is future work.
 - Within a run nothing changes: a document the sweeper queued again is finished by whichever
   entry reports first, and one failed by the sweeper's limit is still completed by a late
   success of that run.

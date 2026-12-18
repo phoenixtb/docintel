@@ -179,7 +179,7 @@ someone deciding whether to reuse this code:
 - **Browser tokens live in `localStorage`** and the UI sets no Content-Security-Policy.
 - **Pipeline delivery is at least once, not exactly-once.** An event or stream entry can be
   delivered twice. document-service applies an event once and ignores the result of an
-  ingestion from before a finished document was reprocessed or uploaded again, but a document queued twice is ingested twice.
+  ingestion from before a document was reprocessed or a finished one uploaded again, but a document queued twice is ingested twice.
   Entries a consumer cannot process end in a dead-letter stream that nothing replays
   automatically ([ADR-0006](docs/adr/0006-stream-redelivery-and-dead-letter.md),
   [ADR-0007](docs/adr/0007-event-envelope-and-attempt-identity.md)).

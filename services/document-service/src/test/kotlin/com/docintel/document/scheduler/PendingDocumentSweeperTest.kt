@@ -49,11 +49,11 @@ class PendingDocumentSweeperTest {
     }
 
     @Test
-    fun `queues a stuck document again, under its own tenant and with its domain hint`() {
+    fun `queues a stuck document again, under its own tenant and with the hint stored with it`() {
         val doc = stuck(attempts = 1, tenantId = "tenant-b", metadata = mapOf("domain_hint" to "contracts"))
         claimReturns(doc)
         val tenantDuringCall = slot<String>()
-        every { documentService.processDocument(doc.id, capture(tenantDuringCall), "contracts") } answers {
+        every { documentService.processDocument(doc.id, capture(tenantDuringCall), null) } answers {
             assertEquals("tenant-b", TenantContextHolder.getTenantId())
             ProcessingResult(documentId = doc.id, chunkCount = 0, status = ProcessingStatus.PROCESSING)
         }
@@ -70,7 +70,7 @@ class PendingDocumentSweeperTest {
         val retryable = stuck(attempts = 2)
         claimReturns(poison, retryable)
         every { documentService.markDocumentFailed(poison.id, "tenant-a", any(), any()) } returns true
-        every { documentService.processDocument(retryable.id, "tenant-a", "auto") } returns
+        every { documentService.processDocument(retryable.id, "tenant-a", null) } returns
             ProcessingResult(documentId = retryable.id, chunkCount = 0, status = ProcessingStatus.PROCESSING)
 
         sweeper.sweep()
@@ -78,7 +78,7 @@ class PendingDocumentSweeperTest {
         // For the run it claimed, so a run started meanwhile is not failed in its place.
         verify { documentService.markDocumentFailed(poison.id, "tenant-a", "Ingestion did not finish after 3 attempts.", poison.ingestAttemptId) }
         verify(exactly = 0) { documentService.processDocument(poison.id, any(), any()) }
-        verify(exactly = 1) { documentService.processDocument(retryable.id, "tenant-a", "auto") }
+        verify(exactly = 1) { documentService.processDocument(retryable.id, "tenant-a", null) }
     }
 
     @Test
@@ -105,7 +105,7 @@ class PendingDocumentSweeperTest {
 
         sweeper.sweep()
 
-        verify { documentService.processDocument(fine.id, "tenant-a", "auto") }
+        verify { documentService.processDocument(fine.id, "tenant-a", null) }
         assertEquals(TenantContextHolder.NO_REQUEST, TenantContextHolder.get())
     }
 

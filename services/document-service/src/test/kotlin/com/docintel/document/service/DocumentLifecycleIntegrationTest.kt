@@ -232,25 +232,28 @@ class DocumentLifecycleIntegrationTest : BaseIntegrationTest() {
     }
 
     @Test
-    fun `reprocessing a document that was never queued starts it`() {
-        val doc = document(ProcessingStatus.PENDING)
+    fun `reprocessing a document that waits to be queued starts a new run with its attempts reset`() {
+        val earlier = UUID.randomUUID()
+        val doc = documentRepository.saveAndFlush(
+            document(ProcessingStatus.PENDING).apply { ingestAttempts = 2; ingestAttemptId = earlier }
+        )
 
         assertEquals(ProcessingStatus.PROCESSING, documentService.reprocessDocument(doc.id, tenant).status)
 
         val after = reloaded(doc.id)
         assertEquals(1, after.ingestAttempts)
+        assertTrue(after.ingestAttemptId != earlier)
         assertTrue(documentService.markDocumentCompleted(doc.id, tenant, chunkCount = 2, attemptId = after.ingestAttemptId))
     }
 
     @Test
-    fun `the sweeper queueing a reprocessed document again keeps the run the reprocess started`() {
-        val (doc, _) = started()
+    fun `a give-up for the run the sweeper claimed changes nothing once the document was reprocessed`() {
+        val (doc, claimed) = started()
         documentService.reprocessDocument(doc.id, tenant)
-        val current = reloaded(doc.id).ingestAttemptId!!
 
-        assertTrue(documentService.markDocumentProcessing(doc.id, tenant))
+        assertFalse(documentService.markDocumentFailed(doc.id, tenant, "Ingestion did not finish after 3 attempts.", claimed))
 
-        assertEquals(current, reloaded(doc.id).ingestAttemptId)
+        assertEquals(ProcessingStatus.PROCESSING, reloaded(doc.id).status)
     }
 
     @Test

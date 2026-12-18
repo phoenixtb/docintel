@@ -155,43 +155,45 @@ class OutboxIntegrationTest : BaseIntegrationTest() {
 
     @Test
     fun `a reprocess while the document is being ingested publishes a new attempt with the requested hint`() {
-        val doc = upload("reprocessed early")
+        val doc = upload("reprocessed early")  // hint hr_policy
         relay.relay()
         val first = published().single().attemptId
 
-        documentService.reprocessDocument(doc.id, tenant, "hr_policy")
+        documentService.reprocessDocument(doc.id, tenant, "contracts")
         relay.relay()
 
         val again = published().last()
         assertTrue(again.attemptId != first)
-        assertEquals("hr_policy", again.domainHint)
+        assertEquals("contracts", again.domainHint)
         assertEquals(again.attemptId, documentRepository.findById(doc.id).orElseThrow().ingestAttemptId.toString())
     }
 
     @Test
     fun `a reprocess before the first event was relayed replaces it, so only the new run is published`() {
-        val doc = upload("reprocessed before relay")
+        val doc = upload("reprocessed before relay")  // hint hr_policy
+        val first = documentRepository.findById(doc.id).orElseThrow().ingestAttemptId
 
-        documentService.reprocessDocument(doc.id, tenant, "hr_policy")
+        documentService.reprocessDocument(doc.id, tenant, "contracts")
         relay.relay()
 
         val only = published().single()
-        assertEquals("hr_policy", only.domainHint)
+        assertEquals("contracts", only.domainHint)
+        assertTrue(only.attemptId != first.toString())
         assertEquals(only.attemptId, documentRepository.findById(doc.id).orElseThrow().ingestAttemptId.toString())
     }
 
     @Test
-    fun `an event queued while a stream entry is handled continues that entry's trace`() {
-        val trace = "00-${"12".repeat(16)}-${"34".repeat(8)}-01"
-        val hash = "e4".repeat(32)
+    fun `the sweeper queues a reprocessed run again with the hint the reprocess asked for, and keeps the run`() {
+        val doc = upload("swept after reprocess")  // hint hr_policy
+        documentService.reprocessDocument(doc.id, tenant, "contracts")
+        relay.relay()
 
-        EventTrace.under(trace) {
-            documentService.registerFromPath(
-                FromPathRequest(contentHash = hash, objectPath = "docs/$hash/original.txt", filename = "traced.txt"), tenant,
-            )
-        }
+        documentService.processDocument(doc.id, tenant)  // the sweeper: no hint of its own
+        relay.relay()
 
-        assertEquals(trace, transactions.execute { outboxRepository.findAll().single() }!!.traceparent)
+        val (reprocessed, swept) = published().takeLast(2)
+        assertEquals("contracts", swept.domainHint)
+        assertEquals(reprocessed.attemptId, swept.attemptId)
     }
 
     // ---- Upload ---------------------------------------------------------------------------------

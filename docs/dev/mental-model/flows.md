@@ -46,7 +46,7 @@ sequenceDiagram
    PROCESSING to COMPLETED or FAILED, and FAILED to COMPLETED (a document failed by the
    sweeper's attempt limit can still be completed by the ingestion it was waiting for); any
    other current status leaves the row alone, and so does a result whose `attemptId` is not
-   the run the document waits for (it finished or failed and was reprocessed or uploaded again since). ingestion-service reports FAILED once, after its last
+   the run the document waits for (it was reprocessed since, or finished or failed and was uploaded again). ingestion-service reports FAILED once, after its last
    delivery (§3 Messaging).
 8. `PendingDocumentSweeper` (every 5 min) claims PENDING/PROCESSING documents untouched for
    `docintel.ingestion.stale-after` and queues them again (a new outbox row replaces a waiting
@@ -61,7 +61,7 @@ sequenceDiagram
 | other object-store / pipeline error at ingest | not acked, not reported; retried after 120 s, three deliveries; then `FAILED` and `documents.ready.dlq` |
 | ingestion-service stops mid-document | its entries lose their heartbeat and are taken over after 120 s |
 | a failed document is reprocessed while a late delivery of its failed run still ingests | both run; the earlier one's result is ignored, the document finishes with the new run's |
-| a reprocess is requested while the document is PENDING or PROCESSING | a new run starts with the requested hint and the attempts reset; the run in progress ingests to the end and its result is ignored |
+| a reprocess is requested while the document is PENDING or PROCESSING | a new run starts with the requested hint (stored in `metadata.domain_hint`, so a later sweep re-queues with it) and the attempts reset; the run in progress ingests to the end, its result does not change the status, its chunk and vector writes are not refused |
 | the sweeper queues a document again while its entry still waits or runs | both entries are ingested; the first result finishes the document, the second changes nothing |
 | more than 50 000 documents wait for ingestion | Redis drops the oldest `documents.ready` entries; their documents are queued again after the stale window, at the cost of an attempt |
 | `files.available` without `objectPath` | moved to `files.available.dlq`, nothing registered |
@@ -101,7 +101,7 @@ stateDiagram-v2
 
 | File | Role |
 |---|---|
-| `domain/DocumentLifecycle.kt` | the table: `allowedFrom(target)`, `UNFINISHED`, `RESTARTED_BY_UPLOAD`, `REPROCESSABLE` |
+| `domain/DocumentLifecycle.kt` | the table: `allowedFrom(target)`, `UNFINISHED`, `RESTARTED_BY_UPLOAD`, `REPROCESSABLE`, `STARTED_BY_REPROCESS` |
 | `repository/DocumentRepository.kt` | `markProcessing/Completed/Failed` (guarded updates), `findForUpdate` (row lock), `claimStale`, `touchProcessing`, `deleteIfDeleting` |
 | `service/DocumentService.kt` | `register` (upload and re-upload), `reprocessDocument`, `mark*` returning whether the move happened, `markForDeletion`, `deleteAllDocuments` |
 | `entity/Document.kt` | `@Version`, `ingestAttempts`, `Persistable` so a new document always INSERTs |

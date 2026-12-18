@@ -494,4 +494,7 @@ Open decisions:
   - `POST /documents/{id}/reprocess` of a PENDING or PROCESSING document starts a new run
     (new `attemptId`, attempts reset, the requested domain hint). Before, it queued the run in
     progress again, and the first result, from the earlier hint, finished the document.
-    The earlier run is not stopped; its result is ignored. ADR-0007 decision 5 amended.
+    The earlier run is not stopped; its result does not change the status. ADR-0007 decision 5 amended.
+  - The hint of a reprocess is stored in `metadata.domain_hint`; the sweeper passes no hint and
+    `processDocument` reads the stored one after the move. Before, the sweeper used the hint
+    it saw when it claimed the document.

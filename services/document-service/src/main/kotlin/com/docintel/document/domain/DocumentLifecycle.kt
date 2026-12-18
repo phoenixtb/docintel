@@ -55,6 +55,12 @@ object DocumentLifecycle {
     /** Uploading the same content again starts these over; in any other status it is a duplicate. */
     val RESTARTED_BY_UPLOAD: Set<ProcessingStatus> = setOf(FAILED, DELETING)
 
-    /** An explicit reprocess starts these over; it never brings back a document being deleted. */
+    /** An explicit reprocess takes these back to PENDING, as an upload would. */
     val REPROCESSABLE: Set<ProcessingStatus> = setOf(COMPLETED, FAILED)
+
+    /**
+     * An explicit reprocess starts a new run for these: the finished ones and the unfinished
+     * ones, whose run in progress it replaces. It never brings back a document being deleted.
+     */
+    val STARTED_BY_REPROCESS: Set<ProcessingStatus> = REPROCESSABLE + UNFINISHED
 }

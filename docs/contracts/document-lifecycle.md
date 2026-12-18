@@ -46,8 +46,11 @@ Consequences a caller can rely on:
   unchanged (a duplicate).
 - A reprocess of a `DELETING` document changes nothing and answers with its status. Of any
   other document it starts a new run with the domain hint of the request, also while the
-  document is `PENDING` or `PROCESSING`: the run in progress is not stopped, but its result is
-  no longer applied.
+  document is `PENDING` or `PROCESSING`. The run in progress is not stopped: its result no
+  longer changes the status, but it still writes its chunks and vectors under the same ids,
+  so until the new run has finished the stored content may come from either. The hint is kept
+  with the document (`metadata.domain_hint`) and used when the stale-document sweep queues the
+  run again.
 - A document is queued for ingestion at most `docintel.ingestion.max-attempts` times (default 3),
   then `FAILED` with `Ingestion did not finish after N attempts.` A re-upload or reprocess resets the
   count.
@@ -77,7 +80,7 @@ the database constraint that refused the write; a constraint without a mapping i
 |---|---|
 | `documents.version` | optimistic lock; bumped by every status move |
 | `documents.ingest_attempts` | times queued; reset by a re-upload or reprocess |
-| `documents.ingest_attempt_id` | the run the document waits for; new on every start, kept by a re-queue, never reused |
+| `documents.ingest_attempt_id` | the run the document waits for; new on every start, kept by the stale-document sweep's re-queue, never reused |
 | `documents_status_check`, `deletion_tasks_status_check` | status strings limited to the known sets |
 | `idx_documents_unfinished` | partial index on `updated_at` for the stale-document sweep |
 | `deletion_tasks.claimed_until` | lease of the worker that holds the task |
