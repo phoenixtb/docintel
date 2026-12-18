@@ -5,6 +5,7 @@ import com.docintel.admin.domain.CacheStatsScope
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.github.tomakehurst.wiremock.WireMockServer
 import com.github.tomakehurst.wiremock.client.WireMock.aResponse
+import com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor
 import com.github.tomakehurst.wiremock.client.WireMock.equalTo
 import com.github.tomakehurst.wiremock.client.WireMock.equalToJson
 import com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath
@@ -126,6 +127,20 @@ class CacheServiceTest {
                 .withRequestBody(matchingJsonPath("$.filter.must[0].key", equalTo("tenant_id")))
                 .withRequestBody(matchingJsonPath("$.filter.must[0].match.value", equalTo(hostile)))
         )
+    }
+
+    @Test
+    fun `clearing the whole cache deletes its points and leaves the collection to rag-service`() {
+        val deletePath = "/collections/response_cache/points/delete"
+        qdrant.stubFor(post(urlPathEqualTo(deletePath)).willReturn(okJson("""{"result": {"status": "completed"}, "status": "ok"}""")))
+
+        val response = service.clearAllCache()
+
+        assertTrue(response.success)
+        assertEquals(8, response.entriesCleared)
+        // An empty filter matches every point (checked against Qdrant v1.16.3).
+        qdrant.verify(postRequestedFor(urlPathEqualTo(deletePath)).withRequestBody(equalToJson("""{"filter": {}}""")))
+        qdrant.verify(0, anyRequestedFor(urlPathEqualTo("/collections/response_cache")))
     }
 
     private fun countResponse(count: Int) = """{"result": {"count": $count}, "status": "ok", "time": 0.001}"""

@@ -48,7 +48,7 @@ class ProvisioningServiceObjectStoreTest {
         }
     }
 
-    private val service = ProvisioningService(s3, props, QdrantProperties("http://localhost:1", "unused", embeddingDim = 8))
+    private val service = ProvisioningService(s3, props, QdrantProperties("http://localhost:1", "unused"))
 
     @Test
     fun `createTenantBucket creates the tenant bucket`() {
@@ -99,7 +99,7 @@ class ProvisioningServiceObjectStoreTest {
             apiCallTimeout = Duration.ofSeconds(5),
         )
         ObjectStoreConfig().s3Client(unreachable).use { client ->
-            val offline = ProvisioningService(client, unreachable, QdrantProperties("http://localhost:1", "unused", embeddingDim = 8))
+            val offline = ProvisioningService(client, unreachable, QdrantProperties("http://localhost:1", "unused"))
 
             assertDoesNotThrow { offline.createTenantBucket("t-offline") }
         }

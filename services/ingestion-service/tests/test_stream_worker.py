@@ -21,6 +21,7 @@ from docintel_common.messaging import (
     RedisStreamBus,
 )
 from docintel_common.object_store import ObjectNotFoundError, ObjectStoreError
+from docintel_common.vector_store import VectorSchemaMismatchError
 
 from src.stream_worker import _CONSUMER_GROUP, StreamWorker, _handle_message
 
@@ -176,6 +177,30 @@ async def test_missing_source_object_fails_document_and_acks_without_retry(bus, 
     assert payload_arg["chunkCount"] == 0
     assert "missing from object store" in payload_arg["errorMessage"]
     bus.ack.assert_called_once_with(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, "3-1")
+
+
+@pytest.mark.asyncio
+async def test_a_collection_with_another_schema_fails_the_document_at_once_with_the_reason(bus, pool, mock_paths):
+    refusal = VectorSchemaMismatchError("documents_test-tenant", ["sparse vector 'text-sparse' has no IDF modifier"])
+    with (
+        patch("src.stream_worker.ObjectStoreAdapter") as mock_adapter_cls,
+        patch("src.stream_worker.default_object_store"),
+        patch("src.stream_worker.run_ingestion", side_effect=refusal),
+        patch("src.stream_worker.DocumentServiceClient", return_value=MagicMock()),
+    ):
+        mock_adapter_cls.return_value.fetch = AsyncMock(return_value=mock_paths)
+
+        await _handle_message(bus, "3-9", READY_PAYLOAD.copy(), SETTINGS, pool)
+
+    topic_arg, payload_arg = bus.publish.call_args.args
+    assert topic_arg == TOPIC_INGESTION_COMPLETE
+    assert payload_arg["status"] == "FAILED"
+    assert payload_arg["errorMessage"] == (
+        "Vector collection schema mismatch: sparse vector 'text-sparse' has no IDF modifier"
+    )
+    # A redelivery would find the collection unchanged: not retried, not dead-lettered.
+    bus.ack.assert_called_once_with(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, "3-9")
+    bus.dead_letter.assert_not_called()
 
 
 @pytest.mark.asyncio

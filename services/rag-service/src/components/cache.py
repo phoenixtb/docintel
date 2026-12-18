@@ -15,6 +15,7 @@ SemanticCacheChecker enforces that:
 This prevents cross-user cache leakage of sensitive content.
 """
 
+import logging
 import os
 import uuid
 from datetime import UTC, datetime
@@ -23,6 +24,11 @@ from typing import Any
 from docintel_common.security import CLASSIFICATION_ORDER, Classification, UserContext
 from haystack import component
 from qdrant_client import QdrantClient, models
+from qdrant_client.http.exceptions import UnexpectedResponse
+
+from ..config import get_settings
+
+logger = logging.getLogger(__name__)
 
 
 @component
@@ -40,6 +46,7 @@ class SemanticCacheChecker:
         collection: str = "response_cache",
         threshold: float = 0.92,
         qdrant_api_key: str | None = None,
+        embedding_dim: int | None = None,
     ):
         self.qdrant_url = qdrant_url or os.getenv("QDRANT_URL", "http://localhost:6333")
         self.client = QdrantClient(
@@ -47,22 +54,46 @@ class SemanticCacheChecker:
         )
         self.collection = collection
         self.threshold = threshold
+        self.embedding_dim = embedding_dim or get_settings().qdrant_embedding_dim
         self._ensure_collection()
 
     def _ensure_collection(self) -> None:
-        collections = self.client.get_collections().collections
-        if not any(c.name == self.collection for c in collections):
-            self.client.create_collection(
-                collection_name=self.collection,
-                vectors_config=models.VectorParams(
-                    size=768,
-                    distance=models.Distance.COSINE,
-                ),
-            )
-            for field, schema in [
-                ("tenant_id", models.PayloadSchemaType.KEYWORD),
-                ("max_classification_level", models.PayloadSchemaType.INTEGER),
-            ]:
+        """
+        rag-service owns this collection. One built for another embedding size cannot take
+        or answer a query, and holds nothing but cached answers: it is replaced.
+        """
+        indexed: set[str] = set()
+        if self.client.collection_exists(self.collection):
+            info = self.client.get_collection(self.collection)
+            size = getattr(info.config.params.vectors, "size", None)
+            if size == self.embedding_dim:
+                indexed = set((info.payload_schema or {}).keys())
+            else:
+                logger.warning(
+                    "Response cache %s has vector size %s, expected %d: re-creating it",
+                    self.collection,
+                    size,
+                    self.embedding_dim,
+                )
+                self.client.delete_collection(self.collection)
+        if not self.client.collection_exists(self.collection):
+            try:
+                self.client.create_collection(
+                    collection_name=self.collection,
+                    vectors_config=models.VectorParams(
+                        size=self.embedding_dim,
+                        distance=models.Distance.COSINE,
+                    ),
+                )
+            except UnexpectedResponse as e:
+                # Another instance starting at the same time created it.
+                if e.status_code != 409:
+                    raise
+        for field, schema in [
+            ("tenant_id", models.PayloadSchemaType.KEYWORD),
+            ("max_classification_level", models.PayloadSchemaType.INTEGER),
+        ]:
+            if field not in indexed:
                 self.client.create_payload_index(
                     collection_name=self.collection,
                     field_name=field,

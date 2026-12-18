@@ -106,7 +106,6 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
         jdbcTemplate.execute("DELETE FROM admin.tenants")
         jdbcTemplate.execute("DELETE FROM admin.tenant_zitadel_orgs")
 
-        every { provisioningService.createQdrantCollection(any()) } just runs
         every { provisioningService.createTenantBucket(any()) } just runs
         every { provisioningService.deleteQdrantCollection(any()) } just runs
         every { provisioningService.deleteTenantBucket(any()) } just runs
@@ -196,7 +195,7 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
         zitadel.verify(0, postRequestedFor(urlPathEqualTo("/management/v1/granted_projects/_search")))
         zitadel.verify(0, postRequestedFor(urlPathEqualTo("/management/v1/projects/$PROJECT/grants")))
         assertEquals(0, tenantRows("gamma"))
-        verify(exactly = 0) { provisioningService.createQdrantCollection(any()) }
+        verify(exactly = 0) { provisioningService.createTenantBucket(any()) }
         verify(exactly = 0) { modelProfileService.seedTenantProfiles(any()) }
     }
 
@@ -263,7 +262,7 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
 
         assertEquals(0, tenantRows("gamma"))
         zitadel.verify(0, postRequestedFor(urlPathEqualTo("/management/v1/projects/$PROJECT/grants")))
-        verify(exactly = 0) { provisioningService.createQdrantCollection(any()) }
+        verify(exactly = 0) { provisioningService.createTenantBucket(any()) }
     }
 
     @Test

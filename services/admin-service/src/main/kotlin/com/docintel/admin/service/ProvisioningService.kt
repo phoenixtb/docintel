@@ -25,44 +25,15 @@ class ProvisioningService(
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
     private val qdrantUrl = qdrant.url
-    private val embeddingDim = qdrant.embeddingDim
     private val restTemplate = qdrant.restTemplate()
 
     // -------------------------------------------------------------------------
     // Qdrant
     // -------------------------------------------------------------------------
 
-    fun createQdrantCollection(tenantId: String) {
-        val collectionName = "documents_$tenantId"
-        val headers = HttpHeaders().apply { contentType = MediaType.APPLICATION_JSON }
-        val body = """
-            {
-                "vectors": {
-                    "": { "size": $embeddingDim, "distance": "Cosine", "on_disk": true }
-                },
-                "sparse_vectors": {
-                    "sparse": { "index": { "on_disk": true } }
-                },
-                "hnsw_config": { "m": 16, "ef_construct": 100 },
-                "on_disk_payload": true
-            }
-        """.trimIndent()
-        try {
-            restTemplate.put(
-                "$qdrantUrl/collections/$collectionName",
-                HttpEntity(body, headers),
-            )
-            // Create payload index for document_type filtering
-            val indexBody = """{"field_name": "meta.document_type", "field_schema": "keyword"}"""
-            restTemplate.put(
-                "$qdrantUrl/collections/$collectionName/index",
-                HttpEntity(indexBody, headers),
-            )
-            log.info("Created Qdrant collection: {}", collectionName)
-        } catch (e: Exception) {
-            log.warn("Could not create Qdrant collection {} (may already exist): {}", collectionName, e.message)
-        }
-    }
+    // A tenant's collection is created by ingestion-service on the tenant's first ingestion,
+    // with the schema readers and writers agree on (docs/contracts/vector-store.md). This
+    // service only removes it with the tenant.
 
     fun deleteQdrantCollection(tenantId: String) {
         val collectionName = "documents_$tenantId"

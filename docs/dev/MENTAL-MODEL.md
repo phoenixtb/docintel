@@ -105,6 +105,7 @@ later stages react to.** Every hop into an object (upload, ingest, delete) carri
 | admin-service writes to Zitadel with its own account (`IAM_ORG_MANAGER`); docintel-actions keeps the read-only one; each container loads only its env file | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#identity-provider-accounts), §3 Config and secrets |
 | A tenant's org is the one created with the org id admin-service reserved for it; any other org of that name is refused; public org and user sign-up are off | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#tenant-lifecycle-and-user-list), §3 Tenancy and internal auth |
 | Token roles come only from active grants on the DocIntel project; a role change on a deactivated grant is refused, not reactivated | `config/zitadel/actions-v2/main.py` docstring, [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#token-roles), §3 Tenancy and internal auth |
+| A tenant's Qdrant collection has one schema, is created by ingestion-service only, and is checked by every service that opens it; one that differs is refused, never repaired in place | [ADR-0008](../adr/0008-one-vector-schema-one-creator.md), [contracts/vector-store.md](../contracts/vector-store.md), §3 Vector store |
 | A deleted tenant's id is retired, never reused | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#tenant-lifecycle-and-user-list), `V8__retire_deleted_tenant_ids.sql`, §3 Tenancy and internal auth |
 
 Open decisions:
@@ -498,3 +499,16 @@ Open decisions:
   - The hint of a reprocess is stored in `metadata.domain_hint`; the sweeper passes no hint and
     `processDocument` reads the stored one after the move. Before, the sweeper used the hint
     it saw when it claimed the document.
+- **PR #30 — one vector schema, one creator (2026-12-19):**
+  - The tenant collection's schema is a contract and one module (`docintel_common.vector_store`).
+    ingestion-service creates the collection; rag-service only checks it and treats a missing
+    one as "no documents"; admin-service no longer creates one. Before, each of the three
+    created it with its own schema, two of them without the IDF modifier BM25 needs.
+  - A collection that differs is refused: the document ends `FAILED` with the differences,
+    the query fails. New operator command `python -m src.tools.vector_schema check|recreate`.
+  - `response_cache` is created with the configured size (was 768 in code) and replaced when
+    the size differs. `QDRANT_QUANTIZATION` (rag-service) and `qdrant.embedding-dim`
+    (admin-service) are gone. ADR-0008, `docs/contracts/vector-store.md`.
+  - admin-service's "clear all cache" deletes the cache's points; before, it dropped the
+    collection and re-created it 768-d, which switched the cache off until rag-service restarted.
+  - Deleting a document's vectors no longer opens (and so no longer creates) the tenant's collection.

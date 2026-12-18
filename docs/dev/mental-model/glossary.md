@@ -14,6 +14,8 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 | Reclaim | claim a pending entry for another consumer (`XCLAIM`/`XAUTOCLAIM`) so it is processed again |
 | Heartbeat (stream) | `XCLAIM … JUSTID` on the entries a worker is processing: resets their idle time without counting a delivery |
 | Inbox | `stream_inbox`: ids of events whose effect committed (the envelope `id`, or the stream entry id for an entry without one), written in that effect's transaction, so a repeat is skipped |
+| Tenant collection | `documents_{tenant}` in Qdrant: a tenant's chunks as points with a dense (`text-dense`) and a sparse (`text-sparse`) vector |
+| IDF modifier | a Qdrant sparse-vector setting that weights terms by rarity at query time; without it a BM25 query ranks by term frequency |
 | Envelope | the stream fields beside `payload`: `v`, `id`, `occurredAt`, `traceparent` |
 | Attempt / run (ingestion) | one start of a document (upload, re-upload, reprocess) up to its result, identified by `attemptId`; the sweeper's re-queues of an unfinished document belong to it. `ingest_attempts` counts queueings, not runs |
 | Work queue (stream) | a stream with one consumer group whose entries are deleted when acknowledged: `documents.ready` |

@@ -58,6 +58,7 @@ sequenceDiagram
 | Redis down during upload | upload succeeds; the event waits in `document_outbox` and is published when Redis returns |
 | the registering transaction fails after the PUT | the object stays at its content-addressed key; the same upload overwrites it |
 | object missing at ingest | `FAILED` + ack, no retry (`ObjectNotFoundError`) |
+| the tenant's Qdrant collection has another schema | `FAILED` + ack with `Vector collection schema mismatch: …`, no retry, no dead letter; every document of the tenant until an operator re-creates the collection (§9 runbook) |
 | other object-store / pipeline error at ingest | not acked, not reported; retried after 120 s, three deliveries; then `FAILED` and `documents.ready.dlq` |
 | ingestion-service stops mid-document | its entries lose their heartbeat and are taken over after 120 s |
 | a failed document is reprocessed while a late delivery of its failed run still ingests | both run; the earlier one's result is ignored, the document finishes with the new run's |

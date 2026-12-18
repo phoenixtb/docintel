@@ -262,7 +262,6 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
         every { documentServiceClient.deleteAllDocuments(any()) } just runs
         every { ragServiceClient.deleteAllConversations(any()) } just runs
         every { analyticsServiceClient.deleteTenantData(any()) } just runs
-        every { provisioningService.createQdrantCollection(any()) } just runs
         every { provisioningService.createTenantBucket(any()) } just runs
         every { provisioningService.deleteQdrantCollection(any()) } just runs
         every { provisioningService.deleteTenantBucket(any()) } just runs

@@ -315,6 +315,7 @@ Runbook:
 | Task | Procedure |
 |---|---|
 | Wipe all local data | `./scripts/cleanup.sh --data` (also removes a leftover `minio-data` volume) |
+| Documents fail with `Vector collection schema mismatch`, or queries fail with `VectorSchemaMismatchError` | `docker compose exec ingestion-service python -m src.tools.vector_schema check` lists each tenant collection and its differences. `… recreate <tenant> --yes` replaces a listed one by an empty conforming collection: the tenant's vectors are gone, so reprocess its documents (`POST /documents/{id}/reprocess`) afterwards. |
 | Back up the object store | `./scripts/backup.sh` → `backups/<ts>/object-store.tar.gz` |
 | Restore it | stop `object-store`; `docker run --rm -v <volume>:/data -v <dir>:/backup:ro debian:13-slim tar --xattrs --xattrs-include='user.*' -xzf /backup/object-store.tar.gz -C /data`; start it |
 | Rotate object-store keys | change both keys in `.env`; `docker compose up -d` recreates the gateway and every client |

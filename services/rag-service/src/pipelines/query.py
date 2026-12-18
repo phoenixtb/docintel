@@ -234,6 +234,7 @@ class RAGService:
                     qdrant_url=cfg.qdrant_url,
                     threshold=cfg.rag_cache_similarity_threshold,
                     qdrant_api_key=cfg.qdrant_api_key,
+                    embedding_dim=cfg.qdrant_embedding_dim,
                 )
                 self._cache_writer = SemanticCacheWriter(
                     qdrant_url=cfg.qdrant_url, qdrant_api_key=cfg.qdrant_api_key

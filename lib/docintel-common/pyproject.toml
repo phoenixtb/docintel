@@ -40,12 +40,19 @@ db = [
 s3 = [
     "boto3>=1.43.108",
 ]
+# The tenant vector collection's schema (docintel_common.vector_store): needed by the
+# service that creates it (ingestion-service) and the one that checks it (rag-service).
+qdrant = [
+    "qdrant-client>=1.16.0",
+]
 dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.24.0",
     "fakeredis>=2.0.0",
     # Real S3 server for docintel_common.object_store integration tests
     "testcontainers>=4.15.0",
+    # docintel_common.vector_store and its tests against a real Qdrant
+    "qdrant-client>=1.16.0",
     "ruff>=0.8.0",
 ]
 

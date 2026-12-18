@@ -118,6 +118,14 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 | Chat streams an answer with cited sources from the SSE wire format rag-service emits | `tests/chat.spec.ts` "streams an answer with its cited source" |
 | Pages meet WCAG 2.1 AA except colour contrast | `expectNoA11yViolations` in `tests/chat.spec.ts`, `tests/documents.spec.ts` |
 | Tenant retrieval works against a real Qdrant at the configured dimension | `test_components.py::TestSecureRetriever*` |
+| A tenant collection is created with the contract schema, once, and one that differs (no IDF, other names, size or distance) is refused and left alone | docintel-common `tests/test_vector_store_integration.py` (real Qdrant) |
+| ingestion-service ensures the collection before Haystack opens it and fails the document at once when it is refused | `tests/test_stores.py` "test_the_collection_is_ensured_before_haystack_opens_it", "test_a_collection_with_another_schema_is_refused_and_checked_again_next_time"; `test_stream_worker.py` "test_a_collection_with_another_schema_fails_the_document_at_once_with_the_reason" |
+| rag-service creates no tenant collection, finds a tenant's documents on the first query after its first ingestion, and refuses a collection without IDF | `test_components.py::TestTenantCollectionIsOnlyRead` |
+| The response cache has the configured vector size; one of another size is replaced | `test_components.py::TestResponseCacheCollection` |
+| The operator tool re-creates only a non-conforming collection and only with `--yes` | `test_recreating_replaces_a_non_conforming_collection_by_an_empty_conforming_one`, `test_recreating_refuses_a_conforming_or_missing_collection_and_deletes_nothing`; ingestion-service `tests/test_vector_schema_tool.py` |
+| Deleting a document's vectors neither creates a collection nor is refused by one with another schema | ingestion-service `tests/test_stores.py` "test_deleting_a_document_goes_through_the_plain_client_and_never_opens_a_store", "test_deleting_a_document_of_a_tenant_without_a_collection_creates_none" |
+| A collection deleted while rag-service has its store cached means no documents, and the next ingestion is found | `TestTenantCollectionIsOnlyRead::test_a_collection_deleted_after_a_query_means_no_documents_until_it_is_created_again` |
+| Clearing the whole response cache deletes points and leaves the collection | `CacheServiceTest` "clearing the whole cache deletes its points and leaves the collection to rag-service" |
 | Every rag-service module imports (no runtime-evaluated `TYPE_CHECKING` names) | `tests/test_imports.py` |
 | Menus survive ↑/↓/Esc at both ends on bash 3.2 and 5, cancel with q/Esc, restore the terminal; docintel.sh returns to its menu after in-process actions | `tests/scripts/test_menus.py` |
 | "Clear logs" recreates only running app services, with the full compose chain | `test_logs_clear_recreates_only_running_app_services_with_the_full_compose_chain` |

@@ -1,170 +1,108 @@
 """
-Unit tests for src/stores.py.
-
-All tests use unittest.mock — no live Qdrant instance required.
-We patch QdrantDocumentStore and QdrantClient at the module level to verify:
-  1. _ensure_acl_indexes reads payload_schema.keys() (not .values())
-  2. Existing indexes are skipped
-  3. Missing indexes are created
-  4. The store's internal client is reused, not a new QdrantClient instance
+Unit tests for src/stores.py: what the factory asks of the schema module and of Haystack.
+The schema itself is tested against a real Qdrant in docintel-common
+(tests/test_vector_store_integration.py).
 """
 
-from types import SimpleNamespace
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
+from docintel_common.vector_store import VectorSchemaMismatchError
 
-from src.stores import _ACL_INDEXES, _ensure_acl_indexes
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
+from src import stores
+from src.stores import get_document_store
 
 
-def _make_mock_client(existing_field_names: list[str]) -> MagicMock:
-    """
-    Build a mock QdrantClient whose get_collection().payload_schema
-    behaves like a real dict with the given field names as keys.
-    """
-    payload_schema = {name: MagicMock() for name in existing_field_names}
-    collection_info = MagicMock()
-    collection_info.payload_schema = payload_schema
-    mock_client = MagicMock()
-    mock_client.get_collection.return_value = collection_info
-    return mock_client
+def _settings(api_key: str | None = None) -> MagicMock:
+    return MagicMock(qdrant_url="http://qdrant:6333", qdrant_api_key=api_key, llm_embed_dim=8)
 
 
-# ---------------------------------------------------------------------------
-# _ensure_acl_indexes correctness
-# ---------------------------------------------------------------------------
+@pytest.fixture(autouse=True)
+def empty_caches():
+    stores._client_for.cache_clear()
+    with patch.dict(stores._store_cache, {}, clear=True), patch("src.stores.QdrantClient") as client_cls:
+        yield client_cls
+    stores._client_for.cache_clear()
 
 
-def test_uses_payload_schema_keys_not_values() -> None:
-    """
-    get_collection().payload_schema must be read via .keys(), not .values().
-    We verify this by constructing a schema where .keys() and .values() would
-    give different results and checking that the correct field names are found.
-    """
-    # One ACL field already exists
-    existing_field = _ACL_INDEXES[0][0]   # e.g. "meta.classification"
-    mock_client = _make_mock_client([existing_field])
+def test_the_collection_is_ensured_before_haystack_opens_it() -> None:
+    order: list[str] = []
+    with patch("src.stores.ensure_tenant_collection", side_effect=lambda *a: order.append("ensure")) as ensure, \
+         patch("src.stores.QdrantDocumentStore", side_effect=lambda **kw: order.append("store") or MagicMock()) as store:
+        get_document_store("acme", _settings())
 
-    _ensure_acl_indexes(mock_client, "test_collection")
-
-    # Because we use keys(), the existing field must NOT be re-created
-    calls = [c[1]["field_name"] for c in mock_client.create_payload_index.call_args_list]
-    assert existing_field not in calls, (
-        f"Field '{existing_field}' should be skipped — it's already in payload_schema.keys()"
-    )
+    assert order == ["ensure", "store"]
+    assert ensure.call_args.args[1:] == ("acme", 8)
+    kwargs = store.call_args.kwargs
+    assert (kwargs["index"], kwargs["embedding_dim"]) == ("documents_acme", 8)
+    assert (kwargs["use_sparse_embeddings"], kwargs["sparse_idf"], kwargs["recreate_index"]) == (True, True, False)
 
 
-def test_skips_all_fields_when_all_already_indexed() -> None:
-    """When all 7 ACL fields are in payload_schema, create_payload_index is never called."""
-    all_field_names = [field for field, _ in _ACL_INDEXES]
-    mock_client = _make_mock_client(all_field_names)
+def test_a_collection_with_another_schema_is_refused_and_checked_again_next_time() -> None:
+    refusal = VectorSchemaMismatchError("documents_acme", ["sparse vector 'text-sparse' has no IDF modifier"])
+    with patch("src.stores.ensure_tenant_collection", side_effect=refusal) as ensure, \
+         patch("src.stores.QdrantDocumentStore") as store:
+        for _ in range(2):
+            with pytest.raises(VectorSchemaMismatchError):
+                get_document_store("acme", _settings())
 
-    _ensure_acl_indexes(mock_client, "test_collection")
-
-    mock_client.create_payload_index.assert_not_called()
-
-
-def test_creates_all_missing_indexes_when_schema_is_empty() -> None:
-    """When payload_schema is empty, all 7 ACL indexes must be created."""
-    mock_client = _make_mock_client([])  # no existing indexes
-
-    _ensure_acl_indexes(mock_client, "test_collection")
-
-    assert mock_client.create_payload_index.call_count == len(_ACL_INDEXES)
-    created_fields = {c[1]["field_name"] for c in mock_client.create_payload_index.call_args_list}
-    expected_fields = {field for field, _ in _ACL_INDEXES}
-    assert created_fields == expected_fields
+    assert ensure.call_count == 2
+    store.assert_not_called()
 
 
-def test_creates_only_missing_indexes_when_some_exist() -> None:
-    """3 existing, 4 missing → exactly 4 create_payload_index calls."""
-    all_fields = [field for field, _ in _ACL_INDEXES]
-    existing = all_fields[:3]
-    missing = all_fields[3:]
-    mock_client = _make_mock_client(existing)
+def test_a_store_is_built_once_per_tenant() -> None:
+    with patch("src.stores.ensure_tenant_collection") as ensure, patch("src.stores.QdrantDocumentStore") as store:
+        first = get_document_store("acme", _settings())
+        second = get_document_store("acme", _settings())
 
-    _ensure_acl_indexes(mock_client, "test_collection")
-
-    assert mock_client.create_payload_index.call_count == len(missing)
-    created_fields = {c[1]["field_name"] for c in mock_client.create_payload_index.call_args_list}
-    assert created_fields == set(missing)
+    assert first is second
+    assert (ensure.call_count, store.call_count) == (1, 1)
 
 
-# ---------------------------------------------------------------------------
-# Store client reuse (low-15)
-# ---------------------------------------------------------------------------
+def test_one_plain_client_serves_every_tenant(empty_caches: MagicMock) -> None:
+    with patch("src.stores.ensure_tenant_collection"), patch("src.stores.QdrantDocumentStore"):
+        get_document_store("acme", _settings("key"))
+        get_document_store("globex", _settings("key"))
 
-
-def test_get_document_store_uses_store_client_not_new_qdrant_client() -> None:
-    """
-    get_document_store() must NOT instantiate a raw QdrantClient to call
-    _ensure_acl_indexes. Instead it reuses store._client (the internal client
-    QdrantDocumentStore opens; qdrant-haystack 10 renamed the public `client`).
-    """
-    mock_internal_client = _make_mock_client([])  # empty schema → triggers creates
-
-    mock_store = MagicMock()
-    mock_store._client = mock_internal_client
-
-    with patch("src.stores.QdrantDocumentStore", return_value=mock_store) as mock_store_cls, \
-         patch("src.stores.QdrantClient") as mock_qdrant_client_cls, \
-         patch("src.stores._store_cache", {}), \
-         patch("src.stores.get_settings") as mock_settings:
-
-        mock_settings.return_value = MagicMock(
-            qdrant_url="http://qdrant:6333",
-            qdrant_api_key=None,
-        )
-
-        from src.stores import get_document_store
-        get_document_store("test-tenant", mock_settings.return_value)
-
-    # The raw QdrantClient constructor must NOT have been called (no second connection)
-    mock_qdrant_client_cls.assert_not_called()
-    # store.client (the internal one) must have been used for index creation
-    mock_internal_client.get_collection.assert_called_once()
-
-
-# ---------------------------------------------------------------------------
-# Qdrant API key
-# ---------------------------------------------------------------------------
+    empty_caches.assert_called_once_with(url="http://qdrant:6333", api_key="key")
 
 
 def _store_kwargs_for(api_key: str | None) -> dict:
-    """The keyword arguments get_document_store() passes to QdrantDocumentStore."""
-    mock_store = MagicMock()
-    mock_store._client = _make_mock_client([])
-    settings = MagicMock(qdrant_url="http://qdrant:6333", qdrant_api_key=api_key, llm_embed_dim=8)
-
-    with patch("src.stores.QdrantDocumentStore", return_value=mock_store) as store_cls, \
-         patch("src.stores._store_cache", {}):
-        from src.stores import get_document_store
-        get_document_store("key-tenant", settings)
-
+    with patch("src.stores.ensure_tenant_collection"), patch("src.stores.QdrantDocumentStore") as store_cls:
+        get_document_store("key-tenant", _settings(api_key))
     return store_cls.call_args.kwargs
 
 
 def test_document_store_gets_the_api_key_as_a_secret() -> None:
     """QdrantDocumentStore calls api_key.resolve_value(); a plain string would crash it."""
-    api_key = _store_kwargs_for("the-qdrant-key")["api_key"]
-
-    assert api_key.resolve_value() == "the-qdrant-key"
+    assert _store_kwargs_for("the-qdrant-key")["api_key"].resolve_value() == "the-qdrant-key"
 
 
 def test_document_store_gets_no_api_key_when_none_is_configured() -> None:
     assert _store_kwargs_for(None)["api_key"] is None
 
 
-def test_real_document_store_resolves_the_secret_into_its_client_parameters() -> None:
-    """The real store, no network: the key reaches the parameters its QdrantClient is built from."""
-    from haystack.utils import Secret
-    from haystack_integrations.document_stores.qdrant import QdrantDocumentStore
+def test_deleting_a_document_goes_through_the_plain_client_and_never_opens_a_store(empty_caches: MagicMock) -> None:
+    client = empty_caches.return_value
+    client.collection_exists.return_value = True
+    client.count.return_value = MagicMock(count=3)
 
-    store = QdrantDocumentStore(url="http://qdrant:6333", api_key=Secret.from_token("the-qdrant-key"))
+    with patch("src.stores.ensure_tenant_collection") as ensure, patch("src.stores.QdrantDocumentStore") as store:
+        deleted = stores.delete_document_from_store("acme", "doc-1", _settings())
 
-    assert store._prepare_client_params()["api_key"] == "the-qdrant-key"
+    assert deleted == 3
+    assert client.delete.call_args.args[0] == "documents_acme"
+    condition = client.delete.call_args.kwargs["points_selector"].filter.must[0]
+    assert (condition.key, condition.match.value) == ("meta.document_id", "doc-1")
+    ensure.assert_not_called()
+    store.assert_not_called()
+
+
+def test_deleting_a_document_of_a_tenant_without_a_collection_creates_none(empty_caches: MagicMock) -> None:
+    client = empty_caches.return_value
+    client.collection_exists.return_value = False
+
+    assert stores.delete_document_from_store("acme", "doc-1", _settings()) == 0
+
+    client.delete.assert_not_called()
+    client.create_collection.assert_not_called()
