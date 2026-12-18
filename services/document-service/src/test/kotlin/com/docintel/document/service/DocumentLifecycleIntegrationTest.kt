@@ -214,6 +214,46 @@ class DocumentLifecycleIntegrationTest : BaseIntegrationTest() {
     }
 
     @Test
+    fun `reprocessing a document that is still being ingested starts a new run with its attempts reset`() {
+        val (doc, earlier) = started()
+        assertTrue(documentService.markDocumentProcessing(doc.id, tenant), "queued twice already")
+
+        assertEquals(ProcessingStatus.PROCESSING, documentService.reprocessDocument(doc.id, tenant, "hr_policy").status)
+
+        val after = reloaded(doc.id)
+        val current = after.ingestAttemptId!!
+        assertTrue(current != earlier)
+        assertEquals(1, after.ingestAttempts)
+        assertFalse(documentService.markDocumentCompleted(doc.id, tenant, chunkCount = 1, attemptId = earlier))
+        assertFalse(documentService.markDocumentFailed(doc.id, tenant, "the earlier run crashed", attemptId = earlier))
+        assertEquals(ProcessingStatus.PROCESSING, reloaded(doc.id).status)
+        assertTrue(documentService.markDocumentCompleted(doc.id, tenant, chunkCount = 6, attemptId = current))
+        assertEquals(6, reloaded(doc.id).chunkCount)
+    }
+
+    @Test
+    fun `reprocessing a document that was never queued starts it`() {
+        val doc = document(ProcessingStatus.PENDING)
+
+        assertEquals(ProcessingStatus.PROCESSING, documentService.reprocessDocument(doc.id, tenant).status)
+
+        val after = reloaded(doc.id)
+        assertEquals(1, after.ingestAttempts)
+        assertTrue(documentService.markDocumentCompleted(doc.id, tenant, chunkCount = 2, attemptId = after.ingestAttemptId))
+    }
+
+    @Test
+    fun `the sweeper queueing a reprocessed document again keeps the run the reprocess started`() {
+        val (doc, _) = started()
+        documentService.reprocessDocument(doc.id, tenant)
+        val current = reloaded(doc.id).ingestAttemptId!!
+
+        assertTrue(documentService.markDocumentProcessing(doc.id, tenant))
+
+        assertEquals(current, reloaded(doc.id).ingestAttemptId)
+    }
+
+    @Test
     fun `a failure naming the current run is applied`() {
         val (doc, attempt) = started()
 

@@ -305,18 +305,22 @@ class DocumentService(
     }!!
 
     /**
-     * Ingest a finished or failed document again, on request. Under the row lock it goes back
-     * to PENDING with its attempts reset, then it is queued like an upload. A document that is
-     * unfinished is simply queued again; one being deleted is left alone.
+     * Ingest a document again, on request: a new run, whatever the document was doing. Under
+     * the row lock its attempts are reset and the attempt id of the run it had is dropped, so
+     * the queueing that follows gives it a new one and the earlier run's result no longer
+     * applies (it may have been started with another domain hint). A finished or failed
+     * document goes through PENDING, as after an upload; an unfinished one stays where it is.
+     * One being deleted is left alone.
      */
     fun reprocessDocument(documentId: UUID, tenantId: String, domainHint: String = "auto"): ProcessingResult =
         transactions.execute {
             val doc = documentRepository.findForUpdate(documentId, tenantId)
                 ?: throw IllegalArgumentException("Document not found: $documentId")
-            if (doc.status in DocumentLifecycle.REPROCESSABLE) {
-                doc.status = ProcessingStatus.PENDING
+            if (doc.status in DocumentLifecycle.REPROCESSABLE || doc.status in DocumentLifecycle.UNFINISHED) {
+                if (doc.status in DocumentLifecycle.REPROCESSABLE) doc.status = ProcessingStatus.PENDING
                 doc.errorMessage = null
                 doc.ingestAttempts = 0
+                doc.ingestAttemptId = null
                 doc.updatedAt = clock.instant()
                 documentRepository.save(doc)
             }
@@ -332,7 +336,8 @@ class DocumentService(
     /**
      * PENDING or PROCESSING → PROCESSING: queued for ingestion, one more queueing counted.
      * From PENDING a run starts under a new attempt id and results of earlier runs no longer
-     * apply; a document already PROCESSING keeps its id (`documents.ingest_attempt_id`).
+     * apply; a document already PROCESSING keeps its id (`documents.ingest_attempt_id`) unless
+     * [reprocessDocument] dropped it.
      */
     @Transactional
     fun markDocumentProcessing(documentId: UUID, tenantId: String): Boolean {

@@ -15,7 +15,7 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 | Heartbeat (stream) | `XCLAIM … JUSTID` on the entries a worker is processing: resets their idle time without counting a delivery |
 | Inbox | `stream_inbox`: ids of events whose effect committed (the envelope `id`, or the stream entry id for an entry without one), written in that effect's transaction, so a repeat is skipped |
 | Envelope | the stream fields beside `payload`: `v`, `id`, `occurredAt`, `traceparent` |
-| Attempt / run (ingestion) | one start of a document (upload, re-upload, reprocess of a finished one) up to its result, identified by `attemptId`; re-queues of an unfinished document belong to it. `ingest_attempts` counts queueings, not runs |
+| Attempt / run (ingestion) | one start of a document (upload, re-upload, reprocess) up to its result, identified by `attemptId`; the sweeper's re-queues of an unfinished document belong to it. `ingest_attempts` counts queueings, not runs |
 | Work queue (stream) | a stream with one consumer group whose entries are deleted when acknowledged: `documents.ready` |
 | `traceparent` | W3C trace context `00-<trace id>-<span id>-<flags>`; here carried from event to event by hand, no spans are exported |
 | Dead-letter stream | `<stream>.dlq`: where an entry goes that is unreadable or exceeded its delivery limit; read by operators only |

@@ -154,6 +154,33 @@ class OutboxIntegrationTest : BaseIntegrationTest() {
     }
 
     @Test
+    fun `a reprocess while the document is being ingested publishes a new attempt with the requested hint`() {
+        val doc = upload("reprocessed early")
+        relay.relay()
+        val first = published().single().attemptId
+
+        documentService.reprocessDocument(doc.id, tenant, "hr_policy")
+        relay.relay()
+
+        val again = published().last()
+        assertTrue(again.attemptId != first)
+        assertEquals("hr_policy", again.domainHint)
+        assertEquals(again.attemptId, documentRepository.findById(doc.id).orElseThrow().ingestAttemptId.toString())
+    }
+
+    @Test
+    fun `a reprocess before the first event was relayed replaces it, so only the new run is published`() {
+        val doc = upload("reprocessed before relay")
+
+        documentService.reprocessDocument(doc.id, tenant, "hr_policy")
+        relay.relay()
+
+        val only = published().single()
+        assertEquals("hr_policy", only.domainHint)
+        assertEquals(only.attemptId, documentRepository.findById(doc.id).orElseThrow().ingestAttemptId.toString())
+    }
+
+    @Test
     fun `an event queued while a stream entry is handled continues that entry's trace`() {
         val trace = "00-${"12".repeat(16)}-${"34".repeat(8)}-01"
         val hash = "e4".repeat(32)

@@ -82,7 +82,7 @@ Proved by:
 | `filename` | string | yes | original name; its suffix selects the parser |
 | `domainHint` | string | no (`auto`) | routing hint |
 | `metadata` | object | no (`{}`) | copied from the document |
-| `attemptId` | UUID string | no | the ingestion run this event belongs to: new when the document is started (upload, upload over a failed or deleting document, reprocess of a completed or failed one), the same when an unfinished document is queued again (stale-document sweep, reprocess while unfinished). The consumer returns it in `ingestion.complete` |
+| `attemptId` | UUID string | no | the ingestion run this event belongs to: new when the document is started (upload, upload over a failed or deleting document, reprocess), the same when the stale-document sweep queues an unfinished document again. The consumer returns it in `ingestion.complete` |
 
 Delivery: at least once. The event is stored with the status change and published by a relay
 ([ADR-0005](../adr/0005-document-outbox-polling-relay.md)); the same event can arrive twice, and
@@ -130,13 +130,14 @@ below. Proved by:
 | `attemptId` | UUID string | no | `attemptId` of the `documents.ready` event this answers; left out if that event had none |
 
 document-service applies a result that names an attempt only while the document waits for that
-run: once a finished document is reprocessed or uploaded again, the earlier run's result changes nothing, whatever its
+run: once a document is reprocessed, or a finished one uploaded again, the earlier run's result changes nothing, whatever its
 status. Results of two queueings of one run both name it, and either applies. A result without
 `attemptId` is judged by the document's status alone
 ([document lifecycle](document-lifecycle.md)). In every case the entry is acknowledged.
 Proved by `DocumentLifecycleIntegrationTest` "a run queued again keeps its attempt, so the
 result of either queueing completes the document", "reprocessing starts a new run and the
-result of the earlier one changes nothing, whatever it says", "a failure naming the current run
+result of the earlier one changes nothing, whatever it says", "reprocessing a document that is
+still being ingested starts a new run with its attempts reset", "a failure naming the current run
 is applied", "a document the sweeper gave up on is still completed by the run it was waiting
 for", "a result without an attempt is judged by the status alone"; `StreamConsumerTest`
 "IngestionCompleteConsumer passes the attempt the result names".

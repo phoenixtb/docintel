@@ -101,7 +101,7 @@ later stages react to.** Every hop into an object (upload, ingest, delete) carri
 | Document status changes only through the lifecycle table, in the update's `WHERE`; schedulers claim rows with `SKIP LOCKED` and a lease instead of a lock library | [contracts/document-lifecycle.md](../contracts/document-lifecycle.md), §4 Document status, §3 Scheduling |
 | Events leave document-service through an outbox table and a polling relay with an after-commit wake-up; at least once, no dead letter | [ADR-0005](../adr/0005-document-outbox-polling-relay.md), §3 Outbox |
 | Unacknowledged stream entries are redelivered a bounded number of times, then moved to a dead-letter stream per stream (document-service: 5, with an inbox so an entry's effect happens once; ingestion-service: 3, reading only what it has slots for, heartbeat conditional on ownership, FAILED reported once) | [ADR-0006](../adr/0006-stream-redelivery-and-dead-letter.md), §3 Messaging |
-| Every pipeline event has an envelope beside its payload (version, event id, time, `traceparent`); an ingestion result names the run it answers (new when a document is started or a finished one restarted, kept when an unfinished one is queued again) and applies to that run only; `documents.ready` is a work queue whose entries are deleted when acknowledged | [ADR-0007](../adr/0007-event-envelope-and-attempt-identity.md), [contracts/events.md](../contracts/events.md#envelope), §3 Messaging |
+| Every pipeline event has an envelope beside its payload (version, event id, time, `traceparent`); an ingestion result names the run it answers (new when a document is started, restarted or reprocessed, kept when the sweeper queues an unfinished one again) and applies to that run only; `documents.ready` is a work queue whose entries are deleted when acknowledged | [ADR-0007](../adr/0007-event-envelope-and-attempt-identity.md), [contracts/events.md](../contracts/events.md#envelope), §3 Messaging |
 | admin-service writes to Zitadel with its own account (`IAM_ORG_MANAGER`); docintel-actions keeps the read-only one; each container loads only its env file | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#identity-provider-accounts), §3 Config and secrets |
 | A tenant's org is the one created with the org id admin-service reserved for it; any other org of that name is refused; public org and user sign-up are off | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#tenant-lifecycle-and-user-list), §3 Tenancy and internal auth |
 | Token roles come only from active grants on the DocIntel project; a role change on a deactivated grant is refused, not reactivated | `config/zitadel/actions-v2/main.py` docstring, [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#token-roles), §3 Tenancy and internal auth |
@@ -487,3 +487,11 @@ Open decisions:
     and in ingestion-service's processing line.
   - New: Flyway V11 (`documents.ingest_attempt_id`, `document_outbox.traceparent`),
     `messaging.streams.documents-ready-max-length`, alert `RedisMemoryHigh`, ADR-0007.
+- **PR #28 — CI resolves Kotlin dependencies from a cache (2026-12-18):** `actions/setup-java`
+  caches the Gradle home per service; the only step that needs Maven Central (`Resolve
+  dependencies`) is retried, a compile or test failure never is.
+- **PR #29 — a reprocess always starts a new run (2026-12-19):**
+  - `POST /documents/{id}/reprocess` of a PENDING or PROCESSING document starts a new run
+    (new `attemptId`, attempts reset, the requested domain hint). Before, it queued the run in
+    progress again, and the first result, from the earlier hint, finished the document.
+    The earlier run is not stopped; its result is ignored. ADR-0007 decision 5 amended.

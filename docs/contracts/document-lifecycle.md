@@ -22,7 +22,7 @@ A move not listed does not happen: the writer changes nothing and no event is se
 
 | To | From | Caused by |
 |---|---|---|
-| `PROCESSING` | `PENDING`, `PROCESSING` | upload queued; stale document queued again |
+| `PROCESSING` | `PENDING`, `PROCESSING` | upload queued; stale document queued again; `POST /documents/{id}/reprocess` of an unfinished document |
 | `COMPLETED` | `PROCESSING`, `FAILED` | `ingestion.complete` with status `COMPLETED` for the run the document waits for; from `FAILED` when that run succeeds after a failure was reported |
 | `FAILED` | `PENDING`, `PROCESSING` | `ingestion.complete` with status `FAILED` for the run the document waits for; queueing failed; attempts used up |
 | `PENDING` | `FAILED`, `DELETING` | the same content uploaded again |
@@ -35,18 +35,19 @@ Consequences a caller can rely on:
   afterwards, whatever ingestion was doing.
 - A completion is final for that ingestion: a failure report that arrives after it changes
   nothing. A failure is not: `FAILED` becomes `COMPLETED` if the ingestion succeeds on a retry.
-- Every start of a document (upload, upload over a failed or deleting one, reprocess of a
-  completed or failed one) is a run with its own id (`attemptId` in
-  [`documents.ready`](events.md)). Once a document is started again, the result of an earlier
-  run changes nothing, whatever it says. An unfinished document queued again, by the
-  stale-document sweep or by a reprocess, stays in the same run: the first result finishes it. A result that names no attempt is judged
-  by status alone.
+- Every start of a document (upload, upload over a failed or deleting one, reprocess) is a run
+  with its own id (`attemptId` in [`documents.ready`](events.md)). Once a document is started
+  again, the result of an earlier run changes nothing, whatever it says. An unfinished document
+  queued again by the stale-document sweep stays in the same run: the first result finishes it.
+  A result that names no attempt is judged by status alone.
 - Uploading the same content again while it is `DELETING` cancels the deletion; the document keeps
   its id and is ingested again.
 - Uploading content whose document is `PENDING`, `PROCESSING` or `COMPLETED` returns that document
   unchanged (a duplicate).
-- A reprocess of a `DELETING` document changes nothing and answers with its status; of an
-  unfinished one it queues it again.
+- A reprocess of a `DELETING` document changes nothing and answers with its status. Of any
+  other document it starts a new run with the domain hint of the request, also while the
+  document is `PENDING` or `PROCESSING`: the run in progress is not stopped, but its result is
+  no longer applied.
 - A document is queued for ingestion at most `docintel.ingestion.max-attempts` times (default 3),
   then `FAILED` with `Ingestion did not finish after N attempts.` A re-upload or reprocess resets the
   count.

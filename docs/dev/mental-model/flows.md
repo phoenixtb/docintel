@@ -61,7 +61,7 @@ sequenceDiagram
 | other object-store / pipeline error at ingest | not acked, not reported; retried after 120 s, three deliveries; then `FAILED` and `documents.ready.dlq` |
 | ingestion-service stops mid-document | its entries lose their heartbeat and are taken over after 120 s |
 | a failed document is reprocessed while a late delivery of its failed run still ingests | both run; the earlier one's result is ignored, the document finishes with the new run's |
-| a reprocess is requested while the document is PENDING or PROCESSING | the current run is queued again; the first result finishes the document |
+| a reprocess is requested while the document is PENDING or PROCESSING | a new run starts with the requested hint and the attempts reset; the run in progress ingests to the end and its result is ignored |
 | the sweeper queues a document again while its entry still waits or runs | both entries are ingested; the first result finishes the document, the second changes nothing |
 | more than 50 000 documents wait for ingestion | Redis drops the oldest `documents.ready` entries; their documents are queued again after the stale window, at the cost of an attempt |
 | `files.available` without `objectPath` | moved to `files.available.dlq`, nothing registered |
@@ -84,7 +84,7 @@ Contract: [contracts/document-lifecycle.md](../../contracts/document-lifecycle.m
 stateDiagram-v2
   [*] --> PENDING: upload / files.available
   PENDING --> PROCESSING: queued
-  PROCESSING --> PROCESSING: queued again (sweeper)
+  PROCESSING --> PROCESSING: queued again (sweeper) / reprocess (new run)
   PROCESSING --> COMPLETED: ingestion.complete
   PROCESSING --> FAILED: ingestion.complete / attempts used up
   FAILED --> COMPLETED: a retry succeeded
