@@ -27,7 +27,7 @@ from haystack_integrations.components.retrievers.qdrant import (
 from qdrant_client import models
 
 from ..config import Settings, get_settings
-from ..stores import create_document_store
+from ..stores import open_tenant_store
 
 # LRU cache with a 100-tenant cap to prevent unbounded memory growth.
 _retriever_cache: "LRUCache[str, tuple[QdrantHybridRetriever, QdrantEmbeddingRetriever]]" = (
@@ -40,15 +40,17 @@ def _get_tenant_retrievers(
     tenant_id: str,
     settings: Settings,
     top_k: int,
-) -> tuple[QdrantHybridRetriever, QdrantEmbeddingRetriever]:
-    """Return cached retrievers for a tenant's collection, creating them on first access."""
+) -> tuple[QdrantHybridRetriever, QdrantEmbeddingRetriever] | None:
+    """
+    Cached retrievers for a tenant's collection, built on first access. None while the tenant
+    has no collection: that is not cached, so the first query after its first ingestion sees it.
+    """
     cache_key = f"{tenant_id}:{top_k}"
     with _cache_lock:
         if cache_key not in _retriever_cache:
-            store = create_document_store(
-                settings,
-                collection=f"documents_{tenant_id}",
-            )
+            store = open_tenant_store(tenant_id, settings)
+            if store is None:
+                return None
             _retriever_cache[cache_key] = (
                 QdrantHybridRetriever(document_store=store, top_k=top_k),
                 QdrantEmbeddingRetriever(document_store=store, top_k=top_k),
@@ -135,13 +137,14 @@ class SecureRetriever:
         domain_filter: dict[str, Any] | None = None,
         query_sparse_embedding: SparseEmbedding | None = None,
     ) -> dict[str, Any]:
-        hybrid_retriever, dense_retriever = _get_tenant_retrievers(
-            tenant_id, self._settings, self._top_k
-        )
-        acl_filter = self._build_acl_filter(user_roles, user_id, domain_filter)
-
         sparse = query_sparse_embedding if self._use_hybrid else None
         use_hybrid = sparse is not None
+        retrievers = _get_tenant_retrievers(tenant_id, self._settings, self._top_k)
+        if retrievers is None:
+            # No collection: nothing was ingested for this tenant yet.
+            return {"documents": [], "retrieval_mode": "hybrid" if use_hybrid else "dense"}
+        hybrid_retriever, dense_retriever = retrievers
+        acl_filter = self._build_acl_filter(user_roles, user_id, domain_filter)
         if sparse is not None:
             result = hybrid_retriever.run(
                 query_embedding=query_embedding,

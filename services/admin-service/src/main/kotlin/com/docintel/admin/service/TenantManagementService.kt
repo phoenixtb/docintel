@@ -50,7 +50,8 @@ class TenantManagementService(
      *    the id of a deleted tenant (409 TENANT_ID_RETIRED) before any remote call;
      * 3. make sure Zitadel has that organisation, active and granted the DocIntel project;
      * 4. in one transaction, insert the tenant row and seed its model profiles;
-     * 5. create the Qdrant collection and object-store bucket (both best-effort).
+     * 5. create the object-store bucket (best-effort). The Qdrant collection is created by
+     *    ingestion-service on the first ingestion.
      * A failure in step 3 leaves no tenant row, and a retry reuses the reserved id, so it
      * finds the organisation it created and completes the missing grant. An organisation of
      * the tenant's name that admin-service did not create is a 409 (TENANT_ORG_CONFLICT).
@@ -80,7 +81,6 @@ class TenantManagementService(
             // Seed model profiles from platform defaults so the tenant starts with values populated
             modelProfileService.seedTenantProfiles(req.id)
         }
-        provisioningService.createQdrantCollection(req.id)
         provisioningService.createTenantBucket(req.id)
         log.info("Created tenant ${req.id}")
         return TenantSummary(

@@ -361,9 +361,8 @@ def _ensure_qdrant_ready(settings: Settings) -> None:
     """
     Verify Qdrant is reachable at startup.
 
-    Collections are now per-tenant (documents_{tenant_id}) and created lazily
-    on first index for each tenant, or eagerly by admin-service on tenant creation.
-    No single shared collection is created here.
+    Collections are per tenant (documents_{tenant_id}) and created by ingestion-service on
+    a tenant's first ingestion; rag-service creates none (docs/contracts/vector-store.md).
     """
     client = create_qdrant_client(settings)
     try:

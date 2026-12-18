@@ -331,6 +331,109 @@ class TestSecureRetrieverFiltering:
 # ---------------------------------------------------------------------------
 
 @pytest.mark.integration
+class TestTenantCollectionIsOnlyRead:
+    """rag-service never creates a tenant collection and refuses one with another schema."""
+
+    @staticmethod
+    def _tenant() -> str:
+        import uuid
+
+        return f"t{uuid.uuid4().hex[:12]}"
+
+    def test_a_tenant_without_a_collection_has_no_documents_and_gets_no_collection(self, qdrant_settings):
+        from src.components.retrieval import SecureRetriever
+        from src.stores import create_qdrant_client
+
+        tenant = self._tenant()
+
+        result = SecureRetriever(settings=qdrant_settings).run(
+            query_embedding=[0.1] * qdrant_settings.qdrant_embedding_dim, tenant_id=tenant
+        )
+
+        assert result["documents"] == []
+        assert not create_qdrant_client(qdrant_settings).collection_exists(f"documents_{tenant}")
+
+    def test_the_first_query_after_the_first_ingestion_finds_the_document(self, qdrant_settings):
+        from docintel_common.vector_store import ensure_tenant_collection
+        from haystack import Document
+
+        from src.components.retrieval import SecureRetriever
+        from src.stores import create_qdrant_client, open_tenant_store
+
+        tenant = self._tenant()
+        dim = qdrant_settings.qdrant_embedding_dim
+        retriever = SecureRetriever(settings=qdrant_settings)
+        assert retriever.run(query_embedding=[0.1] * dim, tenant_id=tenant)["documents"] == []
+
+        # What ingestion-service does on a tenant's first document.
+        ensure_tenant_collection(create_qdrant_client(qdrant_settings), tenant, dim)
+        open_tenant_store(tenant, qdrant_settings).write_documents(
+            [Document(content="leave policy", embedding=[0.1] * dim, meta={"document_id": "d1"})]
+        )
+
+        found = retriever.run(query_embedding=[0.1] * dim, tenant_id=tenant)["documents"]
+
+        assert [d.content for d in found] == ["leave policy"]
+
+    def test_a_collection_without_the_idf_modifier_is_refused(self, qdrant_settings):
+        from docintel_common.vector_store import VectorSchemaMismatchError
+        from qdrant_client import models
+
+        from src.components.retrieval import SecureRetriever
+        from src.stores import create_qdrant_client
+
+        tenant = self._tenant()
+        dim = qdrant_settings.qdrant_embedding_dim
+        # What rag-service itself used to create on a tenant's first query.
+        create_qdrant_client(qdrant_settings).create_collection(
+            f"documents_{tenant}",
+            vectors_config={"text-dense": models.VectorParams(size=dim, distance=models.Distance.COSINE)},
+            sparse_vectors_config={"text-sparse": models.SparseVectorParams()},
+        )
+
+        with pytest.raises(VectorSchemaMismatchError, match="IDF"):
+            SecureRetriever(settings=qdrant_settings).run(query_embedding=[0.1] * dim, tenant_id=tenant)
+
+
+@pytest.mark.integration
+class TestResponseCacheCollection:
+    """The response cache has the configured vector size; one of another size is replaced."""
+
+    def test_the_cache_is_created_with_the_configured_size(self, qdrant_settings):
+        from src.components.cache import SemanticCacheChecker
+
+        checker = SemanticCacheChecker(
+            qdrant_url=qdrant_settings.qdrant_url, collection="cache_size_new",
+            qdrant_api_key=qdrant_settings.qdrant_api_key, embedding_dim=16,
+        )
+
+        assert checker.client.get_collection("cache_size_new").config.params.vectors.size == 16
+
+    def test_a_cache_of_another_size_is_replaced_and_one_of_the_right_size_is_kept(self, qdrant_settings):
+        from qdrant_client import models
+
+        from src.components.cache import SemanticCacheChecker
+        from src.stores import create_qdrant_client
+
+        client = create_qdrant_client(qdrant_settings)
+        client.create_collection(
+            "cache_size_old", vectors_config=models.VectorParams(size=8, distance=models.Distance.COSINE)
+        )
+        client.upsert("cache_size_old", [models.PointStruct(id=1, vector=[0.1] * 8, payload={})], wait=True)
+        url, key = qdrant_settings.qdrant_url, qdrant_settings.qdrant_api_key
+
+        SemanticCacheChecker(qdrant_url=url, collection="cache_size_old", qdrant_api_key=key, embedding_dim=16)
+
+        assert client.get_collection("cache_size_old").config.params.vectors.size == 16
+        assert client.count("cache_size_old", exact=True).count == 0
+
+        client.upsert("cache_size_old", [models.PointStruct(id=1, vector=[0.1] * 16, payload={})], wait=True)
+        SemanticCacheChecker(qdrant_url=url, collection="cache_size_old", qdrant_api_key=key, embedding_dim=16)
+
+        assert client.count("cache_size_old", exact=True).count == 1
+
+
+@pytest.mark.integration
 class TestQdrantApiKey:
     """Every Qdrant client rag-service builds sends the API key (the test Qdrant requires one)."""
 
@@ -349,9 +452,15 @@ class TestQdrantApiKey:
         assert create_qdrant_client(qdrant_settings).get_collections() is not None
 
     def test_document_store_sends_the_key(self, qdrant_settings):
-        from src.stores import create_document_store
+        from docintel_common.vector_store import ensure_tenant_collection
 
-        store = create_document_store(qdrant_settings, collection="documents_api_key_check")
+        from src.stores import create_qdrant_client, open_tenant_store
+
+        ensure_tenant_collection(
+            create_qdrant_client(qdrant_settings), "api_key_check", qdrant_settings.qdrant_embedding_dim
+        )
+
+        store = open_tenant_store("api_key_check", qdrant_settings)
 
         assert store.count_documents() == 0
 

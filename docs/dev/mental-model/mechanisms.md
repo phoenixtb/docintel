@@ -29,6 +29,31 @@ Errors are typed at the edge:
 
 Timeouts: connect 5 s, socket/read 60 s; a Kotlin call is capped at 5 min including retries in document-service (uploads) and 30 s in admin-service.
 
+### Vector store
+
+A tenant's chunks are one Qdrant collection, `documents_{tenant}`, written by
+ingestion-service and queried by rag-service. Qdrant accepts a sparse query against a
+collection created without the IDF modifier and ranks by term frequency: nothing fails,
+retrieval gets worse. So one service creates the collection and every opener checks it
+([ADR-0008](../../adr/0008-one-vector-schema-one-creator.md),
+[contract](../../contracts/vector-store.md)).
+
+| Step | Who | What happens |
+|---|---|---|
+| tenant created | admin-service | nothing in Qdrant |
+| first ingestion | ingestion-service `get_document_store` | `ensure_tenant_collection`: create with the contract schema, or check; add missing payload indexes; then open the Haystack store |
+| query | rag-service `open_tenant_store` | `verify_tenant_collection`: missing → no documents, nothing created; conforming → Haystack store, cached per tenant |
+| collection differs | either | `VectorSchemaMismatchError` listing every difference; ingestion fails the document `FAILED` at once, rag-service fails the query |
+| tenant deleted | admin-service, ingestion-service | collection deleted |
+
+| File | Role |
+|---|---|
+| `lib/docintel-common/docintel_common/vector_store.py` | the schema, `ensure_`/`verify_tenant_collection`, `schema_problems`, `recreate_tenant_collection` |
+| `services/ingestion-service/src/stores.py` | the only caller of `ensure_tenant_collection`; one plain client per process |
+| `services/ingestion-service/src/tools/vector_schema.py` | operator command: `check`, `recreate <tenant> --yes` |
+| `services/rag-service/src/stores.py` | `open_tenant_store` (verify, then open), `create_qdrant_client` |
+| `services/rag-service/src/components/cache.py` | `response_cache`, rag-service's own: created at startup with the configured size, replaced if the size differs |
+
 ### Outbox
 
 A state change other services must hear about and its event are one database transaction;
@@ -219,7 +244,7 @@ config file or a process list:
 | Caller | Gets the key from | Sends it through |
 |---|---|---|
 | admin-service, document-service | `qdrant.api-key` ← `QDRANT_API_KEY`; blank fails startup | `QdrantProperties.restTemplate()` (an interceptor sets the `api-key` header) |
-| rag-service | `Settings.qdrant_api_key` | `create_qdrant_client` and `create_document_store` in `src/stores.py`; the cache components take it as an argument |
+| rag-service | `Settings.qdrant_api_key` | `create_qdrant_client` and `open_tenant_store` in `src/stores.py`; the cache components take it as an argument |
 | ingestion-service | `Settings.qdrant_api_key` | `src/stores.py` |
 | `start.sh` (drift pre-check), `backup.sh` | the environment, else `.env` | `qdrant_curl` in `scripts/lib/qdrant.sh`: the header reaches curl as a config on stdin |
 | tofu `infra` stack | `TF_VAR_qdrant_api_key`, exported by `start.sh`; not in state or tfvars | each provisioner's environment, then curl's stdin |
@@ -439,7 +464,7 @@ Zitadel failure:
 
 | Request | Steps (`TenantManagementService`, `ZitadelService`) | Refused with | A Zitadel failure leaves |
 |---|---|---|---|
-| create tenant | row exists? → reserve org id (none for a retired id) → `ensureTenantOrganisation`: find the org by name or create it with the reserved id; grant it the project unless it holds the grant → one transaction: tenant row + model profiles → Qdrant, bucket (best-effort) | 409 `TENANT_ALREADY_EXISTS` (row exists), 409 `TENANT_ID_RETIRED` (a deleted tenant's id), both before any remote call; 409 `TENANT_ORG_CONFLICT` (an org of that name with another id, or deactivated; never granted) | 502; no tenant row; an org created before a failed grant stays and a retry, reusing the reserved id, finds it and adds only the grant |
+| create tenant | row exists? → reserve org id (none for a retired id) → `ensureTenantOrganisation`: find the org by name or create it with the reserved id; grant it the project unless it holds the grant → one transaction: tenant row + model profiles → bucket (best-effort) | 409 `TENANT_ALREADY_EXISTS` (row exists), 409 `TENANT_ID_RETIRED` (a deleted tenant's id), both before any remote call; 409 `TENANT_ORG_CONFLICT` (an org of that name with another id, or deactivated; never granted) | 502; no tenant row; an org created before a failed grant stays and a retry, reusing the reserved id, finds it and adds only the grant |
 | delete tenant | `default`? row exists? → `deactivateTenantOrganisation` (skipped if no org or already inactive) → data deletion → one transaction: row deleted, id retired | 409 `TENANT_PROTECTED` (`default`); 404 `TENANT_NOT_FOUND`; 409 `TENANT_ORG_PROTECTED` (the org owns the DocIntel project, read as the project's `resourceOwner`, or holds no grant of it) | 502; nothing deleted |
 | list users | org lookup, user search paged 100 at a time until a page holds fewer (`totalResult` is not read), one grant search per user | — | 502; never `[]` or a guessed role |
 

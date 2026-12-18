@@ -42,8 +42,6 @@ class Settings(BaseSettings):
     qdrant_api_key: str | None = None
     # Must match llm_embed_dim. Update both together when switching embed model.
     qdrant_embedding_dim: int = 1024
-    # Set QDRANT_QUANTIZATION=false to disable INT8 scalar quantization (e.g. during benchmarking).
-    qdrant_quantization: bool = True
 
     # ── LLM Engine — OpenAI-compatible endpoint ───────────────────────────────
     # Chat completions (generation, streaming, thinking mode)

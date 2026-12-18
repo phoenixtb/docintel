@@ -47,6 +47,7 @@ from docintel_common.messaging import (
     envelope_of,
 )
 from docintel_common.object_store import ObjectNotFoundError
+from docintel_common.vector_store import VectorSchemaMismatchError
 from docintel_common.security import DocumentACL
 
 from .adapters import ObjectStoreAdapter, default_object_store
@@ -312,6 +313,7 @@ async def _handle_message(
     tmp_paths: list[Path] = []
     failure: Exception | None = None
     missing = False
+    refused: VectorSchemaMismatchError | None = None
     result: dict = {}
 
     try:
@@ -356,6 +358,8 @@ async def _handle_message(
 
     except ObjectNotFoundError:
         missing = True
+    except VectorSchemaMismatchError as e:
+        refused = e
     except Exception as e:
         failure = e
     finally:
@@ -372,7 +376,7 @@ async def _handle_message(
         # the deadline). It reports the outcome; two reports could contradict each other.
         logger.warning(
             "Result for document %s discarded: entry %s is no longer held by this instance (%s)",
-            document_id, msg_id, "failed" if failure else "succeeded",
+            document_id, msg_id, "failed" if failure or missing or refused else "succeeded",
         )
         return
 
@@ -385,6 +389,21 @@ async def _handle_message(
         await _with_retries(lambda: _publish_complete(
             bus, document_id, tenant_id, 0, "general", "FAILED",
             f"Source file missing from object store: {object_path}", cause=(msg_id, payload),
+        ))
+        await _with_retries(lambda: bus.ack(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, msg_id))
+        return
+
+    if refused is not None:
+        # The tenant's collection has another schema than readers and writers agree on. A
+        # redelivery would find it unchanged, and so will every other document of the tenant
+        # until an operator re-creates it (runbook: vector schema). Terminal at once.
+        logger.error(
+            "Vector collection refused (terminal): document_id=%s tenant=%s: %s",
+            document_id, tenant_id, refused,
+        )
+        await _with_retries(lambda: _publish_complete(
+            bus, document_id, tenant_id, 0, "general", "FAILED",
+            f"Vector collection schema mismatch: {'; '.join(refused.problems)}", cause=(msg_id, payload),
         ))
         await _with_retries(lambda: bus.ack(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, msg_id))
         return
