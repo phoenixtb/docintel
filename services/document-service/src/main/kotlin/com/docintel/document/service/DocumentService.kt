@@ -279,25 +279,27 @@ class DocumentService(
      *
      * Without a [domainHint] the event carries the one stored with the document
      * (`metadata.domain_hint`, `auto` if none): what the sweeper wants, which queues a run
-     * again and must not replace the hint an upload or a reprocess asked for.
+     * again and must not replace a stored hint. The HTTP upload and a reprocess store theirs;
+     * a document registered from a path does not, and is queued again with `auto`.
      */
     fun processDocument(
         documentId: UUID,
         tenantId: String,
         domainHint: String? = null
     ): ProcessingResult = transactions.execute {
-        val doc = documentRepository.findByIdAndTenantId(documentId, tenantId)
+        documentRepository.findByIdAndTenantId(documentId, tenantId)
             ?: throw IllegalArgumentException("Document not found: $documentId")
         if (!markDocumentProcessing(documentId, tenantId)) {
             val current = documentRepository.findByIdAndTenantId(documentId, tenantId)?.status ?: ProcessingStatus.DELETING
             logger.info("Not queued for ingestion, document is {}: document_id={} tenant={}", current, documentId, tenantId)
             return@execute ProcessingResult(documentId = documentId, chunkCount = 0, status = current)
         }
-        // Read after the move, which decides it: a new run's id, or the one a run in progress
-        // has. The stored hint too: the move waited for a reprocess that was changing it.
-        val moved = documentRepository.findByIdAndTenantId(documentId, tenantId)
-        val attemptId = moved?.ingestAttemptId
-        val hint = domainHint ?: moved?.metadata?.get(DOMAIN_HINT_KEY)
+        // The event is built from the row as it is after the move, which decides the attempt:
+        // a new run's id, or the one a run in progress has. The move also waited for a
+        // reprocess that was changing the stored hint, so what was read before it may be old.
+        val doc = documentRepository.findByIdAndTenantId(documentId, tenantId)
+            ?: throw IllegalStateException("Document gone after it was queued: $documentId")
+        val hint = domainHint ?: doc.metadata[DOMAIN_HINT_KEY]
         val event = DocumentReadyEvent(
             documentId = documentId.toString(),
             tenantId   = tenantId,
@@ -306,7 +308,7 @@ class DocumentService(
             filename   = doc.filename,
             domainHint = if (hint.isNullOrBlank()) "auto" else hint,
             metadata   = doc.metadata.mapValues { it.value },
-            attemptId  = attemptId?.toString(),
+            attemptId  = doc.ingestAttemptId?.toString(),
         )
         outbox.documentReady(event)
         logger.info("Queued for ingestion: document_id={} tenant={} file={}", documentId, tenantId, event.filename)

@@ -47,8 +47,9 @@ Consequences a caller can rely on:
 - A reprocess of a `DELETING` document changes nothing and answers with its status. Of any
   other document it starts a new run with the domain hint of the request, also while the
   document is `PENDING` or `PROCESSING`. The run in progress is not stopped: its result no
-  longer changes the status, but it still writes its chunks and vectors under the same ids,
-  so until the new run has finished the stored content may come from either. The hint is kept
+  longer changes the status, but it still writes its chunks and vectors under the same ids:
+  the stored content is that of whichever run wrote last, possibly the earlier one, also
+  after the document is `COMPLETED`. The hint is kept
   with the document (`metadata.domain_hint`) and used when the stale-document sweep queues the
   run again.
 - A document is queued for ingestion at most `docintel.ingestion.max-attempts` times (default 3),
