@@ -170,7 +170,8 @@ if [ "$DATA_ONLY" = true ]; then
         done
         echo "Data volumes removed."
 
-        # Reset Terraform state (must match wiped Docker volumes or next tofu apply breaks)
+        # Reset Terraform state (must match wiped Docker volumes or next tofu apply breaks).
+        # The infra entries are leftovers of a stack that no longer exists.
         echo "Resetting Terraform state..."
         rm -f "$PROJECT_DIR/terraform/stacks/infra/terraform.tfstate" \
               "$PROJECT_DIR/terraform/stacks/infra/terraform.tfstate.backup" \

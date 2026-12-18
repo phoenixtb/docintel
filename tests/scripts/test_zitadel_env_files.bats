@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # ==============================================================================
 # test_zitadel_env_files.bats — the per-container Zitadel env files
-# (scripts/lib/zitadel_env.sh) and the Phase 6 output helpers in
+# (scripts/lib/zitadel_env.sh) and the Phase 5 output helpers in
 # scripts/lib/start_helpers.sh. Each secret must land only in the file of the
 # one container that reads it; generated.env, loaded by api-gateway and web-ui,
 # must hold none. Fake values only; no Zitadel, OpenTofu or Docker needed.

@@ -86,7 +86,7 @@ later stages react to.** Every hop into an object (upload, ingest, delete) carri
 | `lib/docintel-common/` | shared Python mechanisms: messaging, errors, tracing, internal auth, object store |
 | `config/` | Postgres init, Zitadel blueprints, OPA policies, Prometheus/Grafana |
 | `scripts/` | setup/start/stop/cleanup/backup; `scripts/lib/` holds the sourced helpers |
-| `terraform/` | OpenTofu stacks run by `start.sh`: `infra` (Qdrant collections), `identity` (Zitadel) |
+| `terraform/` | the OpenTofu stack `start.sh` applies: `identity` (Zitadel orgs, project, users, application) |
 | `tests/` | cross-service contract, e2e, integration and script (bats) tests |
 | `docs/` | ADRs, contracts, versions, this file |
 
@@ -512,3 +512,8 @@ Open decisions:
   - admin-service's "clear all cache" deletes the cache's points; before, it dropped the
     collection and re-created it 768-d, which switched the cache off until rag-service restarted.
   - Deleting a document's vectors no longer opens (and so no longer creates) the tenant's collection.
+- **PR #31 — the OpenTofu `infra` stack is gone (2026-12-19):** it created a shared `documents`
+  collection nothing read and `response_cache`, which rag-service creates itself, by curl in
+  `local-exec`. With it went `start.sh`'s provisioning phase (six phases now), the Qdrant
+  volume fingerprint, the drift pre-check and the retired-MinIO state clean-up. Qdrant
+  collections are created by the services that own them only.
