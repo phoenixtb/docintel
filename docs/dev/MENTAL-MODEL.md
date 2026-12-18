@@ -517,3 +517,7 @@ Open decisions:
   `local-exec`. With it went `start.sh`'s provisioning phase (six phases now), the Qdrant
   volume fingerprint, the drift pre-check and the retired-MinIO state clean-up. Qdrant
   collections are created by the services that own them only.
+- **PR #32 — upload metadata cannot replace a chunk's own keys (2026-12-19):** the metadata of
+  an upload was merged over `tenant_id`, `document_id`, `filename`, `domain` and
+  `document_type` of every chunk, so an uploader could attach chunks to another document. It now only adds keys (`chunk_meta`); `docs/contracts/vector-store.md` lists
+  the payload keys and their owners.

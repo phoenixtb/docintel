@@ -59,7 +59,7 @@ stream entry is handled continues that entry's trace" (Kotlin);
 | `fileSize` | integer | no (`0`) | bytes |
 | `dataSourceId` | UUID string | no | data source batch |
 | `domainHint` | string | no (`auto`) | routing hint |
-| `metadata` | object of strings | no (`{}`) | free-form |
+| `metadata` | object of strings | no (`{}`) | free-form; copied to the chunks except the keys the pipeline owns ([vector-store.md](vector-store.md#point-payload)) |
 
 A payload without `objectPath`, including the retired `minioPath` shape, is malformed: the consumer
 registers nothing and moves the entry to `files.available.dlq` ([dead letters](#redelivery-and-dead-letters-document-service-consumers)).

@@ -18,6 +18,21 @@ below ([ADR-0008](../adr/0008-one-vector-schema-one-creator.md)). In code it exi
 The vector names are those `qdrant-haystack` uses for a store with sparse embeddings; both
 services read and write through it.
 
+## Point payload
+
+Each point carries its chunk's text and `meta`. Every chunk of a document gets the same keys
+from three sources, the later winning (`chunk_meta` in `services/ingestion-service/src/pipeline.py`):
+
+| Source | Keys |
+|---|---|
+| upload metadata (`metadata` of the upload or of `files.available`) | any key not listed below |
+| the document | `tenant_id`, `document_id`, `filename`, `domain`, `document_type` |
+| the document's ACL | `classification`, `allowed_roles`, `allowed_users`, `department`, `region`, `expires_at` |
+
+Per chunk, conversion sets `file_path`, `page_number`, `dl_meta` (which of them depends on the
+converter), splitting and extraction set `split_id`, `split_idx_start`, `split_idx_end`,
+`bert_token_count`, `page`, `extraction_path`; rag-service reads `chunk_index`.
+
 ## Who does what
 
 | Service | May | Must not |
@@ -36,6 +51,7 @@ services read and write through it.
 | A missing collection means the tenant has no documents, also when it was deleted after rag-service had opened it. A query returns none and creates nothing. | Only the writer knows the schema it will write. | `test_verifying_a_missing_collection_reports_it_and_creates_nothing`; `TestTenantCollectionIsOnlyRead::test_a_tenant_without_a_collection_has_no_documents_and_gets_no_collection`, `::test_the_first_query_after_the_first_ingestion_finds_the_document`, `::test_a_collection_deleted_after_a_query_means_no_documents_until_it_is_created_again` |
 | Deleting a document's points is not subject to the schema check and creates no collection. | Removing points is harmless whatever the schema, and a delete that failed would leave the document `DELETING`. | ingestion-service `test_deleting_a_document_goes_through_the_plain_client_and_never_opens_a_store`, `test_deleting_a_document_of_a_tenant_without_a_collection_creates_none` |
 | Creating is idempotent and keeps existing points; a missing payload index is added to a conforming collection. | Two workers may meet a new tenant at once; an index can be added to the contract later. | `test_ensuring_twice_changes_nothing_and_keeps_the_points`, `test_losing_the_race_to_create_is_not_an_error`, `test_missing_indexes_are_added_to_a_conforming_collection` |
+| Upload metadata adds keys to `meta` and replaces none of those listed under [Point payload](#point-payload); such a key is dropped, and logged by name at WARNING unless it repeats the value set anyway. | The uploader chooses the metadata. A `document_id` of another document would leave chunks that survive this document's deletion and are cited as the other; `classification` or `allowed_roles` would widen who retrieves them. The domain is the uploader's to choose, through the upload's `domain`, not through metadata that would disagree with the document row. | ingestion-service `tests/test_chunk_meta.py` |
 | A document whose tenant collection is refused ends `FAILED` at once with `Vector collection schema mismatch: <differences>`; it is not retried and not dead-lettered. | A redelivery finds the collection unchanged, and so does every other document of the tenant. | `test_a_collection_with_another_schema_fails_the_document_at_once_with_the_reason` |
 
 ## Response cache

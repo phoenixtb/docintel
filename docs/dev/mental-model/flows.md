@@ -39,7 +39,9 @@ sequenceDiagram
 5. The data-loader path joins at step 3: data-loader uploads with
    `docintel_common.object_store` and publishes `files.available`; `FilesAvailableConsumer` calls
    `registerFromPath`, which registers and queues in one transaction.
-6. ingestion-service downloads through `ObjectStoreAdapter`, runs the pipeline, persists chunks
+6. ingestion-service downloads through `ObjectStoreAdapter`, runs the pipeline (every chunk gets
+   the metadata `chunk_meta` builds: upload metadata first, then the keys the document and its
+   ACL own, which it cannot replace), persists chunks
    and publishes `documents.progress` on the way and `ingestion.complete` at the end.
 7. `DocumentProgressConsumer` forwards progress to SSE and restarts the document's stale window
    (`touchProcessing`, at most one write per 30 s per document). `IngestionCompleteConsumer` moves

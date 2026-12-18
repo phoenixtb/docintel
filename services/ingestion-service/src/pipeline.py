@@ -645,6 +645,54 @@ def _classify_domain(sample_text: str, filename: str) -> str:
         return "general"
 
 
+# Chunk metadata the pipeline sets while converting (file_path, page_number, dl_meta),
+# splitting and extracting, plus chunk_index, which rag-service reads for a citation label.
+# With the system and ACL keys of chunk_meta these are the names upload metadata may not use.
+_PIPELINE_META_KEYS = frozenset({
+    "file_path", "page_number", "dl_meta",
+    "split_id", "split_idx_start", "split_idx_end", "bert_token_count", "page", "extraction_path",
+    "chunk_index",
+})
+
+
+def chunk_meta(
+    *,
+    tenant_id: str,
+    document_id: str,
+    filename: str,
+    domain: str,
+    acl: DocumentACL,
+    extra_meta: dict | None,
+) -> dict:
+    """
+    The metadata merged into every chunk of a document.
+
+    Upload metadata is free-form and chosen by the uploader, so it only adds keys: one that
+    names a system, ACL or pipeline key is dropped. Otherwise an uploader could give chunks
+    another document's id (they would survive its deletion and be cited as that document),
+    another tenant id or a wider ACL, or a domain other than the one the document row records.
+    """
+    system = {
+        "tenant_id":     tenant_id,
+        "document_id":   document_id,
+        "filename":      filename,
+        "domain":        domain,
+        "document_type": domain,
+    }
+    owned = {**system, **acl.to_meta()}
+    reserved = owned.keys() | _PIPELINE_META_KEYS
+    extra = extra_meta or {}
+    # A key repeating the value set here anyway (data-loader sends tenant_id and domain) is
+    # no conflict and not worth a log line.
+    conflicting = sorted(k for k in extra if k in reserved and not (k in owned and extra[k] == owned[k]))
+    if conflicting:
+        # Names only: the values are the uploader's.
+        logger.warning(
+            "Upload metadata of document %s uses reserved keys, ignored: %s", document_id, conflicting
+        )
+    return {**{k: v for k, v in extra.items() if k not in reserved}, **owned}
+
+
 def _build_chunk_payload(doc: Document, chunk_index: int, document_id: str) -> dict:
     """Build a PG-ready chunk dict from a Haystack Document."""
     content = doc.content or ""
@@ -741,15 +789,10 @@ def _run_text(
         domain = _classify_domain(sample_text, filename)
 
     effective_acl = acl or DocumentACL()
-    meta_override = {
-        "tenant_id":     tenant_id,
-        "document_id":   document_id,
-        "filename":      filename,
-        "domain":        domain,
-        "document_type": domain,
-        **(extra_meta or {}),
-        **effective_acl.to_meta(),
-    }
+    meta_override = chunk_meta(
+        tenant_id=tenant_id, document_id=document_id, filename=filename,
+        domain=domain, acl=effective_acl, extra_meta=extra_meta,
+    )
 
     ing_pipeline = _get_ingestion_pipeline(tenant_id, cfg)
     ing_result = ing_pipeline.run(
@@ -873,6 +916,7 @@ def _run_pdf_sharded(
             vlm_sampling.max_tokens,
         )
 
+    meta_override: dict | None = None
     while start_page < total_pages:
         end_page   = min(start_page + shard_size - 1, total_pages - 1)
         # Docling page_range is 1-based inclusive [start, end]
@@ -1005,15 +1049,13 @@ def _run_pdf_sharded(
             del result
             gc.collect()
 
-        meta_override = {
-            "tenant_id":     tenant_id,
-            "document_id":   document_id,
-            "filename":      filename,
-            "domain":        domain,
-            "document_type": domain,
-            **(extra_meta or {}),
-            **effective_acl.to_meta(),
-        }
+        # Once per document, again only if the first shard decided the domain: the same
+        # warning for every shard of a long PDF says nothing new.
+        if meta_override is None or meta_override["domain"] != domain:
+            meta_override = chunk_meta(
+                tenant_id=tenant_id, document_id=document_id, filename=filename,
+                domain=domain, acl=effective_acl, extra_meta=extra_meta,
+            )
 
         if shard_docs:
             # Embed + write to Qdrant via the shard ingestion pipeline
