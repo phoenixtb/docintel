@@ -33,9 +33,23 @@ jobs:
           java-version: "21"
           distribution: "temurin"
           cache: 'gradle'
+          cache-dependency-path: |
+            services/document-service/build.gradle.kts
+            services/document-service/settings.gradle.kts
+            services/document-service/gradle/wrapper/gradle-wrapper.properties
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v3
+      # Maven Central answers 429 to shared runner addresses for minutes at a time. Resolving
+      # is the only step that needs it, so only this step is repeated; a compile or test
+      # failure is never retried. What an attempt downloaded stays in the Gradle home, so each
+      # attempt asks for less.
+      - name: Resolve dependencies
+        run: |
+          for attempt in 1 2 3 4 5; do
+            ./gradlew --quiet dependencies > /dev/null && exit 0
+            echo "::warning::dependency resolution failed (attempt $attempt of 5)"
+            sleep $((attempt * 30))
+          done
+          exit 1
 
       - name: Build
         run: ./gradlew build
