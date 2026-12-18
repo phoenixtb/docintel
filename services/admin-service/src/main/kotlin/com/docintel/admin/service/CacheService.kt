@@ -45,21 +45,15 @@ class CacheService(
     fun clearAllCache(): ClearCacheResponse {
         return try {
             val count = countPoints(CacheStatsScope.AllTenants)
-
-            try {
-                restTemplate.delete("$qdrantUrl/collections/$CACHE_COLLECTION")
-            } catch (e: Exception) {
-                // Collection might not exist
+            // The points, not the collection: it is rag-service's, which creates it with its
+            // own vector size and indexes and would not notice it being replaced.
+            if (count > 0) {
+                restTemplate.postForObject(
+                    "$qdrantUrl/collections/$CACHE_COLLECTION/points/delete?wait=true",
+                    jsonEntity(mapOf("filter" to emptyMap<String, Any>())),
+                    Map::class.java,
+                )
             }
-
-            restTemplate.put(
-                "$qdrantUrl/collections/$CACHE_COLLECTION",
-                jsonEntity(mapOf("vectors" to mapOf("size" to 768, "distance" to "Cosine"))),
-            )
-            restTemplate.put(
-                "$qdrantUrl/collections/$CACHE_COLLECTION/index",
-                jsonEntity(mapOf("field_name" to TENANT_FIELD, "field_schema" to "keyword")),
-            )
 
             ClearCacheResponse(success = true, entriesCleared = count, tenantId = null)
         } catch (e: Exception) {

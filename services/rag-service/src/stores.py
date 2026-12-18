@@ -35,8 +35,7 @@ def open_tenant_store(
     The document store of a tenant's collection, or None if the tenant has no collection yet.
 
     The collection is checked before Haystack opens it: Haystack would create a missing one
-    itself (without the IDF modifier ingestion-service's needs) and accepts an existing one
-    that lacks it.
+    itself, and accepts an existing one without the IDF modifier.
 
     :raises VectorSchemaMismatchError: the collection exists with another schema.
     """
@@ -44,7 +43,7 @@ def open_tenant_store(
     found = verify_tenant_collection(create_qdrant_client(cfg), tenant_id, cfg.qdrant_embedding_dim)
     if not found.exists:
         return None
-    return QdrantDocumentStore(
+    store = QdrantDocumentStore(
         url=cfg.qdrant_url,
         # The store takes a Secret, not a string: it calls resolve_value() on it.
         api_key=Secret.from_token(cfg.qdrant_api_key) if cfg.qdrant_api_key else None,
@@ -55,3 +54,7 @@ def open_tenant_store(
         sparse_idf=True,
         recreate_index=False,
     )
+    # Open it now, while the check above still holds: Haystack creates a missing collection
+    # when its client is first used.
+    store._initialize_client()
+    return store

@@ -56,6 +56,10 @@ class VectorSchemaMismatchError(Exception):
             f"vector collection {collection} does not match the schema: " + "; ".join(problems)
         )
 
+    def __reduce__(self) -> tuple[Any, tuple[str, list[str]]]:
+        # Exception pickles its message only; this one is built from two arguments.
+        return (type(self), (self.collection, self.problems))
+
 
 @dataclass(frozen=True)
 class TenantCollection:
@@ -79,7 +83,10 @@ def schema_problems(info: Any, embedding_dim: int) -> list[str]:
 
     vectors = params.vectors
     if not isinstance(vectors, dict) or DENSE_VECTOR not in vectors:
-        found = sorted(vectors) if isinstance(vectors, dict) else "an unnamed vector"
+        if isinstance(vectors, dict):
+            found: Any = sorted(vectors)
+        else:
+            found = "an unnamed vector" if vectors is not None else "no dense vector"
         problems.append(f"dense vector {DENSE_VECTOR!r} missing (found {found})")
     else:
         dense = vectors[DENSE_VECTOR]

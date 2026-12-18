@@ -24,6 +24,7 @@ from typing import Any
 from docintel_common.security import CLASSIFICATION_ORDER, Classification, UserContext
 from haystack import component
 from qdrant_client import QdrantClient, models
+from qdrant_client.http.exceptions import UnexpectedResponse
 
 from ..config import get_settings
 
@@ -61,34 +62,43 @@ class SemanticCacheChecker:
         rag-service owns this collection. One built for another embedding size cannot take
         or answer a query, and holds nothing but cached answers: it is replaced.
         """
+        indexed: set[str] = set()
         if self.client.collection_exists(self.collection):
-            vectors = self.client.get_collection(self.collection).config.params.vectors
-            size = getattr(vectors, "size", None)
+            info = self.client.get_collection(self.collection)
+            size = getattr(info.config.params.vectors, "size", None)
             if size == self.embedding_dim:
-                return
-            logger.warning(
-                "Response cache %s has vector size %s, expected %d: re-creating it",
-                self.collection,
-                size,
-                self.embedding_dim,
-            )
-            self.client.delete_collection(self.collection)
-        self.client.create_collection(
-            collection_name=self.collection,
-            vectors_config=models.VectorParams(
-                size=self.embedding_dim,
-                distance=models.Distance.COSINE,
-            ),
-        )
+                indexed = set((info.payload_schema or {}).keys())
+            else:
+                logger.warning(
+                    "Response cache %s has vector size %s, expected %d: re-creating it",
+                    self.collection,
+                    size,
+                    self.embedding_dim,
+                )
+                self.client.delete_collection(self.collection)
+        if not self.client.collection_exists(self.collection):
+            try:
+                self.client.create_collection(
+                    collection_name=self.collection,
+                    vectors_config=models.VectorParams(
+                        size=self.embedding_dim,
+                        distance=models.Distance.COSINE,
+                    ),
+                )
+            except UnexpectedResponse as e:
+                # Another instance starting at the same time created it.
+                if e.status_code != 409:
+                    raise
         for field, schema in [
             ("tenant_id", models.PayloadSchemaType.KEYWORD),
             ("max_classification_level", models.PayloadSchemaType.INTEGER),
         ]:
-            self.client.create_payload_index(
-                collection_name=self.collection,
-                field_name=field,
-                field_schema=schema,
-            )
+            if field not in indexed:
+                self.client.create_payload_index(
+                    collection_name=self.collection,
+                    field_name=field,
+                    field_schema=schema,
+                )
 
     @component.output_types(
         cache_hit=bool,

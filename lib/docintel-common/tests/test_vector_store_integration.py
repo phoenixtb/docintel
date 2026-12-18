@@ -223,3 +223,47 @@ def test_recreating_refuses_a_conforming_or_missing_collection_and_deletes_nothi
         recreate_tenant_collection(client, tenant, DIM)
 
     assert client.count(name, exact=True).count == 1
+
+
+def test_losing_the_race_to_create_is_not_an_error(client: QdrantClient, tenant: str) -> None:
+    # Another worker creates the collection between this one's check and its create call.
+    exists = client.collection_exists
+
+    def says_missing_once(name: str) -> bool:
+        client.collection_exists = exists  # type: ignore[method-assign]
+        ensure_tenant_collection(client, tenant, DIM)
+        return False
+
+    client.collection_exists = says_missing_once  # type: ignore[method-assign]
+    try:
+        assert ensure_tenant_collection(client, tenant, DIM).exists
+    finally:
+        client.collection_exists = exists  # type: ignore[method-assign]
+
+
+def test_the_refusal_survives_pickling() -> None:
+    import pickle
+
+    refusal = VectorSchemaMismatchError("documents_t", ["one", "two"])
+
+    copy = pickle.loads(pickle.dumps(refusal))
+
+    assert (copy.collection, copy.problems, str(copy)) == (
+        "documents_t",
+        ["one", "two"],
+        str(refusal),
+    )
+
+
+def test_a_collection_with_no_dense_vector_is_described_as_such(
+    client: QdrantClient, tenant: str
+) -> None:
+    client.create_collection(
+        tenant_collection_name(tenant), vectors_config={}, sparse_vectors_config=_sparse()
+    )
+
+    with pytest.raises(VectorSchemaMismatchError) as refused:
+        verify_tenant_collection(client, tenant, DIM)
+
+    assert "missing" in refused.value.problems[0]
+    assert "unnamed" not in refused.value.problems[0] or "[]" in refused.value.problems[0]

@@ -42,7 +42,8 @@ retrieval gets worse. So one service creates the collection and every opener che
 |---|---|---|
 | tenant created | admin-service | nothing in Qdrant |
 | first ingestion | ingestion-service `get_document_store` | `ensure_tenant_collection`: create with the contract schema, or check; add missing payload indexes; then open the Haystack store |
-| query | rag-service `open_tenant_store` | `verify_tenant_collection`: missing → no documents, nothing created; conforming → Haystack store, cached per tenant |
+| query | rag-service `open_tenant_store` | `verify_tenant_collection`: missing → no documents, nothing created; conforming → Haystack store, cached per tenant. A 404 from a cached store (the collection was deleted since) → no documents, cache entry dropped |
+| document deleted | ingestion-service `delete_document_from_store` | points deleted by `meta.document_id` through the plain client: no schema check, no collection created |
 | collection differs | either | `VectorSchemaMismatchError` listing every difference; ingestion fails the document `FAILED` at once, rag-service fails the query |
 | tenant deleted | admin-service, ingestion-service | collection deleted |
 
@@ -52,7 +53,8 @@ retrieval gets worse. So one service creates the collection and every opener che
 | `services/ingestion-service/src/stores.py` | the only caller of `ensure_tenant_collection`; one plain client per process |
 | `services/ingestion-service/src/tools/vector_schema.py` | operator command: `check`, `recreate <tenant> --yes` |
 | `services/rag-service/src/stores.py` | `open_tenant_store` (verify, then open), `create_qdrant_client` |
-| `services/rag-service/src/components/cache.py` | `response_cache`, rag-service's own: created at startup with the configured size, replaced if the size differs |
+| `services/rag-service/src/components/cache.py` | `response_cache`, rag-service's own: created at startup with the configured size, replaced if the size differs, missing indexes added |
+| `services/admin-service/.../service/CacheService.kt` | counts and deletes cache points; never creates or drops the collection |
 
 ### Outbox
 

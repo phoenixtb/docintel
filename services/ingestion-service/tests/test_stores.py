@@ -80,3 +80,29 @@ def test_document_store_gets_the_api_key_as_a_secret() -> None:
 
 def test_document_store_gets_no_api_key_when_none_is_configured() -> None:
     assert _store_kwargs_for(None)["api_key"] is None
+
+
+def test_deleting_a_document_goes_through_the_plain_client_and_never_opens_a_store(empty_caches: MagicMock) -> None:
+    client = empty_caches.return_value
+    client.collection_exists.return_value = True
+    client.count.return_value = MagicMock(count=3)
+
+    with patch("src.stores.ensure_tenant_collection") as ensure, patch("src.stores.QdrantDocumentStore") as store:
+        deleted = stores.delete_document_from_store("acme", "doc-1", _settings())
+
+    assert deleted == 3
+    assert client.delete.call_args.args[0] == "documents_acme"
+    condition = client.delete.call_args.kwargs["points_selector"].filter.must[0]
+    assert (condition.key, condition.match.value) == ("meta.document_id", "doc-1")
+    ensure.assert_not_called()
+    store.assert_not_called()
+
+
+def test_deleting_a_document_of_a_tenant_without_a_collection_creates_none(empty_caches: MagicMock) -> None:
+    client = empty_caches.return_value
+    client.collection_exists.return_value = False
+
+    assert stores.delete_document_from_store("acme", "doc-1", _settings()) == 0
+
+    client.delete.assert_not_called()
+    client.create_collection.assert_not_called()

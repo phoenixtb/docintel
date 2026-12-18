@@ -375,6 +375,39 @@ class TestTenantCollectionIsOnlyRead:
 
         assert [d.content for d in found] == ["leave policy"]
 
+    def test_a_collection_deleted_after_a_query_means_no_documents_until_it_is_created_again(
+        self, qdrant_settings
+    ):
+        from docintel_common.vector_store import ensure_tenant_collection
+        from haystack import Document
+
+        from src.components.retrieval import SecureRetriever
+        from src.stores import create_qdrant_client, open_tenant_store
+
+        tenant = self._tenant()
+        dim = qdrant_settings.qdrant_embedding_dim
+        client = create_qdrant_client(qdrant_settings)
+        retriever = SecureRetriever(settings=qdrant_settings)
+
+        def ingest(text: str) -> None:
+            ensure_tenant_collection(client, tenant, dim)
+            open_tenant_store(tenant, qdrant_settings).write_documents(
+                [Document(content=text, embedding=[0.1] * dim, meta={"document_id": text})]
+            )
+
+        def query() -> list[str]:
+            return [d.content for d in retriever.run(query_embedding=[0.1] * dim, tenant_id=tenant)["documents"]]
+
+        ingest("first")
+        assert query() == ["first"]  # the store is cached from here on
+
+        client.delete_collection(f"documents_{tenant}")  # "delete all documents"
+
+        assert query() == []
+        assert not client.collection_exists(f"documents_{tenant}")
+        ingest("second")
+        assert query() == ["second"]
+
     def test_a_collection_without_the_idf_modifier_is_refused(self, qdrant_settings):
         from docintel_common.vector_store import VectorSchemaMismatchError
         from qdrant_client import models
@@ -431,6 +464,28 @@ class TestResponseCacheCollection:
         SemanticCacheChecker(qdrant_url=url, collection="cache_size_old", qdrant_api_key=key, embedding_dim=16)
 
         assert client.count("cache_size_old", exact=True).count == 1
+
+    def test_a_cache_of_the_right_size_gets_the_indexes_it_lacks(self, qdrant_settings):
+        from qdrant_client import models
+
+        from src.components.cache import SemanticCacheChecker
+        from src.stores import create_qdrant_client
+
+        client = create_qdrant_client(qdrant_settings)
+        # What the OpenTofu infra stack creates: the right size, one index.
+        client.create_collection(
+            "cache_one_index", vectors_config=models.VectorParams(size=16, distance=models.Distance.COSINE)
+        )
+        client.create_payload_index("cache_one_index", "tenant_id", models.PayloadSchemaType.KEYWORD)
+
+        SemanticCacheChecker(
+            qdrant_url=qdrant_settings.qdrant_url, collection="cache_one_index",
+            qdrant_api_key=qdrant_settings.qdrant_api_key, embedding_dim=16,
+        )
+
+        assert set(client.get_collection("cache_one_index").payload_schema) == {
+            "tenant_id", "max_classification_level",
+        }
 
 
 @pytest.mark.integration

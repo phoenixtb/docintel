@@ -65,6 +65,10 @@ def get_document_store(tenant_id: str, settings: Settings | None = None) -> Qdra
         prefer_grpc=False,
     )
 
+    # Open it now: Haystack creates a missing collection when its client is first used, and
+    # that must not be minutes later, after embedding, when the collection may be gone.
+    store._initialize_client()  # type: ignore[attr-defined]
+
     _store_cache[tenant_id] = store
     logger.info("Qdrant store ready: collection=%s", collection_name)
     return store
@@ -75,14 +79,23 @@ def delete_document_from_store(
     document_id: str,
     settings: Settings | None = None,
 ) -> int:
-    """Delete all Qdrant points where meta.document_id == document_id."""
-    store = get_document_store(tenant_id, settings)
-    # qdrant-haystack 10.x: filter-based delete moved to delete_by_filter().
-    # delete_documents(...) now only accepts a list of point IDs.
-    deleted = store.delete_by_filter(
-        filters={"field": "meta.document_id", "operator": "==", "value": document_id}
+    """
+    Delete a document's points; returns how many there were.
+
+    Through the plain client, not the document store: a delete must not create a tenant's
+    collection, and removing points from one with another schema is harmless and wanted
+    (the document is being deleted either way).
+    """
+    client = qdrant_client(settings)
+    name = tenant_collection_name(tenant_id)
+    if not client.collection_exists(name):
+        return 0
+    of_document = qmodels.Filter(
+        must=[qmodels.FieldCondition(key="meta.document_id", match=qmodels.MatchValue(value=document_id))]
     )
-    return deleted or 0
+    found = client.count(name, count_filter=of_document, exact=True).count
+    client.delete(name, points_selector=qmodels.FilterSelector(filter=of_document), wait=True)
+    return found
 
 
 def delete_tenant_from_store(

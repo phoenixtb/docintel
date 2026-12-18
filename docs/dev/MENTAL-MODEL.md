@@ -509,3 +509,6 @@ Open decisions:
   - `response_cache` is created with the configured size (was 768 in code) and replaced when
     the size differs. `QDRANT_QUANTIZATION` (rag-service) and `qdrant.embedding-dim`
     (admin-service) are gone. ADR-0008, `docs/contracts/vector-store.md`.
+  - admin-service's "clear all cache" deletes the cache's points; before, it dropped the
+    collection and re-created it 768-d, which switched the cache off until rag-service restarted.
+  - Deleting a document's vectors no longer opens (and so no longer creates) the tenant's collection.
