@@ -20,6 +20,15 @@ repositories {
     mavenCentral()
 }
 
+// Spring Boot 3.5.16 is the last release of its line: the versions it manages no longer follow
+// upstream security fixes. These properties replace the managed version with the current patch
+// release of the same line (docs/versions.md); the vulnerability gate says when one is behind.
+extra["tomcat.version"] = "10.1.63"
+extra["netty.version"] = "4.1.142.Final"
+extra["jackson-bom.version"] = "2.21.10"
+extra["postgresql.version"] = "42.7.15"
+extra["httpcore5.version"] = "5.4.4"
+
 dependencies {
     // Spring Boot
     implementation("org.springframework.boot:spring-boot-starter-web")
