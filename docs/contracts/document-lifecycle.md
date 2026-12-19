@@ -46,10 +46,9 @@ Consequences a caller can rely on:
   unchanged (a duplicate).
 - A reprocess of a `DELETING` document changes nothing and answers with its status. Of any
   other document it starts a new run with the domain hint of the request, also while the
-  document is `PENDING` or `PROCESSING`. The run in progress is not stopped: its result no
-  longer changes the status, but it still writes its chunks and vectors under the same ids:
-  the stored content is that of whichever run wrote last, possibly the earlier one, also
-  after the document is `COMPLETED`. The hint is kept
+  document is `PENDING` or `PROCESSING`. The run in progress loses the document: its result no
+  longer changes the status, its next chunk write is refused, and it removes the vectors it
+  wrote ([chunk writes](#chunk-writes-belong-to-a-run)). The hint is kept
   with the document (`metadata.domain_hint`) and used when the stale-document sweep queues the
   run again.
 - A document is queued for ingestion at most `docintel.ingestion.max-attempts` times (default 3),
@@ -74,6 +73,41 @@ Consequences a caller can rely on:
 
 The three `*_NOT_FOUND` codes and `DOCUMENT_CONFLICT` for a creation are mapped from the name of
 the database constraint that refused the write; a constraint without a mapping is a 500.
+
+## Chunk writes belong to a run
+
+Called by ingestion-service only (service token; not routed by the gateway, denied to users
+by OPA). `attemptId` is the `attemptId` of the run's `documents.ready` event.
+
+| Request | Effect |
+|---|---|
+| `POST /internal/documents/{id}/chunks/bulk?attemptId=` | replaces the document's chunks by the body (text path, once per run; an empty body removes them) |
+| `POST /internal/documents/{id}/chunks/append?attemptId=` | removes the chunks other runs left (those whose `metadata.attempt_id` is not this run's), then adds the body (sharded PDF path, once per shard; an empty body is valid). The run's own chunks stay: a second delivery of the run starting over does not remove the shards the first one wrote |
+| `GET /internal/documents/{id}/ingest-runs/{attemptId}` | `204` while the run owns the document |
+
+A run owns the document while `documents.ingest_attempt_id` equals its id and the document is
+not `DELETING`: from its start until a reprocess, an upload that starts the document over, or
+a delete. A finished document keeps its run, so a second delivery of that run is still
+accepted. For any other run, and for a document that does not exist in the caller's tenant,
+all three answer `409` with `{"error": {"code": "INGEST_RUN_SUPERSEDED", …}}` and write
+nothing.
+
+The two writes check ownership under the document's row lock, the lock a reprocess, an
+upload, a delete and the start of a run take: a write that was accepted has committed before
+the document moves on, and the next run's first write removes it. The `GET` takes no lock: its
+answer was true at the moment it was read.
+
+Proved by `DocumentLifecycleTest` "a run owns a document's chunk writes while the document
+waits for it or was finished by it", "a run does not own the writes of a document that waits
+for another run, for none, is being deleted or is gone"; `DocumentLifecycleIntegrationTest`
+"the chunks of a run the document was reprocessed away from are refused, and the new run
+removes what it left", "a second delivery of a run starting over does not remove the shards the
+first one wrote", "every shard of a run removes what other runs and the time before runs left,
+an empty shard too", "a second delivery of the run that finished a document may still write
+its chunks", "chunks are refused for a document being deleted, one that is gone and another
+tenant's", "a chunk write that meets a reprocess in progress waits for it and is then refused";
+`DocumentControllerTest` "chunks of another run get 409 INGEST_RUN_SUPERSEDED and nothing is
+stored".
 
 ## Schema (Flyway V7, V8)
 

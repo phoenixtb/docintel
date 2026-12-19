@@ -43,6 +43,9 @@ retrieval gets worse. So one service creates the collection and every opener che
 | tenant created | admin-service | nothing in Qdrant |
 | first ingestion | ingestion-service `get_document_store` | `ensure_tenant_collection`: create with the contract schema, or check; add missing payload indexes; then open the Haystack store |
 | query | rag-service `open_tenant_store` | `verify_tenant_collection`: missing → no documents, nothing created; conforming → Haystack store, cached per tenant. A 404 from a cached store (the collection was deleted since) → no documents, cache entry dropped |
+| a run writes | ingestion-service `ChunkIdentity`, `chunk_meta` | point ids from (document, run, position), `meta.attempt_id`: a repeat of the run overwrites, another run or document never does |
+| a run finishes | ingestion-service `_remove_points_of_earlier_runs` | `points_not_of_run` lists the document's points of other runs, document-service confirms the run, `delete_points` removes the listed ids, in that order ([contract](../../contracts/vector-store.md#runs)) |
+| a run is refused | ingestion-service `delete_run_points` | points with the run's `attempt_id` deleted |
 | document deleted | ingestion-service `delete_document_from_store` | points deleted by `meta.document_id` through the plain client: no schema check, no collection created |
 | collection differs | either | `VectorSchemaMismatchError` listing every difference; ingestion fails the document `FAILED` at once, rag-service fails the query |
 | tenant deleted | admin-service, ingestion-service | collection deleted |
@@ -50,7 +53,8 @@ retrieval gets worse. So one service creates the collection and every opener che
 | File | Role |
 |---|---|
 | `lib/docintel-common/docintel_common/vector_store.py` | the schema, `ensure_`/`verify_tenant_collection`, `schema_problems`, `recreate_tenant_collection` |
-| `services/ingestion-service/src/stores.py` | the only caller of `ensure_tenant_collection`; one plain client per process |
+| `services/ingestion-service/src/stores.py` | the only caller of `ensure_tenant_collection`; one plain client per process; `points_not_of_run`, `delete_points`, `delete_run_points` |
+| `services/ingestion-service/src/document_client.py` | chunk writes and `run_is_current` as a run; `SupersededRunError` for 409 `INGEST_RUN_SUPERSEDED` |
 | `services/ingestion-service/src/tools/vector_schema.py` | operator command: `check`, `recreate <tenant> --yes` |
 | `services/rag-service/src/stores.py` | `open_tenant_store` (verify, then open), `create_qdrant_client` |
 | `services/rag-service/src/components/cache.py` | `response_cache`, rag-service's own: created at startup with the configured size, replaced if the size differs, missing indexes added |

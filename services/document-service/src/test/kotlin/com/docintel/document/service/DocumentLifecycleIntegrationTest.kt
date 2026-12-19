@@ -1,6 +1,8 @@
 package com.docintel.document.service
 
 import com.docintel.document.BaseIntegrationTest
+import com.docintel.document.domain.ChunkWrite
+import com.docintel.document.dto.ChunkPersistRequest
 import com.docintel.document.dto.FromPathRequest
 import com.docintel.document.entity.DeletionTask
 import com.docintel.document.entity.DeletionTaskStatus
@@ -22,6 +24,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.orm.ObjectOptimisticLockingFailureException
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
@@ -43,6 +46,7 @@ class DocumentLifecycleIntegrationTest : BaseIntegrationTest() {
     @Autowired private lateinit var deletionTaskRepository: DeletionTaskRepository
     @Autowired private lateinit var chunkRepository: ChunkRepository
     @Autowired private lateinit var transactions: TransactionTemplate
+    @Autowired private lateinit var jdbc: JdbcTemplate
 
     @MockkBean private lateinit var vectorStoreClient: VectorStoreClient
     @MockkBean(relaxed = true) private lateinit var documentStreamPublisher: DocumentStreamPublisher
@@ -244,6 +248,159 @@ class DocumentLifecycleIntegrationTest : BaseIntegrationTest() {
         assertEquals(1, after.ingestAttempts)
         assertTrue(after.ingestAttemptId != earlier)
         assertTrue(documentService.markDocumentCompleted(doc.id, tenant, chunkCount = 2, attemptId = after.ingestAttemptId))
+    }
+
+    // ---- Chunk writes belong to a run ---------------------------------------------------------
+
+    /** Chunks as ingestion-service sends them: the run is in each chunk's metadata. */
+    private fun chunks(run: UUID?, vararg indexes: Int): List<ChunkPersistRequest> = indexes.map {
+        ChunkPersistRequest(
+            chunkId = UUID.nameUUIDFromBytes("$run:$it".toByteArray()), chunkIndex = it, content = "chunk $it of $run",
+            metadata = if (run == null) emptyMap() else mapOf("attempt_id" to run.toString()),
+        )
+    }
+
+    private fun chunkContents(id: UUID): List<String> =
+        chunkRepository.findAll().filter { it.documentId == id }.sortedBy { it.chunkIndex }.map { it.content }
+
+    @Test
+    fun `the run a document waits for writes its chunks, shard by shard or at once`() {
+        val (doc, run) = started()
+
+        assertEquals(ChunkWrite.Saved(2), documentService.appendChunks(doc.id, tenant, run, chunks(run, 0, 1)))
+        assertEquals(ChunkWrite.Saved(1), documentService.appendChunks(doc.id, tenant, run, chunks(run, 2)))
+        assertEquals(3, chunkContents(doc.id).size)
+
+        assertEquals(ChunkWrite.Saved(1), documentService.bulkPersistChunks(doc.id, tenant, run, chunks(run, 0)))
+        assertEquals(listOf("chunk 0 of $run"), chunkContents(doc.id))
+        assertTrue(documentService.isCurrentIngestRun(doc.id, tenant, run))
+    }
+
+    @Test
+    fun `a shard delivered twice is stored once`() {
+        val (doc, run) = started()
+
+        repeat(2) { documentService.appendChunks(doc.id, tenant, run, chunks(run, 0, 1)) }
+
+        assertEquals(2, chunkContents(doc.id).size)
+    }
+
+    @Test
+    fun `a second delivery of a run starting over does not remove the shards the first one wrote`() {
+        // The sweeper queued the run again while it was silent in a long shard: another
+        // instance starts it at page one while the first is still at work.
+        val (doc, run) = started()
+        documentService.appendChunks(doc.id, tenant, run, chunks(run, 0, 1))
+        documentService.appendChunks(doc.id, tenant, run, chunks(run, 2, 3))
+
+        documentService.appendChunks(doc.id, tenant, run, chunks(run, 0, 1))
+
+        assertEquals(4, chunkContents(doc.id).size)
+    }
+
+    @Test
+    fun `every shard of a run removes what other runs and the time before runs left, an empty shard too`() {
+        val (doc, earlier) = started()
+        documentService.appendChunks(doc.id, tenant, earlier, chunks(earlier, 0, 1))
+        transactions.execute {
+            chunkRepository.saveAll(chunks(null, 7).map {
+                com.docintel.document.entity.Chunk(
+                    id = it.chunkId, documentId = doc.id, tenantId = tenant, content = it.content,
+                    chunkIndex = it.chunkIndex, metadata = it.metadata, createdAt = now,
+                )
+            })
+        }
+        documentService.reprocessDocument(doc.id, tenant)
+        val current = reloaded(doc.id).ingestAttemptId!!
+
+        // The run's first shard yielded no chunk; whichever shard comes first clears.
+        assertEquals(ChunkWrite.Saved(0), documentService.appendChunks(doc.id, tenant, current, emptyList()))
+        assertEquals(emptyList<String>(), chunkContents(doc.id))
+
+        documentService.appendChunks(doc.id, tenant, current, chunks(current, 0))
+        assertEquals(listOf("chunk 0 of $current"), chunkContents(doc.id))
+    }
+
+    @Test
+    fun `the chunks of a run the document was reprocessed away from are refused, and the new run removes what it left`() {
+        val (doc, earlier) = started()
+        documentService.appendChunks(doc.id, tenant, earlier, chunks(earlier, 0, 1))
+
+        documentService.reprocessDocument(doc.id, tenant)
+        val current = reloaded(doc.id).ingestAttemptId!!
+
+        assertEquals(ChunkWrite.Superseded, documentService.appendChunks(doc.id, tenant, earlier, chunks(earlier, 2)))
+        assertEquals(ChunkWrite.Superseded, documentService.bulkPersistChunks(doc.id, tenant, earlier, chunks(earlier, 0)))
+        assertFalse(documentService.isCurrentIngestRun(doc.id, tenant, earlier))
+        assertEquals(2, chunkContents(doc.id).size, "a refused write removes nothing either")
+
+        documentService.appendChunks(doc.id, tenant, current, chunks(current, 0))
+        assertEquals(listOf("chunk 0 of $current"), chunkContents(doc.id))
+    }
+
+    @Test
+    fun `a second delivery of the run that finished a document may still write its chunks`() {
+        val (doc, run) = started()
+        documentService.bulkPersistChunks(doc.id, tenant, run, chunks(run, 0))
+        assertTrue(documentService.markDocumentCompleted(doc.id, tenant, chunkCount = 1, attemptId = run))
+
+        assertEquals(ChunkWrite.Saved(1), documentService.bulkPersistChunks(doc.id, tenant, run, chunks(run, 0)))
+        assertTrue(documentService.isCurrentIngestRun(doc.id, tenant, run))
+    }
+
+    @Test
+    fun `chunks are refused for a document being deleted, one that is gone and another tenant's`() {
+        val (doc, run) = started()
+        assertTrue(documentService.markForDeletion(doc.id, tenant))
+        assertEquals(ProcessingStatus.DELETING, reloaded(doc.id).status)
+
+        assertEquals(ChunkWrite.Superseded, documentService.bulkPersistChunks(doc.id, tenant, run, chunks(run, 0)))
+        assertEquals(ChunkWrite.Superseded, documentService.bulkPersistChunks(UUID.randomUUID(), tenant, run, chunks(run, 0)))
+        assertFalse(documentService.isCurrentIngestRun(doc.id, tenant, run))
+
+        val (other, otherRun) = started()
+        assertEquals(ChunkWrite.Superseded, documentService.bulkPersistChunks(other.id, "another-tenant", otherRun, chunks(otherRun, 0)))
+        assertFalse(documentService.isCurrentIngestRun(other.id, "another-tenant", otherRun))
+        assertEquals(0, chunkRepository.count())
+    }
+
+    @Test
+    fun `a chunk write that meets a reprocess in progress waits for it and is then refused`() {
+        val (doc, earlier) = started()
+        val holding = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            // What a reprocess does to the row, held open: the lock, and no run to wait for.
+            val reprocess = pool.submit {
+                transactions.execute {
+                    val row = documentRepository.findForUpdate(doc.id, tenant)!!
+                    row.ingestAttemptId = null
+                    documentRepository.save(row)
+                    holding.countDown()
+                    assertTrue(release.await(30, TimeUnit.SECONDS))
+                }
+            }
+            assertTrue(holding.await(30, TimeUnit.SECONDS))
+            val write = pool.submit<ChunkWrite> { documentService.appendChunks(doc.id, tenant, earlier, chunks(earlier, 0)) }
+            awaitSessionWaitingForLock()
+            release.countDown()
+            reprocess.get(30, TimeUnit.SECONDS)
+
+            assertEquals(ChunkWrite.Superseded, write.get(30, TimeUnit.SECONDS))
+        } finally {
+            pool.shutdownNow()
+        }
+        assertEquals(0, chunkRepository.count())
+    }
+
+    /** Until PostgreSQL reports a session blocked on a lock: the write has reached the row. */
+    private fun awaitSessionWaitingForLock() {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        while (jdbc.queryForObject("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'", Int::class.java) == 0) {
+            check(System.nanoTime() < deadline) { "no session waited for the row lock" }
+            Thread.onSpinWait()
+        }
     }
 
     @Test

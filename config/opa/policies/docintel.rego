@@ -276,6 +276,10 @@ is_internal_only_path(path) {
 }
 
 is_internal_only_path(path) {
+    glob.match("/api/v1/documents/*/ingest-runs/*", [], path)
+}
+
+is_internal_only_path(path) {
     glob.match("/api/v1/documents/data-sources*", [], path)
 }
 

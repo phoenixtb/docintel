@@ -6,6 +6,7 @@ import com.docintel.document.entity.ProcessingStatus.DELETING
 import com.docintel.document.entity.ProcessingStatus.FAILED
 import com.docintel.document.entity.ProcessingStatus.PENDING
 import com.docintel.document.entity.ProcessingStatus.PROCESSING
+import java.util.UUID
 
 /**
  * Which status a document may move to from which. Every status write is checked against this
@@ -63,4 +64,13 @@ object DocumentLifecycle {
      * ones, whose run in progress it replaces. It never brings back a document being deleted.
      */
     val STARTED_BY_REPROCESS: Set<ProcessingStatus> = REPROCESSABLE + UNFINISHED
+
+    /**
+     * Whether run [attemptId] may write chunks for a document in [status] that waits for
+     * [currentAttemptId] (both null: no such document). A document keeps its attempt id when
+     * it finishes, so a second delivery of the run that finished it is still its owner; a
+     * reprocess, a new upload and a delete end the ownership.
+     */
+    fun ownsWrites(status: ProcessingStatus?, currentAttemptId: UUID?, attemptId: UUID): Boolean =
+        status != null && status != DELETING && currentAttemptId == attemptId
 }

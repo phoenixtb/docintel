@@ -7,14 +7,13 @@ middleware (which is covered separately).
 """
 
 import uuid
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 from docintel_common.internal_auth import CallerKind, VerifiedCaller
 from fastapi.testclient import TestClient
 
 from src.api.main import app, get_tenant_id, require_internal_token
-from src.config import get_settings
 
 
 # ---------------------------------------------------------------------------
@@ -44,63 +43,6 @@ def test_health_returns_ok(client: TestClient) -> None:
     body = response.json()
     assert body["status"] == "ok"
     assert body["service"] == "ingestion-service"
-
-
-# ---------------------------------------------------------------------------
-# POST /ingest
-# ---------------------------------------------------------------------------
-
-
-def test_ingest_is_disabled_by_default(client: TestClient) -> None:
-    response = client.post(
-        "/ingest",
-        json={
-            "document_id": str(uuid.uuid4()),
-            "bucket": "docintel-test-tenant",
-            "object_path": "docs/abc/original.txt",
-            "filename": "test.txt",
-            "domain_hint": "auto",
-        },
-    )
-    assert response.status_code == 404
-
-
-def test_ingest_returns_202_and_accepted(client: TestClient) -> None:
-    doc_id = str(uuid.uuid4())
-    with (
-        patch.object(get_settings(), "ingestion_rest_enabled", True),
-        patch("src.api.main._ingest_document_background", new_callable=AsyncMock),
-    ):
-        response = client.post(
-            "/ingest",
-            json={
-                "document_id": doc_id,
-                "bucket": "docintel-test-tenant",
-                "object_path": "docs/abc/original.txt",
-                "filename": "test.txt",
-                "domain_hint": "auto",
-            },
-        )
-    assert response.status_code == 202
-    body = response.json()
-    assert body["status"] == "accepted"
-    assert body["document_id"] == doc_id
-
-
-def test_ingest_missing_bucket_returns_422(client: TestClient) -> None:
-    response = client.post(
-        "/ingest",
-        json={"document_id": str(uuid.uuid4()), "object_path": "docs/abc/file.txt"},
-    )
-    assert response.status_code == 422
-
-
-def test_ingest_missing_object_path_returns_422(client: TestClient) -> None:
-    response = client.post(
-        "/ingest",
-        json={"document_id": str(uuid.uuid4()), "bucket": "docintel-test-tenant"},
-    )
-    assert response.status_code == 422
 
 
 # ---------------------------------------------------------------------------

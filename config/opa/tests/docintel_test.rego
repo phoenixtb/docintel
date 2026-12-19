@@ -105,6 +105,21 @@ test_internal_only_chunks_append_denied if {
     }
 }
 
+test_internal_only_ingest_run_check_denied if {
+    not authz.allow with input as {
+        "user": {
+            "roles":     ["documents:rw", "admin:rw"],
+            "clearance": "restricted",
+            "tenant_id": "alpha",
+            "user_id":   "u9",
+        },
+        "request": {
+            "method": "GET",
+            "path": "/api/v1/documents/11111111-1111-1111-1111-111111111111/ingest-runs/22222222-2222-2222-2222-222222222222",
+        },
+    }
+}
+
 test_internal_only_data_sources_denied if {
     not authz.allow with input as {
         "user": {

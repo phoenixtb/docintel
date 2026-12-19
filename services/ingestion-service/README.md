@@ -2,4 +2,4 @@
 
 Document ingestion pipeline: Docling parse → domain classify → BM25 + Ollama embed → Qdrant index → PG chunks.
 
-`POST /ingest` is a debug/integration-test-only path (`INGESTION_REST_ENABLED=false` in prod) — production ingestion always runs through the `documents.ready` Redis stream consumer (`stream_worker.py`).
+Documents are ingested from the `documents.ready` Redis stream only (`stream_worker.py`). Every entry names its run (`attemptId`); chunk rows and vector points belong to that run ([vector-store contract](../../docs/contracts/vector-store.md)).

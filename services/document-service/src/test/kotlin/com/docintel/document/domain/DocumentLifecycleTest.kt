@@ -1,5 +1,6 @@
 package com.docintel.document.domain
 
+import java.util.UUID
 import com.docintel.document.entity.ProcessingStatus
 import com.docintel.document.entity.ProcessingStatus.COMPLETED
 import com.docintel.document.entity.ProcessingStatus.DELETING
@@ -76,6 +77,23 @@ class DocumentLifecycleTest {
     fun `a reprocess starts a new run for every document except one being deleted`() {
         assertEquals(setOf(PENDING, PROCESSING, COMPLETED, FAILED), DocumentLifecycle.STARTED_BY_REPROCESS)
         assertFalse(DELETING in DocumentLifecycle.STARTED_BY_REPROCESS)
+    }
+
+    @Test
+    fun `a run owns a document's chunk writes while the document waits for it or was finished by it`() {
+        val run = UUID.randomUUID()
+        setOf(PENDING, PROCESSING, COMPLETED, FAILED).forEach {
+            assertTrue(DocumentLifecycle.ownsWrites(it, run, run), "$it")
+        }
+    }
+
+    @Test
+    fun `a run does not own the writes of a document that waits for another run, for none, is being deleted or is gone`() {
+        val run = UUID.randomUUID()
+        assertFalse(DocumentLifecycle.ownsWrites(PROCESSING, UUID.randomUUID(), run), "reprocessed and started")
+        assertFalse(DocumentLifecycle.ownsWrites(PENDING, null, run), "reprocessed, not yet started")
+        assertFalse(DocumentLifecycle.ownsWrites(DELETING, run, run), "being deleted")
+        assertFalse(DocumentLifecycle.ownsWrites(null, null, run), "no such document")
     }
 
     @Test

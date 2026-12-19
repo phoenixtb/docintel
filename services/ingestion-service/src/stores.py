@@ -20,6 +20,7 @@ from .config import Settings, get_settings
 logger = logging.getLogger(__name__)
 
 _store_cache: dict[str, QdrantDocumentStore] = {}
+_SCROLL_PAGE = 1000
 
 
 @lru_cache(maxsize=4)
@@ -90,12 +91,75 @@ def delete_document_from_store(
     name = tenant_collection_name(tenant_id)
     if not client.collection_exists(name):
         return 0
-    of_document = qmodels.Filter(
-        must=[qmodels.FieldCondition(key="meta.document_id", match=qmodels.MatchValue(value=document_id))]
-    )
+    of_document = qmodels.Filter(must=[_of_document(document_id)])
     found = client.count(name, count_filter=of_document, exact=True).count
     client.delete(name, points_selector=qmodels.FilterSelector(filter=of_document), wait=True)
     return found
+
+
+def _of_document(document_id: str) -> qmodels.FieldCondition:
+    return qmodels.FieldCondition(key="meta.document_id", match=qmodels.MatchValue(value=document_id))
+
+
+def _of_run(attempt_id: str) -> qmodels.FieldCondition:
+    return qmodels.FieldCondition(key="meta.attempt_id", match=qmodels.MatchValue(value=attempt_id))
+
+
+def points_not_of_run(
+    tenant_id: str,
+    document_id: str,
+    attempt_id: str,
+    settings: Settings | None = None,
+) -> list:
+    """
+    The ids of the document's points that run [attempt_id] did not write: those of other
+    runs, and those from before runs were recorded.
+
+    A list of ids, not a filter to delete by: the caller deletes them only after it has
+    confirmed that the run is still the document's, and a filter evaluated then would also
+    match the points of a run started in between.
+    """
+    client = qdrant_client(settings)
+    name = tenant_collection_name(tenant_id)
+    if not client.collection_exists(name):
+        return []
+    of_other_runs = qmodels.Filter(must=[_of_document(document_id)], must_not=[_of_run(attempt_id)])
+    ids: list = []
+    offset = None
+    while True:
+        points, offset = client.scroll(
+            name, scroll_filter=of_other_runs, limit=_SCROLL_PAGE, offset=offset,
+            with_payload=False, with_vectors=False,
+        )
+        ids.extend(p.id for p in points)
+        if offset is None:
+            return ids
+
+
+def delete_points(tenant_id: str, ids: list, settings: Settings | None = None) -> None:
+    """Delete points by id, in pages; ids already gone are ignored by Qdrant."""
+    client = qdrant_client(settings)
+    name = tenant_collection_name(tenant_id)
+    for start in range(0, len(ids), _SCROLL_PAGE):
+        client.delete(name, points_selector=qmodels.PointIdsList(points=ids[start:start + _SCROLL_PAGE]), wait=True)
+
+
+def delete_run_points(
+    tenant_id: str,
+    document_id: str,
+    attempt_id: str,
+    settings: Settings | None = None,
+) -> None:
+    """
+    Delete what run [attempt_id] wrote for the document. Safe at any time: no other run
+    writes points with this attempt id.
+    """
+    client = qdrant_client(settings)
+    name = tenant_collection_name(tenant_id)
+    if not client.collection_exists(name):
+        return
+    of_this_run = qmodels.Filter(must=[_of_document(document_id), _of_run(attempt_id)])
+    client.delete(name, points_selector=qmodels.FilterSelector(filter=of_this_run), wait=True)
 
 
 def delete_tenant_from_store(

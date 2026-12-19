@@ -23,14 +23,17 @@ from docintel_common.messaging import (
 from docintel_common.object_store import ObjectNotFoundError, ObjectStoreError
 from docintel_common.vector_store import VectorSchemaMismatchError
 
+from src.document_client import SupersededRunError
 from src.stream_worker import _CONSUMER_GROUP, StreamWorker, _handle_message
 
 _DOCUMENT_ID = str(uuid.uuid4())
 _TENANT_ID = "test-tenant"
+_ATTEMPT_ID = str(uuid.uuid4())
 
 READY_PAYLOAD = {
     "documentId": _DOCUMENT_ID,
     "tenantId": _TENANT_ID,
+    "attemptId": _ATTEMPT_ID,
     "bucket": f"docintel-{_TENANT_ID}",
     "objectPath": "docs/abc/original.txt",
     "filename": "test.txt",
@@ -76,6 +79,37 @@ def bus():
     b = AsyncMock(spec=RedisStreamBus)
     b.delivery_count = AsyncMock(return_value=1)
     return b
+
+
+@pytest.fixture(autouse=True)
+def run(request):
+    """
+    document-service and the vector store as a run sees them: the run is current, no earlier
+    run left points. `run.calls` records the order of what a run does around its writes. A
+    test that patches DocumentServiceClient itself replaces the client of this fixture.
+    """
+    calls: list[tuple] = []
+    client = MagicMock()
+    client.run_is_current.side_effect = lambda *a: calls.append(("current?", *a)) or True
+    client.persist_chunks.side_effect = lambda doc, tenant, attempt, chunks: calls.append(("rows", attempt, len(chunks)))
+
+    def listed(*a):
+        calls.append(("list", *a))
+        return run.stale
+
+    with (
+        patch("src.stream_worker.DocumentServiceClient", return_value=client),
+        patch("src.stream_worker.points_not_of_run", side_effect=listed) as points_not_of_run,
+        patch("src.stream_worker.delete_points", side_effect=lambda *a: calls.append(("delete", *a))) as delete_points,
+        patch(
+            "src.stream_worker.delete_run_points", side_effect=lambda *a: calls.append(("delete run", *a)),
+        ) as delete_run_points,
+    ):
+        run = SimpleNamespace(
+            calls=calls, client=client, stale=[], points_not_of_run=points_not_of_run,
+            delete_points=delete_points, delete_run_points=delete_run_points,
+        )
+        yield run
 
 
 @pytest.fixture
@@ -153,10 +187,11 @@ async def test_handle_message_persists_correct_chunk_count(bus, pool, mock_paths
 
         await _handle_message(bus, "2-1", READY_PAYLOAD.copy(), SETTINGS, pool)
 
-    # persist_chunks is called as (document_id, tenant_id, chunk_payloads)
-    doc_id_arg, tenant_id_arg, chunk_payloads_arg = mock_doc_client.persist_chunks.call_args.args
+    # persist_chunks is called as (document_id, tenant_id, attempt_id, chunk_payloads)
+    doc_id_arg, tenant_id_arg, attempt_arg, chunk_payloads_arg = mock_doc_client.persist_chunks.call_args.args
     assert doc_id_arg == _DOCUMENT_ID
     assert tenant_id_arg == _TENANT_ID
+    assert attempt_arg == _ATTEMPT_ID
     assert len(chunk_payloads_arg) == 3
 
 
@@ -370,6 +405,7 @@ async def test_handle_message_uses_camelcase_payload_keys(bus, pool, mock_paths)
         "filename": "camel.txt",
         "domainHint": "hr_policy",
         "metadata": {"source": "stream"},
+        "attemptId": _ATTEMPT_ID,
     }
 
     with (
@@ -386,6 +422,258 @@ async def test_handle_message_uses_camelcase_payload_keys(bus, pool, mock_paths)
     assert payload_arg["status"] == "COMPLETED"
     assert payload_arg["documentId"] == _DOCUMENT_ID
     assert mock_run.call_args.kwargs["domain_hint"] == "hr_policy"
+
+
+# ---------------------------------------------------------------------------
+# A run owns its writes
+# ---------------------------------------------------------------------------
+
+
+async def _handle(bus, pool, mock_paths, msg_id="9-1", payload=None, ingestion=None, owned=lambda: True):
+    """One entry through _handle_message with the object store and the pipeline stubbed."""
+    with (
+        patch("src.stream_worker.ObjectStoreAdapter") as adapter_cls,
+        patch("src.stream_worker.default_object_store"),
+        patch("src.stream_worker.run_ingestion", **(ingestion or {"return_value": MOCK_RESULT})) as run_ingestion,
+    ):
+        adapter_cls.return_value.fetch = AsyncMock(return_value=mock_paths)
+        await _handle_message(bus, msg_id, payload or READY_PAYLOAD.copy(), SETTINGS, pool, owned=owned)
+    return SimpleNamespace(fetch=adapter_cls.return_value.fetch, run_ingestion=run_ingestion)
+
+
+def _nothing_reported_entry_acked(bus, msg_id="9-1"):
+    bus.publish.assert_not_called()
+    bus.dead_letter.assert_not_called()
+    bus.ack.assert_called_once_with(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, msg_id)
+
+
+@pytest.mark.asyncio
+async def test_an_entry_without_a_run_is_dead_lettered_and_nothing_is_ingested(bus, pool, mock_paths, run):
+    payload = {k: v for k, v in READY_PAYLOAD.items() if k != "attemptId"}
+
+    stubs = await _handle(bus, pool, mock_paths, payload=payload)
+
+    stubs.fetch.assert_not_called()
+    stubs.run_ingestion.assert_not_called()
+    bus.publish.assert_not_called()
+    bus.dead_letter.assert_called_once_with(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, "9-1", payload, "no attemptId", 1)
+    assert run.calls == []
+
+
+@pytest.mark.asyncio
+async def test_the_pipeline_and_the_chunk_rows_are_given_the_run_of_the_entry(bus, pool, mock_paths, run):
+    stubs = await _handle(bus, pool, mock_paths)
+
+    assert stubs.run_ingestion.call_args.kwargs["attempt_id"] == _ATTEMPT_ID
+    assert ("rows", _ATTEMPT_ID, 3) in run.calls
+
+
+@pytest.mark.asyncio
+async def test_a_run_the_document_no_longer_waits_for_is_not_started(bus, pool, mock_paths, run):
+    run.client.run_is_current.side_effect = None
+    run.client.run_is_current.return_value = False
+
+    stubs = await _handle(bus, pool, mock_paths)
+
+    stubs.fetch.assert_not_called()
+    stubs.run_ingestion.assert_not_called()
+    # An earlier delivery of the same run may have written points before it was superseded.
+    run.delete_run_points.assert_called_once_with(_TENANT_ID, _DOCUMENT_ID, _ATTEMPT_ID)
+    run.delete_points.assert_not_called()
+    _nothing_reported_entry_acked(bus)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refused_at", ["a shard's rows (sharded PDF path)", "the rows (text path)"])
+async def test_a_run_refused_at_a_chunk_write_removes_its_points_and_reports_nothing(
+    bus, pool, mock_paths, run, refused_at,
+):
+    refusal = SupersededRunError(_DOCUMENT_ID, _ATTEMPT_ID)
+    ingestion = None
+    if refused_at.startswith("a shard"):
+        ingestion = {"side_effect": refusal}
+    else:
+        run.client.persist_chunks.side_effect = refusal
+
+    await _handle(bus, pool, mock_paths, ingestion=ingestion)
+
+    run.delete_run_points.assert_called_once_with(_TENANT_ID, _DOCUMENT_ID, _ATTEMPT_ID)
+    run.points_not_of_run.assert_not_called()
+    run.delete_points.assert_not_called()
+    _nothing_reported_entry_acked(bus)
+
+
+@pytest.mark.asyncio
+async def test_a_finished_run_lists_the_other_points_then_confirms_it_is_current_then_deletes_them(
+    bus, pool, mock_paths, run,
+):
+    run.stale = ["point-of-an-earlier-run", "another"]
+
+    await _handle(bus, pool, mock_paths)
+
+    # The order is what keeps a newer run's points safe: see _remove_points_of_earlier_runs.
+    assert run.calls == [
+        ("current?", _DOCUMENT_ID, _TENANT_ID, _ATTEMPT_ID),
+        ("rows", _ATTEMPT_ID, 3),
+        ("list", _TENANT_ID, _DOCUMENT_ID, _ATTEMPT_ID),
+        ("current?", _DOCUMENT_ID, _TENANT_ID, _ATTEMPT_ID),
+        ("delete", _TENANT_ID, ["point-of-an-earlier-run", "another"]),
+    ]
+    _, completed = bus.publish.call_args.args
+    assert (completed["status"], completed["attemptId"]) == ("COMPLETED", _ATTEMPT_ID)
+    bus.ack.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_a_run_superseded_after_its_last_write_deletes_only_its_own_points(bus, pool, mock_paths, run):
+    run.stale = ["point-of-the-newer-run-if-the-order-were-wrong"]
+    answers = iter([True, False])
+    run.client.run_is_current.side_effect = lambda *a: next(answers)
+
+    await _handle(bus, pool, mock_paths)
+
+    run.delete_points.assert_not_called()
+    run.delete_run_points.assert_called_once_with(_TENANT_ID, _DOCUMENT_ID, _ATTEMPT_ID)
+    _nothing_reported_entry_acked(bus)
+
+
+@pytest.mark.asyncio
+async def test_a_run_of_the_sharded_path_writes_no_rows_here_and_still_removes_earlier_points(
+    bus, pool, mock_paths, run,
+):
+    run.stale = ["earlier"]
+    sharded = MOCK_RESULT | {"chunks": None, "chunk_count": 40}
+
+    await _handle(bus, pool, mock_paths, ingestion={"return_value": sharded})
+
+    run.client.persist_chunks.assert_not_called()
+    run.points_not_of_run.assert_called_once_with(_TENANT_ID, _DOCUMENT_ID, _ATTEMPT_ID)
+    run.delete_points.assert_called_once_with(_TENANT_ID, ["earlier"])
+
+
+@pytest.mark.asyncio
+async def test_a_document_that_yields_no_chunk_still_replaces_the_rows_and_points_of_earlier_runs(
+    bus, pool, mock_paths, run,
+):
+    run.stale = ["earlier"]
+    empty = MOCK_RESULT | {"chunks": [], "chunk_count": 0}
+
+    await _handle(bus, pool, mock_paths, ingestion={"return_value": empty})
+
+    assert ("rows", _ATTEMPT_ID, 0) in run.calls
+    run.delete_points.assert_called_once_with(_TENANT_ID, ["earlier"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("broken", ["points_not_of_run", "delete_points", "run_is_current"])
+async def test_a_failure_while_removing_earlier_points_does_not_fail_the_finished_document(
+    bus, pool, mock_paths, run, broken,
+):
+    run.stale = ["earlier"]
+    if broken == "run_is_current":
+        answers = iter([True])  # the question before the work is answered; the one after is not
+        run.client.run_is_current.side_effect = lambda *a: next(answers, None) or _raise(ConnectionError("down"))
+    else:
+        getattr(run, broken).side_effect = ConnectionError("qdrant down")
+
+    await _handle(bus, pool, mock_paths)
+
+    _, completed = bus.publish.call_args.args
+    assert completed["status"] == "COMPLETED"
+    bus.ack.assert_called_once()
+    run.delete_run_points.assert_not_called()
+
+
+def _raise(error: Exception):
+    raise error
+
+
+@pytest.mark.asyncio
+async def test_a_superseded_run_whose_points_cannot_be_removed_leaves_its_entry_pending(bus, pool, mock_paths, run):
+    run.client.run_is_current.side_effect = None
+    run.client.run_is_current.return_value = False
+    run.delete_run_points.side_effect = ConnectionError("qdrant down")
+
+    with pytest.raises(ConnectionError):
+        await _handle(bus, pool, mock_paths)
+
+    # Not acknowledged: the next delivery is refused at its first question and tries again.
+    bus.ack.assert_not_called()
+    bus.publish.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_superseded_run_removes_its_points_even_when_another_instance_took_its_entry(
+    bus, pool, mock_paths, run,
+):
+    # The other instance may be given up on before it asks; only this run wrote these points.
+    run.client.run_is_current.side_effect = None
+    run.client.run_is_current.return_value = False
+
+    await _handle(bus, pool, mock_paths, owned=lambda: False)
+
+    run.delete_run_points.assert_called_once_with(_TENANT_ID, _DOCUMENT_ID, _ATTEMPT_ID)
+    bus.ack.assert_not_called()
+    bus.publish.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("current", "removed"), [(False, True), (True, False)])
+async def test_an_entry_given_up_on_removes_the_points_of_its_run_only_if_the_run_was_superseded(
+    bus, pool, mock_paths, run, current, removed,
+):
+    bus.delivery_count = AsyncMock(return_value=SETTINGS.stream_max_deliveries + 1)
+    run.client.run_is_current.side_effect = None
+    run.client.run_is_current.return_value = current
+
+    stubs = await _handle(bus, pool, mock_paths)
+
+    stubs.run_ingestion.assert_not_called()
+    assert run.delete_run_points.called is removed
+    bus.dead_letter.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("current_afterwards", "removed"), [(False, True), (True, False)])
+async def test_a_run_that_fails_on_its_last_delivery_removes_its_points_if_it_was_superseded_meanwhile(
+    bus, pool, mock_paths, run, current_afterwards, removed,
+):
+    bus.delivery_count = AsyncMock(return_value=SETTINGS.stream_max_deliveries)
+    answers = iter([True, current_afterwards])  # before the work, and after the failure
+    run.client.run_is_current.side_effect = lambda *a: next(answers)
+
+    await _handle(bus, pool, mock_paths, ingestion={"side_effect": TimeoutError("document-service timed out")})
+
+    assert run.delete_run_points.called is removed
+    _, reported = bus.publish.call_args.args
+    assert reported["status"] == "FAILED"
+    bus.dead_letter.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_an_entry_is_given_up_on_also_when_its_run_cannot_be_checked(bus, pool, mock_paths, run):
+    bus.delivery_count = AsyncMock(return_value=SETTINGS.stream_max_deliveries + 1)
+    run.client.run_is_current.side_effect = ConnectionError("document-service down")
+
+    await _handle(bus, pool, mock_paths)
+
+    run.delete_run_points.assert_not_called()
+    bus.dead_letter.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_document_service_not_answering_before_the_work_is_a_failure_to_retry_not_a_superseded_run(
+    bus, pool, mock_paths, run,
+):
+    run.client.run_is_current.side_effect = ConnectionError("document-service down")
+
+    stubs = await _handle(bus, pool, mock_paths)
+
+    stubs.run_ingestion.assert_not_called()
+    run.delete_run_points.assert_not_called()
+    bus.ack.assert_not_called()
+    bus.dead_letter.assert_not_called()
+    assert all(call.args[0] != TOPIC_INGESTION_COMPLETE for call in bus.publish.call_args_list)
 
 
 # ---------------------------------------------------------------------------
@@ -945,10 +1233,9 @@ async def test_the_result_names_the_attempt_and_continues_the_trace_of_its_entry
 
 
 @pytest.mark.asyncio
-async def test_a_result_for_an_entry_without_an_attempt_carries_none(bus, pool, mock_paths):
+async def test_a_result_for_an_entry_without_a_trace_carries_none(bus, pool, mock_paths):
     await _run_successfully(bus, pool, mock_paths, "1-1", READY_PAYLOAD.copy())
 
-    assert "attemptId" not in bus.publish.call_args.args[1]
     assert bus.publish.call_args.kwargs["traceparent"] is None
 
 

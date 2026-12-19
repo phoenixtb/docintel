@@ -302,7 +302,6 @@ services:
       - DOCLING_MAX_WORKERS=${DOCLING_MAX_WORKERS:-2}
       - DOCLING_SHARD_PAGES=${DOCLING_SHARD_PAGES:-25}
       - EMBEDDING_BATCH_SIZE=${EMBEDDING_BATCH_SIZE:-32}
-      - INGESTION_REST_ENABLED=false
       # VLM escalation (page routing Phase 2/3)
       - LLM_VLM_URL=${LLM_VLM_URL:-http://host.docker.internal:11430/v1}
       - LLM_VLM_MODEL=${LLM_VLM_MODEL:-qwen2.5-vl:3b:4bit}

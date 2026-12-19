@@ -108,10 +108,10 @@ claims it.
   newer ones until they are dead-lettered, about five minutes.
 - Redelivery runs on the scheduler pool, one stream after the other.
 - Two instances can still ingest one document at the same time for a while: the one that lost
-  the entry finishes its thread. Only the holder reports. Chunk and vector ids derive from the
-  document id and chunk index, so both write the same rows; the sharded PDF path clears the
-  document's chunks at its first shard, so the later starter's run is the one that must
-  complete, and it is the one whose outcome counts.
+  the entry finishes its thread. Only the holder reports. Both are deliveries of one run:
+  chunk and vector ids derive from the document id, the run and the chunk index, so both
+  write the same rows and points, and neither removes what the other wrote (amended; see
+  `docs/contracts/vector-store.md`, Runs, also for where extraction is not repeatable).
 - A retry starts 100–150 s after the failure (idle time runs from the last heartbeat; claims
   are looked for every 30 s), later when every slot is busy: claims are only made with a free
   slot.

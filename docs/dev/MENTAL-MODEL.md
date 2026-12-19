@@ -521,3 +521,15 @@ Open decisions:
   an upload was merged over `tenant_id`, `document_id`, `filename`, `domain` and
   `document_type` of every chunk, so an uploader could attach chunks to another document. It now only adds keys (`chunk_meta`); `docs/contracts/vector-store.md` lists
   the payload keys and their owners.
+- **PR #33 — a run owns its writes (2026-12-19):**
+  - Chunk ids, vector points (`meta.attempt_id`) and the shard checkpoint are keyed by
+    ingestion run. Before, a re-ingest with another domain left the earlier points, two PDFs
+    with an identical page shared a point, and a reprocessed or deleted document's earlier run
+    kept writing.
+  - document-service accepts chunk writes only from the run the document waits for
+    (`attemptId` required, 409 `INGEST_RUN_SUPERSEDED`, checked under the row lock) and
+    answers `GET /internal/documents/{id}/ingest-runs/{attemptId}`.
+  - ingestion-service does not start a superseded run, stops one at a refused write and
+    removes its points; a finished run removes the points of earlier runs. A `documents.ready`
+    entry without `attemptId` is dead-lettered.
+  - `POST /ingest` on ingestion-service (off by default) is gone: it wrote without a run.

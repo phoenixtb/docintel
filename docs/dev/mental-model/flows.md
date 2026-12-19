@@ -39,10 +39,16 @@ sequenceDiagram
 5. The data-loader path joins at step 3: data-loader uploads with
    `docintel_common.object_store` and publishes `files.available`; `FilesAvailableConsumer` calls
    `registerFromPath`, which registers and queues in one transaction.
-6. ingestion-service downloads through `ObjectStoreAdapter`, runs the pipeline (every chunk gets
-   the metadata `chunk_meta` builds: upload metadata first, then the keys the document and its
-   ACL own, which it cannot replace), persists chunks
-   and publishes `documents.progress` on the way and `ingestion.complete` at the end.
+6. ingestion-service works on the entry as the run it names (`attemptId`). It asks
+   document-service whether the document still waits for that run
+   (`DocumentServiceClient.run_is_current`), downloads through `ObjectStoreAdapter` and runs the
+   pipeline: every chunk gets the metadata `chunk_meta` builds (upload metadata first, then the
+   keys the document, its run and its ACL own, which it cannot replace) and, from
+   `ChunkIdentity`, an id derived from document, run and position. Vectors go to Qdrant, chunk
+   rows to document-service (`/chunks/bulk` once, or `/chunks/append` per PDF shard), which
+   accepts them only from the document's run and removes the rows other runs left. It publishes `documents.progress` on the way.
+   After the last write it removes the document's points of earlier runs
+   (`_remove_points_of_earlier_runs`) and publishes `ingestion.complete`.
 7. `DocumentProgressConsumer` forwards progress to SSE and restarts the document's stale window
    (`touchProcessing`, at most one write per 30 s per document). `IngestionCompleteConsumer` moves
    PROCESSING to COMPLETED or FAILED, and FAILED to COMPLETED (a document failed by the
@@ -64,7 +70,10 @@ sequenceDiagram
 | other object-store / pipeline error at ingest | not acked, not reported; retried after 120 s, three deliveries; then `FAILED` and `documents.ready.dlq` |
 | ingestion-service stops mid-document | its entries lose their heartbeat and are taken over after 120 s |
 | a failed document is reprocessed while a late delivery of its failed run still ingests | both run; the earlier one's result is ignored, the document finishes with the new run's |
-| a reprocess is requested while the document is PENDING or PROCESSING | a new run starts with the requested hint (stored in `metadata.domain_hint`, so a later sweep re-queues with it) and the attempts reset; the run in progress ingests to the end, its result does not change the status, its chunk and vector writes are not refused |
+| a reprocess is requested while the document is PENDING or PROCESSING | a new run starts with the requested hint (stored in `metadata.domain_hint`, so a later sweep re-queues with it) and the attempts reset; the earlier run is not started if its entry still waits, or is refused at its next chunk write (409 `INGEST_RUN_SUPERSEDED`): it removes its own points, acknowledges its entry and reports nothing |
+| a document is deleted while it is ingested | the run is refused at its next chunk write or at its last question and removes its points; the deletion removes the rest |
+| removing the points of earlier runs fails after a finished run | logged at WARNING; the document is `COMPLETED`, retrieval can return the earlier run's chunks as well until it is ingested again |
+| a `documents.ready` entry names no run | `documents.ready.dlq`; the document is queued again by the sweep |
 | the sweeper queues a document again while its entry still waits or runs | both entries are ingested; the first result finishes the document, the second changes nothing |
 | more than 50 000 documents wait for ingestion | Redis drops the oldest `documents.ready` entries; their documents are queued again after the stale window, at the cost of an attempt |
 | `files.available` without `objectPath` | moved to `files.available.dlq`, nothing registered |

@@ -584,4 +584,56 @@ class DocumentControllerTest : BaseIntegrationTest() {
             active.status.set(CleanupJobStatus.CANCELLED)
         }
     }
+
+    // ─── Ingestion runs ───────────────────────────────────────────────────────
+
+    private fun documentWaitingFor(run: UUID?): Document = documentRepository.saveAndFlush(
+        Document(
+            id = UUID.randomUUID(), tenantId = testTenantId, filename = "run.txt", filePath = "docs/run/original.txt",
+            status = ProcessingStatus.PROCESSING, ingestAttemptId = run,
+            createdAt = java.time.Instant.now(), updatedAt = java.time.Instant.now(),
+        )
+    )
+
+    private fun oneChunk(): String = objectMapper.writeValueAsString(
+        listOf(mapOf("chunkId" to UUID.randomUUID().toString(), "chunkIndex" to 0, "content" to "text"))
+    )
+
+    @Test
+    fun `chunks of the run a document waits for are saved`() {
+        val run = UUID.randomUUID()
+        val doc = documentWaitingFor(run)
+
+        for (path in listOf("chunks/bulk", "chunks/append")) {
+            mockMvc.perform(
+                post("/internal/documents/${doc.id}/$path").param("attemptId", run.toString())
+                    .header("X-Tenant-Id", testTenantId).contentType(MediaType.APPLICATION_JSON).content(oneChunk())
+            )
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.saved").value(1))
+        }
+        mockMvc.perform(get("/internal/documents/${doc.id}/ingest-runs/$run").header("X-Tenant-Id", testTenantId))
+            .andExpect(status().isNoContent)
+    }
+
+    @Test
+    fun `chunks of another run get 409 INGEST_RUN_SUPERSEDED and nothing is stored`() {
+        val doc = documentWaitingFor(UUID.randomUUID())
+        val earlier = UUID.randomUUID()
+
+        for (path in listOf("chunks/bulk", "chunks/append")) {
+            mockMvc.perform(
+                post("/internal/documents/${doc.id}/$path").param("attemptId", earlier.toString())
+                    .header("X-Tenant-Id", testTenantId).contentType(MediaType.APPLICATION_JSON).content(oneChunk())
+            )
+                .andExpect(status().isConflict)
+                .andExpect(jsonPath("$.error.code").value("INGEST_RUN_SUPERSEDED"))
+        }
+        mockMvc.perform(get("/internal/documents/${doc.id}/ingest-runs/$earlier").header("X-Tenant-Id", testTenantId))
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.error.code").value("INGEST_RUN_SUPERSEDED"))
+        mockMvc.perform(get("/internal/documents/${UUID.randomUUID()}/ingest-runs/$earlier").header("X-Tenant-Id", testTenantId))
+            .andExpect(status().isConflict)
+        kotlin.test.assertEquals(0, chunkRepository.count())
+    }
 }
