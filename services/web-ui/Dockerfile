@@ -7,13 +7,15 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 COPY . .
-RUN npm run build
+# The headers are computed from the page just built: its inline script is admitted by hash.
+RUN npm run build && node csp.mjs build > security-headers.conf
 
 # Production stage — lightweight nginx to serve the static SPA
 FROM nginx:alpine
 
 COPY --from=build /app/build /usr/share/nginx/html
 COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=build /app/security-headers.conf /etc/nginx/security-headers.conf
 COPY docker-entrypoint.sh /docker-entrypoint.sh
 RUN chmod +x /docker-entrypoint.sh
 

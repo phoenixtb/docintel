@@ -640,3 +640,24 @@ The public health check is `GET /health` on 8080 (OPA and Redis status, no token
 | `services/api-gateway/.../error/UpstreamFailure.kt` | which error is a timeout, an unreachable backend, a lost connection or an open breaker; which counts against the breaker, by method; `UpstreamCallException` |
 | `services/api-gateway/.../error/UpstreamErrorHandler.kt` | 504/503 envelopes for `UpstreamCallException` only |
 | `services/api-gateway/Dockerfile`, `config/prometheus/prometheus.yml` | healthcheck and scrape on 9080 |
+
+### Browser: untrusted answers and the page's policy
+
+The idea to own: an answer is attacker-influenced text (a document can tell the model to emit
+markup), and the browser holds the user's tokens. Two layers keep markup in an answer from
+running: the answer is reduced to a fixed set of elements before it is inserted, and the page is
+served with a Content-Security-Policy under which no inline script runs and scripts, images,
+requests and form posts go to no origin other than the app (requests also to the API and the
+IdP). The policy does not govern navigation: a link in an answer can still carry data out when
+clicked, which is why a link always shows its destination.
+
+| Layer | What it does | Where |
+|---|---|---|
+| sanitiser | `marked` output through DOMPurify with an allow-list of text elements; the only attribute kept is `href` (https without credentials, or mailto reduced to the address); a link shows its host after its text; one whose target was refused or is empty becomes text; citation badges are built from the sanitised DOM, not taken from the answer | `services/web-ui/src/lib/markdown.ts` |
+| policy | `script-src 'self'` plus the hash of the one inline script SvelteKit's static build needs; `connect-src` the API and IdP origins; no objects, no `<base>`, no framing of the app, frames and form targets same-origin only | `services/web-ui/csp.mjs` |
+| serving it | the image build runs `csp.mjs` on the built page and nginx includes the result in every location; `docker-entrypoint.sh` fills `connect-src` from `PUBLIC_API_URL` and `PUBLIC_ZITADEL_ISSUER` and refuses to start on a value that is not an http(s) URL | `services/web-ui/Dockerfile`, `nginx.conf`, `docker-entrypoint.sh` |
+| tests | run against the build output with the same headers; a fixture fails any test in which the app trips the policy | `services/web-ui/tests/support/serveBuild.mjs`, `tests/support/fixtures.ts` (`csp`) |
+
+Styles keep `'unsafe-inline'` (Svelte sets style attributes). The app has no inline script of
+its own: the theme script is `static/theme.js`. Tokens are still in `localStorage`
+(§8 open decisions).

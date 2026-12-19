@@ -18,14 +18,8 @@
     <!-- Theme color -->
     <meta name="theme-color" content="#070d14" />
 
-    <!-- Apply saved theme before first paint to prevent flash.
-         Falls back to dark if no preference is stored. -->
-    <script>
-      /* Dark is always the default. Only an explicit saved 'light' overrides. */
-      if (localStorage.getItem('theme') !== 'light') {
-        document.documentElement.classList.add('dark');
-      }
-    </script>
+    <!-- Applies the saved theme before first paint. A file: the CSP allows no inline script. -->
+    <script src="%sveltekit.assets%/theme.js"></script>
     
     <!-- Runtime env vars injected by docker-entrypoint.sh at container start -->
     <script src="/env-config.js"></script>

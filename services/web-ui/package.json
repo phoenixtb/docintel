@@ -8,14 +8,14 @@
     "preview": "vite preview",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
+    "pretest": "npm run build",
     "test": "playwright test",
     "test:ui": "playwright test --ui",
     "test:headed": "playwright test --headed"
   },
   "dependencies": {
-    "@types/dompurify": "^3.0.5",
     "chart.js": "^4.5.1",
-    "dompurify": "^3.3.1",
+    "dompurify": "^3.5.1",
     "marked": "^17.0.3",
     "oidc-client-ts": "^3.4.1",
     "svelte-sonner": "^1.0.7"

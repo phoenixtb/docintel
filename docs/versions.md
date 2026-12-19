@@ -34,6 +34,7 @@ Gradle 8.11.1 does not start on JDK 25 or newer: run `./gradlew` with a JDK 21 `
 | PyJWT (with `cryptography`) | ≥ 2.15.1 (lock: 2.15.1) | `docintel-common` (identity token verification) |
 | testcontainers (Python) | ≥ 4.15.0 | `docintel-common[dev]`, `rag-service[dev]` |
 | SvelteKit / Svelte | ^2 / ^5 | `services/web-ui/package.json` |
+| DOMPurify / marked | ^3.5.1 / ^17.0.3 (lock: 3.5.1 / 17.0.3) | web UI: an answer's Markdown to sanitised HTML (`src/lib/markdown.ts`) |
 | Playwright (`@playwright/test`) | 1.66.0 (exact) | web UI e2e; first line checked to ship browsers for Ubuntu 26.04, the `ubuntu-latest` runner image |
 
 ## Container images (compose and tests)

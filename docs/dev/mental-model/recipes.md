@@ -198,6 +198,9 @@ never from a header or the body: `UserContextDep` (tenant, coarse role, permissi
 - `api.on(method, path, handler)` overrides a gateway response, and `api.requestsTo(...)`
   returns what the UI sent;
 - end the page test with `expectNoA11yViolations(page)`;
+- every test fails if the app trips the Content-Security-Policy; one that provokes a refusal
+  on purpose takes the `csp` fixture and calls `csp.expectSome()`;
+- the tests serve `build/`: `npm test` builds first, `npx playwright test` does not;
 - `test.use({ user: userWithRole('platform_admin') })` switches role.
 
 Examples: `tests/chat.spec.ts`, `tests/auth.spec.ts`.

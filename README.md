@@ -174,9 +174,8 @@ someone deciding whether to reuse this code:
   environment variable, not a secret-manager entry
   ([contract](docs/contracts/internal-auth.md), [ADR-0003](docs/adr/0003-gateway-signed-identity.md),
   [ADR-0004](docs/adr/0004-per-service-keys.md)).
-- **The semantic cache is tenant-scoped, not user-scoped.** An answer built from restricted chunks
-  can be served from cache to another user of the same tenant with lower clearance.
-- **Browser tokens live in `localStorage`** and the UI sets no Content-Security-Policy.
+- **Browser tokens live in `localStorage`.** A script running in the page could read the refresh
+  token; the Content-Security-Policy and the answer sanitiser are what keep one from running.
 - **Pipeline delivery is at least once, not exactly-once.** An event or stream entry can be
   delivered twice. document-service applies an event once and ignores the result of an
   ingestion from before a document was reprocessed or a finished one uploaded again, but a document queued twice is ingested twice.

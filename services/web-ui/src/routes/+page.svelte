@@ -25,7 +25,7 @@
       color: 'emerald',
       title: 'Conversational Q&A',
       desc: 'Ask anything in plain English. Get precise answers drawn directly from your documents, with numbered inline citations linking back to the exact source chunk.',
-      tag: 'Ollama · Qwen3.5',
+      tag: 'LMForge · Qwen3.5',
     },
     {
       icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />`,
@@ -45,22 +45,22 @@
       icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />`,
       color: 'indigo',
       title: 'Multi-Tenant Security',
-      desc: 'Row-level SQL security and per-tenant Qdrant namespaces ensure teams are fully isolated. OIDC via Authentik with role-based access for admins and users.',
-      tag: 'Authentik · PostgreSQL',
+      desc: 'Row-level SQL security and a Qdrant collection per tenant keep teams isolated. Sign-in is OIDC via Zitadel; each document carries a classification and an access list that every answer respects.',
+      tag: 'Zitadel · PostgreSQL · OPA',
     },
     {
       icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M13 10V3L4 14h7v7l9-11h-7z" />`,
       color: 'cyan',
       title: 'Semantic Caching',
-      desc: 'Near-duplicate questions hit a vector-similarity cache on Redis before touching the LLM, cutting latency from seconds to milliseconds on repeated queries.',
-      tag: 'Redis · Vector similarity',
+      desc: 'A question close to one already answered is served from a vector-similarity cache before the LLM is called, and only to a reader allowed to see every source of that answer.',
+      tag: 'Qdrant · Vector similarity',
     },
     {
       icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />`,
       color: 'amber',
       title: 'Universal Ingest',
-      desc: 'Upload PDFs, plain text, legal contracts, or HR policies. Documents are chunked, embedded with nomic-embed-text, and instantly searchable via the hybrid pipeline.',
-      tag: 'S3 object store · nomic-embed',
+      desc: 'Upload PDFs, plain text, legal contracts, or HR policies. Documents are chunked, embedded with Qwen3 Embedding, and searchable through the hybrid pipeline once ingestion completes.',
+      tag: 'S3 object store · Qwen3 Embedding',
     },
   ];
 
