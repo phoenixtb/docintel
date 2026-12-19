@@ -142,8 +142,8 @@ Open decisions:
   Bouncy Castle are therefore pinned to their current patch releases in each build file
   (`docs/versions.md`) and have to be moved by hand; three critical Spring WebFlux/MVC findings
   are fixed only in Spring Framework 7. Moving to Spring Boot 4 is undecided.
-  Python locks: in ingestion-service docling, Pillow (which docling holds below its fixed
-  major), soupsieve and mail-parser; fsspec in rag-service and data-loader, held by `datasets`. Web UI: one SvelteKit finding fixed only in SvelteKit 3, which
+  Python: fsspec in rag-service and data-loader, held by `datasets`; `wheel` and
+  `jaraco.context` as the Python base image ships them (not in any lock). Web UI: one SvelteKit finding fixed only in SvelteKit 3, which
   concerns the SvelteKit server the static build does not run.
   Images: three Alpine findings (busybox, SQLite) whose fixes the release's package index does
   not offer yet.
@@ -702,3 +702,7 @@ Open decisions:
   admits Pillow 13.0.0) and litellm 1.114.2, which brings boto3 into the image. The BM25
   sparse vectors of fastembed 0.8.0 and 0.10.0 are identical for the same text, so
   ingestion-service (still 0.8.0) and existing collections stay compatible.
+- **PR #57 — ingestion-service: docling 2.159 (2026-12-19):** docling 2.159.1 with
+  docling-ibm-models 4.0.6, Pillow 13.0.0, fastembed 0.10.0, mail-parser 4.15.0, soupsieve
+  4.1.5; the service now requires Python 3.11.5 or newer, the first release soupsieve 4 installs
+  on. 34 entries leave `.trivyignore.yaml`, 10 remain.
