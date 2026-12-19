@@ -42,7 +42,7 @@ class OutboundServiceTokenTest {
                 exchange.requestHeaders.getFirst("X-Internal-Service-Token"),
                 exchange.requestHeaders.getFirst("X-Tenant-Id"),
             )
-            val body = "{}".toByteArray()
+            val body = """{"documents_remaining": 0}""".toByteArray()
             exchange.responseHeaders.add("Content-Type", "application/json")
             exchange.sendResponseHeaders(200, body.size.toLong())
             exchange.responseBody.use { it.write(body) }
@@ -72,7 +72,7 @@ class OutboundServiceTokenTest {
 
     @Test
     fun `the document-service client signs for document-service and the tenant being deleted`() {
-        DocumentServiceClient(url, signer).deleteAllDocuments("tenant-a")
+        DocumentServiceClient(url, signer).purgeTenant("tenant-a")
 
         assertSignedFor("document-service", "tenant-a", received.single())
     }

@@ -4,12 +4,14 @@ import com.docintel.admin.config.ObjectStoreConfig
 import com.docintel.admin.config.ObjectStoreProperties
 import com.docintel.admin.config.QdrantProperties
 import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertDoesNotThrow
 import org.junit.jupiter.api.assertThrows
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.containers.wait.strategy.Wait
 import org.testcontainers.utility.DockerImageName
+import software.amazon.awssdk.core.exception.SdkException
 import software.amazon.awssdk.core.sync.RequestBody
 import software.amazon.awssdk.services.s3.S3Client
 import software.amazon.awssdk.services.s3.model.NoSuchBucketException
@@ -66,27 +68,51 @@ class ProvisioningServiceObjectStoreTest {
     }
 
     @Test
-    fun `deleteTenantBucket removes an empty bucket`() {
+    fun `purgeTenantBucket removes an empty bucket`() {
         service.createTenantBucket("t-empty")
 
-        service.deleteTenantBucket("t-empty")
+        assertEquals(0, service.purgeTenantBucket("t-empty"))
 
         assertThrows<NoSuchBucketException> { s3.headBucket { it.bucket("docintel-t-empty") } }
     }
 
     @Test
-    fun `deleteTenantBucket leaves a non-empty bucket in place without throwing`() {
+    fun `purgeTenantBucket removes every object, across pages, then the bucket, and no other tenant's`() {
         service.createTenantBucket("t-full")
-        s3.putObject({ it.bucket("docintel-t-full").key("docs/x/original.txt") }, RequestBody.fromString("x"))
+        service.createTenantBucket("t-other")
+        // More than one page of the listing (1000 keys).
+        repeat(1003) { s3.putObject({ r -> r.bucket("docintel-t-full").key("docs/$it/original.txt") }, RequestBody.fromString("x")) }
+        s3.putObject({ it.bucket("docintel-t-other").key("docs/x/original.txt") }, RequestBody.fromString("x"))
 
-        service.deleteTenantBucket("t-full")
+        assertEquals(1003, service.purgeTenantBucket("t-full"))
 
-        assertDoesNotThrow { s3.headObject { it.bucket("docintel-t-full").key("docs/x/original.txt") } }
+        assertThrows<NoSuchBucketException> { s3.headBucket { it.bucket("docintel-t-full") } }
+        assertDoesNotThrow { s3.headObject { it.bucket("docintel-t-other").key("docs/x/original.txt") } }
     }
 
     @Test
-    fun `deleteTenantBucket tolerates a bucket that never existed`() {
-        assertDoesNotThrow { service.deleteTenantBucket("t-never") }
+    fun `purgeTenantBucket is done for a bucket that never existed or is already gone`() {
+        assertEquals(0, service.purgeTenantBucket("t-never"))
+        service.createTenantBucket("t-twice-gone")
+        service.purgeTenantBucket("t-twice-gone")
+
+        assertEquals(0, service.purgeTenantBucket("t-twice-gone"))
+    }
+
+    @Test
+    fun `purgeTenantBucket throws when the store is unreachable, so the step is retried`() {
+        val unreachable = ObjectStoreProperties(
+            endpoint = "http://localhost:1",
+            accessKey = "k",
+            secretKey = "s",
+            connectTimeout = Duration.ofMillis(200),
+            apiCallTimeout = Duration.ofSeconds(2),
+        )
+        ObjectStoreConfig().s3Client(unreachable).use { client ->
+            assertThrows<SdkException> {
+                ProvisioningService(client, unreachable, QdrantProperties("http://localhost:1", "unused")).purgeTenantBucket("t-down")
+            }
+        }
     }
 
     @Test

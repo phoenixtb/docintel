@@ -81,6 +81,23 @@ class CacheService(
     }
 
     /**
+     * Removes the tenant's cached answers, for the tenant's deletion: unlike
+     * [clearTenantCache] a failure is thrown, so the step is retried. A cache collection that
+     * does not exist yet holds nothing of the tenant and counts as done.
+     */
+    fun removeTenantEntries(tenantId: String) {
+        try {
+            restTemplate.postForObject(
+                "$qdrantUrl/collections/$CACHE_COLLECTION/points/delete?wait=true",
+                jsonEntity(mapOf("filter" to tenantFilter(tenantId))),
+                Map::class.java,
+            )
+        } catch (e: HttpClientErrorException.NotFound) {
+            log.debug("No response cache collection; nothing of tenant={} to remove", tenantId)
+        }
+    }
+
+    /**
      * Exact point count (Qdrant `POST /points/count`). A missing collection counts 0; any other
      * failure is logged and also counts 0, so a Qdrant outage does not fail the admin pages.
      */

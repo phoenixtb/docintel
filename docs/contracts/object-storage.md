@@ -24,7 +24,7 @@ with `docintel-{tenantId}` at most 63 characters. The rule and where it is enfor
 |---|---|---|
 | PUT to an existing key overwrites (idempotent re-upload) | uploads, data-loader re-runs | `StorageServiceTest` "should idempotently store same content at same path"; `test_overwriting_the_same_key_keeps_the_latest_bytes` |
 | GET of a missing key fails with `NoSuchKey` (404) | ingestion terminal path | `test_missing_key_raises_object_not_found`; `StorageServiceTest` "getFile on a missing key throws NoSuchKeyException" |
-| DeleteBucket on a non-empty bucket fails with `BucketNotEmpty` | tenant deletion leaves data for an operator | `ProvisioningServiceObjectStoreTest` "deleteTenantBucket leaves a non-empty bucket in place without throwing" |
+| A bucket is removed by listing and deleting its objects page by page (ListObjectsV2, DeleteObjects), then DeleteBucket; a missing bucket (`NoSuchBucket`) counts as removed | tenant deletion | `ProvisioningServiceObjectStoreTest` "purgeTenantBucket removes every object, across pages, then the bucket, and no other tenant's", "purgeTenantBucket is done for a bucket that never existed or is already gone" |
 | CreateBucket on an owned bucket fails with `BucketAlreadyOwnedByYou` | concurrent bucket creation | `test_ensure_bucket_accepts_losing_a_create_race`; `ProvisioningServiceObjectStoreTest` "createTenantBucket is idempotent" |
 | DeleteObjects accepts ≤ 1000 keys per call | document deletion | `StorageServiceTest` "deleteDocumentFiles deletes more than one DeleteObjects batch" |
 

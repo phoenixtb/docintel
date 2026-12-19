@@ -541,6 +541,25 @@ class DocumentService(
         return count
     }
 
+    /**
+     * What admin-service asks for while it deletes a tenant: every document queued for deletion
+     * ([deleteAllDocuments]), and, once no document row is left, the tenant's data sources
+     * removed. Returns how many document rows remain; rows go when [DeletionTaskWorker] has
+     * removed their vectors and objects, so the caller repeats the call until it returns 0.
+     * After that nothing in the documents schema refers to the tenant row.
+     */
+    fun purgeTenant(tenantId: String): Long {
+        deleteAllDocuments(tenantId)
+        return transactions.execute {
+            val remaining = documentRepository.countByTenantId(tenantId)
+            if (remaining == 0L) {
+                val sources = dataSourceRepository.deleteByTenantId(tenantId)
+                if (sources > 0) logger.info("Removed {} data source(s) of tenant={}", sources, tenantId)
+            }
+            remaining
+        }!!
+    }
+
     /** Runs in the caller's transaction: the rows it reads stay locked until that commits. */
     private fun markPageForDeletion(tenantId: String, qdrantAlreadyDeleted: Boolean): Int {
         val now = clock.instant()

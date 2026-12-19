@@ -39,18 +39,20 @@ class DocumentServiceClient(
         const val DOCUMENT_SERVICE = "document-service"
     }
 
-    fun deleteAllDocuments(tenantId: String) {
-        try {
-            rest.exchange(
-                "$documentServiceUrl/internal/documents/all",
-                HttpMethod.DELETE,
-                HttpEntity<Void>(headers(tenantId)),
-                Void::class.java,
-            )
-            log.info("Deleted all documents for tenant {}", tenantId)
-        } catch (e: Exception) {
-            log.error("Failed to delete documents for tenant {}: {}", tenantId, e.message)
-            throw e
-        }
+    /**
+     * Asks document-service to remove everything it holds for [tenantId] and returns how many
+     * document rows remain. Documents are removed in the background there, so the caller
+     * repeats the call until it returns 0; at 0 the tenant's data sources are gone as well.
+     * Any failure, and an answer without the count, is thrown.
+     */
+    fun purgeTenant(tenantId: String): Long {
+        val body = rest.exchange(
+            "$documentServiceUrl/internal/tenant-data",
+            HttpMethod.DELETE,
+            HttpEntity<Void>(headers(tenantId)),
+            Map::class.java,
+        ).body
+        return (body?.get("documents_remaining") as? Number)?.toLong()
+            ?: throw IllegalStateException("document-service answered without documents_remaining")
     }
 }

@@ -51,6 +51,11 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
     privileges init.sql's default privileges hand out and grants `docintel_admin` SELECT, INSERT,
     DELETE. V8 adds `deleted_at` (a retired tenant id), revokes DELETE and grants UPDATE on
     `deleted_at` only, so the runtime role can retire an id but never free it or change an org id.
+  - `admin.tenants.status` (V9): `ACTIVE` or `DELETING`, a string with a CHECK.
+    `admin.tenant_deletion_tasks` (V9): one row per tenant whose deletion was requested, kept
+    afterwards as its record; `step` (next to run), `status` (`PENDING`, `BLOCKED`, `DONE`),
+    `attempts`, `next_attempt_at`, `claimed_until`, `detail`. No foreign key to `admin.tenants`
+    (it outlives the tenant row); `docintel_admin` has SELECT, INSERT, UPDATE.
   - Both services keep Flyway history in their own schema (`admin.`/`documents.flyway_schema_history`);
     Flyway's PostgreSQL advisory lock is keyed on that table name, so the two runs never wait on
     each other and replicas of one service serialise.

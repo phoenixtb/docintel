@@ -177,6 +177,14 @@ running it at once; the database serialises them, there is no lock library.
 | `StreamConsumerStarter.purgeInbox` | 1 h | one idempotent `DELETE` |
 | `SseEmitterRegistry.sendHeartbeat`, `StreamConsumerStarter.healthCheck` | 20 s / 30 s | per-instance state only |
 
+admin-service has one job, on Spring's default single scheduling thread
+(`TenantDeletionConfig` enables scheduling; `docintel.tenant-deletion.enabled=false`, test
+profile only, turns it off):
+
+| Job (admin-service) | Every | Safe in parallel because |
+|---|---|---|
+| `TenantDeletionSchedule.tick` → `TenantDeletionWorker.runDue` | 15 s | one `UPDATE … WHERE tenant_id = (SELECT … FOR UPDATE SKIP LOCKED) RETURNING` claims a task and writes its lease; every result is written `WHERE claimed_until = <that lease>` |
+
 Rules the jobs follow:
 - claim in a short transaction, commit, then do remote work (no transaction across a remote call);
 - a scheduled thread has no request, so row-level security hides every row: claim as
@@ -401,7 +409,7 @@ Who signs for whom is configuration, one key pair per caller (`SERVICE_KEY_<NAME
 
 | Caller (issuer) | Calls | Why |
 |---|---|---|
-| `admin-service` | document-service, rag-service, analytics-service-py | tenant deletion; tenant usage |
+| `admin-service` | document-service, rag-service, analytics-service-py | the steps of a tenant's deletion (`TenantDeletionSteps`); tenant usage |
 | `document-service` | ingestion-service | vector deletion (`VectorStoreClient`) |
 | `ingestion-service`, `data-loader` | document-service | document registration and status (`document_client.py`) |
 | `operator` | data-loader, host port | `scripts/seed-data.sh`, `tests/integration`; signed by `scripts/lib/service_token.py` |

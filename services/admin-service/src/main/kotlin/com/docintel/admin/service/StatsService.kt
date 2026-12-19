@@ -54,7 +54,7 @@ class StatsService(
     fun listTenants(): List<TenantSummary> {
         return jdbcTemplate.query(
             """
-            SELECT t.id, t.name, t.quota_documents, t.quota_queries_per_day, t.settings,
+            SELECT t.id, t.name, t.quota_documents, t.quota_queries_per_day, t.settings, t.status,
                    COALESCE(d.doc_count, 0) as doc_count
             FROM tenants t
             LEFT JOIN (
@@ -78,7 +78,8 @@ class StatsService(
                 queryCount        = 0L,
                 quotaDocuments    = rs.getInt("quota_documents"),
                 quotaQueriesPerDay = rs.getInt("quota_queries_per_day"),
-                settings          = settingsJson
+                settings          = settingsJson,
+                status            = rs.getString("status"),
             )
         }
     }

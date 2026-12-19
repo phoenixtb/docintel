@@ -107,14 +107,12 @@ later stages react to.** Every hop into an object (upload, ingest, delete) carri
 | Token roles come only from active grants on the DocIntel project; a role change on a deactivated grant is refused, not reactivated | `config/zitadel/actions-v2/main.py` docstring, [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#token-roles), §3 Tenancy and internal auth |
 | A tenant's Qdrant collection has one schema, is created by ingestion-service only, and is checked by every service that opens it; one that differs is refused, never repaired in place | [ADR-0008](../adr/0008-one-vector-schema-one-creator.md), [contracts/vector-store.md](../contracts/vector-store.md), §3 Vector store |
 | A deleted tenant's id is retired, never reused | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#tenant-lifecycle-and-user-list), `V8__retire_deleted_tenant_ids.sql`, §3 Tenancy and internal auth |
+| A tenant's deletion is a recorded task with ordered, repeatable steps, retried without limit; nothing is removed until issued tokens have expired; the tenant row goes last. Creation stays one synchronous request | [ADR-0009](../adr/0009-tenant-deletion-task.md) |
 
 Open decisions:
 - **Tests do not run the Flyway schema.** document-service tests use Hibernate `create-drop`, so
   row-level security, foreign keys and check constraints are absent there; constraint-name
   mappings are proven against a constructed exception, not the database.
-- **Tenant deletion leaks buckets.** `deleteTenantBucket` runs before asynchronous document
-  deletion finishes, so the bucket is usually non-empty and is kept. The options are a final
-  sweep, a prefix purge, or a deletion task per tenant.
 - **Shared Kotlin config.** `ObjectStoreProperties`/`ObjectStoreConfig` are duplicated in
   document-service and admin-service because there is no shared Kotlin module yet.
 - **Web UI tokens in `localStorage`.** `auth.ts` stores OIDC tokens in `localStorage`, which the
@@ -150,9 +148,9 @@ Open decisions:
 - **Gateway dependencies down before routing.** With Redis down the quota filter fails the request
   with Boot's 500, while the rate limiter on the same Redis lets requests through. Failing open,
   or a code of its own (503), is undecided.
-- **Tenant lifecycle saga.** Creation converges on retry (reserved org id) but has no record of
-  how far it got, and deletion has none either. An idempotent saga with recorded steps is to
-  replace both.
+- **Requests of a tenant being deleted.** For the 16-minute quiet period a `DELETING`
+  tenant's users with a valid token still read and write; the gateway holds no tenant state
+  to refuse them with. Refusing earlier needs a revocation list at the gateway.
 - **Reusing a tenant id.** A deleted tenant's id is retired for good (V8). Making it reusable needs
   a supported clean-up that first removes what tokens may have written after the deletion
   (documents, conversations, analytics, the Qdrant collection, the bucket) and the deactivated
@@ -552,3 +550,14 @@ Open decisions:
     `TENANT_REMOVAL_PENDING` means repeat.
   - analytics tests start a ClickHouse container; its tag is one of the pins
     `check-image-pins.sh` compares.
+- **PR #36 — tenant deletion is a recorded task (2026-12-19):**
+  - `DELETE /tenants/{id}` answers 202 and records the deletion; `TenantDeletionWorker` runs
+    eight ordered steps with leases, unlimited retry with backoff, and a 16-minute wait after
+    the organisation's deactivation. `GET /tenants/{id}/deletion` shows progress. ADR-0009.
+  - Before, the request deleted the tenant row while documents were still being removed: the
+    foreign keys from documents, chunks, data sources and conversations failed it (500) for
+    any tenant with a document or a data source, after part of the data was already gone.
+  - The bucket is emptied and removed (was kept when non-empty); the collection and cache
+    removals report failures instead of logging them.
+  - document-service gains `DELETE /internal/tenant-data` (admin-service only), which also
+    removes the tenant's data sources. `tenants.status` (`ACTIVE`, `DELETING`), admin V9.

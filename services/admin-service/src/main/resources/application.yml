@@ -83,3 +83,15 @@ springdoc:
 logging:
   level:
     com.docintel: DEBUG
+
+# Tenant deletions are recorded and worked through in the background (TenantDeletionWorker).
+# Durations are ISO-8601. quiet-period must exceed the access-token lifetime (15 minutes):
+# it is how long the first removal waits after the tenant's organisation is deactivated.
+docintel:
+  tenant-deletion:
+    enabled: ${TENANT_DELETION_ENABLED:true}
+    poll-interval: ${TENANT_DELETION_POLL_INTERVAL:PT15S}
+    quiet-period: ${TENANT_DELETION_QUIET_PERIOD:PT16M}
+    lease: PT10M
+    first-backoff: PT30S
+    max-backoff: PT15M

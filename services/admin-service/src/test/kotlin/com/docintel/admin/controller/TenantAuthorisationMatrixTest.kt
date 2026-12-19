@@ -89,7 +89,8 @@ enum class AdminRoute(
     CREATE_TENANT(HttpMethod.POST, "/internal/tenants", Access.PLATFORM, """{"id":"matrix-new","name":"New"}"""),
     GET_USAGE(HttpMethod.GET, "/internal/tenants/{tenantId}/usage", Access.TENANT_PATH),
     UPDATE_TENANT(HttpMethod.PUT, "/internal/tenants/{tenantId}", Access.PLATFORM, """{"name":"Renamed"}"""),
-    DELETE_TENANT(HttpMethod.DELETE, "/internal/tenants/{tenantId}", Access.PLATFORM),
+    DELETE_TENANT(HttpMethod.DELETE, "/internal/tenants/{tenantId}", Access.PLATFORM, successStatus = 202),
+    GET_TENANT_DELETION(HttpMethod.GET, "/internal/tenants/{tenantId}/deletion", Access.PLATFORM),
     LIST_USERS(HttpMethod.GET, "/internal/tenants/{tenantId}/users", Access.TENANT_PATH),
     ASSIGN_ROLE(HttpMethod.PUT, "/internal/tenants/{tenantId}/users/{userId}/role", Access.TENANT_PATH, """{"role":"tenant_user"}"""),
     GET_PLATFORM_SETTINGS(HttpMethod.GET, "/internal/platform/settings", Access.PLATFORM),
@@ -188,6 +189,7 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
                 row(AdminRoute.GET_USAGE,                ok,            ok,             scope,          ok,            refused),
                 row(AdminRoute.UPDATE_TENANT,            ok,            platform,       platform,       platform,      refused),
                 row(AdminRoute.DELETE_TENANT,            ok,            platform,       platform,       platform,      refused),
+                row(AdminRoute.GET_TENANT_DELETION,      ok,            platform,       platform,       platform,      refused),
                 row(AdminRoute.LIST_USERS,               ok,            ok,             scope,          ok,            refused),
                 row(AdminRoute.ASSIGN_ROLE,              ok,            ok,             scope,          role,          refused),
                 row(AdminRoute.GET_PLATFORM_SETTINGS,    ok,            platform,       platform,       platform,      refused),
@@ -223,6 +225,14 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
         jdbcTemplate.execute("DELETE FROM admin.tenants")
         jdbcTemplate.update("INSERT INTO admin.tenants (id, name) VALUES (?, ?)", "tenant-a", "Tenant A")
         jdbcTemplate.update("INSERT INTO admin.tenants (id, name) VALUES (?, ?)", "tenant-b", "Tenant B")
+        // A recorded deletion of the target tenant, so that reading it has something to answer.
+        jdbcTemplate.execute("DELETE FROM admin.tenant_deletion_tasks")
+        jdbcTemplate.update(
+            """
+            INSERT INTO admin.tenant_deletion_tasks (tenant_id, status, step, next_attempt_at, requested_at, updated_at)
+            VALUES ('tenant-a', 'PENDING', 'PURGE_DOCUMENTS', NOW(), NOW(), NOW())
+            """.trimIndent(),
+        )
 
         every { healthService.checkSystemHealth() } returns SystemHealth(HealthStatus.UP, emptyMap())
         every { statsService.getSystemStats(any()) } returns SystemStats(0, 0, 0, 0, null)
@@ -259,12 +269,12 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
         every { modelProfileService.updateTenantProfile(any(), any(), any()) } answers { profile(firstArg()) }
         every { modelProfileService.deleteTenantProfile(any(), any()) } returns true
         every { modelProfileService.seedTenantProfiles(any()) } returns emptyList()
-        every { documentServiceClient.deleteAllDocuments(any()) } just runs
+        every { documentServiceClient.purgeTenant(any()) } returns 0L
         every { ragServiceClient.deleteAllConversations(any()) } just runs
         every { analyticsServiceClient.deleteTenantData(any()) } just runs
         every { provisioningService.createTenantBucket(any()) } just runs
         every { provisioningService.deleteQdrantCollection(any()) } just runs
-        every { provisioningService.deleteTenantBucket(any()) } just runs
+        every { provisioningService.purgeTenantBucket(any()) } returns 0
     }
 
     @ParameterizedTest(name = "{1} calls {0}: {2}")
