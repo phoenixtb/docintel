@@ -149,6 +149,12 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   image became Ubuntu 26.04, `playwright install` failed with "does not support chromium on
   ubuntu26.04" although no code had changed. `@playwright/test` is pinned to an exact version
   (`docs/versions.md`); a new runner image needs a Playwright release that lists it.
+- **Signing CI in to Docker Hub made the pulls fail.** With `docker/login-action` in every job
+  that pulls, all jobs of all runs drew on one personal account's hourly quota; the third run
+  within an hour failed in every such job with "You have reached your pull rate limit for
+  Docker Personal". Anonymous pulls from GitHub-hosted runners had not been refused before, so
+  the workflow pulls anonymously. A run pulls about 45 images; if anonymous pulls start to fail,
+  the answer is fewer Docker Hub pulls (a mirror, another registry), not a shared account.
 - **A red first step hides the steps after it.** RAG CI stopped at lint for months, so its mypy
   step (188 errors), its tests and the Docker build of a second, path-filtered workflow (wrong
   build context) were broken without anyone seeing it. After fixing a gate, check that every later step really ran.

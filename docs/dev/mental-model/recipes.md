@@ -66,9 +66,8 @@ A stale lock fails the image build (`uv export --locked`) and the CI job `python
 requests; a module gets one job there, never a workflow of its own (two path-filtered copies
 drifted from it and were removed). A test file added under `tests/scripts/` (`.py` or `.bats`)
 needs no workflow change: the `scripts` job runs the directory. A new Python service joins the
-`python-service-tests` matrix and the `docker-build` matrix; a job that pulls from Docker Hub
-(Testcontainers, `docker run`, an image build) copies the "Log in to Docker Hub" step, which is
-skipped where the secrets are absent (pull requests from forks).
+`python-service-tests` matrix and the `docker-build` matrix. No job signs in to Docker Hub
+(gotchas, "Signing CI in to Docker Hub").
 
 **Add or upgrade a dependency:** after changing a lock, run `scripts/scan-vulnerabilities.sh
 locks` (Docker only; Trivy runs from its pinned image). A HIGH or CRITICAL finding that has a
