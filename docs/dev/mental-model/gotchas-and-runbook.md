@@ -253,6 +253,11 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   from `spring.cloud.gateway.*` to `spring.cloud.gateway.server.webflux.*`. The old starter and
   prefix work in Gateway 4.3 and are removed in the next major; the rename belongs to that
   upgrade, together with the route and filter settings in `application.yml`.
+- **npm refuses a major upgrade of Vite and its Svelte plugin together** (`ERESOLVE`, naming
+  no real conflict): the locked tree still holds the old plugin's own dependencies
+  (`vite-plugin-svelte-inspector`, an older `vitefu`) whose peer ranges exclude the new Vite.
+  Set both versions in `package.json`, run `npm install --force` once, then check `npm ls`
+  reports nothing invalid and `npm ci` installs the lock cleanly.
 - **Boot disables metrics export in tests.** `/actuator/prometheus` is 404 under
   `@SpringBootTest` unless the class has `@AutoConfigureObservability`.
 - **`@AutoConfigureWebTestClient` never opens a socket.** Its client is bound to the application

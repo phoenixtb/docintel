@@ -143,8 +143,8 @@ Open decisions:
   (`docs/versions.md`) and have to be moved by hand; three critical Spring WebFlux/MVC findings
   are fixed only in Spring Framework 7. Moving to Spring Boot 4 is undecided.
   Python locks: Pillow (held below its fixed major by other packages), docling, litellm,
-  soupsieve, mail-parser. Web UI: Vite 5 (fixed from Vite 6) and one SvelteKit finding fixed
-  only in SvelteKit 3, which concerns the SvelteKit server the static build does not run.
+  soupsieve, mail-parser. Web UI: one SvelteKit finding fixed only in SvelteKit 3, which
+  concerns the SvelteKit server the static build does not run.
   Images: three Alpine findings (busybox, SQLite) whose fixes the release's package index does
   not offer yet.
 - **Where the gateway's private key lives outside development.** It is a line in `.env` and an
@@ -695,3 +695,6 @@ Open decisions:
 - **PR #54 — patch releases pinned in the Kotlin builds (2026-12-19):** Tomcat 10.1.63, Netty
   4.1.142, Jackson 2.21.10, PostgreSQL JDBC 42.7.15, HttpCore 5.4.4 by Spring Boot version
   properties, Bouncy Castle 1.87 by a constraint. JVM entries in `.trivyignore.yaml`: 25 to 3.
+- **PR #55 — Vite 8 (2026-12-19):** the web UI builds with Vite 8.4.4 (Rolldown) and
+  `@sveltejs/vite-plugin-svelte` 7.3.3 instead of Vite 5; no source or configuration change.
+  Two Vite entries leave `.trivyignore.yaml`.
