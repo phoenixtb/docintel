@@ -9,6 +9,7 @@ import com.docintel.document.domain.DocumentAcl
 import com.docintel.document.domain.TenantId
 import com.docintel.document.dto.*
 import com.docintel.document.entity.ProcessingStatus
+import com.docintel.document.error.UnsupportedSortException
 import com.docintel.document.error.errorEnvelope
 import com.docintel.document.service.AclConflictException
 import com.docintel.document.service.DocumentService
@@ -60,6 +61,11 @@ class DocumentController(
     private val sseRegistry: SseEmitterRegistry,
 ) {
     private val logger = LoggerFactory.getLogger(DocumentController::class.java)
+
+    private companion object {
+        /** What a document list may be ordered by: fields its response shows. */
+        val LIST_SORT_FIELDS = setOf("createdAt", "updatedAt", "filename", "fileSize", "status", "chunkCount", "contentType", "classification")
+    }
 
     /** Strict for the ACL: a misspelt field must not be read as "no restriction". */
     private val aclReader = objectMapper.copy()
@@ -191,6 +197,10 @@ class DocumentController(
         @RequestHeader("X-User-Id", required = false) userId: String?,
         @PageableDefault(size = 20) pageable: Pageable
     ): ResponseEntity<Page<DocumentResponse>> {
+        // The sort goes into the query as written: a field outside the list is a caller's mistake
+        // (the repository would fail on a name it does not know) or a way to order documents by
+        // what the response does not show.
+        if (pageable.sort.any { it.property !in LIST_SORT_FIELDS }) throw UnsupportedSortException(LIST_SORT_FIELDS)
         val effectiveTenant = resolveAdminTenantOverride(tenantId, tenantOverride, rolesHeader)
             ?: return ResponseEntity.status(403).build()
         val documents = documentService.listDocuments(effectiveTenant, status, pageable, subject(role, clearance, userId))

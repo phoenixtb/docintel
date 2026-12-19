@@ -725,3 +725,7 @@ Open decisions:
   fact, and deletion. `sample_documents.py` makes the files with facts unique to the run;
   `test_ingestion_suite.py` checks them and the answer rules. The harness gains reportlab,
   python-docx, Pillow and pypdf. No service code changes.
+- **PR #61 — document-service: sort allow-list, refusals logged (2026-12-19):** a document list
+  ordered by a field outside `DocumentController.LIST_SORT_FIELDS` answers 400
+  `MALFORMED_REQUEST` (it was a failed query and a 500); each refused request is logged at WARN
+  with the names involved, never the value; 405 carries `Allow`.
