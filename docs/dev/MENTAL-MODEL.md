@@ -706,3 +706,10 @@ Open decisions:
   docling-ibm-models 4.0.6, Pillow 13.0.0, fastembed 0.10.0, mail-parser 4.15.0, soupsieve
   4.1.5; the service now requires Python 3.11.5 or newer, the first release soupsieve 4 installs
   on. 34 entries leave `.trivyignore.yaml`, 10 remain.
+- **PR #58 — authorisation suite (2026-12-19):** `tests/integration/run_authz_suite.py` checks
+  on a running stack, through the gateway, the verdict for no token, a tenant user and a tenant
+  admin on a matrix of capabilities, another tenant's paths and service-only paths; that
+  identity headers sent by a client change nothing; and that forged tokens and a token without
+  the project audience are refused. Grants only the platform admin holds are not shown (no such
+  test account). `forged_tokens.py` builds the forgeries; `test_authz_suite.py` tests them and
+  the verdict rule. No service code changes.
