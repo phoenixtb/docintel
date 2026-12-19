@@ -127,7 +127,7 @@ install_error_handlers(app)
 if _METRICS_ENABLED:
     Instrumentator().instrument(app).expose(app)
 
-configure_trace_logging()
+configure_trace_logging(service="ingestion-service")
 
 
 @app.middleware("http")

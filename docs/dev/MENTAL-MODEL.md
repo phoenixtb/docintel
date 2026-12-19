@@ -180,10 +180,8 @@ Open decisions:
 - **A 500 on the sign-in callback logs the authorization code.** Boot's default error handler
   logs the URI with its query string (`docs/contracts/log-fields.md`). Closing it needs the
   gateway's own handler for unexpected errors, which would also give them the error envelope.
-- **Logs of the Python services, traces, log storage.** rag-service, ingestion-service,
-  data-loader and analytics-service-py log unformatted text without the fields of
-  `docs/contracts/log-fields.md`. No service exports traces, and compose keeps logs only in
-  Docker's per-container buffers.
+- **Traces and log storage.** No service exports traces, and compose keeps logs only in
+  Docker's per-container buffers. analytics-service's lines carry no request id.
 
 ## 11. Changelog
 
@@ -764,3 +762,10 @@ Open decisions:
   one access line per answered request. `logback-spring.xml` is gone from both backends; the
   gateway's `com.docintel` level is INFO (`LOG_LEVEL`), and its DEBUG levels for Spring Cloud
   Gateway and the Netty client in the docker profile are removed.
+- **PR #67 — JSON logs in the Python services (2026-12-20):** rag-service, ingestion-service,
+  data-loader and analytics-service write the same JSON lines as the Kotlin services when
+  `LOG_FORMAT=ecs` (set in compose), through one formatter in `docintel_common/tracing.py`;
+  uvicorn's lines go through it too. analytics-service now uses the shared logging setup. The
+  log-fields contract covers all seven services. The previous entry's open decision said the
+  Python services logged text without ids; three of them already carried the ids in a text
+  pattern.

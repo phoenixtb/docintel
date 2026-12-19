@@ -186,7 +186,6 @@ async def _with_heartbeat(
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    configure_trace_logging()
     settings = Settings()
     app.state.settings = settings
     # Fail at startup, not on the first request, when the gateway's key is missing or unusable.
@@ -385,6 +384,10 @@ app = FastAPI(
     lifespan=lifespan,
 )
 install_error_handlers(app)
+
+# At import, as in the other services: uvicorn writes its start-up lines before the
+# lifespan runs.
+configure_trace_logging(service="rag-service")
 
 
 @app.middleware("http")

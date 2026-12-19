@@ -40,6 +40,7 @@ from docintel_common.internal_auth import (
     load_identity_public_keys,
     load_service_public_keys,
 )
+from docintel_common.tracing import configure_trace_logging
 
 from .config import Settings, get_settings
 from .db import ensure_schema, get_client
@@ -47,7 +48,7 @@ from .models import FeedbackEvent, QueryEvent
 from .tenant_data import RemovalPending, delete_tenant_rows, tenant_stats
 from .stream_consumer import AnalyticsStreamConsumer
 
-logging.basicConfig(level=logging.INFO)
+configure_trace_logging(service="analytics-service")
 logger = logging.getLogger(__name__)
 
 

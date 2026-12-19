@@ -306,9 +306,11 @@ async def _handle_message(
     domain_hint = payload.get("domainHint") or payload.get("domain_hint", "auto")
     metadata    = payload.get("metadata", {})
 
+    trace_id = envelope_of(payload).trace_id
     logger.info(
         "Processing documents.ready: document_id=%s tenant=%s file=%s msg_id=%s trace=%s",
-        document_id, tenant_id, filename, msg_id, envelope_of(payload).trace_id or "-",
+        document_id, tenant_id, filename, msg_id, trace_id or "-",
+        extra={"traceId": trace_id} if trace_id else None,
     )
 
     if deliveries > max_deliveries:

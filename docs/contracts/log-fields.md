@@ -1,16 +1,19 @@
-# Contract — log lines of the Kotlin services
+# Contract — log lines of the services
 
-What api-gateway, document-service and admin-service write to standard output in compose, and
-which fields a query, a dashboard or an alert may rely on. The Python services do not follow it
-yet (see the open decisions in the [mental model](../dev/MENTAL-MODEL.md)).
+What the seven services (api-gateway, document-service, admin-service, rag-service,
+ingestion-service, data-loader, analytics-service) write to their console in compose, and which
+fields a query, a dashboard or an alert may rely on.
 
 ## Format
 
 One JSON object per line, [Elastic Common Schema](https://www.elastic.co/guide/en/ecs/8.11/index.html)
-8.11 field names, produced by Spring Boot's structured logging
-(`LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs`, set per service in `docker-compose.yml`). Without that
-variable (`bootRun`, tests) the same ids are printed as text:
-`timestamp [requestId] [traceId] [tenantId] [userId] LEVEL logger - message`.
+8.11 field names. The switch is an environment variable set per service in `docker-compose.yml`;
+without it (`bootRun`, `uvicorn` from a shell, tests) the same ids are printed as text.
+
+| Services | Switch | Written by | Text pattern |
+|---|---|---|---|
+| Kotlin | `LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs` | Spring Boot's structured logging | `timestamp [requestId] [traceId] [tenantId] [userId] LEVEL logger - message` |
+| Python | `LOG_FORMAT=ecs` | `EcsJsonFormatter` in `docintel_common/tracing.py` | `timestamp [request_id] [tenant_id] [user_id] LEVEL logger - message` |
 
 ```json
 {"@timestamp":"2026-12-19T20:38:22.406Z","log":{"level":"INFO","logger":"com.docintel.gateway.access"},
@@ -28,13 +31,16 @@ variable (`bootRun`, tests) the same ids are printed as text:
 |---|---|---|
 | `@timestamp` | every line | UTC, ISO-8601 |
 | `log.level`, `log.logger` | every line | level name; logger name |
-| `service.name` | every line | `api-gateway`, `document-service`, `admin-service` |
+| `service.name` | every line | the service's compose name |
+| `service.version`, `service.node` | Kotlin lines | not written by the Python services |
+| `process.pid`, `process.thread.name` | every line | |
 | `message` | every line | for humans; may change. Queries filter on fields, not on its text |
 | `error.type`, `error.message`, `error.stack_trace` | lines logged with an exception | |
 | `requestId` | lines written while a request is handled | the gateway's `X-Request-Id` ([gateway-errors](gateway-errors.md)); the same value in the gateway, the backend it forwarded to and the error envelope |
-| `tenantId` | from the point the caller's tenant is verified | the tenant id ([tenant-id](tenant-id.md)); `-` in a backend before that point |
+| `tenantId` | from the point the caller's tenant is verified | the tenant id ([tenant-id](tenant-id.md)). Before that point: `-` in a Kotlin backend, absent in a Python service |
 | `userId` | as `tenantId` | the IdP's subject, an opaque id; absent or `-` for a service caller |
-| `traceId` | document-service, while a stream entry is handled | the W3C trace id of the entry ([events](events.md)) |
+| `traceId` | document-service, while a stream entry is handled; ingestion-service's `Processing documents.ready` line | the W3C trace id of the entry ([events](events.md)) |
+| `labels.<name>` | a Python line logged with `extra={…}` or `stack_info=True` | values of that line only, nested so that a library's keyword (`error`, `url`, `source`) cannot take the name of a field of this table; `traceId` is the one `extra` key written at the top |
 | `http.request.method`, `url.path`, `http.response.status_code`, `event.duration` | the gateway's access line (`log.logger` = `com.docintel.gateway.access`), one per request on the API port | nested objects in the JSON (`http.request.method` is `http` → `request` → `method`); the line also has `tenantId` and `userId` when the caller was authenticated; `url.path` has no query string; `event.duration` is nanoseconds to the response's commit; no status when the request ended with nothing committed (the client went away) |
 
 ## What is never in a line
@@ -49,7 +55,17 @@ endpoint unreachable, the session store down) that line holds the authorization 
 single-use, short-lived and useless without the client secret. It is listed in the open
 decisions of the [mental model](../dev/MENTAL-MODEL.md).
 
+uvicorn's access line (`log.logger` = `uvicorn.access`) is the exception to "no query string": its
+message is the request line as received. The Python services are reached only by the gateway and
+by other services, whose query strings hold ids and filters, never a credential.
+
+A Python record that cannot be formatted (arguments that do not fit the message, a value whose
+`str` raises) is still one JSON line: its `message` starts with `log line could not be formatted`.
+
 ## Not JSON
 
 Lines the JVM or a library prints before logging is configured (`Picked up JAVA_TOOL_OPTIONS…`,
-the commons-logging notice) are plain text. A consumer skips lines that do not start with `{`.
+the commons-logging notice) are plain text. So is what a Python library writes to the console
+without logging: progress bars while a model loads or files are fetched, and notices of native
+libraries (`onnxruntime cpuid_info warning…`). A library's `warnings.warn` is a JSON line of the
+logger `py.warnings`. A consumer skips lines that do not start with `{`.

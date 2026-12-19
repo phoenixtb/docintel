@@ -311,8 +311,8 @@ into one file per secret holder, because a container that loads a file gets ever
 
 ### Logging
 
-The idea to own: a line is found by a field, never by its text. In compose the three Kotlin
-services write one JSON object per line with ECS names ([contract](../../contracts/log-fields.md));
+The idea to own: a line is found by a field, never by its text. In compose every service
+writes one JSON object per line with ECS names ([contract](../../contracts/log-fields.md));
 `requestId` is the join key between the gateway and the backend it forwarded to.
 
 | Step | Where |
@@ -328,8 +328,17 @@ A gateway line written outside the filter chain (a `WebExceptionHandler`, the ac
 request an error handler answered) is outside the context that carries the ids; it takes them
 from the exchange's attributes (`LogContext.withIds`). `LOG_LEVEL` sets the level of
 `com.docintel`; the access logger keeps INFO.
-The Python services log unformatted text without these fields; traces across services do not
-exist yet (both in the open decisions).
+
+Python, the same fields by other means:
+
+| Step | Where |
+|---|---|
+| One handler on the root logger; uvicorn's loggers lose their own handlers and propagate to it; `warnings.warn` is captured | `configure_trace_logging(service=…)` in `docintel_common/tracing.py`, called by each service's `main.py` |
+| The ids live in context variables, set from `X-Request-Id` by each service's HTTP middleware and again with the verified tenant and user | `TraceContext`; the HTTP middleware in each `api/main.py`; `require_internal_token` (ingestion-service, data-loader), `require_tenant` (rag-service `api/dependencies.py`) |
+| A filter copies them onto every record; the formatter writes JSON when `LOG_FORMAT=ecs` | `TraceLogFilter`, `EcsJsonFormatter` |
+
+analytics-service has no request-id middleware, so its lines carry no `requestId`. Traces
+across services do not exist yet (open decisions).
 
 ### Tenancy and internal auth
 
