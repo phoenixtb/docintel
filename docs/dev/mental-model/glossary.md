@@ -7,6 +7,8 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 | Object store | the S3-compatible blob store; `object-store` compose service locally |
 | VersityGW | Versity S3 Gateway: an S3 server over a POSIX filesystem (Apache-2.0) |
 | Content hash | SHA-256 of tenant id + file bytes; names the object key and derives the document id |
+| ACL (document) | a document's `classification` plus `allowedRoles` and `allowedUsers`; who in the tenant may read it ([contract](../../contracts/document-acl.md)) |
+| Classification / clearance | the sensitivity level of a document (`public` < `internal` < `confidential` < `restricted`) and the highest level a caller may read, derived from their role |
 | Path-style addressing | `http://host/bucket/key` rather than `http://bucket.host/key` |
 | Outbox (deletion task) | `deletion_tasks` row written with the state change and driven later by a worker |
 | Outbox (events) | `document_outbox`: an event stored in the transaction of the change it announces, published afterwards by `OutboxRelay`, at least once |

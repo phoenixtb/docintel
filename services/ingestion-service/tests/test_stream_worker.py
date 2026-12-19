@@ -21,6 +21,7 @@ from docintel_common.messaging import (
     RedisStreamBus,
 )
 from docintel_common.object_store import ObjectNotFoundError, ObjectStoreError
+from docintel_common.security import Classification, DocumentACL
 from docintel_common.vector_store import VectorSchemaMismatchError
 
 from src.document_client import SupersededRunError
@@ -1274,3 +1275,58 @@ async def test_the_retry_notice_continues_the_trace(bus, pool, mock_paths):
 
     assert bus.publish.call_args.args[0] == TOPIC_DOCUMENTS_PROGRESS
     assert bus.publish.call_args.kwargs["traceparent"] == trace
+
+
+# ---------------------------------------------------------------------------
+# The document's ACL travels in the event (docs/contracts/document-acl.md)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_acl_of_the_event_is_what_the_pipeline_stamps_on_the_chunks(bus, pool, mock_paths, run):
+    payload = {
+        **READY_PAYLOAD,
+        "acl": {"classification": "confidential", "allowedRoles": ["tenant_admin"], "allowedUsers": ["u-2"]},
+    }
+
+    mock_run = (await _handle(bus, pool, mock_paths, payload=payload)).run_ingestion
+
+    acl = mock_run.call_args.kwargs["acl"]
+    assert acl.classification is Classification.CONFIDENTIAL
+    assert (acl.allowed_roles, acl.allowed_users) == (["tenant_admin"], ["u-2"])
+    assert bus.publish.call_args.args[1]["status"] == "COMPLETED"
+
+
+@pytest.mark.asyncio
+async def test_an_event_from_before_the_acl_field_is_ingested_as_internal_and_open(bus, pool, mock_paths, run):
+    mock_run = (await _handle(bus, pool, mock_paths)).run_ingestion
+
+    assert mock_run.call_args.kwargs["acl"] == DocumentACL()
+    assert mock_run.call_args.kwargs["acl"].classification is Classification.INTERNAL
+
+
+@pytest.mark.parametrize(
+    "acl",
+    [
+        "confidential",
+        [],
+        {},
+        {"classification": "secret", "allowedRoles": [], "allowedUsers": []},
+        {"classification": ["confidential"], "allowedRoles": [], "allowedUsers": []},
+        {"classification": {"level": "confidential"}, "allowedRoles": [], "allowedUsers": []},
+        {"classification": "confidential", "allowedRoles": "tenant_admin", "allowedUsers": []},
+        {"classification": "confidential", "allowedRoles": [], "allowedUsers": [7]},
+        {"classification": "confidential", "allowedRoles": [""], "allowedUsers": []},
+        {"classification": "confidential", "allowed_roles": ["tenant_admin"]},
+    ],
+)
+@pytest.mark.asyncio
+async def test_an_acl_that_cannot_be_read_fails_the_document_and_ingests_nothing(bus, pool, mock_paths, run, acl):
+    mock_run = (await _handle(bus, pool, mock_paths, payload={**READY_PAYLOAD, "acl": acl})).run_ingestion
+
+    mock_run.assert_not_called()
+    published = bus.publish.call_args.args[1]
+    assert published["status"] == "FAILED"
+    assert "access list" in published["errorMessage"]
+    assert bus.dead_letter.call_args.args[4].startswith("unreadable acl")
+    bus.ack.assert_not_called()

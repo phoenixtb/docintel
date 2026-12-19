@@ -386,6 +386,7 @@ class StreamConsumerTest {
         chunkCount  = 0,
         status      = ProcessingStatus.PENDING,
         metadata    = emptyMap(),
+        acl         = com.docintel.document.dto.DocumentAclDto("internal", emptyList(), emptyList()),
         createdAt   = Instant.now(),
         updatedAt   = Instant.now()
     )

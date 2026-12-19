@@ -108,6 +108,7 @@ later stages react to.** Every hop into an object (upload, ingest, delete) carri
 | A tenant's Qdrant collection has one schema, is created by ingestion-service only, and is checked by every service that opens it; one that differs is refused, never repaired in place | [ADR-0008](../adr/0008-one-vector-schema-one-creator.md), [contracts/vector-store.md](../contracts/vector-store.md), §3 Vector store |
 | A deleted tenant's id is retired, never reused | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#tenant-lifecycle-and-user-list), `V8__retire_deleted_tenant_ids.sql`, §3 Tenancy and internal auth |
 | A tenant's deletion is a recorded task with ordered, repeatable steps, retried without limit; nothing is removed until issued tokens have expired; the tenant row goes last. Creation stays one synchronous request | [ADR-0009](../adr/0009-tenant-deletion-task.md) |
+| A document's access list (classification, allowed roles, allowed users) is set at upload within the uploader's own reach, stored by document-service, carried in `documents.ready` and stamped on every chunk; the same content keeps its ACL | [ADR-0010](../adr/0010-document-access-control.md), [contracts/document-acl.md](../contracts/document-acl.md) |
 
 Open decisions:
 - **Tests do not run the Flyway schema.** document-service tests use Hibernate `create-drop`, so
@@ -575,3 +576,10 @@ Open decisions:
     the connection failed or LMForge answered 429/5xx, and a circuit breaker; new degraded
     reasons `circuit_open` and `invalid_response`.
   - Query embedding: 10 s per attempt and 1 retry instead of the library's 30 s and 5.
+- **PR #39 — a document's access list is set at upload (2026-12-19):**
+  - `POST /api/v1/documents` takes an `acl` field (classification, allowed roles, allowed users),
+    checked against the uploader's signed identity; five new error codes; document responses
+    show the ACL. document-service V12.
+  - `documents.ready` carries the ACL and ingestion stamps it on the chunks (every chunk was
+    `internal` and open before); an unreadable ACL fails the document.
+  - Read paths still to follow: role and user lists in retrieval, document-service reads.
