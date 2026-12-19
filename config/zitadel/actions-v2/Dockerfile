@@ -1,5 +1,12 @@
 FROM python:3.12-alpine
 
+# OS package fixes reach Alpine's index before the base image is rebuilt, so the
+# packages are upgraded here. The layer is cached like any other: a new value of
+# OS_PACKAGES_AS_OF (CI passes the ISO week) or `docker compose build --no-cache`
+# runs it again.
+ARG OS_PACKAGES_AS_OF=unset
+RUN apk upgrade --no-cache
+
 WORKDIR /app
 COPY main.py .
 COPY docker-entrypoint.sh /docker-entrypoint.sh

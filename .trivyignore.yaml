@@ -594,66 +594,29 @@ vulnerabilities:
       - "pkg:maven/org.springframework/spring-webmvc@6.2.1"
     expired_at: 2027-01-31
     statement: "CRITICAL; fixed in 7.0.9. Pending: Spring Boot / Kotlin dependency upgrade."
-  # ── base image rebuild (Alpine packages) ──────────────────────────────────
+  # ── Alpine packages without a fix in the release index yet ──────────────
   - id: CVE-2026-124747
     purls:
+      - "pkg:apk/alpine/busybox-binsh@1.37.0-r32"
       - "pkg:apk/alpine/busybox-binsh@1.38.0-r9"
+      - "pkg:apk/alpine/busybox@1.37.0-r32"
       - "pkg:apk/alpine/busybox@1.38.0-r9"
+      - "pkg:apk/alpine/ssl_client@1.37.0-r32"
       - "pkg:apk/alpine/ssl_client@1.38.0-r9"
-      - "pkg:apk/alpine/busybox-binsh@1.37.0-r31"
-      - "pkg:apk/alpine/busybox@1.37.0-r31"
-      - "pkg:apk/alpine/ssl_client@1.37.0-r31"
     expired_at: 2027-01-31
-    statement: "HIGH; fixed in 1.37.0-r35. Pending: base image rebuild (Alpine packages)."
-  - id: CVE-2026-140044
-    purls:
-      - "pkg:apk/alpine/busybox-binsh@1.37.0-r31"
-      - "pkg:apk/alpine/busybox@1.37.0-r31"
-      - "pkg:apk/alpine/ssl_client@1.37.0-r31"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 1.37.0-r32. Pending: base image rebuild (Alpine packages)."
+    statement: "HIGH; fixed in 1.37.0-r35, 1.38.0-r12, which Alpine's package index for the image's release does not offer yet. The image build upgrades OS packages; this goes when the index has the fix."
   - id: CVE-2026-38754
     purls:
-      - "pkg:apk/alpine/busybox-binsh@1.37.0-r31"
-      - "pkg:apk/alpine/busybox@1.37.0-r31"
-      - "pkg:apk/alpine/ssl_client@1.37.0-r31"
+      - "pkg:apk/alpine/busybox-binsh@1.37.0-r32"
+      - "pkg:apk/alpine/busybox@1.37.0-r32"
+      - "pkg:apk/alpine/ssl_client@1.37.0-r32"
     expired_at: 2027-01-31
-    statement: "HIGH; fixed in 1.37.0-r33. Pending: base image rebuild (Alpine packages)."
-  - id: CVE-2026-107494
-    purls:
-      - "pkg:apk/alpine/libcrypto3@3.5.9-r1"
-      - "pkg:apk/alpine/libssl3@3.5.9-r1"
-      - "pkg:apk/alpine/openssl@3.5.9-r1"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 3.5.10-r0. Pending: base image rebuild (Alpine packages)."
-  - id: CVE-2026-124709
-    purls:
-      - "pkg:apk/alpine/libcrypto3@3.5.9-r1"
-      - "pkg:apk/alpine/libssl3@3.5.9-r1"
-      - "pkg:apk/alpine/openssl@3.5.9-r1"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 3.5.9-r2. Pending: base image rebuild (Alpine packages)."
-  - id: CVE-2026-119373
-    purls:
-      - "pkg:apk/alpine/sqlite-libs@3.53.4-r0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 3.54.1-r0. Pending: base image rebuild (Alpine packages)."
-  - id: CVE-2026-119374
-    purls:
-      - "pkg:apk/alpine/sqlite-libs@3.53.4-r0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 3.54.1-r0. Pending: base image rebuild (Alpine packages)."
-  - id: CVE-2026-119379
-    purls:
-      - "pkg:apk/alpine/sqlite-libs@3.53.4-r0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 3.54.1-r0. Pending: base image rebuild (Alpine packages)."
+    statement: "HIGH; fixed in 1.37.0-r33, which Alpine's package index for the image's release does not offer yet. The image build upgrades OS packages; this goes when the index has the fix."
   - id: CVE-2026-119586
     purls:
       - "pkg:apk/alpine/sqlite-libs@3.54.1-r0"
-      - "pkg:apk/alpine/sqlite-libs@3.53.4-r0"
     expired_at: 2027-01-31
-    statement: "HIGH; fixed in 3.54.1-r1. Pending: base image rebuild (Alpine packages)."
+    statement: "HIGH; fixed in 3.54.1-r1, which Alpine's package index for the image's release does not offer yet. The image build upgrades OS packages; this goes when the index has the fix."
   # ── web-ui dependency upgrade ─────────────────────────────────────────────
   - id: CVE-2026-128120
     purls:

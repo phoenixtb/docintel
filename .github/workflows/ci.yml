@@ -424,11 +424,19 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      # A new value each week re-runs the OS package upgrade in the Alpine images, so the
+      # scan below sees the packages a build made today would get, not a cached layer's.
+      - name: ISO week
+        id: week
+        run: echo "value=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+
       - name: Build ${{ matrix.service }}
         uses: docker/build-push-action@v5
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
+          build-args: |
+            OS_PACKAGES_AS_OF=${{ steps.week.outputs.value }}
           push: false
           # Loaded into the runner's Docker so the next step can scan what was built.
           load: true

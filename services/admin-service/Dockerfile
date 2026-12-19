@@ -25,6 +25,13 @@ RUN --mount=type=cache,target=/root/.gradle,sharing=locked \
 
 FROM eclipse-temurin:21-jre-alpine
 
+# OS package fixes reach Alpine's index before the base image is rebuilt, so the
+# packages are upgraded here. The layer is cached like any other: a new value of
+# OS_PACKAGES_AS_OF (CI passes the ISO week) or `docker compose build --no-cache`
+# runs it again.
+ARG OS_PACKAGES_AS_OF=unset
+RUN apk upgrade --no-cache
+
 WORKDIR /app
 
 COPY --from=build /app/build/libs/*.jar app.jar
