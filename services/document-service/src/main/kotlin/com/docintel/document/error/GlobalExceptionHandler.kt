@@ -6,9 +6,15 @@ import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.dao.OptimisticLockingFailureException
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
+import org.springframework.http.converter.HttpMessageNotReadableException
+import org.springframework.web.HttpMediaTypeNotSupportedException
+import org.springframework.web.HttpRequestMethodNotSupportedException
+import org.springframework.web.bind.MissingServletRequestParameterException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
 import org.springframework.web.multipart.MaxUploadSizeExceededException
+import org.springframework.web.multipart.support.MissingServletRequestPartException
 
 /**
  * Standardizes every uncaught exception into the {"error": {code, message, request_id}}
@@ -47,6 +53,39 @@ class GlobalExceptionHandler {
     fun handleUploadTooLarge(e: MaxUploadSizeExceededException): ResponseEntity<ErrorEnvelope> =
         ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
             .body(errorEnvelope("PAYLOAD_TOO_LARGE", "Upload exceeds the maximum allowed size."))
+
+    // A request the framework could not bind to a handler's parameters is the caller's error.
+    // Each cause has its own handler; the messages name the parameter and never repeat the value
+    // sent or the framework's text.
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException::class)
+    fun handleBadParameter(e: MethodArgumentTypeMismatchException): ResponseEntity<ErrorEnvelope> =
+        malformed("Parameter '${e.name}' has a value of the wrong form.")
+
+    @ExceptionHandler(MissingServletRequestParameterException::class)
+    fun handleMissingParameter(e: MissingServletRequestParameterException): ResponseEntity<ErrorEnvelope> =
+        malformed("Required parameter '${e.parameterName}' is missing.")
+
+    @ExceptionHandler(MissingServletRequestPartException::class)
+    fun handleMissingPart(e: MissingServletRequestPartException): ResponseEntity<ErrorEnvelope> =
+        malformed("Required part '${e.requestPartName}' is missing.")
+
+    @ExceptionHandler(HttpMessageNotReadableException::class)
+    fun handleUnreadableBody(e: HttpMessageNotReadableException): ResponseEntity<ErrorEnvelope> =
+        malformed("Request body is missing, not JSON, or has a field of the wrong form.")
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException::class)
+    fun handleUnsupportedMediaType(e: HttpMediaTypeNotSupportedException): ResponseEntity<ErrorEnvelope> =
+        ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
+            .body(errorEnvelope("UNSUPPORTED_MEDIA_TYPE", "The Content-Type of the request is not one this operation accepts."))
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException::class)
+    fun handleMethodNotAllowed(e: HttpRequestMethodNotSupportedException): ResponseEntity<ErrorEnvelope> =
+        ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED)
+            .body(errorEnvelope("METHOD_NOT_ALLOWED", "The method is not supported for this path."))
+
+    private fun malformed(message: String): ResponseEntity<ErrorEnvelope> =
+        ResponseEntity.status(HttpStatus.BAD_REQUEST).body(errorEnvelope("MALFORMED_REQUEST", message))
 
     @ExceptionHandler(NoSuchElementException::class)
     fun handleNotFound(e: NoSuchElementException): ResponseEntity<ErrorEnvelope> =
