@@ -74,6 +74,21 @@ def test_a_service_that_cannot_be_started_again_ends_the_run(stack):
             pass
 
 
+def test_a_start_that_times_out_ends_the_run_too(stack, monkeypatch):
+    stack(["running healthy"])
+    real = suite.compose
+
+    def compose(*args):
+        if args[0] == "start":
+            raise suite.subprocess.TimeoutExpired("docker compose start", 300)
+        return real(*args)
+
+    monkeypatch.setattr(suite, "compose", compose)
+    with pytest.raises(suite.StackNotRestored):
+        with suite.stopped("redis"):
+            pass
+
+
 @pytest.mark.parametrize("before", ["exited", "absent", "restarting", "running unhealthy", "running starting"])
 def test_a_case_does_not_start_on_a_service_that_is_not_running(stack, before):
     fake = stack([before])

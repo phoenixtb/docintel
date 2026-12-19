@@ -141,7 +141,7 @@ def stopped(service: str):
         try:
             compose("start", service)
             wait_started(service)
-        except RuntimeError as failure:
+        except (RuntimeError, subprocess.SubprocessError) as failure:
             raise StackNotRestored(f"{service} was stopped by this suite and is not back: {failure}") from failure
 
 
