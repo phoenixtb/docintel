@@ -309,6 +309,7 @@ async def _handle_message(
     logger.info(
         "Processing documents.ready: document_id=%s tenant=%s file=%s msg_id=%s trace=%s",
         document_id, tenant_id, filename, msg_id, envelope_of(payload).trace_id or "-",
+        extra={"traceId": envelope_of(payload).trace_id} if envelope_of(payload).trace_id else None,
     )
 
     if deliveries > max_deliveries:

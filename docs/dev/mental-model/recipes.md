@@ -260,7 +260,8 @@ Examples: `tests/chat.spec.ts`, `tests/auth.spec.ts`.
   `LogContext.KEYS` and write it with `contextWrite` in the filter that learns it (`TenantFilter`).
   `MDC.put` in a gateway filter is wrong: the next operator may run on another thread.
 - A value of one line only: `log.atInfo().addKeyValue("name", value).log(...)`, as
-  `AccessLogFilter` does. Use the ECS name when one exists.
+  `AccessLogFilter` does; in Python `logger.info(..., extra={"name": value})`, as the
+  `Processing documents.ready` line in `stream_worker.py` does. Use the ECS name when one exists.
 - Add the field to `docs/contracts/log-fields.md`; a test that reads the MDC or key-value pairs
   of the line (`LogContextTest`, `AccessLogFilterTest`).
 

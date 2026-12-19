@@ -152,6 +152,8 @@ services:
     image: docintel-rag-service:${PROFILE_TAG:-cpu}
     pull_policy: never
     environment:
+      # One JSON object per log line, ECS field names (docs/contracts/log-fields.md).
+      - LOG_FORMAT=ecs
       - QDRANT_URL=http://qdrant:6333
       - QDRANT_API_KEY=${QDRANT_API_KEY:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       # LLM Engine — OpenAI-compatible chat completions endpoint.
@@ -263,6 +265,8 @@ services:
     image: docintel-data-loader:${PROFILE_TAG:-cpu}
     pull_policy: never
     environment:
+      # One JSON object per log line, ECS field names (docs/contracts/log-fields.md).
+      - LOG_FORMAT=ecs
       - OBJECT_STORE_ENDPOINT=${OBJECT_STORE_ENDPOINT:-http://object-store:7070}
       - OBJECT_STORE_REGION=${OBJECT_STORE_REGION:-us-east-1}
       - OBJECT_STORE_ACCESS_KEY=${OBJECT_STORE_ACCESS_KEY:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
@@ -312,6 +316,8 @@ services:
     image: docintel-ingestion-service:${PROFILE_TAG:-cpu}
     pull_policy: never
     environment:
+      # One JSON object per log line, ECS field names (docs/contracts/log-fields.md).
+      - LOG_FORMAT=ecs
       - OBJECT_STORE_ENDPOINT=${OBJECT_STORE_ENDPOINT:-http://object-store:7070}
       - OBJECT_STORE_REGION=${OBJECT_STORE_REGION:-us-east-1}
       - OBJECT_STORE_ACCESS_KEY=${OBJECT_STORE_ACCESS_KEY:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
@@ -386,6 +392,8 @@ services:
       context: .
       dockerfile: services/analytics-service-py/Dockerfile
     environment:
+      # One JSON object per log line, ECS field names (docs/contracts/log-fields.md).
+      - LOG_FORMAT=ecs
       - CLICKHOUSE_HOST=clickhouse
       - CLICKHOUSE_PORT=8123
       - CLICKHOUSE_USER=${CLICKHOUSE_USER}

@@ -16,8 +16,8 @@ collection names) is written to the rag-service log under the request id and now
 ```
 
 The envelope is the one every Python service uses (`docintel_common/errors.py`). `request_id`
-equals the response's `X-Request-Id` header and the `request_id` field of the log lines of that
-request. A failed `/query` publishes no analytics event.
+equals the response's `X-Request-Id` header and the `requestId` field of the log lines of that
+request ([log-fields](log-fields.md)). A failed `/query` publishes no analytics event.
 
 ## `POST /query/stream` — error event
 
