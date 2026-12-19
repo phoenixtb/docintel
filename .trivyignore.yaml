@@ -246,13 +246,3 @@ vulnerabilities:
       - "pkg:npm/%40sveltejs/kit@2.70.4"
     expired_at: 2027-01-31
     statement: "HIGH; fixed in 3.1.1 only (a major). Denial of service while the SvelteKit server parses form data; the web UI is built with adapter-static and runs no SvelteKit server. Pending: SvelteKit 3."
-  - id: CVE-2026-112942
-    purls:
-      - "pkg:npm/vite@5.4.21"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 8.3.3, 8.2.4, 8.1.6, 7.3.7, 6.4.4. Pending: web-ui dependency upgrade."
-  - id: CVE-2026-140097
-    purls:
-      - "pkg:npm/vite@5.4.21"
-    expired_at: 2027-01-31
-    statement: "CRITICAL; fixed in 8.3.7, 8.2.5, 8.1.7, 7.3.8, 6.4.6. Pending: web-ui dependency upgrade."
