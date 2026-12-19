@@ -135,6 +135,12 @@ Open decisions:
   document-service's delete-all, which only admin-service uses. The per-operation role check is
   OPA's at the gateway, which a service call does not pass. Narrowing each caller to its routes
   is undecided ([ADR-0004](../adr/0004-per-service-keys.md), "Not decided here").
+- **Known vulnerable dependencies.** `.trivyignore.yaml` lists the HIGH and CRITICAL findings
+  that were present when the gate was introduced: Spring Boot 3.4.1 and what it manages (Spring
+  Security, WebFlux, Tomcat, Netty), the Python locks (Pillow, urllib3, anyio, certifi and
+  others), `devalue` in the web UI and the Alpine packages of the base images. Every entry
+  expires on 2027-01-31. Whether the JVM services move to Spring Boot 3.5 or to 4 is undecided;
+  some findings are fixed only in Spring Framework 7.
 - **Where the gateway's private key lives outside development.** It is a line in `.env` and an
   environment variable of the gateway container. A mounted file or a secret manager is undecided.
 - **Conversation ownership is enforced in rag-service code only.** The row-level-security
@@ -655,3 +661,10 @@ Open decisions:
   - `web-ui` runs `svelte-check`; its two type errors are fixed.
   - `rag-service.yml` and `document-service.yml` are removed: each repeated a `ci.yml` job.
   - Jobs that pull from Docker Hub sign in when the repository secrets are present.
+- **PR #47 — vulnerability gate (2026-12-19):**
+  - `scripts/scan-vulnerabilities.sh` runs Trivy (pinned image) on the Python and npm locks
+    (`locks`) and on a built image (`image <tag>`): HIGH and CRITICAL findings with a fix fail.
+  - CI: job `vulnerability-locks`; `docker-build` scans each image it builds; the workflow also
+    runs every Monday, because advisories appear without a change here.
+  - `.trivyignore.yaml` holds the findings present today, each tied to a package version and
+    expiring 2027-01-31 (§8, open decisions). The harness lock under `tests/` is not scanned.
