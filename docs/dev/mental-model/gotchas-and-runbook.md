@@ -248,6 +248,11 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   chain: it proxied gateway routes and demanded a JWT for `/actuator/prometheus`.
   `SecurityConfig` opens `/actuator/**` on that server only (by its `management` server
   namespace) and denies everything else there.
+- **The gateway warns at start that `spring-cloud-starter-gateway` is deprecated.** Spring
+  Cloud 2025.0 renamed it `spring-cloud-starter-gateway-server-webflux` and moved its settings
+  from `spring.cloud.gateway.*` to `spring.cloud.gateway.server.webflux.*`. The old starter and
+  prefix work in Gateway 4.3 and are removed in the next major; the rename belongs to that
+  upgrade, together with the route and filter settings in `application.yml`.
 - **Boot disables metrics export in tests.** `/actuator/prometheus` is 404 under
   `@SpringBootTest` unless the class has `@AutoConfigureObservability`.
 - **`@AutoConfigureWebTestClient` never opens a socket.** Its client is bound to the application
