@@ -50,6 +50,7 @@ of that call, and nothing else is answered with them. A failure of the gateway's
 | Response timeout, `GET,POST /api/v1/documents`, `DELETE /api/v1/documents/all` | 300 s | routes `document-service-root`, `document-service-delete-all` |
 | Response timeout, tenant creation and deletion: `POST /api/v1/tenants`, `DELETE /api/v1/tenants/{id}`, `POST /api/v1/admin/tenants`, `DELETE /api/v1/admin/tenants/{id}` | 300 s | routes `admin-tenants-lifecycle`, `admin-service-tenant-lifecycle` |
 | Response timeout, SSE routes | none (`-1`): no bound on the wait for the response headers | `document-service-events`, `document-service-cleanup-jobs-events`, `rag-service-query-stream`, `data-loader-dataset-progress` |
+| Shared Redis (rate limits, quotas) | connect 1 s, command 1 s (`GATEWAY_REDIS_CONNECT_TIMEOUT`, `GATEWAY_REDIS_TIMEOUT`); the quota decision 1 s in all. Without an answer the request is let through uncounted and a warning is logged ([ADR-0012](../adr/0012-redis-outage-at-the-gateway.md)) | `spring.data.redis.*`, `docintel.quota.redis-timeout`, `filter/QuotaEnforcementFilter.kt` |
 | Circuit breaker | one per backend, named `host:port` of the route URI; opens at 50 % failures over the last 20 calls (at least 10); open 15 s; 3 trial calls | `resilience4j.circuitbreaker.configs.upstream`, `filter/UpstreamCallFilter.kt` |
 
 The response timeout runs from the start of the request until the backend's response headers
@@ -77,6 +78,6 @@ tenant. Requests without a body that stall the backend (for example one tenant's
 | 429 | the per-tenant rate limiter (`RequestRateLimiter`: 100 req/s, burst 150; queries 20 req/s, burst 30) | empty; `X-RateLimit-*` headers |
 | 404 | no route matches the path | Boot's default error JSON |
 | 500 | an upstream failure not listed above (for example the backend resets the connection mid-request) | Boot's default error JSON |
-| 500 | a gateway dependency fails before the request is routed, for example Redis is down while the quota filter reads its counters (the rate limiter lets requests through when Redis is down); no backend is called | Boot's default error JSON |
+| 500 | a gateway dependency other than Redis fails before the request is routed; no backend is called | Boot's default error JSON |
 | 500 | the JWT decoder fails for a reason other than the token or the JWKS fetch | Boot's default error JSON |
 | any | a backend's own response | the backend's body, unchanged |

@@ -2,6 +2,14 @@ spring:
   application:
     name: api-gateway
 
+  # The Redis shared with the backends: rate limits and quotas. Both let a request through
+  # when Redis gives no answer, so these bounds are what a Redis outage adds to every request.
+  # Lettuce's own default is 60 s a command, during which a request would hang.
+  data:
+    redis:
+      connect-timeout: ${GATEWAY_REDIS_CONNECT_TIMEOUT:1s}
+      timeout: ${GATEWAY_REDIS_TIMEOUT:1s}
+
   cloud:
     gateway:
       # Proxied-call timeouts. connect-timeout (ms) bounds reaching a backend; response-timeout
