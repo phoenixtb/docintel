@@ -3,7 +3,9 @@ name = "ingestion-service"
 version = "0.1.0"
 description = "DocIntel Ingestion Service — structure-aware document parsing, chunking, embedding and indexing"
 readme = "README.md"
-requires-python = ">=3.11,<3.13"
+# 3.11.5: the first release soupsieve 4 (the line with its security fixes) installs on;
+# below it the lock would keep a second, vulnerable soupsieve.
+requires-python = ">=3.11.5,<3.13"
 license = {text = "MIT"}
 
 dependencies = [

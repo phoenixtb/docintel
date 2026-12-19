@@ -6,195 +6,22 @@
 # expired_at the finding fails CI again. Remove entries in the pull request that
 # upgrades the package; add one only with a reason and a date.
 vulnerabilities:
-  # ── Python lock refresh ───────────────────────────────────────────────────
-  - id: CVE-2026-105744
-    purls:
-      - "pkg:pypi/docling-slim@2.109.0"
-      - "pkg:pypi/docling-slim@2.99.0"
-      - "pkg:pypi/docling@2.109.0"
-      - "pkg:pypi/docling@2.99.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 2.132.0. Pending: Python lock refresh."
+  # ── Python: held by another package, or shipped by the base image ────────
   - id: CVE-2026-104851
     purls:
       - "pkg:pypi/fsspec@2026.4.0"
     expired_at: 2027-01-31
-    statement: "HIGH; fixed in 2026.6.0. Pending: Python lock refresh."
+    statement: "HIGH; fixed in 2026.6.0. rag-service and data-loader: `datasets` 5.0.0 holds fsspec at 2026.4.0. Pending: a `datasets` release that admits the fix."
   - id: CVE-2026-23949
     purls:
       - "pkg:pypi/jaraco.context@5.3.0"
     expired_at: 2027-01-31
-    statement: "HIGH; fixed in 6.1.0. Pending: Python lock refresh."
-  - id: CVE-2026-129295
-    purls:
-      - "pkg:pypi/mail-parser@4.4.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 4.6.1. Pending: Python lock refresh."
-  - id: CVE-2026-129297
-    purls:
-      - "pkg:pypi/mail-parser@4.4.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 4.6.2. Pending: Python lock refresh."
-  - id: CVE-2026-112390
-    purls:
-      - "pkg:pypi/pillow@12.3.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 13.0.0. Pending: Python lock refresh."
-  - id: CVE-2026-112392
-    purls:
-      - "pkg:pypi/pillow@12.3.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 13.0.0. Pending: Python lock refresh."
-  - id: CVE-2026-112393
-    purls:
-      - "pkg:pypi/pillow@12.3.0"
-    expired_at: 2027-01-31
-    statement: "CRITICAL; fixed in 13.0.0. Pending: Python lock refresh."
-  - id: CVE-2026-112397
-    purls:
-      - "pkg:pypi/pillow@12.3.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 13.0.0. Pending: Python lock refresh."
-  - id: CVE-2026-112398
-    purls:
-      - "pkg:pypi/pillow@12.3.0"
-    expired_at: 2027-01-31
-    statement: "CRITICAL; fixed in 13.0.0. Pending: Python lock refresh."
-  - id: CVE-2026-112399
-    purls:
-      - "pkg:pypi/pillow@12.3.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 13.0.0. Pending: Python lock refresh."
-  - id: CVE-2026-112400
-    purls:
-      - "pkg:pypi/pillow@12.3.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 13.0.0. Pending: Python lock refresh."
-  - id: CVE-2026-112402
-    purls:
-      - "pkg:pypi/pillow@12.3.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 13.0.0. Pending: Python lock refresh."
-  - id: CVE-2026-112403
-    purls:
-      - "pkg:pypi/pillow@12.3.0"
-    expired_at: 2027-01-31
-    statement: "CRITICAL; fixed in 13.0.0. Pending: Python lock refresh."
-  - id: CVE-2026-112404
-    purls:
-      - "pkg:pypi/pillow@12.3.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 13.0.0. Pending: Python lock refresh."
-  - id: CVE-2026-112405
-    purls:
-      - "pkg:pypi/pillow@12.3.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 13.0.0. Pending: Python lock refresh."
-  - id: CVE-2026-112406
-    purls:
-      - "pkg:pypi/pillow@12.3.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 13.0.0. Pending: Python lock refresh."
-  - id: CVE-2026-112892
-    purls:
-      - "pkg:pypi/pillow@12.3.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 13.0.0. Pending: Python lock refresh."
-  - id: CVE-2026-112893
-    purls:
-      - "pkg:pypi/pillow@12.3.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 13.0.0. Pending: Python lock refresh."
-  - id: CVE-2026-112894
-    purls:
-      - "pkg:pypi/pillow@12.3.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 13.0.0. Pending: Python lock refresh."
-  - id: CVE-2026-112895
-    purls:
-      - "pkg:pypi/pillow@12.3.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 13.0.0. Pending: Python lock refresh."
-  - id: CVE-2026-112896
-    purls:
-      - "pkg:pypi/pillow@12.3.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 13.0.0. Pending: Python lock refresh."
-  - id: CVE-2026-112897
-    purls:
-      - "pkg:pypi/pillow@12.3.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 13.0.0. Pending: Python lock refresh."
-  - id: CVE-2026-112900
-    purls:
-      - "pkg:pypi/pillow@12.3.0"
-    expired_at: 2027-01-31
-    statement: "CRITICAL; fixed in 13.0.0. Pending: Python lock refresh."
-  - id: CVE-2026-112902
-    purls:
-      - "pkg:pypi/pillow@12.3.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 13.0.0. Pending: Python lock refresh."
-  - id: CVE-2026-128067
-    purls:
-      - "pkg:pypi/pillow@12.3.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 13.0.0. Pending: Python lock refresh."
-  - id: CVE-2026-96637
-    purls:
-      - "pkg:pypi/pillow@12.3.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 13.0.0. Pending: Python lock refresh."
-  - id: CVE-2026-96639
-    purls:
-      - "pkg:pypi/pillow@12.3.0"
-    expired_at: 2027-01-31
-    statement: "CRITICAL; fixed in 13.0.0. Pending: Python lock refresh."
-  - id: CVE-2026-96640
-    purls:
-      - "pkg:pypi/pillow@12.3.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 13.0.0. Pending: Python lock refresh."
-  - id: CVE-2026-96642
-    purls:
-      - "pkg:pypi/pillow@12.3.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 13.0.0. Pending: Python lock refresh."
-  - id: CVE-2026-96643
-    purls:
-      - "pkg:pypi/pillow@12.3.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 13.0.0. Pending: Python lock refresh."
-  - id: CVE-2026-96644
-    purls:
-      - "pkg:pypi/pillow@12.3.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 13.0.0. Pending: Python lock refresh."
-  - id: CVE-2026-96778
-    purls:
-      - "pkg:pypi/pillow@12.3.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 13.0.0. Pending: Python lock refresh."
-  - id: GHSA-78g4-xqwv-q3g8
-    purls:
-      - "pkg:pypi/pillow@12.3.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 13.0.0. Pending: Python lock refresh."
-  - id: CVE-2026-126190
-    purls:
-      - "pkg:pypi/soupsieve@2.8.4"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 4.0.0. Pending: Python lock refresh."
-  - id: CVE-2026-126191
-    purls:
-      - "pkg:pypi/soupsieve@2.8.4"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 3.0.2. Pending: Python lock refresh."
+    statement: "HIGH; fixed in 6.1.0. jaraco.context 5.3.0 is vendored inside setuptools in the python:3.11-slim base image of analytics-service and data-loader (site-packages/setuptools/_vendor), not in any lock. Pending: removing or upgrading setuptools in those images."
   - id: CVE-2026-24049
     purls:
       - "pkg:pypi/wheel@0.45.1"
     expired_at: 2027-01-31
-    statement: "HIGH; fixed in 0.46.2. Pending: Python lock refresh."
+    statement: "HIGH; fixed in 0.46.2. wheel 0.45.1 is vendored inside setuptools in the python:3.11-slim base image of analytics-service and data-loader (site-packages/setuptools/_vendor), not in any lock. Pending: removing or upgrading setuptools in those images."
   # ── JVM services: fixed only in Spring Framework 7 ───────────────────────
   - id: CVE-2026-47892
     purls:
@@ -235,7 +62,7 @@ vulnerabilities:
       - "pkg:apk/alpine/sqlite-libs@3.54.1-r0"
     expired_at: 2027-01-31
     statement: "HIGH; fixed in 3.54.1-r1, which Alpine's package index for the image's release does not offer yet. The image build upgrades OS packages; this goes when the index has the fix."
-  # ── web-ui dependency upgrade ─────────────────────────────────────────────
+  # ── Web UI: fixed only in SvelteKit 3 ────────────────────────────────────
   - id: CVE-2026-128120
     purls:
       - "pkg:npm/%40sveltejs/kit@2.70.4"
