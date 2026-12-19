@@ -69,7 +69,7 @@ sequenceDiagram
 | When things go wrong | Effect |
 |---|---|
 | object store down during upload | upload request fails (5xx); nothing registered, nothing queued |
-| Redis down during upload | upload succeeds; the event waits in `document_outbox` and is published when Redis returns |
+| Redis down during upload | upload succeeds after the gateway's bounded wait for Redis (ADR-0012); the event waits in `document_outbox` and is published when Redis returns |
 | the registering transaction fails after the PUT | the object stays at its content-addressed key; the same upload overwrites it |
 | object missing at ingest | `FAILED` + ack, no retry (`ObjectNotFoundError`) |
 | the tenant's Qdrant collection has another schema | `FAILED` + ack with `Vector collection schema mismatch: …`, no retry, no dead letter; every document of the tenant until an operator re-creates the collection (§9 runbook) |

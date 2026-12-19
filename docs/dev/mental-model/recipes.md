@@ -162,6 +162,10 @@ the URI. Add a row for the path to `matrix()` in
 tenant admin, using a request that changes nothing when it is allowed (a read, an empty body, an
 id that does not exist); leave a cell `None` where no such request exists.
 
+**Add a dependency a request path needs (a store, a service):** add a case to `CASES` in
+`tests/integration/run_failure_suite.py` that stops its container with `stopped(...)`, states
+what a caller sees meanwhile, and ends with `works_again(...)`.
+
 **Read the caller's identity in a backend:** never from a request header as sent.
 - Kotlin (document-service, admin-service): `@RequestHeader("X-Tenant-Id")`, `X-User-Id`,
   `X-User-Role`, `X-User-Roles` on a controller, or `TenantContextHolder`; behind

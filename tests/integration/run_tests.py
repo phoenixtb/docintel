@@ -707,6 +707,7 @@ def call_streaming(
     thinking = ""
     sources = []
     error = None
+    error_code = None  # the stable code of a failed stage (docs/contracts/query-errors.md)
     cache_hit = False
     reranker_degraded = False
     t0 = time.time()
@@ -747,6 +748,7 @@ def call_streaming(
                             cache_hit = True
                         if data.get("error"):
                             error = data["error"]
+                            error_code = data.get("code")
                         if data.get("done"):
                             break
     except Exception as exc:
@@ -760,6 +762,7 @@ def call_streaming(
         "source_count": len(sources),
         "latency_seconds": latency,
         "error": error,
+        "error_code": error_code,
         "cache_hit": cache_hit,
         "reranker_degraded": reranker_degraded,
     }

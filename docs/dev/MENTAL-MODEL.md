@@ -738,3 +738,8 @@ Open decisions:
   hung for Lettuce's 60 s default, and the quota filter failed uploads and queries with a 500.
   The connection now has 1 s timeouts and the quota filter lets a request through, logged, when
   Redis gives no answer (ADR-0012). Found by the failure suite.
+- **PR #64 — failure and race suite (2026-12-19):** `tests/integration/run_failure_suite.py`
+  collides uploads and a delete with ingestion, then stops OPA, document-service, Qdrant, the
+  object store, ingestion-service and Redis one at a time on a development stack, checks what a
+  caller sees, starts each again and proves the stack works without a manual restart. The
+  stream harness now returns the error event's `code`.
