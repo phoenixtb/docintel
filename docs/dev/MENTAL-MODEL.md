@@ -533,3 +533,12 @@ Open decisions:
     removes its points; a finished run removes the points of earlier runs. A `documents.ready`
     entry without `attemptId` is dead-lettered.
   - `POST /ingest` on ingestion-service (off by default) is gone: it wrote without a run.
+- **PR #34 — one rule for tenant ids (2026-12-19):**
+  - A tenant id is 2 to 53 characters of lowercase letters, digits and hyphens, starting and
+    ending with a letter or digit (`docs/contracts/tenant-id.md`). Before, creation accepted
+    `_` and 64 characters: a tenant with a row and an organisation whose bucket could not exist.
+  - Checked at creation (400 `VALIDATION_FAILED`), on the access token's `tenant_id` at the
+    gateway (403 `TENANT_CLAIM_INVALID`; was forwarded verbatim) and on a cleanup's
+    `targetTenantId` (400 `TENANT_ID_INVALID`).
+  - admin-service answers a body that breaks a `@Valid` constraint with 400
+    `VALIDATION_FAILED` (was 500).

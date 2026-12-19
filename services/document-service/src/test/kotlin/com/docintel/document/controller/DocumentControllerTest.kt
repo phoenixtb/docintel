@@ -517,6 +517,21 @@ class DocumentControllerTest : BaseIntegrationTest() {
     }
 
     @Test
+    fun `POST cleanup preview for a target that is not a tenant id returns 400 TENANT_ID_INVALID`() {
+        for (target in listOf("other_tenant", "../other", "Other")) {
+            mockMvc.perform(
+                post("/internal/documents/cleanup/preview")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"targetTenantId":"$target"}""")
+                    .header("X-Tenant-Id", testTenantId)
+                    .header("X-User-Roles", "documents:delete_all")
+            )
+                .andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.error.code").value("TENANT_ID_INVALID"))
+        }
+    }
+
+    @Test
     fun `POST cleanup jobs returns 202 with jobId`() {
         mockMvc.perform(
             post("/internal/documents/cleanup/jobs")

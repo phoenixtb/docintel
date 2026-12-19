@@ -79,10 +79,21 @@ class TenantFilterTest {
     }
 
     @Test
-    fun `keeps tenant ids with dots, dashes and underscores verbatim`() {
-        runWithJwt(get().build(), jwt("tenant_id" to "tenant_with-special.chars"))
+    fun `forwards a tenant id verbatim`() {
+        runWithJwt(get().build(), jwt("tenant_id" to "acme-corp-2"))
 
-        assertEquals("tenant_with-special.chars", forwardedRequest().headers.getFirst(TenantFilter.TENANT_HEADER))
+        assertEquals("acme-corp-2", forwardedRequest().headers.getFirst(TenantFilter.TENANT_HEADER))
+    }
+
+    @Test
+    fun `rejects a JWT whose tenant_id claim is not a tenant id with 403 TENANT_CLAIM_INVALID`() {
+        for (claim in listOf("tenant_with-special.chars", "Acme", "acme/../globex", "a".repeat(54))) {
+            val exchange = runWithJwt(get().build(), jwt("tenant_id" to claim))
+
+            assertEquals(HttpStatus.FORBIDDEN, exchange.response.statusCode, claim)
+            assertContains(exchange.response.bodyAsString.block()!!, "\"code\":\"TENANT_CLAIM_INVALID\"")
+        }
+        verify(exactly = 0) { chain.filter(any()) }
     }
 
     @Test

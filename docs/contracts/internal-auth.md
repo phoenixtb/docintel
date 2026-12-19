@@ -23,7 +23,7 @@ configured public key.
 | `iss` | string | `docintel-gateway` | always |
 | `aud` | string | the one backend the route forwards to (table below) | always |
 | `iat`, `exp` | number (epoch seconds) | issue time; `iat` + 60 s (`docintel.security.internal-identity.ttl`, at most 5 min) | always |
-| `tenant` | string | access-token claim `tenant_id`; a JWT without it gets 403 `TENANT_CLAIM_MISSING` at the gateway | always |
+| `tenant` | string | access-token claim `tenant_id`; a JWT without it gets 403 `TENANT_CLAIM_MISSING`, one whose value is not a [tenant id](tenant-id.md) 403 `TENANT_CLAIM_INVALID`, at the gateway | always |
 | `sub` | string | access-token claim `sub` (the user id) | when non-blank |
 | `role` | string | `platform_admin`, `tenant_admin` or `tenant_user`; any other access-token `role` becomes `tenant_user` | always |
 | `roles` | array of strings | access-token claim `roles` (fine-grained permissions); may be empty | always |
