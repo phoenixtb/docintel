@@ -73,7 +73,7 @@ line.
 | `event:` name | `data:` shape | When |
 |---|---|---|
 | `current_state` | `{"documentId", "status", "stage", "filename", "chunkCount", "errorMessage"}` | Sent once per connect/reconnect: a snapshot of every in-flight (`PENDING`/`PROCESSING`) document for the tenant, so the client can reconcile state without a separate REST call. |
-| `document_status` | Same shape as above, plus `progress: {"currentPage", "totalPages", "currentStage"}` when available. | Sent on every status transition (`PROCESSING` when queued, then `COMPLETED`/`FAILED`) for any document belonging to the connected tenant. An upload is queued in the request that registers it, so no `PENDING` event precedes `PROCESSING`. |
+| `document_status` | Same shape as above, plus `progress: {"currentPage", "totalPages", "currentStage"}` when available. | Sent on every status transition (`PROCESSING` when queued, then `COMPLETED`/`FAILED`) for any document of the connected tenant that its ACL lets the subscriber read ([document-acl.md](../contracts/document-acl.md#where-it-is-enforced)); the same holds for `current_state`. An upload is queued in the request that registers it, so no `PENDING` event precedes `PROCESSING`. |
 
 `stage` is a human-readable label derived from `status`: `Queued`,
 `Processing`, `Indexed`, `Failed`.
@@ -85,6 +85,13 @@ which serializes as `: keepalive\n\n`) is sent to every open connection every
 **~20s**. Document processing can go minutes between status transitions
 (large PDFs, queued jobs) — without this, idle mobile/corporate proxies will
 silently drop the connection.
+
+### Maximum age
+
+The service ends a connection once it is `docintel.status-stream.max-age` old (15 min, the
+access-token lifetime; checked with the keepalive, so up to ~20s later). What a connection is
+sent is decided by the identity it was opened with, so the limit bounds how long a changed role
+or clearance goes unnoticed. The end is a normal end of the response, not an error: reconnect.
 
 ### Reconnection
 

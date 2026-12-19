@@ -69,6 +69,7 @@ class DocumentProgressConsumer(
                     status     = "PROCESSING",
                     stage      = stage,
                     filename   = filename,
+                    acl        = aclOf(documentId, tenantId),
                     progress   = ProgressPayload(
                         currentPage  = currentPage,
                         totalPages   = totalPages,
@@ -87,6 +88,21 @@ class DocumentProgressConsumer(
      * Progress is a sign of life: it keeps the sweeper from queueing a long ingestion a second
      * time. A failure here must not cost the tenant its progress event.
      */
+    /**
+     * The document's ACL, which decides who is sent its progress; null (sent to nobody) when
+     * it cannot be read. The tenant context is what row-level security scopes the read by.
+     */
+    private fun aclOf(documentId: String, tenantId: String) =
+        try {
+            TenantContextHolder.set(TenantContext(tenantId = tenantId, userRole = "tenant_user", userId = ""))
+            documentService.aclOf(UUID.fromString(documentId), tenantId)
+        } catch (e: Exception) {
+            logger.warn("Could not read the ACL of document {}: {}", documentId, e.message)
+            null
+        } finally {
+            TenantContextHolder.clear()
+        }
+
     private fun recordHeartbeat(documentId: String, tenantId: String) {
         try {
             TenantContextHolder.set(TenantContext(tenantId = tenantId, userRole = "tenant_user", userId = ""))

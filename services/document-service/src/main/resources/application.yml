@@ -53,6 +53,10 @@ docintel:
   outbox:
     # Fallback poll for events nobody woke the relay for; a fresh event does not wait for it.
     poll-interval: ${OUTBOX_POLL_INTERVAL:2s}
+  status-stream:
+    # A status connection is ended at this age and the client reconnects, so the identity it
+    # is filtered by is never older than an access token.
+    max-age: ${STATUS_STREAM_MAX_AGE:15m}
 
 messaging:
   streams:

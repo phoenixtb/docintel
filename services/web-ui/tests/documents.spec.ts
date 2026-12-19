@@ -1,5 +1,5 @@
 import { storedDocument } from './support/fakeApi';
-import { expect, expectNoA11yViolations, test } from './support/fixtures';
+import { expect, expectNoA11yViolations, test, userWithRole } from './support/fixtures';
 
 const HANDBOOK = new URL('./fixtures/handbook.txt', import.meta.url).pathname;
 
@@ -48,6 +48,92 @@ test.describe('Documents', () => {
     expect(uploads).toHaveLength(1);
     expect(uploads[0].body).toContain('filename="handbook.txt"');
     expect(uploads[0].body).toMatch(/name="domain"\r\n\r\nhr_policy\r\n/);
+  });
+
+  test('sends no access list for the default choice', async ({ page, api, signIn }) => {
+    await signIn('/documents');
+
+    await page.getByLabel('Document file to upload').setInputFiles(HANDBOOK);
+    await page.getByRole('button', { name: 'Upload', exact: true }).click();
+
+    await expect(page.getByText('Uploaded "handbook.txt" successfully')).toBeVisible();
+    expect(api.requestsTo('POST', '/api/v1/documents')[0].body).not.toContain('name="acl"');
+  });
+
+  test('offers a tenant user no classification above internal and no admins-only choice', async ({ page, signIn }) => {
+    await signIn('/documents');
+
+    await expect(page.getByLabel('Classification').getByRole('option')).toHaveText(['Public', 'Internal']);
+    await expect(page.getByLabel('Classification')).toHaveValue('internal');
+    await expect(page.getByRole('checkbox', { name: 'Admins only' })).toHaveCount(0);
+  });
+
+  test.describe('as a tenant admin', () => {
+    test.use({ user: userWithRole('tenant_admin') });
+
+    test('uploads with the chosen classification and admins-only list', async ({ page, api, signIn }) => {
+      await signIn('/documents');
+
+      await expect(page.getByLabel('Classification').getByRole('option')).toHaveText([
+        'Public',
+        'Internal',
+        'Confidential',
+      ]);
+      await page.getByLabel('Classification').selectOption('confidential');
+      await page.getByRole('checkbox', { name: 'Admins only' }).check();
+      await page.getByLabel('Document file to upload').setInputFiles(HANDBOOK);
+      await page.getByRole('button', { name: 'Upload', exact: true }).click();
+
+      await expect(page.getByText('Uploaded "handbook.txt" successfully')).toBeVisible();
+      const body = api.requestsTo('POST', '/api/v1/documents')[0].body ?? '';
+      const acl = JSON.parse(/name="acl"\r\n\r\n(.*)\r\n/.exec(body)![1]);
+      expect(acl).toEqual({
+        classification: 'confidential',
+        allowedRoles: ['platform_admin', 'tenant_admin'],
+        allowedUsers: [],
+      });
+      // The form goes back to the default for the next upload.
+      await expect(page.getByLabel('Classification')).toHaveValue('internal');
+      await expect(page.getByRole('checkbox', { name: 'Admins only' })).not.toBeChecked();
+    });
+
+    test('shows the reason the server gives for a refused upload', async ({ page, api, signIn }) => {
+      api.on('POST', '/api/v1/documents', () => ({
+        status: 409,
+        json: { error: { code: 'ACL_CONFLICT', message: 'This content is already stored with another access list.' } },
+      }));
+      await signIn('/documents');
+
+      await page.getByLabel('Document file to upload').setInputFiles(HANDBOOK);
+      await page.getByRole('button', { name: 'Upload', exact: true }).click();
+
+      await expect(
+        page.getByText('Upload failed: This content is already stored with another access list.')
+      ).toBeVisible();
+    });
+  });
+
+  test('marks a document that is not internal and open', async ({ page, api, signIn }) => {
+    api.documents = [
+      storedDocument({
+        id: 'doc-1',
+        filename: 'board-minutes.pdf',
+        metadata: { source: 'upload' },
+        acl: { classification: 'confidential', allowedRoles: ['platform_admin', 'tenant_admin'], allowedUsers: [] },
+      }),
+      storedDocument({
+        id: 'doc-2',
+        filename: 'handbook.pdf',
+        metadata: { source: 'upload' },
+        acl: { classification: 'internal', allowedRoles: [], allowedUsers: [] },
+      }),
+    ];
+    await signIn('/documents');
+
+    await expect(page.getByRole('row', { name: /board-minutes\.pdf/ })).toContainText('Confidential · Admins only');
+    const open = page.getByRole('row', { name: /handbook\.pdf/ });
+    await expect(open).toBeVisible();
+    await expect(open).not.toContainText('Internal');
   });
 
   test('shows an error when the upload fails', async ({ page, api, signIn }) => {

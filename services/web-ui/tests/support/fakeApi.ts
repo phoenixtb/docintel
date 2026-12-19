@@ -28,6 +28,7 @@ export interface StoredDocument {
   chunkCount: number;
   status: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
   metadata: Record<string, string>;
+  acl?: { classification: string; allowedRoles: string[]; allowedUsers: string[] };
   createdAt: string;
   updatedAt: string;
 }

@@ -137,10 +137,12 @@ class DocumentService(
         // Unlocked look first, so a duplicate costs no PUT. Decided again under the lock below.
         documentRepository.findByIdAndTenantId(documentId, tenantId)?.let { known ->
             if (known.status !in DocumentLifecycle.RESTARTED_BY_UPLOAD) {
-                refuseAnotherAcl(known, acl)
+                refuseAnotherAcl(known, acl, uploader)
                 logger.info("Dedup hit ({}): document_id={} tenant={}", known.status, documentId, tenantId)
                 return Pair(known.toResponse(), true)
             }
+            // Refused before the PUT, so a refusal leaves no object behind.
+            refuseStartingOver(known, acl, uploader)
         }
 
         // Object-store PUT is idempotent for content-addressable keys.
@@ -151,13 +153,11 @@ class DocumentService(
             val existing = documentRepository.findForUpdate(documentId, tenantId)
             if (existing != null && existing.status !in DocumentLifecycle.RESTARTED_BY_UPLOAD) {
                 // Another upload of the same content got here while this one was storing the file.
-                refuseAnotherAcl(existing, acl)
+                refuseAnotherAcl(existing, acl, uploader)
                 logger.info("Dedup hit ({}): document_id={} tenant={}", existing.status, documentId, tenantId)
                 return@execute Pair(existing.toResponse(), true)
             }
-            if (existing != null && acl != null && acl != existing.acl && uploader?.let(existing.acl::permits) != true) {
-                throw AclConflictException(existing.id)
-            }
+            if (existing != null) refuseStartingOver(existing, acl, uploader)
             register(
                 existing,
                 NewDocument(
@@ -194,8 +194,23 @@ class DocumentService(
     )
 
     /** The same content is stored already; it keeps its ACL, so asking for another is an error. */
-    private fun refuseAnotherAcl(stored: Document, requested: DocumentAcl?) {
+    private fun refuseAnotherAcl(stored: Document, requested: DocumentAcl?, uploader: AclSubject?) {
         if (requested != null && requested != stored.acl) throw AclConflictException(stored.id)
+        // Holding the bytes is no right to the stored document: an uploader its ACL shuts out
+        // is not handed it (its name, status, ACL) as "already there". Uploads without an
+        // identity are the service's own (from-path) and are not answered to a user.
+        if (uploader != null && !stored.acl.permits(uploader)) throw AclConflictException(stored.id)
+    }
+
+    /**
+     * A FAILED or DELETING document is started over by an upload: an uploader the stored ACL
+     * shuts out neither changes it nor is handed the document, and a caller without identity
+     * keeps the ACL as it is.
+     */
+    private fun refuseStartingOver(stored: Document, requested: DocumentAcl?, uploader: AclSubject?) {
+        val shutOut = uploader != null && !stored.acl.permits(uploader)
+        val changesWithoutIdentity = uploader == null && requested != null && requested != stored.acl
+        if (shutOut || changesWithoutIdentity) throw AclConflictException(stored.id)
     }
 
     /**
@@ -356,9 +371,18 @@ class DocumentService(
      * it is. One being deleted is left alone.
      */
     fun reprocessDocument(documentId: UUID, tenantId: String, domainHint: String = "auto"): ProcessingResult =
+        reprocess(documentId, tenantId, domainHint, reader = null)
+            ?: throw IllegalArgumentException("Document not found: $documentId")
+
+    /** Null when the document is not there for this reader. */
+    fun reprocessDocument(documentId: UUID, tenantId: String, domainHint: String, reader: AclSubject): ProcessingResult? =
+        reprocess(documentId, tenantId, domainHint, reader)
+
+    /** The ACL is checked on the locked row, the one the run is started for. */
+    private fun reprocess(documentId: UUID, tenantId: String, domainHint: String, reader: AclSubject?): ProcessingResult? =
         transactions.execute {
-            val doc = documentRepository.findForUpdate(documentId, tenantId)
-                ?: throw IllegalArgumentException("Document not found: $documentId")
+            val doc = documentRepository.findForUpdate(documentId, tenantId) ?: return@execute null
+            if (reader != null && !doc.acl.permits(reader)) return@execute null
             if (doc.status in DocumentLifecycle.STARTED_BY_REPROCESS) {
                 if (doc.status in DocumentLifecycle.REPROCESSABLE) doc.status = ProcessingStatus.PENDING
                 // As an upload stores it: only a hint that is one. `auto` removes an earlier one.
@@ -371,7 +395,7 @@ class DocumentService(
                 documentRepository.save(doc)
             }
             processDocument(documentId, tenantId, domainHint)
-        }!!
+        }
 
     // ---- Status transitions -------------------------------------------------------------------
     //
@@ -443,15 +467,16 @@ class DocumentService(
             logger.debug("Document {} (tenant={}) not moved to {}: gone or not in a status to move from", documentId, tenantId, status)
             return false
         }
-        val filename = documentRepository.findByIdAndTenantId(documentId, tenantId)?.filename.orEmpty()
+        val document = documentRepository.findByIdAndTenantId(documentId, tenantId)
         eventPublisher.publishEvent(DocumentStatusEvent(
             documentId   = documentId.toString(),
             tenantId     = tenantId,
             status       = status.name,
             stage        = stage,
-            filename     = filename,
+            filename     = document?.filename.orEmpty(),
             chunkCount   = chunkCount,
             errorMessage = errorMessage,
+            acl          = document?.acl,
         ))
         return true
     }
@@ -472,17 +497,62 @@ class DocumentService(
             tenantId, listOf(ProcessingStatus.PENDING, ProcessingStatus.PROCESSING)
         )
 
+    // ---- Reads on behalf of a caller -------------------------------------------------------
+    //
+    // What a user asks for goes through these: a document its ACL does not let the reader read
+    // is, to that reader, not there (docs/contracts/document-acl.md). The methods without a
+    // reader are for the service's own work (ingestion runs, deletion tasks, tenant removal).
+
+    /** The ACL of a document, for a publisher that has only its id. */
+    fun aclOf(id: UUID, tenantId: String): DocumentAcl? =
+        documentRepository.findByIdAndTenantId(id, tenantId)?.acl
+
+    /** The document as [reader] may see it: loaded once, so the row checked is the row answered. */
+    private fun readableDocument(id: UUID, tenantId: String, reader: AclSubject): Document? =
+        documentRepository.findByIdAndTenantId(id, tenantId)?.takeIf { it.acl.permits(reader) }
+
+    fun listInFlight(tenantId: String, reader: AclSubject): List<Document> =
+        listInFlight(tenantId).filter { it.acl.permits(reader) }
+
+    fun getDocument(id: UUID, tenantId: String, includeChunks: Boolean, reader: AclSubject): DocumentDetailResponse? =
+        readableDocument(id, tenantId, reader)?.let { detail(it, includeChunks) }
+
+    /** Null when the document is not there for this reader. */
+    fun getDocumentChunks(documentId: UUID, tenantId: String, reader: AclSubject): List<ChunkResponse>? =
+        readableDocument(documentId, tenantId, reader)?.let { chunksOf(it.id) }
+
+    /** False when the document is not there for this reader: nobody deletes what they may not read. */
+    @Transactional
+    fun markForDeletion(id: UUID, tenantId: String, reader: AclSubject): Boolean =
+        queueDeletion(id, tenantId, reader)
+
+    fun listDocuments(
+        tenantId: String,
+        status: ProcessingStatus?,
+        pageable: Pageable,
+        reader: AclSubject,
+    ): Page<DocumentResponse> {
+        // DELETING is an internal state; never expose it to callers.
+        val readable = reader.readableClassifications
+        if (status == ProcessingStatus.DELETING || readable.isEmpty()) {
+            return org.springframework.data.domain.Page.empty(pageable)
+        }
+        val statuses = if (status != null) listOf(status) else ProcessingStatus.entries - ProcessingStatus.DELETING
+        return documentRepository
+            .findReadable(tenantId, statuses, readable, reader.role.orEmpty(), reader.userId.orEmpty(), pageable)
+            .map { it.toResponse() }
+    }
+
     fun getDocument(id: UUID, tenantId: String, includeChunks: Boolean = false): DocumentDetailResponse? {
         val document = documentRepository.findByIdAndTenantId(id, tenantId) ?: return null
-
-        val chunks = if (includeChunks) {
-            chunkRepository.findByDocumentIdOrderByChunkIndex(id).map { it.toResponse() }
-        } else {
-            null
-        }
-
-        return document.toDetailResponse(chunks)
+        return detail(document, includeChunks)
     }
+
+    private fun detail(document: Document, includeChunks: Boolean): DocumentDetailResponse =
+        document.toDetailResponse(if (includeChunks) chunksOf(document.id) else null)
+
+    private fun chunksOf(documentId: UUID): List<ChunkResponse> =
+        chunkRepository.findByDocumentIdOrderByChunkIndex(documentId).map { it.toResponse() }
 
     fun listDocuments(
         tenantId: String,
@@ -507,8 +577,12 @@ class DocumentService(
      * and finally the PG rows. Returns false if the document does not exist.
      */
     @Transactional
-    fun markForDeletion(id: UUID, tenantId: String): Boolean {
+    fun markForDeletion(id: UUID, tenantId: String): Boolean = queueDeletion(id, tenantId, reader = null)
+
+    /** With a [reader], the ACL is checked on the locked row, the one that is then deleted. */
+    private fun queueDeletion(id: UUID, tenantId: String, reader: AclSubject?): Boolean {
         val doc = documentRepository.findForUpdate(id, tenantId) ?: return false
+        if (reader != null && !doc.acl.permits(reader)) return false
         if (!DocumentLifecycle.canMove(doc.status, ProcessingStatus.DELETING)) return true  // already queued
         val now = clock.instant()
         doc.status = ProcessingStatus.DELETING
@@ -530,9 +604,7 @@ class DocumentService(
     fun getDocumentChunks(documentId: UUID, tenantId: String): List<ChunkResponse> {
         documentRepository.findByIdAndTenantId(documentId, tenantId)
             ?: throw IllegalArgumentException("Document not found")
-
-        return chunkRepository.findByDocumentIdOrderByChunkIndex(documentId)
-            .map { it.toResponse() }
+        return chunksOf(documentId)
     }
 
     /**
@@ -619,21 +691,21 @@ class DocumentService(
     // Cleanup — filter-based preview and ID snapshot (used by CleanupJobService)
     // ==========================================================================
 
-    /** Returns the number of documents matching [filters] for the given tenant. */
+    /** The number of the tenant's documents matching [filters] that [reader] may read. */
     @Transactional(readOnly = true)
-    fun previewCleanup(tenantId: String, filters: CleanupFiltersRequest): Long {
-        val spec = DocumentSpecifications.fromFilters(tenantId, filters)
+    fun previewCleanup(tenantId: String, filters: CleanupFiltersRequest, reader: AclSubject): Long {
+        val spec = DocumentSpecifications.fromFilters(tenantId, filters, reader)
         return documentRepository.count(spec)
     }
 
     /**
-     * Snapshot the IDs of documents matching [filters].
+     * Snapshot the IDs of documents matching [filters] that [reader] may read.
      * Paginates through the result to cap memory usage at [MAX_SNAPSHOT_IDS].
      * The snapshot is stable: subsequent uploads won't appear in this job's work set.
      */
     @Transactional(readOnly = true)
-    fun snapshotMatchingIds(tenantId: String, filters: CleanupFiltersRequest): List<UUID> {
-        val spec = DocumentSpecifications.fromFilters(tenantId, filters)
+    fun snapshotMatchingIds(tenantId: String, filters: CleanupFiltersRequest, reader: AclSubject): List<UUID> {
+        val spec = DocumentSpecifications.fromFilters(tenantId, filters, reader)
         val ids = mutableListOf<UUID>()
         val batchSize = 500
         val sort = Sort.by(Sort.Direction.ASC, "createdAt")

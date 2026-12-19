@@ -89,7 +89,7 @@ class DocumentController(
     ): ResponseEntity<Any> {
         // An upload that names no ACL gets the default; one that names any is checked against
         // the uploader's signed identity (the headers here are the verified ones).
-        val uploader = AclSubject(role, Classification.ofWire(clearance), userId)
+        val uploader = subject(role, clearance, userId)
         val acl = if (aclJson == null) null else when (val decision = requestedAcl(aclJson, uploader)) {
             is AclDecision.Granted -> decision.acl
             is AclDecision.Refused -> return aclRefused(decision)
@@ -107,7 +107,7 @@ class DocumentController(
             return ResponseEntity.status(HttpStatus.CONFLICT).body(
                 errorEnvelope(
                     ACL_CONFLICT,
-                    "This content is already stored with another ACL, which was kept.",
+                    "This content is already stored with an access list that differs from the one asked for or does not include you; it was kept.",
                 )
             )
         }
@@ -115,6 +115,13 @@ class DocumentController(
         val status = if (deduplicated) HttpStatus.OK else HttpStatus.CREATED
         return ResponseEntity.status(status).body(document)
     }
+
+    /**
+     * The caller as an ACL sees it, from the verified identity headers. A service caller has
+     * no clearance, so it reads nothing through the endpoints that take a reader.
+     */
+    private fun subject(role: String?, clearance: String?, userId: String?) =
+        AclSubject(role, Classification.ofWire(clearance), userId)
 
     /** The `acl` form field: a JSON object of [DocumentAclDto], nothing else. */
     private fun requestedAcl(aclJson: String, uploader: AclSubject): AclDecision {
@@ -162,10 +169,13 @@ class DocumentController(
         @RequestHeader("X-User-Roles", defaultValue = "") rolesHeader: String,
         @RequestParam("include_chunks", defaultValue = "false") includeChunks: Boolean,
         @RequestParam("tenant_id", required = false) tenantOverride: String?,
+        @RequestHeader("X-User-Role", required = false) role: String?,
+        @RequestHeader("X-User-Clearance", required = false) clearance: String?,
+        @RequestHeader("X-User-Id", required = false) userId: String?,
     ): ResponseEntity<DocumentDetailResponse> {
         val effectiveTenant = resolveAdminTenantOverride(tenantId, tenantOverride, rolesHeader)
             ?: return ResponseEntity.status(403).build()
-        val document = documentService.getDocument(id, effectiveTenant, includeChunks)
+        val document = documentService.getDocument(id, effectiveTenant, includeChunks, subject(role, clearance, userId))
             ?: return ResponseEntity.notFound().build()
         return ResponseEntity.ok(document)
     }
@@ -176,11 +186,14 @@ class DocumentController(
         @RequestHeader("X-User-Roles", defaultValue = "") rolesHeader: String,
         @RequestParam("status", required = false) status: ProcessingStatus?,
         @RequestParam("tenant_id", required = false) tenantOverride: String?,
+        @RequestHeader("X-User-Role", required = false) role: String?,
+        @RequestHeader("X-User-Clearance", required = false) clearance: String?,
+        @RequestHeader("X-User-Id", required = false) userId: String?,
         @PageableDefault(size = 20) pageable: Pageable
     ): ResponseEntity<Page<DocumentResponse>> {
         val effectiveTenant = resolveAdminTenantOverride(tenantId, tenantOverride, rolesHeader)
             ?: return ResponseEntity.status(403).build()
-        val documents = documentService.listDocuments(effectiveTenant, status, pageable)
+        val documents = documentService.listDocuments(effectiveTenant, status, pageable, subject(role, clearance, userId))
         return ResponseEntity.ok(documents)
     }
 
@@ -199,9 +212,12 @@ class DocumentController(
     @DeleteMapping("/{id}")
     fun deleteDocument(
         @PathVariable id: UUID,
-        @RequestHeader("X-Tenant-Id") tenantId: String
+        @RequestHeader("X-Tenant-Id") tenantId: String,
+        @RequestHeader("X-User-Role", required = false) role: String?,
+        @RequestHeader("X-User-Clearance", required = false) clearance: String?,
+        @RequestHeader("X-User-Id", required = false) userId: String?,
     ): ResponseEntity<Void> {
-        val queued = documentService.markForDeletion(id, tenantId)
+        val queued = documentService.markForDeletion(id, tenantId, subject(role, clearance, userId))
         return if (queued) ResponseEntity.accepted().build()
         else ResponseEntity.notFound().build()
     }
@@ -209,24 +225,29 @@ class DocumentController(
     @GetMapping("/{id}/chunks")
     fun getDocumentChunks(
         @PathVariable id: UUID,
-        @RequestHeader("X-Tenant-Id") tenantId: String
+        @RequestHeader("X-Tenant-Id") tenantId: String,
+        @RequestHeader("X-User-Role", required = false) role: String?,
+        @RequestHeader("X-User-Clearance", required = false) clearance: String?,
+        @RequestHeader("X-User-Id", required = false) userId: String?,
     ): ResponseEntity<List<ChunkResponse>> {
-        return try {
-            val chunks = documentService.getDocumentChunks(id, tenantId)
-            ResponseEntity.ok(chunks)
-        } catch (e: IllegalArgumentException) {
-            ResponseEntity.notFound().build()
-        }
+        val chunks = documentService.getDocumentChunks(id, tenantId, subject(role, clearance, userId))
+            ?: return ResponseEntity.notFound().build()
+        return ResponseEntity.ok(chunks)
     }
 
     @PostMapping("/{id}/reprocess")
     fun reprocessDocument(
         @PathVariable id: UUID,
         @RequestHeader("X-Tenant-Id") tenantId: String,
-        @RequestParam("domain", defaultValue = "auto") domain: String
+        @RequestParam("domain", defaultValue = "auto") domain: String,
+        @RequestHeader("X-User-Role", required = false) role: String?,
+        @RequestHeader("X-User-Clearance", required = false) clearance: String?,
+        @RequestHeader("X-User-Id", required = false) userId: String?,
     ): ResponseEntity<ProcessingResult> {
         return try {
-            ResponseEntity.ok(documentService.reprocessDocument(id, tenantId, domain))
+            documentService.reprocessDocument(id, tenantId, domain, subject(role, clearance, userId))
+                ?.let { ResponseEntity.ok(it) }
+                ?: ResponseEntity.notFound().build()
         } catch (e: IllegalArgumentException) {
             ResponseEntity.notFound().build()
         }
@@ -370,18 +391,21 @@ class DocumentController(
     }
 
     /**
-     * Dry-run: returns the count of documents matching the given filters.
+     * Dry-run: returns the count of documents matching the given filters that the caller may read.
      * No documents are modified.
      */
     @PostMapping("/cleanup/preview")
     fun previewCleanup(
         @RequestHeader("X-Tenant-Id") tenantId: String,
         @RequestHeader("X-User-Roles", defaultValue = "") rolesHeader: String,
+        @RequestHeader("X-User-Role", required = false) role: String?,
+        @RequestHeader("X-User-Clearance", required = false) clearance: String?,
+        @RequestHeader("X-User-Id", required = false) userId: String?,
         @RequestBody filters: CleanupFiltersRequest,
     ): ResponseEntity<*> {
         val (effectiveTenant, err) = resolveEffectiveTenant(tenantId, filters, rolesHeader)
         if (err != null) return err
-        val count = documentService.previewCleanup(effectiveTenant, filters)
+        val count = documentService.previewCleanup(effectiveTenant, filters, subject(role, clearance, userId))
         return ResponseEntity.ok(CleanupPreviewResponse(matchCount = count, tenantId = effectiveTenant))
     }
 
@@ -394,12 +418,15 @@ class DocumentController(
     fun startCleanupJob(
         @RequestHeader("X-Tenant-Id") tenantId: String,
         @RequestHeader("X-User-Roles", defaultValue = "") rolesHeader: String,
+        @RequestHeader("X-User-Role", required = false) role: String?,
+        @RequestHeader("X-User-Clearance", required = false) clearance: String?,
+        @RequestHeader("X-User-Id", required = false) userId: String?,
         @RequestBody filters: CleanupFiltersRequest,
     ): ResponseEntity<*> {
         val (effectiveTenant, err) = resolveEffectiveTenant(tenantId, filters, rolesHeader)
         if (err != null) return err
         return try {
-            val response = cleanupJobService.startJob(effectiveTenant, filters)
+            val response = cleanupJobService.startJob(effectiveTenant, filters, subject(role, clearance, userId))
             ResponseEntity.status(HttpStatus.ACCEPTED).body(response)
         } catch (e: IllegalStateException) {
             ResponseEntity.status(HttpStatus.CONFLICT).body(errorEnvelope("CONFLICT", e.message ?: "Conflict."))
@@ -492,10 +519,14 @@ class DocumentController(
     @GetMapping("/events", produces = [MediaType.TEXT_EVENT_STREAM_VALUE])
     fun documentStatusEvents(
         @RequestHeader("X-Tenant-Id") tenantId: String,
+        @RequestHeader("X-User-Role", required = false) role: String?,
+        @RequestHeader("X-User-Clearance", required = false) clearance: String?,
+        @RequestHeader("X-User-Id", required = false) userId: String?,
     ): SseEmitter {
-        val emitter = sseRegistry.register(tenantId)
+        val reader = subject(role, clearance, userId)
+        val emitter = sseRegistry.register(tenantId, reader)
 
-        val snapshot = documentService.listInFlight(tenantId).map { doc ->
+        val snapshot = documentService.listInFlight(tenantId, reader).map { doc ->
             mapOf(
                 "documentId"   to doc.id.toString(),
                 "status"       to doc.status.name,

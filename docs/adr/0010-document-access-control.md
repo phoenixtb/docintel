@@ -1,6 +1,6 @@
 # ADR-0010 — A document's access list is set at upload and travels with every chunk
 
-- Status: accepted; the write path and retrieval are in code, document-service reads follow (see "Not covered")
+- Status: accepted; in code
 - Date: 2026-12-19
 
 ## Context
@@ -66,9 +66,11 @@ Two smaller facts shaped the model:
 
 ## Not covered
 
-- document-service still lists and returns every document of the tenant to any caller with
-  `documents:r`: the ACL keeps a document out of answers, not yet out of the list, its detail
-  or its chunks.
+- Statistics are not by ACL: document and vector statistics count every document of the
+  tenant. Deleting all documents removes them whatever their ACL and needs its own permission.
+  A clean-up by filter is by ACL: it counts and deletes what its caller may read.
+- The status stream filters by the identity a connection was opened with; a change of role or
+  clearance takes effect when the connection is renewed, at most 15 minutes later.
 - A follow-up question in a conversation is not cached: its answer is built from the asker's
   earlier turns as well, and an entry records only the chunks of the current one.
 - A cache hit is not audited and not put to OPA; the rule is applied to the entry in rag-service.

@@ -103,7 +103,8 @@ class TenantIdentityTest : BaseIntegrationTest() {
 
     @Test
     fun `a request signed for tenant default still sees its documents`() {
-        mockMvc.perform(get("/internal/documents").asService("default"))
+        // As a user: a service caller has no clearance and is listed no documents.
+        mockMvc.perform(get("/internal/documents").asGatewayUser("default"))
             .andExpect(status().isOk)
             .andExpect(content().string(containsString(defaultTenantFile)))
     }
