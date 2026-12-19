@@ -32,22 +32,27 @@ case "${1:-}" in
     locks)
         [ "$#" -eq 1 ] || usage
         # tests/ holds the integration harness's lock: it runs against the stack,
-        # it is not part of any image.
+        # it is not part of any image. Development dependencies are included: the
+        # web UI's framework and bundler are declared as such, and they produce
+        # (and partly are) the code the browser runs.
         docker run --rm \
             -v "$cache_dir":/root/.cache/trivy \
             -v "$repo_root":/repo:ro \
             "$TRIVY_IMAGE" fs "${common[@]}" \
+            --include-dev-deps \
             --skip-dirs /repo/tests \
             --skip-dirs '**/node_modules' --skip-dirs '**/.venv' --skip-dirs '**/build' \
             /repo
         ;;
     image)
         [ "$#" -eq 2 ] || usage
+        # --image-src docker: only an image in the local Docker is scanned. Without it
+        # a tag that was never built is pulled from a registry and scanned instead.
         docker run --rm \
             -v "$cache_dir":/root/.cache/trivy \
             -v "$repo_root":/repo:ro \
             -v /var/run/docker.sock:/var/run/docker.sock:ro \
-            "$TRIVY_IMAGE" image "${common[@]}" "$2"
+            "$TRIVY_IMAGE" image "${common[@]}" --image-src docker "$2"
         ;;
     *)
         usage

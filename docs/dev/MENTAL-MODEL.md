@@ -663,8 +663,10 @@ Open decisions:
   - Jobs that pull from Docker Hub sign in when the repository secrets are present.
 - **PR #47 — vulnerability gate (2026-12-19):**
   - `scripts/scan-vulnerabilities.sh` runs Trivy (pinned image) on the Python and npm locks
-    (`locks`) and on a built image (`image <tag>`): HIGH and CRITICAL findings with a fix fail.
-  - CI: job `vulnerability-locks`; `docker-build` scans each image it builds; the workflow also
-    runs every Monday, because advisories appear without a change here.
+    (`locks`, development dependencies included: SvelteKit and Vite are declared as such) and
+    on a built image (`image <tag>`): HIGH and CRITICAL findings with a fix fail.
+  - CI: job `vulnerability-locks`; `docker-build` scans each image it builds, now including the
+    Zitadel claims webhook; the workflow also runs every Monday, because advisories appear
+    without a change here. Nothing but GitHub's own notification reports a failed weekly run.
   - `.trivyignore.yaml` holds the findings present today, each tied to a package version and
     expiring 2027-01-31 (§8, open decisions). The harness lock under `tests/` is not scanned.

@@ -687,6 +687,9 @@ vulnerabilities:
   # ── base image rebuild (Alpine packages) ──────────────────────────────────
   - id: CVE-2026-124747
     purls:
+      - "pkg:apk/alpine/busybox-binsh@1.38.0-r9"
+      - "pkg:apk/alpine/busybox@1.38.0-r9"
+      - "pkg:apk/alpine/ssl_client@1.38.0-r9"
       - "pkg:apk/alpine/busybox-binsh@1.37.0-r31"
       - "pkg:apk/alpine/busybox@1.37.0-r31"
       - "pkg:apk/alpine/ssl_client@1.37.0-r31"
@@ -737,6 +740,7 @@ vulnerabilities:
     statement: "HIGH; fixed in 3.54.1-r0. Pending: base image rebuild (Alpine packages)."
   - id: CVE-2026-119586
     purls:
+      - "pkg:apk/alpine/sqlite-libs@3.54.1-r0"
       - "pkg:apk/alpine/sqlite-libs@3.53.4-r0"
     expired_at: 2027-01-31
     statement: "HIGH; fixed in 3.54.1-r1. Pending: base image rebuild (Alpine packages)."
@@ -756,3 +760,74 @@ vulnerabilities:
       - "pkg:npm/devalue@5.6.2"
     expired_at: 2027-01-31
     statement: "HIGH; fixed in 5.9.3. Pending: web-ui dependency upgrade."
+  - id: CVE-2026-128120
+    purls:
+      - "pkg:npm/%40sveltejs/kit@2.50.1"
+    expired_at: 2027-01-31
+    statement: "HIGH; fixed in 3.1.1. Pending: web-ui dependency upgrade."
+  - id: CVE-2026-40073
+    purls:
+      - "pkg:npm/%40sveltejs/kit@2.50.1"
+    expired_at: 2027-01-31
+    statement: "HIGH; fixed in 2.57.1. Pending: web-ui dependency upgrade."
+  - id: CVE-2026-73088
+    purls:
+      - "pkg:npm/browserslist@4.28.1"
+    expired_at: 2027-01-31
+    statement: "HIGH; fixed in 4.28.7. Pending: web-ui dependency upgrade."
+  - id: CVE-2026-73089
+    purls:
+      - "pkg:npm/browserslist@4.28.1"
+    expired_at: 2027-01-31
+    statement: "HIGH; fixed in 4.28.7. Pending: web-ui dependency upgrade."
+  - id: CVE-2026-67213
+    purls:
+      - "pkg:npm/nanoid@3.3.11"
+    expired_at: 2027-01-31
+    statement: "HIGH; fixed in 3.3.18, 5.1.6. Pending: web-ui dependency upgrade."
+  - id: CVE-2026-67214
+    purls:
+      - "pkg:npm/nanoid@3.3.11"
+    expired_at: 2027-01-31
+    statement: "HIGH; fixed in 3.3.16, 5.1.16. Pending: web-ui dependency upgrade."
+  - id: CVE-2026-73086
+    purls:
+      - "pkg:npm/nanoid@3.3.11"
+    expired_at: 2027-01-31
+    statement: "HIGH; fixed in 3.3.12, 5.1.11. Pending: web-ui dependency upgrade."
+  - id: CVE-2026-33671
+    purls:
+      - "pkg:npm/picomatch@2.3.1"
+      - "pkg:npm/picomatch@4.0.3"
+    expired_at: 2027-01-31
+    statement: "HIGH; fixed in 4.0.4, 3.0.2, 2.3.2. Pending: web-ui dependency upgrade."
+  - id: CVE-2026-45623
+    purls:
+      - "pkg:npm/postcss@8.5.6"
+    expired_at: 2027-01-31
+    statement: "HIGH; fixed in 8.5.12. Pending: web-ui dependency upgrade."
+  - id: CVE-2026-73646
+    purls:
+      - "pkg:npm/postcss@8.5.6"
+    expired_at: 2027-01-31
+    statement: "HIGH; fixed in 8.5.18. Pending: web-ui dependency upgrade."
+  - id: CVE-2026-27606
+    purls:
+      - "pkg:npm/rollup@4.57.0"
+    expired_at: 2027-01-31
+    statement: "HIGH; fixed in 2.80.0, 3.30.0, 4.59.0. Pending: web-ui dependency upgrade."
+  - id: CVE-2026-93749
+    purls:
+      - "pkg:npm/source-map-js@1.2.1"
+    expired_at: 2027-01-31
+    statement: "HIGH; fixed in 1.2.2. Pending: web-ui dependency upgrade."
+  - id: CVE-2026-112942
+    purls:
+      - "pkg:npm/vite@5.4.21"
+    expired_at: 2027-01-31
+    statement: "HIGH; fixed in 8.3.3, 8.2.4, 8.1.6, 7.3.7, 6.4.4. Pending: web-ui dependency upgrade."
+  - id: CVE-2026-140097
+    purls:
+      - "pkg:npm/vite@5.4.21"
+    expired_at: 2027-01-31
+    statement: "CRITICAL; fixed in 8.3.7, 8.2.5, 8.1.7, 7.3.8, 6.4.6. Pending: web-ui dependency upgrade."

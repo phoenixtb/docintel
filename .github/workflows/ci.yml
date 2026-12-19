@@ -9,8 +9,10 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  # Advisories are published without anything changing here: the weekly run is what
-  # tells that an image or a lockfile on main has become vulnerable.
+  # Advisories are published without anything changing here, so the scans also run
+  # weekly on main. A failure there is only GitHub's notification to the person who
+  # last changed this schedule, and GitHub stops schedules after 60 days without
+  # activity in the repository: it is a backstop, not an alert.
   schedule:
     - cron: "17 5 * * 1"
 
@@ -459,6 +461,11 @@ jobs:
             file: services/data-loader/Dockerfile
             tag: docintel/data-loader:ci
             cache-mode: min
+          # The claims webhook Zitadel calls on every token (compose: docintel-actions).
+          - service: zitadel-actions
+            context: config/zitadel/actions-v2
+            file: config/zitadel/actions-v2/Dockerfile
+            tag: docintel/zitadel-actions:ci
           - service: api-gateway
             context: services/api-gateway
             file: services/api-gateway/Dockerfile
