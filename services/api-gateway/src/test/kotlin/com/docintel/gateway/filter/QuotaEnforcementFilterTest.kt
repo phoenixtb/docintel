@@ -5,6 +5,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.springframework.cloud.gateway.filter.GatewayFilterChain
@@ -93,10 +94,21 @@ class QuotaEnforcementFilterTest {
     fun `an upload is passed on after the time limit when Redis never answers`() {
         every { values.get("quota:acme:limit:documents") } returns Mono.never()
 
-        val took = StepVerifier.create(filter.filter(upload(), chain)).verifyComplete()
+        // Virtual time: the filter's time limit is 200 ms; a lost limit fails here, it does not hang.
+        StepVerifier.withVirtualTime { filter.filter(upload(), chain) }
+            .expectSubscription()
+            .expectNoEvent(Duration.ofMillis(199))
+            .then { assertFalse(passedOn) }
+            .thenAwait(Duration.ofMillis(1))
+            .expectComplete()
+            .verify(Duration.ofSeconds(5))
 
         assertTrue(passedOn)
-        assertTrue(took >= Duration.ofMillis(200) && took < Duration.ofSeconds(2), "took $took")
+    }
+
+    @Test
+    fun `a time limit of zero, which would switch every check off, is refused at startup`() {
+        assertThrows(IllegalArgumentException::class.java) { QuotaEnforcementFilter(redis, Duration.ZERO) }
     }
 
     @Test

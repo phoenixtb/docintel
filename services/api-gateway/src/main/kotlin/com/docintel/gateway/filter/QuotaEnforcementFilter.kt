@@ -42,6 +42,13 @@ class QuotaEnforcementFilter(
 
     private val log = LoggerFactory.getLogger(javaClass)
 
+    init {
+        // Zero or less would time every check out at once: no quota would ever be enforced.
+        require(!redisTimeout.isZero && !redisTimeout.isNegative) {
+            "docintel.quota.redis-timeout must be positive, is $redisTimeout"
+        }
+    }
+
     override fun filter(exchange: ServerWebExchange, chain: GatewayFilterChain): Mono<Void> {
         val req = exchange.request
         val tenantId = req.headers.getFirst(TenantFilter.TENANT_HEADER) ?: return chain.filter(exchange)

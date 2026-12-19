@@ -29,15 +29,19 @@ closed. Rate limits and quotas limit use.
 
 ## Consequences
 
-- With Redis down a request takes up to about 2 s longer (rate limiter, then quota) and is
-  otherwise served; uploads are accepted and ingested when Redis returns.
+- With Redis down a request takes up to about 2 s longer (the quota filter, then the rate
+  limiter) and is otherwise served; uploads are accepted and ingested when Redis returns.
 - During an outage a tenant can exceed its document or daily query quota, and queries made then
-  are not counted. If quotas become a billing or abuse control, this decision is the one to
+  are not counted. A Redis that is slow, not down, can count a query whose answer arrives after
+  the time limit: the day's counter may then stand one above the limit. If quotas become a billing or abuse control, this decision is the one to
   revisit: refusing with a 503 of its own is the alternative.
-- A failed check is visible only in the gateway's log; there is no metric for it yet.
+- A failed check is visible only in the gateway's log; there is no metric for it yet. The log is
+  loud during an outage: Spring Cloud Gateway's rate limiter logs an ERROR with a stack trace
+  for every request, and the quota filter a WARN for every upload and query.
 
 ## Evidence
 
-`QuotaEnforcementFilterTest`; `UpstreamFailureAttributionTest` "a Redis outage costs a query
+`QuotaEnforcementFilterTest`; `RedisSilentTest` (a Redis that accepts the connection and never
+answers); `UpstreamFailureAttributionTest` "a Redis outage costs a query
 neither its quota check's answer nor its backend"; on a running stack,
 `tests/integration/run_failure_suite.py --only redis`.
