@@ -64,6 +64,10 @@ dependencies {
 
     // Observability
     implementation("io.micrometer:micrometer-registry-prometheus")
+    // Traces: Micrometer's observations as OpenTelemetry spans, exported by OTLP/HTTP.
+    // Versions from the Boot BOM.
+    implementation("io.micrometer:micrometer-tracing-bridge-otel")
+    implementation("io.opentelemetry:opentelemetry-exporter-otlp")
     // Carries the request, tenant and user ids from the Reactor context into the logging MDC
     // (logging/LogContext.kt). Version from the Boot BOM.
     implementation("io.micrometer:context-propagation")

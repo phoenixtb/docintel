@@ -10,6 +10,15 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
     so lines of the security chain (before it) have a request id and no tenant.
   - A Gradle `test` run is not repeated when only an environment variable changed: checking a
     test against a switched-off setting needs `./gradlew test --rerun`.
+- **A hand-built `RestTemplate` or `WebClient` is in no trace and reports nothing.** Only Boot's
+  builders carry the observation registry; the backends' clients are built by hand for their
+  timeouts and take the registry as a parameter (§6).
+- **The gateway's server span is named `http get` with `uri` = `UNKNOWN`.** WebFlux has no
+  handler pattern for a proxied request; the path is in `http.url` and the route id on the
+  client span beside it.
+- **Tracing handlers are first-match.** `PropagatingSenderTracingObservationHandler` must come
+  before `DefaultTracingObservationHandler` in one `FirstMatchingCompositeObservationHandler`
+  (`TestTracing`); registered separately, both open a span for the same call.
 - **Docker's DNS answers with a 600 s lifetime, and Reactor Netty honours it.** A client that
   resolves a compose service by name keeps the address that long unless told otherwise
   (`BackendAddresses`). A container stopped and started again has so far come back with its

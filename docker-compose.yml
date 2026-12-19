@@ -35,6 +35,10 @@ services:
       - SPRING_PROFILES_ACTIVE=docker
       # One JSON object per log line, ECS field names (docs/contracts/log-fields.md).
       - LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs
+      # Every request is traced and its spans sent to Tempo (docs/adr/0013-traces-to-tempo.md).
+      - TRACING_ENABLED=${TRACING_ENABLED:-true}
+      - TRACING_SAMPLING_PROBABILITY=${TRACING_SAMPLING_PROBABILITY:-1.0}
+      - OTLP_TRACES_ENDPOINT=http://tempo:4318/v1/traces
       # Heap from the container limit (the JVM default is 25% of it).
       - JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=70
       - DOCUMENT_SERVICE_URL=http://document-service:8081
@@ -100,6 +104,10 @@ services:
       - SPRING_PROFILES_ACTIVE=docker
       # One JSON object per log line, ECS field names (docs/contracts/log-fields.md).
       - LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs
+      # Every request is traced and its spans sent to Tempo (docs/adr/0013-traces-to-tempo.md).
+      - TRACING_ENABLED=${TRACING_ENABLED:-true}
+      - TRACING_SAMPLING_PROBABILITY=${TRACING_SAMPLING_PROBABILITY:-1.0}
+      - OTLP_TRACES_ENDPOINT=http://tempo:4318/v1/traces
       # Heap from the container limit (the JVM default is 25% of it).
       - JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=70
       - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/docintel?user=docintel_documents&password=${DOCINTEL_DOCUMENTS_DB_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
@@ -446,6 +454,10 @@ services:
       - SPRING_PROFILES_ACTIVE=docker
       # One JSON object per log line, ECS field names (docs/contracts/log-fields.md).
       - LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs
+      # Every request is traced and its spans sent to Tempo (docs/adr/0013-traces-to-tempo.md).
+      - TRACING_ENABLED=${TRACING_ENABLED:-true}
+      - TRACING_SAMPLING_PROBABILITY=${TRACING_SAMPLING_PROBABILITY:-1.0}
+      - OTLP_TRACES_ENDPOINT=http://tempo:4318/v1/traces
       # Heap from the container limit (the JVM default is 25% of it).
       - JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=70
       - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/docintel?user=docintel_admin&password=${DOCINTEL_ADMIN_DB_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
@@ -1174,6 +1186,29 @@ services:
         limits:
           memory: 256M
 
+  # Traces: the Kotlin services send spans here by OTLP/HTTP (tempo:4318); Grafana reads them
+  # (tempo:3200). Neither port is published. docs/adr/0013-traces-to-tempo.md
+  tempo:
+    image: grafana/tempo:3.1.2
+    command: ["-target=all", "-config.file=/etc/tempo.yaml"]
+    volumes:
+      - ./config/tempo/tempo.yaml:/etc/tempo.yaml:ro
+      - tempo-data:/var/tempo
+    networks:
+      - backend
+      - monitoring
+    # The image has no shell; the binary checks its own /ready. It reads the config first.
+    healthcheck:
+      test: ["CMD", "/tempo", "-health", "-config.file=/etc/tempo.yaml"]
+      interval: 10s
+      timeout: 6s
+      retries: 6
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
   grafana:
     image: grafana/grafana:11.4.0
     ports:
@@ -1192,6 +1227,8 @@ services:
       - grafana-data:/var/lib/grafana
     depends_on:
       prometheus:
+        condition: service_healthy
+      tempo:
         condition: service_healthy
     networks:
       - monitoring
@@ -1219,7 +1256,7 @@ networks:
   # Langfuse, its own Redis, and the stores it shares (Postgres, ClickHouse, object store).
   langfuse:
     driver: bridge
-  # Grafana and its two data sources.
+  # Grafana and its data sources (Prometheus, Tempo, ClickHouse).
   monitoring:
     driver: bridge
   # The gateway and the Redis that holds browser sessions; nothing else.
@@ -1240,4 +1277,5 @@ volumes:
   clickhouse-logs:
   huggingface-cache:
   prometheus-data:
+  tempo-data:
   grafana-data:

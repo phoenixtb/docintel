@@ -167,6 +167,16 @@ id that does not exist); leave a cell `None` where no such request exists.
 response timeout. One made with `HttpClient.create()` keeps a resolved address for as long as
 the DNS record allows; `BackendAddressesTest` fails on it.
 
+**Add an outbound HTTP client to a Kotlin backend:** give it the `ObservationRegistry` as a
+constructor parameter defaulting to `ObservationRegistry.NOOP` and hand it to the client
+(`RestTemplate.observationRegistry`, `WebClient.Builder.observationRegistry`), as
+`DocumentServiceClient` and `VectorStoreClient` do; without it the call is in no trace. Add the
+client to that service's `OutboundTraceTest`.
+
+**Find a request's trace:** take `traceId` from any of its log lines, then Grafana
+(<http://localhost:3002>) → Explore → data source `Tempo` → paste the id. From a shell, Tempo is
+not published: `docker compose exec grafana wget -qO- http://tempo:3200/api/traces/<id>`.
+
 **Add a dependency a request path needs (a store, a service):** add a case to `CASES` in
 `tests/integration/run_failure_suite.py` that stops its container with `stopped(...)`, states
 what a caller sees meanwhile, and ends with `works_again(...)`.

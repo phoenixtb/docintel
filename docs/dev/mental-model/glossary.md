@@ -21,7 +21,11 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 | Envelope | the stream fields beside `payload`: `v`, `id`, `occurredAt`, `traceparent` |
 | Attempt / run (ingestion) | one start of a document (upload, re-upload, reprocess) up to its result, identified by `attemptId`; the sweeper's re-queues of an unfinished document belong to it. `ingest_attempts` counts queueings, not runs |
 | Work queue (stream) | a stream with one consumer group whose entries are deleted when acknowledged: `documents.ready` |
-| `traceparent` | W3C trace context `00-<trace id>-<span id>-<flags>`; here carried from event to event by hand, no spans are exported |
+| `traceparent` | W3C trace context `00-<trace id>-<span id>-<flags>`; on HTTP calls written by the tracer of the Kotlin services, on stream events carried from event to event by hand (`EventTrace`), the two not yet joined |
+| Span, trace | a span is one timed operation of one service (a request served, a call made); a trace is the tree of spans that share a trace id |
+| Tempo | Grafana's trace store; the `tempo` compose service, fed over OTLP, read through Grafana |
+| OTLP | the OpenTelemetry protocol; here spans over HTTP to `tempo:4318/v1/traces` |
+| Observation | Micrometer's unit of instrumentation: one start/stop that yields a timer and, with tracing on, a span |
 | Dead-letter stream | `<stream>.dlq`: where an entry goes that is unreadable or exceeded its delivery limit; read by operators only |
 | Tenant bucket | `docintel-{tenantId}` |
 | PKCE | Proof Key for Code Exchange: the client (the gateway, for the browser session) sends `S256(code_verifier)` with the authorization request and the verifier with the code exchange |

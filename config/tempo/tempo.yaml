@@ -1,0 +1,35 @@
+# Grafana Tempo, single binary (-target=all): receives spans by OTLP from the services and
+# answers Grafana's trace queries. Development sizing: local disk, no replication, no tenants.
+# Based on the project's single-binary example at the pinned version, without the metrics
+# generator (span metrics and service graphs are not used yet).
+
+# Grafana streams search results over HTTP.
+stream_over_http_enabled: true
+
+server:
+  http_listen_port: 3200
+  log_level: warn
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        # OTLP/HTTP only: what the services' exporters speak. Not published by compose.
+        http:
+          endpoint: "0.0.0.0:4318"
+
+storage:
+  trace:
+    backend: local
+    wal:
+      path: /var/tempo/wal
+    local:
+      path: /var/tempo/blocks
+
+# Traces are for looking at what just happened, not an archive.
+backend_worker:
+  compaction:
+    block_retention: 72h
+
+usage_report:
+  reporting_enabled: false
