@@ -189,7 +189,7 @@ private key) in compose, and add it to `AUDIENCE_SOURCES` in
 the platform routes are @PlatformOnly" fails until both agree. Add the OPA rule (`admin:rw`).
 
 **Add a rag-service route:** take the identity from a dependency in `src/api/dependencies.py`,
-never from a header or the body: `UserContextDep` (tenant, permissions, clearance),
+never from a header or the body: `UserContextDep` (tenant, coarse role, permissions, clearance),
 `OwnerContextDep` (tenant and signed user), `PathTenantDep` (a `{tenant_id}` path), `PLATFORM_SCOPE`, `ServiceCallerDep`. Each runs
 `require_tenant`, which binds the row-level-security variables.
 

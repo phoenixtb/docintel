@@ -29,6 +29,19 @@ DEFAULT_LITELLM_MODEL = f"ollama/{_DEFAULTS.get('DEFAULT_LLM_MODEL', 'qwen3.5:4b
 DEFAULT_LITELLM_FALLBACK = f"ollama/{_DEFAULTS.get('DEFAULT_FALLBACK_MODEL', 'phi3:mini')}"
 
 
+def _reader():
+    """A tenant user with the ordinary clearance: reads what is internal and open."""
+    from docintel_common.security import Classification, UserContext
+
+    return UserContext(
+        user_id="u1",
+        org_id="acme",
+        tenant_id="acme",
+        role="tenant_user",
+        clearance=Classification.INTERNAL,
+    )
+
+
 # Avoid importing haystack at module level to prevent recursion issues
 # Document class will be imported lazily when needed
 def get_document_class():
@@ -251,6 +264,7 @@ class TestSecureRetriever:
         result = retriever.run(
             query_embedding=fake_embedding,
             tenant_id="test_tenant",
+            user_context=_reader(),
         )
 
         assert "documents" in result
@@ -265,6 +279,7 @@ class TestSecureRetriever:
         result = retriever.run(
             query_embedding=fake_embedding,
             tenant_id="nonexistent_tenant",
+            user_context=_reader(),
         )
 
         assert isinstance(result["documents"], list)
@@ -290,37 +305,8 @@ class TestSecureRetrieverFiltering:
         result = retriever.run(
             query_embedding=fake_embedding,
             tenant_id="test_tenant",
+            user_context=_reader(),
             domain_filter=domain_filter,
-        )
-
-        assert "documents" in result
-
-    def test_retriever_role_filter(self, qdrant_settings):
-        """Retriever applies role-based filter."""
-        from src.components.retrieval import SecureRetriever
-        retriever = SecureRetriever(settings=qdrant_settings)
-
-        fake_embedding = [0.1] * qdrant_settings.qdrant_embedding_dim
-
-        result = retriever.run(
-            query_embedding=fake_embedding,
-            tenant_id="test_tenant",
-            user_roles=["admin", "hr"],
-        )
-
-        assert "documents" in result
-
-    def test_retriever_user_filter(self, qdrant_settings):
-        """Retriever applies user-based filter."""
-        from src.components.retrieval import SecureRetriever
-        retriever = SecureRetriever(settings=qdrant_settings)
-
-        fake_embedding = [0.1] * qdrant_settings.qdrant_embedding_dim
-
-        result = retriever.run(
-            query_embedding=fake_embedding,
-            tenant_id="test_tenant",
-            user_id="user123",
         )
 
         assert "documents" in result
@@ -347,7 +333,7 @@ class TestTenantCollectionIsOnlyRead:
         tenant = self._tenant()
 
         result = SecureRetriever(settings=qdrant_settings).run(
-            query_embedding=[0.1] * qdrant_settings.qdrant_embedding_dim, tenant_id=tenant
+            query_embedding=[0.1] * qdrant_settings.qdrant_embedding_dim, tenant_id=tenant, user_context=_reader()
         )
 
         assert result["documents"] == []
@@ -363,7 +349,7 @@ class TestTenantCollectionIsOnlyRead:
         tenant = self._tenant()
         dim = qdrant_settings.qdrant_embedding_dim
         retriever = SecureRetriever(settings=qdrant_settings)
-        assert retriever.run(query_embedding=[0.1] * dim, tenant_id=tenant)["documents"] == []
+        assert retriever.run(query_embedding=[0.1] * dim, tenant_id=tenant, user_context=_reader())["documents"] == []
 
         # What ingestion-service does on a tenant's first document.
         ensure_tenant_collection(create_qdrant_client(qdrant_settings), tenant, dim)
@@ -371,7 +357,7 @@ class TestTenantCollectionIsOnlyRead:
             [Document(content="leave policy", embedding=[0.1] * dim, meta={"document_id": "d1"})]
         )
 
-        found = retriever.run(query_embedding=[0.1] * dim, tenant_id=tenant)["documents"]
+        found = retriever.run(query_embedding=[0.1] * dim, tenant_id=tenant, user_context=_reader())["documents"]
 
         assert [d.content for d in found] == ["leave policy"]
 
@@ -396,7 +382,7 @@ class TestTenantCollectionIsOnlyRead:
             )
 
         def query() -> list[str]:
-            return [d.content for d in retriever.run(query_embedding=[0.1] * dim, tenant_id=tenant)["documents"]]
+            return [d.content for d in retriever.run(query_embedding=[0.1] * dim, tenant_id=tenant, user_context=_reader())["documents"]]
 
         ingest("first")
         assert query() == ["first"]  # the store is cached from here on
@@ -425,7 +411,7 @@ class TestTenantCollectionIsOnlyRead:
         )
 
         with pytest.raises(VectorSchemaMismatchError, match="IDF"):
-            SecureRetriever(settings=qdrant_settings).run(query_embedding=[0.1] * dim, tenant_id=tenant)
+            SecureRetriever(settings=qdrant_settings).run(query_embedding=[0.1] * dim, tenant_id=tenant, user_context=_reader())
 
 
 @pytest.mark.integration
@@ -484,7 +470,7 @@ class TestResponseCacheCollection:
         )
 
         assert set(client.get_collection("cache_one_index").payload_schema) == {
-            "tenant_id", "max_classification_level",
+            "tenant_id", "reader_role", "reader_clearance",
         }
 
 

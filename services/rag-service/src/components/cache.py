@@ -4,15 +4,30 @@ Semantic Cache Components
 
 Check and write to semantic response cache in Qdrant.
 
-Cache entries are scoped by:
-  - tenant_id          (mandatory)
-  - max_classification_level (int) — max classification across retrieved chunks
-  - required_roles     (list[str]) — union of allowed_roles from retrieved chunks
+An answer is built from the chunks its asker could read, so it is only an answer for a
+reader who could read the same ones. A cache entry therefore carries:
 
-SemanticCacheChecker enforces that:
-  1. The user's clearance level covers the max classification of the cached response
-  2. The user holds at least one of the required_roles (or required_roles is empty)
-This prevents cross-user cache leakage of sensitive content.
+  - tenant_id
+  - reader_role, reader_clearance   the asker's role and clearance
+  - acls                            the ACL of every chunk the answer was built from
+
+and SemanticCacheChecker serves it only to a caller
+
+  1. of the same tenant, role and clearance (in the Qdrant filter), and
+  2. whom the read rule (docintel_common.security.acl_permits) lets read every one of
+     `acls`. This is what covers `allowed_users`: two tenant users share role and
+     clearance, and an answer built from a document that names one of them must not
+     reach the other.
+
+An entry without these fields (written before them) matches no filter and is never served.
+
+The pipeline uses the cache only for a question without conversation history
+(RAGService.stream): an answer to a follow-up is built from the asker's earlier turns too,
+which no entry describes.
+
+Not covered: a reader named individually on a document the asker could not read gets the
+asker's answer, which lacks that document. It discloses nothing; it is as stale as any
+cached answer and goes with the tenant's cache (invalidated when its documents change).
 """
 
 import logging
@@ -21,8 +36,8 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from docintel_common.security import CLASSIFICATION_ORDER, Classification, UserContext
-from haystack import component
+from docintel_common.security import UserContext, acl_permits
+from haystack import Document, component
 from qdrant_client import QdrantClient, models
 from qdrant_client.http.exceptions import UnexpectedResponse
 
@@ -30,14 +45,32 @@ from ..config import get_settings
 
 logger = logging.getLogger(__name__)
 
+ACL_FIELDS = ("classification", "allowed_roles", "allowed_users")
+
+
+def answer_acls(documents: list[Document]) -> list[dict[str, Any]]:
+    """The distinct ACLs of the chunks an answer was built from, as stored on them."""
+    acls: list[dict[str, Any]] = []
+    for doc in documents:
+        meta = doc.meta or {}
+        acl = {field: meta.get(field) for field in ACL_FIELDS}
+        if acl not in acls:
+            acls.append(acl)
+    return acls
+
+
+def _served_to(user: UserContext, payload: dict[str, Any]) -> bool:
+    acls = payload.get("acls")
+    if not isinstance(acls, list):
+        return False
+    return all(isinstance(acl, dict) and acl_permits(user, acl) for acl in acls)
+
 
 @component
 class SemanticCacheChecker:
     """
-    Check Qdrant for semantically similar cached responses.
-
-    Enforces clearance and role-based access before returning a cache hit.
-    Uses query_points() API (qdrant-client v1.16+).
+    Check Qdrant for a cached answer to a semantically similar question that this
+    caller may be given (module docstring). Uses query_points() (qdrant-client v1.16+).
     """
 
     def __init__(
@@ -91,7 +124,8 @@ class SemanticCacheChecker:
                     raise
         for field, schema in [
             ("tenant_id", models.PayloadSchemaType.KEYWORD),
-            ("max_classification_level", models.PayloadSchemaType.INTEGER),
+            ("reader_role", models.PayloadSchemaType.KEYWORD),
+            ("reader_clearance", models.PayloadSchemaType.KEYWORD),
         ]:
             if field not in indexed:
                 self.client.create_payload_index(
@@ -110,16 +144,18 @@ class SemanticCacheChecker:
         self,
         query_embedding: list[float],
         tenant_id: str,
-        user_context: UserContext | None = None,
+        user_context: UserContext,
     ) -> dict[str, Any]:
-        user_clearance_int = (
-            CLASSIFICATION_ORDER.get(user_context.clearance, 0)
-            if user_context
-            else CLASSIFICATION_ORDER[Classification.INTERNAL]
-        )
-        user_roles = set(user_context.roles) if user_context else set()
+        miss = {
+            "cache_hit": False,
+            "cached_response": None,
+            "cached_sources": None,
+            "query_embedding": query_embedding,
+        }
+        if user_context.clearance is None:
+            # Reads no document, so no answer built from documents is theirs.
+            return miss
 
-        # Pre-filter in Qdrant: tenant + clearance level
         results = self.client.query_points(
             collection_name=self.collection,
             query=query_embedding,
@@ -130,8 +166,12 @@ class SemanticCacheChecker:
                         match=models.MatchValue(value=tenant_id),
                     ),
                     models.FieldCondition(
-                        key="max_classification_level",
-                        range=models.Range(lte=user_clearance_int),
+                        key="reader_role",
+                        match=models.MatchValue(value=user_context.role),
+                    ),
+                    models.FieldCondition(
+                        key="reader_clearance",
+                        match=models.MatchValue(value=user_context.clearance.value),
                     ),
                 ]
             ),
@@ -139,35 +179,23 @@ class SemanticCacheChecker:
             score_threshold=self.threshold,
         )
 
-        # Post-filter in Python: role check (Qdrant can't express "empty OR intersects" natively)
         for point in results.points:
             payload = point.payload or {}
-            required_roles: list[str] = payload.get("required_roles", [])
-
-            # open doc (no role restriction) OR user holds at least one required role
-            if not required_roles or (user_roles & set(required_roles)):
+            if _served_to(user_context, payload):
                 return {
                     "cache_hit": True,
                     "cached_response": payload.get("response"),
                     "cached_sources": payload.get("sources", []),
                     "query_embedding": query_embedding,
                 }
-
-        return {
-            "cache_hit": False,
-            "cached_response": None,
-            "cached_sources": None,
-            "query_embedding": query_embedding,
-        }
+        return miss
 
 
 @component
 class SemanticCacheWriter:
     """
-    Write successful responses to semantic cache with ACL-scoped metadata.
-
-    Stores max_classification_level (int) and required_roles (list) so
-    SemanticCacheChecker can enforce access control on cache hits.
+    Write an answer to the semantic cache with what decides who may be given it:
+    the asker's role and clearance, and the ACLs of the chunks it was built from.
     """
 
     def __init__(
@@ -190,15 +218,12 @@ class SemanticCacheWriter:
         response: str,
         sources: list[dict[str, Any]],
         tenant_id: str,
-        max_classification: str = "internal",
-        required_roles: list[str] | None = None,
+        user_context: UserContext,
+        documents: list[Document],
     ) -> dict[str, Any]:
-        max_classification_int = CLASSIFICATION_ORDER.get(
-            Classification(max_classification)
-            if max_classification in Classification._value2member_map_
-            else Classification.INTERNAL,
-            CLASSIFICATION_ORDER[Classification.INTERNAL],
-        )
+        if user_context.clearance is None:
+            # No entry could be served back (SemanticCacheChecker), so none is written.
+            return {"cached": False}
 
         self.client.upsert(
             collection_name=self.collection,
@@ -211,9 +236,9 @@ class SemanticCacheWriter:
                         "response": response,
                         "sources": sources,
                         "tenant_id": tenant_id,
-                        "max_classification": max_classification,
-                        "max_classification_level": max_classification_int,
-                        "required_roles": required_roles or [],
+                        "reader_role": user_context.role,
+                        "reader_clearance": user_context.clearance.value,
+                        "acls": answer_acls(documents),
                         "created_at": datetime.now(UTC).isoformat(),
                     },
                 )

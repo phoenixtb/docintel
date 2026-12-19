@@ -71,6 +71,12 @@ def test_the_admin_service_pat_is_listed_after_generated_env_so_it_cannot_be_ove
 
 
 def test_every_zitadel_env_file_is_gitignored():
-    for path in (GENERATED, ACTIONS, ADMIN_SERVICE, "config/zitadel/e2e-sa-key.json"):
+    for path in (
+        GENERATED,
+        ACTIONS,
+        ADMIN_SERVICE,
+        "config/zitadel/e2e-sa-key.json",
+        "config/zitadel/e2e-reader-sa-key.json",
+    ):
         ignored = subprocess.run(["git", "check-ignore", "-q", path], cwd=REPO_ROOT, check=False)
         assert ignored.returncode == 0, f"{path} is not gitignored"

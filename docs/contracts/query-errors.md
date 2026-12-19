@@ -45,7 +45,7 @@ Defined in `services/rag-service/src/events.py` (`ErrorCode`, `ERROR_MESSAGES`).
 |---|---|
 | `EMBEDDING_FAILED` | embedding the question (dense or sparse) |
 | `RETRIEVAL_FAILED` | the vector search |
-| `ACCESS_CHECK_FAILED` | the per-document OPA check; it fails closed, no document is used |
+| `ACCESS_CHECK_FAILED` | OPA gave no decision on the retrieved chunks (unreachable, error, or an answer that is not one); it fails closed, no chunk is used ([document-acl.md](document-acl.md#where-it-is-enforced)) |
 | `PROMPT_BUILD_FAILED` | assembling the prompt |
 | `GENERATION_FAILED` | the language model failed before producing any text |
 | `INTERNAL_ERROR` | anything else |

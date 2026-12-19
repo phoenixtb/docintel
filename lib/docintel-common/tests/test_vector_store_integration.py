@@ -77,7 +77,7 @@ def test_a_created_collection_has_the_contract_schema(client: QdrantClient, tena
     assert (dense.size, dense.distance) == (DIM, qm.Distance.COSINE)
     assert info.config.params.sparse_vectors[SPARSE_VECTOR].modifier == qm.Modifier.IDF
     assert set(info.payload_schema) == {field for field, _ in PAYLOAD_INDEXES}
-    assert info.payload_schema["meta.expires_at"].data_type == qm.PayloadSchemaType.DATETIME
+    assert info.payload_schema["meta.classification"].data_type == qm.PayloadSchemaType.KEYWORD
 
 
 def test_ensuring_twice_changes_nothing_and_keeps_the_points(

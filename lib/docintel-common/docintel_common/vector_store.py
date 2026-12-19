@@ -40,9 +40,6 @@ PAYLOAD_INDEXES: tuple[tuple[str, qm.PayloadSchemaType], ...] = (
     ("meta.classification", qm.PayloadSchemaType.KEYWORD),
     ("meta.allowed_roles", qm.PayloadSchemaType.KEYWORD),
     ("meta.allowed_users", qm.PayloadSchemaType.KEYWORD),
-    ("meta.department", qm.PayloadSchemaType.KEYWORD),
-    ("meta.region", qm.PayloadSchemaType.KEYWORD),
-    ("meta.expires_at", qm.PayloadSchemaType.DATETIME),
 )
 
 

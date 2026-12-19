@@ -55,6 +55,7 @@ if TYPE_CHECKING:
         DocumentACL,
         RetrievalAuditEvent,
         UserContext,
+        acl_permits,
         clearance_permits,
     )
     from .object_store import (
@@ -111,6 +112,7 @@ __all__ = [
     "clearance_permits",
     "DocumentACL",
     "UserContext",
+    "acl_permits",
     "RetrievalAuditEvent",
     # object storage (requires the [s3] extra)
     "ObjectNotFoundError",
@@ -160,6 +162,7 @@ _ATTR_TO_SUBMODULE = {
     "DocumentACL": "security",
     "RetrievalAuditEvent": "security",
     "UserContext": "security",
+    "acl_permits": "security",
     "clearance_permits": "security",
     "ObjectNotFoundError": "object_store",
     "ObjectStore": "object_store",

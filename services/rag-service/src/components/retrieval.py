@@ -2,9 +2,10 @@
 Secure Retriever Component
 ==========================
 
-Wraps QdrantHybridRetriever / QdrantEmbeddingRetriever with ACL filtering.
-Builds tenant + role + domain Qdrant filters and delegates to the
-Haystack-native retrievers for hybrid dense+sparse (RRF) or dense-only search.
+Wraps QdrantHybridRetriever / QdrantEmbeddingRetriever with ACL filtering: the read
+rule of docs/contracts/document-acl.md is part of the Qdrant query (acl_filter), so the
+top-k candidates are the best the caller may read, not the best of the tenant with the
+unreadable ones removed afterwards.
 
 Per-tenant isolation: each tenant's data lives in a separate Qdrant collection
 named `documents_{tenant_id}`. Retrievers are cached per tenant so collection
@@ -18,6 +19,7 @@ from threading import Lock
 from typing import Any
 
 from cachetools import LRUCache
+from docintel_common.security import Classification, UserContext
 from haystack import Document, component
 from haystack.dataclasses import SparseEmbedding
 from haystack_integrations.components.retrievers.qdrant import (
@@ -71,6 +73,53 @@ def _forget_tenant(tenant_id: str) -> None:
             del _retriever_cache[key]
 
 
+def acl_filter(user: UserContext) -> models.Filter | None:
+    """
+    The read rule as a Qdrant filter over a chunk's `meta`: the same decision as
+    docintel_common.security.acl_permits for every ACL ingestion writes. None when the
+    caller has no clearance.
+
+    For a payload the contract does not write (a classification that is a list, a role
+    list that is a string) Qdrant's matching is looser than the rule and the filter can
+    let the chunk through; OpaChunkValidator, which every retrieved chunk passes next,
+    denies it.
+
+    is_empty matches an absent key, null and []: a chunk written before ACLs existed has
+    no classification (read as internal) and no lists (open).
+    """
+    readable = user.readable_classifications()
+    if not readable:
+        return None
+    classified: list[models.Condition] = [
+        models.FieldCondition(key="meta.classification", match=models.MatchAny(any=readable))
+    ]
+    if Classification.INTERNAL.value in readable:
+        classified.append(
+            models.IsEmptyCondition(is_empty=models.PayloadField(key="meta.classification"))
+        )
+    listed: list[models.Condition] = [
+        models.Filter(
+            must=[
+                models.IsEmptyCondition(is_empty=models.PayloadField(key="meta.allowed_roles")),
+                models.IsEmptyCondition(is_empty=models.PayloadField(key="meta.allowed_users")),
+            ]
+        )
+    ]
+    if user.role:
+        listed.append(
+            models.FieldCondition(
+                key="meta.allowed_roles", match=models.MatchValue(value=user.role)
+            )
+        )
+    if user.user_id:
+        listed.append(
+            models.FieldCondition(
+                key="meta.allowed_users", match=models.MatchValue(value=user.user_id)
+            )
+        )
+    return models.Filter(must=[models.Filter(should=classified), models.Filter(should=listed)])
+
+
 @component
 class SecureRetriever:
     """
@@ -78,7 +127,7 @@ class SecureRetriever:
 
     Queries the per-tenant Qdrant collection `documents_{tenant_id}`.
     No cross-tenant data can be returned — the collection itself is the isolation boundary.
-    Role-based and domain filters are applied on top for fine-grained access control.
+    Within it, only chunks the caller may read are candidates (acl_filter).
     """
 
     def __init__(
@@ -92,14 +141,16 @@ class SecureRetriever:
         env_hybrid = self._settings.rag_use_hybrid_search
         self._use_hybrid = use_hybrid if use_hybrid is not None else env_hybrid
 
-    def _build_acl_filter(
+    def _build_filter(
         self,
-        user_roles: list[str] | None,
-        user_id: str | None,
+        user_context: UserContext,
         domain_filter: dict[str, Any] | None,
-    ) -> models.Filter:
+    ) -> models.Filter | None:
+        """The Qdrant filter of a query, or None when the caller may read nothing."""
+        acl = acl_filter(user_context)
+        if acl is None:
+            return None
         must: list[models.Condition] = []
-
         if domain_filter:
             must.append(
                 models.FieldCondition(
@@ -107,54 +158,29 @@ class SecureRetriever:
                     match=models.MatchValue(value=domain_filter["match"]["value"]),
                 )
             )
-
-        # should = OR logic: a document is accessible if ANY condition is true.
-        # "No allowed_roles" means the document is open to all tenant members —
-        # this covers sample datasets and documents indexed without explicit ACL.
-        _acl_field = models.PayloadField(key="meta.allowed_roles")
-        acl_should: list[models.Condition] = [
-            models.IsNullCondition(is_null=_acl_field),
-            models.IsEmptyCondition(is_empty=_acl_field),
-        ]
-        if user_roles:
-            acl_should.append(
-                models.FieldCondition(
-                    key="meta.allowed_roles",
-                    match=models.MatchAny(any=user_roles),
-                )
-            )
-        if user_id:
-            acl_should.append(
-                models.FieldCondition(
-                    key="meta.allowed_users",
-                    match=models.MatchValue(value=user_id),
-                )
-            )
-
-        # Nest ACL as a must condition so it is enforced even when a domain
-        # must filter is also present (Qdrant's should is optional alongside must).
-        must.append(models.Filter(should=acl_should))
-        filt = models.Filter(must=must)
-        return filt
+        must.append(acl)
+        return models.Filter(must=must)
 
     @component.output_types(documents=list[Document], retrieval_mode=str)
     def run(
         self,
         query_embedding: list[float],
         tenant_id: str,
-        user_roles: list[str] | None = None,
-        user_id: str | None = None,
+        user_context: UserContext,
         domain_filter: dict[str, Any] | None = None,
         query_sparse_embedding: SparseEmbedding | None = None,
     ) -> dict[str, Any]:
         sparse = query_sparse_embedding if self._use_hybrid else None
         use_hybrid = sparse is not None
+        acl_filter = self._build_filter(user_context, domain_filter)
+        if acl_filter is None:
+            # No clearance: nothing is readable, and nothing is asked of Qdrant.
+            return {"documents": [], "retrieval_mode": "hybrid" if use_hybrid else "dense"}
         retrievers = _get_tenant_retrievers(tenant_id, self._settings, self._top_k)
         if retrievers is None:
             # No collection: nothing was ingested for this tenant yet.
             return {"documents": [], "retrieval_mode": "hybrid" if use_hybrid else "dense"}
         hybrid_retriever, dense_retriever = retrievers
-        acl_filter = self._build_acl_filter(user_roles, user_id, domain_filter)
         try:
             if sparse is not None:
                 result = hybrid_retriever.run(
@@ -181,4 +207,4 @@ class SecureRetriever:
         }
 
 
-__all__ = ["SecureRetriever"]
+__all__ = ["SecureRetriever", "acl_filter"]

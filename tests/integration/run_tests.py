@@ -64,10 +64,10 @@ import uuid as _uuid
 from datetime import datetime, timedelta, timezone
 
 
-def _load_key_file() -> dict:
-    """Load the E2E SA key from file path in env or default location."""
+def _load_key_file(key_file: str | None = None) -> dict:
+    """Load a service-account key: the given file, else E2E_SA_KEY_FILE, else the E2E admin's."""
     project_root = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../.."))
-    key_file = os.environ.get("E2E_SA_KEY_FILE") or "config/zitadel/e2e-sa-key.json"
+    key_file = key_file or os.environ.get("E2E_SA_KEY_FILE") or "config/zitadel/e2e-sa-key.json"
     # Relative paths are anchored to the project root, not the script's CWD
     if not os.path.isabs(key_file):
         key_file = os.path.join(project_root, key_file)
@@ -127,9 +127,11 @@ def acquire_token(
     username: str | None,        # unused — SA auth needs no username
     password: str | None,        # unused
     client_id: str | None = None,
+    key_file: str | None = None,
 ) -> tuple[str | None, int]:
     """
-    Acquire a bearer JWT via JWT Bearer Grant (RFC 7523).
+    Acquire a bearer JWT via JWT Bearer Grant (RFC 7523) for the service account of
+    `key_file` (default: the E2E admin account).
     Returns None only if auth_cfg has no token_url (i.e. auth fully disabled).
     """
     if not auth_cfg.get("token_url"):
@@ -148,7 +150,7 @@ def acquire_token(
     token_url    = auth_cfg["token_url"]
     zitadel_base = "/".join(token_url.split("/")[:3])
 
-    key_data = _load_key_file()
+    key_data = _load_key_file(key_file)
     private_key = key_data["key"]
     key_id      = key_data["keyId"]
     # Machine user keys use userId as issuer/subject (not clientId — that's for app keys)

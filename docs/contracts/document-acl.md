@@ -29,8 +29,23 @@ A reader with clearance `c`, role `r` and user id `u` may read when
 
 Clearance comes from the role in the token (`tenant_user` → `internal`, `tenant_admin` →
 `confidential`, `platform_admin` → `restricted`; `config/zitadel/actions-v2/main.py`). A caller
-without a clearance reads nothing by this rule. Implemented in
-`services/document-service/.../domain/DocumentAcl.kt` (`permits`).
+without a clearance, or with one that is not of the four, reads nothing by this rule; in
+practice that is a service acting for a tenant, since the gateway signs `internal` for a user
+token without the claim ([internal-auth.md](internal-auth.md)). A caller without a role or user
+id matches no list.
+
+On a chunk, an absent or null `classification` is `internal` and an absent or null list is
+empty: chunks ingested before ACLs existed. Any other value the table above does not allow
+(an unknown classification, a list that is not a list) is readable by nobody.
+
+The rule exists once per language and once per engine that has to filter by it:
+
+| Where | Form |
+|---|---|
+| document-service | `DocumentAcl.permits` (`.../domain/DocumentAcl.kt`) |
+| Python services | `docintel_common.security.acl_permits` |
+| Qdrant | `acl_filter` (`services/rag-service/src/components/retrieval.py`); exact for every ACL ingestion writes, possibly wider for a payload it never writes (a classification stored as a list, a list stored as a string), which the OPA decision after it denies |
+| OPA | `docintel.chunk.allowed` (`config/opa/policies/docintel_chunk.rego`) |
 
 ## Setting it: `POST /api/v1/documents`
 
@@ -78,13 +93,39 @@ is ingested.
 
 ## Where it is enforced
 
-| Read path | State |
+| Read path | How |
 |---|---|
-| retrieval and answer (rag-service) | classification by the OPA chunk check and the cache; role and user lists not yet by this rule (they are compared with permissions) |
+| retrieval (rag-service) | the rule is part of the Qdrant query, so the candidates are the best chunks the caller may read. For a caller without clearance retrieval is skipped: no chunk is a candidate |
+| before the answer (rag-service) | the retrieved chunks' ACLs go to OPA in one request (`POST /v1/data/docintel/chunk/allowed`, input `user` {`clearance`, `role`, `user_id`} and `chunks`; result: the indexes the caller may read). No decision (OPA down, error, policy not loaded, an index not asked about) fails the query with `ACCESS_CHECK_FAILED` ([query-errors.md](query-errors.md)) |
+| response cache (rag-service) | an entry records the asker's role and clearance and the ACL of every chunk of the answer; it is served only to a caller of the same tenant, role and clearance whom the rule lets read every one of them. Entries from before these fields are never served. A question asked with conversation history is neither answered from the cache nor written to it: its answer also rests on the asker's earlier turns, which an entry does not describe. A cache hit is not put to OPA and writes no audit event |
 | document list, detail, chunks (document-service) | not yet |
+
+The sources of an answer carry a chunk's metadata without its three ACL fields.
+
+`allowed_roles` is compared with the caller's coarse role (`X-User-Role` of the signed identity),
+never with the permissions in `X-User-Roles`.
 
 ## Conformance
 
+- The rule in Python: `lib/docintel-common/tests/test_security.py`. In OPA, same cases:
+  `config/opa/tests/docintel_chunk_test.rego`.
+- Qdrant filter, OPA as served, and Python agree on every pairing of 8 readers and 40 ACLs (retrieval dense and hybrid):
+  rag-service `tests/test_document_acl.py`
+  `test_retrieval_returns_exactly_the_chunks_the_rule_lets_the_reader_read`,
+  `test_the_policy_opa_serves_keeps_exactly_the_chunks_the_rule_lets_the_reader_read` (real Qdrant,
+  real OPA with `config/opa/policies`).
+- Unreadable chunks do not use up the candidates:
+  `test_unreadable_chunks_do_not_use_up_the_candidates`. No decision fails the check:
+  `test_an_answer_that_is_not_a_decision_fails_the_check`,
+  `test_an_opa_that_fails_or_cannot_be_reached_fails_the_check`.
+- Cache: `test_an_answer_built_from_a_confidential_document_is_not_served_below_that_clearance`,
+  `test_an_answer_built_from_a_document_that_names_a_user_is_not_served_to_another`,
+  `test_an_answer_for_a_higher_clearance_is_not_served_even_when_built_from_open_documents`,
+  `test_an_entry_written_before_the_acl_fields_is_never_served`;
+  `test_a_turn_with_conversation_history_neither_reads_nor_writes_the_cache`.
+- Malformed ACLs are denied whoever asks:
+  `test_a_chunk_with_an_acl_the_contract_does_not_write_is_denied_whoever_asks`.
+- End to end, two identities of one tenant: `tests/integration/run_acl_suite.py`.
 - Rule and request checks: `DocumentAclTest` (document-service).
 - Upload, storage, event, conflict, start-over: `DocumentAclUploadTest`.
 - Event to chunks: ingestion `test_stream_worker.py`
