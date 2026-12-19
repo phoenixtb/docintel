@@ -12,6 +12,9 @@ on:
 
 # Only the user name, and only to let a step ask "are the secrets there?" —
 # `secrets` cannot be read in a step's `if`. The token is passed to the login step alone.
+# After that step the token is in the job's Docker config, readable by the steps that follow
+# (test code of the branch included), so it must be a read-only token. The login action is
+# pinned to a commit because it is handed the secret.
 env:
   DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
 
@@ -47,6 +50,14 @@ jobs:
         run: |
           uv run mypy src/ --ignore-missing-imports
 
+      # The tests start Qdrant, Postgres and OPA (Testcontainers).
+      - name: Log in to Docker Hub
+        if: env.DOCKERHUB_USERNAME != ''
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
       - name: Run tests
         run: |
           uv run pytest tests/ -v
@@ -72,6 +83,14 @@ jobs:
 
       - name: Install dependencies
         run: uv sync --extra dev
+
+      # The tests start ClickHouse (Testcontainers).
+      - name: Log in to Docker Hub
+        if: env.DOCKERHUB_USERNAME != ''
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Run tests
         run: uv run pytest tests/ -v
@@ -103,10 +122,10 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked --extra dev
 
-      # ingestion-service starts a Qdrant container (Testcontainers).
+      # ingestion-service starts a Qdrant container (Testcontainers); data-loader pulls nothing.
       - name: Log in to Docker Hub
-        if: env.DOCKERHUB_USERNAME != ''
-        uses: docker/login-action@v3
+        if: env.DOCKERHUB_USERNAME != '' && matrix.service == 'ingestion-service'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -142,7 +161,7 @@ jobs:
       # secrets, so the step is skipped there and the pulls stay anonymous.
       - name: Log in to Docker Hub
         if: env.DOCKERHUB_USERNAME != ''
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -252,7 +271,7 @@ jobs:
       # secrets, so the step is skipped there and the pulls stay anonymous.
       - name: Log in to Docker Hub
         if: env.DOCKERHUB_USERNAME != ''
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -287,7 +306,7 @@ jobs:
       # secrets, so the step is skipped there and the pulls stay anonymous.
       - name: Log in to Docker Hub
         if: env.DOCKERHUB_USERNAME != ''
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -408,10 +427,12 @@ jobs:
             context: .
             file: services/ingestion-service/Dockerfile
             tag: docintel/ingestion-service:ci
+            cache-mode: min
           - service: data-loader
             context: .
             file: services/data-loader/Dockerfile
             tag: docintel/data-loader:ci
+            cache-mode: min
           - service: api-gateway
             context: services/api-gateway
             file: services/api-gateway/Dockerfile
@@ -437,7 +458,7 @@ jobs:
       # secrets, so the step is skipped there and the pulls stay anonymous.
       - name: Log in to Docker Hub
         if: env.DOCKERHUB_USERNAME != ''
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -453,4 +474,6 @@ jobs:
           push: false
           tags: ${{ matrix.tag }}
           cache-from: type=gha,scope=${{ matrix.service }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+          # `min` (final layers only) for the two largest images: the repository's Actions
+          # cache is 10 GB and also holds the Gradle dependencies the Kotlin jobs rely on.
+          cache-to: type=gha,mode=${{ matrix.cache-mode || 'max' }},scope=${{ matrix.service }}
