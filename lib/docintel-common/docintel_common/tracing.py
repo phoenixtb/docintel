@@ -96,13 +96,44 @@ _RECORD_ATTRIBUTES = frozenset(vars(logging.LogRecord("", 0, "", 0, "", None, No
 ECS_VERSION = "8.11"
 
 
+# Fields of the contract a caller may set with `extra=`; any other key goes under "labels".
+_EXTRA_FIELDS = frozenset({"traceId"})
+
+
+def _plain(value: object, depth: int = 0) -> object:
+    """A value json can write: containers copied with string keys, anything else as its `str`."""
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, float):
+        return value if value == value and value not in (float("inf"), float("-inf")) else str(value)
+    if depth < 4:
+        if isinstance(value, dict):
+            return {str(key): _plain(item, depth + 1) for key, item in value.items()}
+        if isinstance(value, (list, tuple, set, frozenset)):
+            return [_plain(item, depth + 1) for item in value]
+    return str(value)
+
+
+def _described(message: object) -> str:
+    """The message template for the fallback line; its `repr` can raise as well."""
+    try:
+        return repr(message)[:500]
+    except Exception:  # noqa: BLE001
+        return f"<{type(message).__name__}>"
+
+
 class EcsJsonFormatter(logging.Formatter):
     """
     One JSON object per line, ECS field names (docs/contracts/log-fields.md).
 
     The ids of the request come from the record (TraceLogFilter put them there) and are left
-    out when unknown ("-"). A value passed with `extra=` becomes a field of the line under its
-    own name; a value json cannot encode is written as its `str`.
+    out when unknown ("-"). A value passed with `extra=` is written under "labels", so a
+    library's keyword (haystack logs `error=`, `url=`, `source=`) cannot take the name of a
+    field of the contract; `traceId` alone is written at the top.
+
+    A record that cannot be written as asked (an argument whose `str` raises, a message that
+    does not format) is still written, as a line that says so: `logging` would otherwise
+    print a traceback in its place and the line would be lost.
     """
 
     def __init__(self, service: str) -> None:
@@ -110,22 +141,43 @@ class EcsJsonFormatter(logging.Formatter):
         self._service = service
 
     def format(self, record: logging.LogRecord) -> str:
-        line: dict[str, object] = {
+        try:
+            line = self._line(record)
+        except Exception as failure:  # noqa: BLE001 - whatever a record holds, a line is written
+            line = self._base(record, f"log line could not be formatted: {_described(record.msg)}")
+            line["error"] = {"type": type(failure).__name__, "message": "while formatting the log line"}
+        line["ecs"] = {"version": ECS_VERSION}
+        return json.dumps(line, ensure_ascii=True, allow_nan=False)
+
+    def _base(self, record: logging.LogRecord, message: str) -> dict[str, object]:
+        return {
             "@timestamp": datetime.fromtimestamp(record.created, tz=timezone.utc)
             .isoformat(timespec="microseconds")
             .replace("+00:00", "Z"),
             "log": {"level": record.levelname, "logger": record.name},
             "process": {"pid": record.process, "thread": {"name": record.threadName}},
             "service": {"name": self._service},
-            "message": record.getMessage(),
+            "message": message,
         }
+
+    def _line(self, record: logging.LogRecord) -> dict[str, object]:
+        line = self._base(record, record.getMessage())
         for field, attribute in (("requestId", "request_id"), ("tenantId", "tenant_id"), ("userId", "user_id")):
             value = getattr(record, attribute, "-")
             if value and value != "-":
-                line[field] = value
+                line[field] = str(value)
+        labels: dict[str, object] = {}
         for name, value in vars(record).items():
-            if name not in _RECORD_ATTRIBUTES and not name.startswith("_"):
-                line.setdefault(name, value)
+            if name in _RECORD_ATTRIBUTES or not isinstance(name, str) or name.startswith("_"):
+                continue
+            if name in _EXTRA_FIELDS:
+                line[name] = _plain(value)
+            else:
+                labels[name] = _plain(value)
+        if record.stack_info:
+            labels["stack_info"] = str(record.stack_info)
+        if labels:
+            line["labels"] = labels
         if record.exc_info and record.exc_info[0] is not None:
             kind, error, trace = record.exc_info
             line["error"] = {
@@ -133,8 +185,7 @@ class EcsJsonFormatter(logging.Formatter):
                 "message": str(error),
                 "stack_trace": "".join(traceback.format_exception(kind, error, trace)),
             }
-        line["ecs"] = {"version": ECS_VERSION}
-        return json.dumps(line, default=str, ensure_ascii=False)
+        return line
 
 
 # uvicorn gives these their own handlers and stops them at the logger; their lines would

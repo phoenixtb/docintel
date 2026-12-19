@@ -40,7 +40,7 @@ without it (`bootRun`, `uvicorn` from a shell, tests) the same ids are printed a
 | `tenantId` | from the point the caller's tenant is verified | the tenant id ([tenant-id](tenant-id.md)). Before that point: `-` in a Kotlin backend, absent in a Python service |
 | `userId` | as `tenantId` | the IdP's subject, an opaque id; absent or `-` for a service caller |
 | `traceId` | document-service, while a stream entry is handled; ingestion-service's `Processing documents.ready` line | the W3C trace id of the entry ([events](events.md)) |
-| any other name | a Python line logged with `extra={…}` | a field of that line only; it cannot replace a field of this table |
+| `labels.<name>` | a Python line logged with `extra={…}` or `stack_info=True` | values of that line only, nested so that a library's keyword (`error`, `url`, `source`) cannot take the name of a field of this table; `traceId` is the one `extra` key written at the top |
 | `http.request.method`, `url.path`, `http.response.status_code`, `event.duration` | the gateway's access line (`log.logger` = `com.docintel.gateway.access`), one per request on the API port | nested objects in the JSON (`http.request.method` is `http` → `request` → `method`); the line also has `tenantId` and `userId` when the caller was authenticated; `url.path` has no query string; `event.duration` is nanoseconds to the response's commit; no status when the request ended with nothing committed (the client went away) |
 
 ## What is never in a line
@@ -58,6 +58,9 @@ decisions of the [mental model](../dev/MENTAL-MODEL.md).
 uvicorn's access line (`log.logger` = `uvicorn.access`) is the exception to "no query string": its
 message is the request line as received. The Python services are reached only by the gateway and
 by other services, whose query strings hold ids and filters, never a credential.
+
+A Python record that cannot be formatted (arguments that do not fit the message, a value whose
+`str` raises) is still one JSON line: its `message` starts with `log line could not be formatted`.
 
 ## Not JSON
 

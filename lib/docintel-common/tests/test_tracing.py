@@ -98,14 +98,69 @@ def test_an_exception_becomes_the_error_fields(lines):
     assert "Traceback" in error["stack_trace"] and "ValueError: bad value" in error["stack_trace"]
 
 
-def test_extra_values_are_fields_and_cannot_replace_the_lines_own(lines):
+def test_extra_values_go_under_labels_and_cannot_take_a_contract_fields_name(lines):
     logger, read = lines
-    logger.info("processing", extra={"traceId": "0af7651916cd43dd8448eb211c80319c", "service": "forged", "odd": {1, 2}})
+    # haystack passes its keywords as extra: error=, url=, source=. In ECS those are objects.
+    logger.info(
+        "processing",
+        extra={
+            "traceId": "0af7651916cd43dd8448eb211c80319c",
+            "service": "forged", "error": "boom", "url": "http://x", "requestId": "forged",
+            "odd": {1}, "ratio": float("nan"), "nested": {("a", "b"): float("inf")}, 7: "numeric key",
+        },
+    )
 
     line = read()[0]
     assert line["traceId"] == "0af7651916cd43dd8448eb211c80319c"
     assert line["service"] == {"name": "rag-service"}
-    assert isinstance(line["odd"], str)
+    assert "error" not in line and "url" not in line and "requestId" not in line
+    assert line["labels"] == {
+        "service": "forged", "error": "boom", "url": "http://x", "requestId": "forged",
+        "odd": [1], "ratio": "nan", "nested": {"('a', 'b')": "inf"},
+    }
+
+
+class _Unprintable:
+    def __str__(self) -> str:
+        raise RuntimeError("no str")
+
+    __repr__ = __str__
+
+
+def _record(message: object, args: tuple = (), extra: dict | None = None) -> logging.LogRecord:
+    return logging.getLogger("test.tracing").makeRecord(
+        "test.tracing", logging.INFO, __file__, 1, message, args, None, extra=extra
+    )
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        _record("two %s %s", ("one",)),
+        _record("value", extra={"bad": _Unprintable()}),
+        _record(_Unprintable()),
+    ],
+    ids=["arguments that do not fit", "an extra whose str raises", "a message whose str raises"],
+)
+def test_a_record_that_cannot_be_formatted_is_still_one_line_that_says_so(record):
+    # The formatter itself: a handler of pytest's also formats the record, and raises on these.
+    written = EcsJsonFormatter("rag-service").format(record)
+
+    assert "\n" not in written
+    line = json.loads(written)
+    assert line["message"].startswith("log line could not be formatted")
+    assert line["log"] == {"level": "INFO", "logger": "test.tracing"}
+    assert line["error"]["message"] == "while formatting the log line"
+
+
+def test_a_stack_asked_for_is_kept_and_a_line_separator_cannot_split_the_line(lines):
+    logger, read = lines
+    logger.info("first\u2028second caf\u00e9", stack_info=True)
+
+    raw = read()
+    assert len(raw) == 1
+    assert raw[0]["message"] == "first\u2028second caf\u00e9"
+    assert "test_tracing.py" in raw[0]["labels"]["stack_info"]
 
 
 def test_json_is_chosen_by_the_argument_or_by_LOG_FORMAT_and_text_is_the_default(
