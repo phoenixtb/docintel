@@ -82,6 +82,7 @@ Proved by:
 | `filename` | string | yes | original name; its suffix selects the parser |
 | `domainHint` | string | no (`auto`) | routing hint |
 | `metadata` | object | no (`{}`) | copied from the document |
+| `acl` | object | no (internal, open) | who may read the document: `classification`, `allowedRoles`, `allowedUsers` ([document-acl.md](document-acl.md)). Stamped on every chunk. Absent only on events queued before the field existed; present but unreadable fails the document |
 | `attemptId` | UUID string | yes | the ingestion run this event belongs to: new when the document is started (upload, upload over a failed or deleting document, reprocess), the same when the stale-document sweep queues an unfinished document again. The consumer writes chunks and vectors as this run ([vector-store.md](vector-store.md#runs)) and returns it in `ingestion.complete` |
 
 Delivery: at least once. The event is stored with the status change and published by a relay

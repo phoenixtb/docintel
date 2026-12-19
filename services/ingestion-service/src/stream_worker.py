@@ -53,7 +53,7 @@ from docintel_common.messaging import (
 )
 from docintel_common.object_store import ObjectNotFoundError
 from docintel_common.vector_store import VectorSchemaMismatchError
-from docintel_common.security import DocumentACL
+from docintel_common.security import Classification, DocumentACL
 
 from .adapters import ObjectStoreAdapter, default_object_store
 from .config import Settings
@@ -324,6 +324,21 @@ async def _handle_message(
         await bus.dead_letter(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, msg_id, payload, reason, deliveries)
         return
 
+    try:
+        acl = message_acl(payload)
+    except UnreadableAclError as e:
+        # A redelivery reads the same event. The document is failed, not ingested under a
+        # default: that would make it readable by the whole tenant.
+        logger.error("documents.ready with an unreadable acl (terminal): document_id=%s: %s", document_id, e)
+        await _publish_complete(
+            bus, document_id, tenant_id, 0, "general", "FAILED",
+            "The document's access list could not be read, so it was not ingested.", cause=(msg_id, payload),
+        )
+        await bus.dead_letter(
+            TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, msg_id, payload, f"unreadable acl: {e}", deliveries
+        )
+        return
+
     adapter    = ObjectStoreAdapter(default_object_store())
     tmp_paths: list[Path] = []
     failure: Exception | None = None
@@ -355,6 +370,7 @@ async def _handle_message(
             domain_hint,
             metadata,
             attempt_id,
+            acl,
         )
 
         # Text path: the rows are written here, replacing the document's. Sharded PDF path:
@@ -589,6 +605,43 @@ async def _publish_retrying(
         logger.debug("Retry notice for document %s not published: %s", document_id, e)
 
 
+class UnreadableAclError(ValueError):
+    """The `acl` of a documents.ready event is not the ACL document-service writes."""
+
+
+_ACL_KEYS = {"classification", "allowedRoles", "allowedUsers"}
+
+
+def message_acl(payload: dict) -> DocumentACL:
+    """
+    Who may read the document, as document-service stored it (docs/contracts/document-acl.md).
+
+    An event without `acl` was queued before the field existed, when every document was
+    internal and open, so it gets that default. An `acl` that is present but not the
+    documented object raises: guessing would stamp chunks with an ACL nobody chose, and the
+    default is the widest one a tenant has.
+    """
+    acl = payload.get("acl")
+    if acl is None:
+        return DocumentACL()
+    if not isinstance(acl, dict) or set(acl) - _ACL_KEYS:
+        raise UnreadableAclError("acl is not an object of classification, allowedRoles, allowedUsers")
+    classification = acl.get("classification")
+    if not isinstance(classification, str) or classification not in Classification._value2member_map_:
+        raise UnreadableAclError(f"unknown classification {classification!r}")
+    lists = {}
+    for key in ("allowedRoles", "allowedUsers"):
+        value = acl.get(key, [])
+        if not isinstance(value, list) or not all(isinstance(v, str) and v for v in value):
+            raise UnreadableAclError(f"{key} is not a list of names")
+        lists[key] = value
+    return DocumentACL(
+        classification=Classification(classification),
+        allowed_roles=lists["allowedRoles"],
+        allowed_users=lists["allowedUsers"],
+    )
+
+
 def _message_tenant(payload: dict) -> str:
     """The tenant a documents.ready message names (camelCase or snake_case); "" if none."""
     return payload.get("tenantId") or payload.get("tenant_id") or ""
@@ -602,6 +655,7 @@ def _ingestion_worker(
     domain_hint: str,
     metadata: dict,
     attempt_id: str,
+    acl: DocumentACL,
 ) -> dict:
     """Runs run_ingestion in a thread pool worker."""
     return run_ingestion(
@@ -612,7 +666,7 @@ def _ingestion_worker(
         domain_hint = domain_hint,
         extra_meta  = metadata or None,
         settings    = None,
-        acl         = DocumentACL(),
+        acl         = acl,
         attempt_id  = attempt_id,
     )
 

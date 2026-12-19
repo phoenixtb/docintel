@@ -13,8 +13,19 @@ data class DocumentResponse(
     val chunkCount: Int,
     val status: ProcessingStatus,
     val metadata: Map<String, String>,
+    val acl: DocumentAclDto,
     val createdAt: Instant,
     val updatedAt: Instant
+)
+
+/**
+ * Who may read a document ([com.docintel.document.domain.DocumentAcl]). The same shape is the
+ * `acl` field of an upload and of `documents.ready`. In a request every field is optional.
+ */
+data class DocumentAclDto(
+    val classification: String? = null,
+    val allowedRoles: List<String?>? = null,
+    val allowedUsers: List<String?>? = null,
 )
 
 data class DocumentDetailResponse(
@@ -25,6 +36,7 @@ data class DocumentDetailResponse(
     val chunkCount: Int,
     val status: ProcessingStatus,
     val metadata: Map<String, String>,
+    val acl: DocumentAclDto,
     val errorMessage: String?,
     val chunks: List<ChunkResponse>?,
     val createdAt: Instant,

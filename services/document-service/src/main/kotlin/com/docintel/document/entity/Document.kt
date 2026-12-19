@@ -1,5 +1,7 @@
 package com.docintel.document.entity
 
+import com.docintel.document.domain.Classification
+import com.docintel.document.domain.DocumentAcl
 import jakarta.persistence.*
 import org.hibernate.annotations.JdbcTypeCode
 import org.hibernate.type.SqlTypes
@@ -59,6 +61,22 @@ data class Document(
     @Column(name = "data_source_id")
     var dataSourceId: UUID? = null,
 
+    /**
+     * Who may read the document beyond belonging to its tenant ([DocumentAcl]): the wire form
+     * of its classification, and the roles and users allowed. Set at upload, sent to ingestion
+     * in `documents.ready` and stamped on every chunk.
+     */
+    @Column(nullable = false)
+    var classification: String = Classification.INTERNAL.wire,
+
+    @JdbcTypeCode(SqlTypes.ARRAY)
+    @Column(name = "allowed_roles", nullable = false, columnDefinition = "text[]")
+    var allowedRoles: List<String> = emptyList(),
+
+    @JdbcTypeCode(SqlTypes.ARRAY)
+    @Column(name = "allowed_users", nullable = false, columnDefinition = "text[]")
+    var allowedUsers: List<String> = emptyList(),
+
     /** Set by whoever creates the row, from the injected clock. */
     @Column(name = "created_at")
     val createdAt: Instant,
@@ -102,6 +120,19 @@ data class Document(
      */
     @Transient
     private var stored: Boolean = false
+
+    var acl: DocumentAcl
+        get() = DocumentAcl(
+            // The column is constrained; a value outside it is read as the most restrictive.
+            Classification.ofWire(classification) ?: Classification.RESTRICTED,
+            allowedRoles,
+            allowedUsers,
+        )
+        set(value) {
+            classification = value.classification.wire
+            allowedRoles = value.allowedRoles
+            allowedUsers = value.allowedUsers
+        }
 
     override fun getId(): UUID = id
 

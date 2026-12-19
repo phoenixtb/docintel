@@ -132,3 +132,15 @@ def test_the_text_path_writes_chunks_with_the_documents_own_keys(monkeypatch: py
     assert (meta["allowed_roles"], meta["file_path"], meta["author"]) == ([], "/tmp/x.txt", "J. Doe")
     assert (meta["attempt_id"], meta["chunk_index"]) == ("run-1", 0)
     assert chunk["chunk_id"] == chunk_id("doc-1", "run-1", 0)
+
+
+def test_the_acl_of_the_document_is_on_every_chunk_and_upload_metadata_cannot_widen_it() -> None:
+    acl = DocumentACL(
+        classification=Classification.CONFIDENTIAL, allowed_roles=["tenant_admin"], allowed_users=["u-2"],
+    )
+
+    meta = _meta({"classification": "public", "allowed_roles": [], "allowed_users": ["u-9"]}, acl)
+
+    assert meta["classification"] == "confidential"
+    assert meta["allowed_roles"] == ["tenant_admin"]
+    assert meta["allowed_users"] == ["u-2"]

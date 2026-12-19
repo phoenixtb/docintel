@@ -216,6 +216,21 @@ class InternalAuthFilterTest {
     }
 
     @Test
+    fun `a clearance is never taken from a header - a service caller and a token without one have none`() {
+        val forged = { request: MockHttpServletRequest -> request.apply { addHeader("X-User-Clearance", "restricted") } }
+
+        val (serviceResponse, serviceChain) = run(forged(fromService()))
+        assertNull(accepted(serviceResponse, serviceChain).getHeader("X-User-Clearance"))
+
+        val withoutClearance = TestIdentity.sign(TestIdentity.claims(clearance = null))
+        val (userResponse, userChain) = run(forged(fromGateway(withoutClearance)))
+        assertNull(accepted(userResponse, userChain).getHeader("X-User-Clearance"))
+
+        val (signedResponse, signedChain) = run(forged(fromGateway(TestIdentity.sign(TestIdentity.claims(clearance = "internal")))))
+        assertEquals("internal", accepted(signedResponse, signedChain).getHeader("X-User-Clearance"))
+    }
+
+    @Test
     fun `takes the tenant from the token, not from a tenant header beside it`() {
         val request = fromService(TestServices.token("tenant-a")).apply { addHeader("X-Tenant-Id", "tenant-b") }
 

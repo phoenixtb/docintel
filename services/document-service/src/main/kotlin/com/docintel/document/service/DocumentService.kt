@@ -1,6 +1,8 @@
 package com.docintel.document.service
 
 import com.docintel.document.domain.ChunkWrite
+import com.docintel.document.domain.AclSubject
+import com.docintel.document.domain.DocumentAcl
 import com.docintel.document.domain.DocumentLifecycle
 import com.docintel.document.dto.*
 import com.docintel.document.entity.Chunk
@@ -33,6 +35,9 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+
+/** An upload asked for an ACL other than the one the same, already stored content has. */
+class AclConflictException(val documentId: UUID) : RuntimeException("Document $documentId is stored with another ACL")
 
 @Service
 class DocumentService(
@@ -110,12 +115,21 @@ class DocumentService(
      * Same content again (the id is its hash):
      *  - PENDING, PROCESSING, COMPLETED → the existing document, second value true (duplicate)
      *  - FAILED, DELETING → the upload starts the document over (see [register])
+     *
+     * [acl] is what the uploader asked for, already checked against who they are; null when
+     * the upload named none. A duplicate keeps the ACL it has: an upload asking for another
+     * one is refused ([AclConflictException]) and never answered as if it had been applied.
+     * A FAILED or DELETING document started over takes the ACL asked for only from an
+     * [uploader] its stored ACL lets read it: holding the bytes of a document is no right to
+     * lower its classification.
      */
     fun uploadDocument(
         file: MultipartFile,
         tenantId: String,
         metadata: Map<String, String> = emptyMap(),
         domainHint: String = "auto",
+        acl: DocumentAcl? = null,
+        uploader: AclSubject? = null,
     ): Pair<DocumentResponse, Boolean> {
         val fileBytes = file.bytes
         val (documentId, contentHash) = computeContentId(tenantId, fileBytes)
@@ -123,6 +137,7 @@ class DocumentService(
         // Unlocked look first, so a duplicate costs no PUT. Decided again under the lock below.
         documentRepository.findByIdAndTenantId(documentId, tenantId)?.let { known ->
             if (known.status !in DocumentLifecycle.RESTARTED_BY_UPLOAD) {
+                refuseAnotherAcl(known, acl)
                 logger.info("Dedup hit ({}): document_id={} tenant={}", known.status, documentId, tenantId)
                 return Pair(known.toResponse(), true)
             }
@@ -136,8 +151,12 @@ class DocumentService(
             val existing = documentRepository.findForUpdate(documentId, tenantId)
             if (existing != null && existing.status !in DocumentLifecycle.RESTARTED_BY_UPLOAD) {
                 // Another upload of the same content got here while this one was storing the file.
+                refuseAnotherAcl(existing, acl)
                 logger.info("Dedup hit ({}): document_id={} tenant={}", existing.status, documentId, tenantId)
                 return@execute Pair(existing.toResponse(), true)
+            }
+            if (existing != null && acl != null && acl != existing.acl && uploader?.let(existing.acl::permits) != true) {
+                throw AclConflictException(existing.id)
             }
             register(
                 existing,
@@ -151,6 +170,7 @@ class DocumentService(
                     metadata = metadata,
                     contentHash = contentHash,
                     dataSourceId = null,
+                    acl = acl,
                 ),
             )
             processDocument(documentId, tenantId, domainHint)
@@ -169,7 +189,14 @@ class DocumentService(
         val metadata: Map<String, String>,
         val contentHash: String,
         val dataSourceId: UUID?,
+        /** Null when the upload named none: a new document gets the default, one started over keeps its own. */
+        val acl: DocumentAcl? = null,
     )
+
+    /** The same content is stored already; it keeps its ACL, so asking for another is an error. */
+    private fun refuseAnotherAcl(stored: Document, requested: DocumentAcl?) {
+        if (requested != null && requested != stored.acl) throw AclConflictException(stored.id)
+    }
 
     /**
      * Save an uploaded document as PENDING: a new row, or the [existing] one started over.
@@ -196,7 +223,7 @@ class DocumentService(
                     dataSourceId = upload.dataSourceId,
                     createdAt = now,
                     updatedAt = now,
-                )
+                ).also { it.acl = upload.acl ?: DocumentAcl.DEFAULT }
             )
         }
 
@@ -217,6 +244,8 @@ class DocumentService(
             ingestAttempts = 0
             updatedAt = now
         }
+        // An upload that names no ACL never widens the one the document had.
+        upload.acl?.let { existing.acl = it }
         return documentRepository.save(existing)
     }
 
@@ -310,6 +339,7 @@ class DocumentService(
             domainHint = if (hint.isNullOrBlank()) "auto" else hint,
             metadata   = doc.metadata.mapValues { it.value },
             attemptId  = doc.ingestAttemptId?.toString(),
+            acl        = doc.acl.toDto(),
         )
         outbox.documentReady(event)
         logger.info("Queued for ingestion: document_id={} tenant={} file={}", documentId, tenantId, event.filename)
@@ -785,9 +815,12 @@ class DocumentService(
         chunkCount = chunkCount,
         status = status,
         metadata = metadata,
+        acl = acl.toDto(),
         createdAt = createdAt,
         updatedAt = updatedAt
     )
+
+    private fun DocumentAcl.toDto() = DocumentAclDto(classification.wire, allowedRoles, allowedUsers)
 
     private fun Document.toDetailResponse(chunks: List<ChunkResponse>?) = DocumentDetailResponse(
         id = id,
@@ -797,6 +830,7 @@ class DocumentService(
         chunkCount = chunkCount,
         status = status,
         metadata = metadata,
+        acl = acl.toDto(),
         errorMessage = errorMessage,
         chunks = chunks,
         createdAt = createdAt,

@@ -1,5 +1,7 @@
 package com.docintel.document.messaging
 
+import com.docintel.document.dto.DocumentAclDto
+
 /**
  * Centralised stream topic names and event payload data classes shared by all
  * producers/consumers within document-service.
@@ -37,6 +39,8 @@ data class DocumentReadyEvent(
     val metadata: Map<String, String> = emptyMap(),
     /** The ingestion run this event belongs to; ingestion echoes it in its result. */
     val attemptId: String? = null,
+    /** Who may read the document; ingestion stamps it on every chunk. */
+    val acl: DocumentAclDto? = null,
 )
 
 /** Published by ingestion-service on completion; consumed by document-service to update status. */

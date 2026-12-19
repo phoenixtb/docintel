@@ -27,8 +27,11 @@ sequenceDiagram
   R->>DOC: ingestion.complete → COMPLETED / FAILED
 ```
 
-1. document-service hashes tenant id + bytes; the hash is the document id. A known document that
-   is not FAILED or DELETING is returned as is (dedup) before anything is stored.
+1. document-service checks the upload's `acl`, if any, against the uploader's signed role,
+   clearance and user id (`DocumentAcl.requested`; [contract](../../contracts/document-acl.md)),
+   then hashes tenant id + bytes; the hash is the document id. A known document that is not
+   FAILED or DELETING is returned as is (dedup) before anything is stored, or refused with 409
+   `ACL_CONFLICT` if the upload asks for another ACL than it has.
 2. `StorageService.storeFile` ensures the tenant bucket and PUTs at the content-addressable key,
    with no database transaction open.
 3. One transaction: lock the row (`findForUpdate`), decide again, insert the document or reset a

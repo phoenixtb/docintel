@@ -1,15 +1,24 @@
 package com.docintel.document.controller
 
+import com.docintel.document.domain.AclDecision
+import com.docintel.document.domain.AclRefusal
+import com.docintel.document.domain.AclSubject
 import com.docintel.document.domain.ChunkWrite
+import com.docintel.document.domain.Classification
+import com.docintel.document.domain.DocumentAcl
 import com.docintel.document.domain.TenantId
 import com.docintel.document.dto.*
 import com.docintel.document.entity.ProcessingStatus
 import com.docintel.document.error.errorEnvelope
+import com.docintel.document.service.AclConflictException
 import com.docintel.document.service.DocumentService
 import com.docintel.document.service.cleanup.CleanupJobService
 import com.docintel.document.sse.CleanupSseRegistry
 import com.docintel.document.sse.SseEmitterRegistry
+import com.fasterxml.jackson.core.JsonParser
+import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.module.kotlin.readValue
 import org.slf4j.LoggerFactory
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.Pageable
@@ -26,6 +35,21 @@ import java.util.UUID
 /** Error code of a chunk write or run check for a run the document no longer waits for. */
 const val INGEST_RUN_SUPERSEDED = "INGEST_RUN_SUPERSEDED"
 
+/** The `acl` of an upload is not an ACL: unknown field, classification, role or user id. */
+const val ACL_INVALID = "ACL_INVALID"
+
+/** The requested ACL would not let the uploader read the document. */
+const val ACL_EXCLUDES_UPLOADER = "ACL_EXCLUDES_UPLOADER"
+
+/** An ACL was asked for by a caller that is not a user (a service token). */
+const val ACL_REQUIRES_USER = "ACL_REQUIRES_USER"
+
+/** The requested classification is above the uploader's clearance. */
+const val CLASSIFICATION_ABOVE_CLEARANCE = "CLASSIFICATION_ABOVE_CLEARANCE"
+
+/** The same content is already stored with another ACL. */
+const val ACL_CONFLICT = "ACL_CONFLICT"
+
 @RestController
 @RequestMapping("/internal/documents")
 class DocumentController(
@@ -36,6 +60,13 @@ class DocumentController(
     private val sseRegistry: SseEmitterRegistry,
 ) {
     private val logger = LoggerFactory.getLogger(DocumentController::class.java)
+
+    /** Strict for the ACL: a misspelt field must not be read as "no restriction". */
+    private val aclReader = objectMapper.copy()
+        .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, true)
+        .configure(DeserializationFeature.ACCEPT_SINGLE_VALUE_AS_ARRAY, false)
+        .configure(DeserializationFeature.FAIL_ON_TRAILING_TOKENS, true)
+        .configure(JsonParser.Feature.STRICT_DUPLICATE_DETECTION, true)
 
     /**
      * Upload a new document (browser multipart upload path).
@@ -50,8 +81,19 @@ class DocumentController(
         @RequestHeader("X-Tenant-Id") tenantId: String,
         @RequestParam("domain", defaultValue = "auto") domain: String,
         @RequestParam("metadata", required = false) metadataJson: String?,
+        @RequestParam("acl", required = false) aclJson: String?,
+        @RequestHeader("X-User-Role", required = false) role: String?,
+        @RequestHeader("X-User-Clearance", required = false) clearance: String?,
+        @RequestHeader("X-User-Id", required = false) userId: String?,
         @RequestHeader("Idempotency-Key", required = false) idempotencyKey: String?
-    ): ResponseEntity<DocumentResponse> {
+    ): ResponseEntity<Any> {
+        // An upload that names no ACL gets the default; one that names any is checked against
+        // the uploader's signed identity (the headers here are the verified ones).
+        val uploader = AclSubject(role, Classification.ofWire(clearance), userId)
+        val acl = if (aclJson == null) null else when (val decision = requestedAcl(aclJson, uploader)) {
+            is AclDecision.Granted -> decision.acl
+            is AclDecision.Refused -> return aclRefused(decision)
+        }
         val metadata = parseMetadata(metadataJson).toMutableMap()
         if (domain.isNotBlank() && domain != "auto") {
             metadata[DocumentService.DOMAIN_HINT_KEY] = domain
@@ -59,10 +101,39 @@ class DocumentController(
         idempotencyKey?.let { metadata["idempotency_key"] = it }
 
         // Stores the file, registers the document and queues it for ingestion (outbox).
-        val (document, deduplicated) = documentService.uploadDocument(file, tenantId, metadata, domain)
+        val (document, deduplicated) = try {
+            documentService.uploadDocument(file, tenantId, metadata, domain, acl, uploader)
+        } catch (e: AclConflictException) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(
+                errorEnvelope(
+                    ACL_CONFLICT,
+                    "This content is already stored with another ACL, which was kept.",
+                )
+            )
+        }
 
         val status = if (deduplicated) HttpStatus.OK else HttpStatus.CREATED
         return ResponseEntity.status(status).body(document)
+    }
+
+    /** The `acl` form field: a JSON object of [DocumentAclDto], nothing else. */
+    private fun requestedAcl(aclJson: String, uploader: AclSubject): AclDecision {
+        val dto = runCatching { aclReader.readValue<DocumentAclDto>(aclJson) }.getOrNull()
+            ?: return AclDecision.Refused(
+                AclRefusal.INVALID,
+                "acl must be a JSON object with classification, allowedRoles and allowedUsers.",
+            )
+        return DocumentAcl.requested(dto.classification, dto.allowedRoles, dto.allowedUsers, uploader)
+    }
+
+    private fun aclRefused(refusal: AclDecision.Refused): ResponseEntity<Any> {
+        val (status, code) = when (refusal.reason) {
+            AclRefusal.INVALID -> HttpStatus.BAD_REQUEST to ACL_INVALID
+            AclRefusal.EXCLUDES_UPLOADER -> HttpStatus.BAD_REQUEST to ACL_EXCLUDES_UPLOADER
+            AclRefusal.REQUIRES_USER -> HttpStatus.FORBIDDEN to ACL_REQUIRES_USER
+            AclRefusal.ABOVE_CLEARANCE -> HttpStatus.FORBIDDEN to CLASSIFICATION_ABOVE_CLEARANCE
+        }
+        return ResponseEntity.status(status).body(errorEnvelope(code, refusal.message))
     }
 
     /**

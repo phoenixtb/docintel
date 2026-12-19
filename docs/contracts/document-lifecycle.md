@@ -63,6 +63,11 @@ Consequences a caller can rely on:
 |---|---|---|
 | 403 | `SERVICE_CALLER_REQUIRED` | `DELETE /internal/tenant-data` called by anyone but admin-service |
 | 400 | `TENANT_ID_INVALID` | a cleanup names a `targetTenantId` that is not a tenant id ([tenant-id.md](tenant-id.md)) |
+| 400 | `ACL_INVALID` | the `acl` of an upload is not the documented object ([document-acl.md](document-acl.md#setting-it-post-apiv1documents)) |
+| 400 | `ACL_EXCLUDES_UPLOADER` | the requested ACL would not let the uploader read the document |
+| 403 | `ACL_REQUIRES_USER` | an `acl` sent by a caller that is not a user |
+| 403 | `CLASSIFICATION_ABOVE_CLEARANCE` | the requested classification is above the uploader's clearance |
+| 409 | `ACL_CONFLICT` | the same content is already stored with another ACL, which is kept |
 | 404 | `TENANT_NOT_FOUND` | the tenant of the request has no row in `tenants` |
 | 404 | `DATA_SOURCE_NOT_FOUND` | a document names a data source that does not exist |
 | 404 | `DOCUMENT_NOT_FOUND` | chunks were sent for a document that does not exist |
