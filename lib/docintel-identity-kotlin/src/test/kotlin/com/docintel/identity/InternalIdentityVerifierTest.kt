@@ -1,6 +1,5 @@
-package com.docintel.document.filter
+package com.docintel.identity
 
-import com.docintel.document.support.TestIdentity
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.nimbusds.jose.JWSAlgorithm
 import com.nimbusds.jose.JWSHeader

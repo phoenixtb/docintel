@@ -1,5 +1,6 @@
 package com.docintel.gateway.filter
 
+import com.docintel.identity.TenantId
 import com.docintel.gateway.error.writeErrorEnvelope
 import org.slf4j.LoggerFactory
 import org.springframework.cloud.gateway.filter.GatewayFilterChain

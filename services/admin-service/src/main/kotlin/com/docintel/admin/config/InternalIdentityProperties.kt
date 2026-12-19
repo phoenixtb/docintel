@@ -1,8 +1,8 @@
 package com.docintel.admin.config
 
-import com.docintel.admin.filter.InternalIdentityVerifier
-import com.docintel.admin.filter.ServiceTokenSigner
-import com.docintel.admin.filter.ServiceTokenVerifier
+import com.docintel.identity.InternalIdentityVerifier
+import com.docintel.identity.ServiceTokenSigner
+import com.docintel.identity.ServiceTokenVerifier
 import com.nimbusds.jose.jwk.Curve
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties

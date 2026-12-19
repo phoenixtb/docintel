@@ -35,9 +35,8 @@ row. A platform admin can still name an arbitrary tenant in a path or query para
 (admin-service `/tenants/{tenantId}/…`, document-service `?tenant_id=`, rag-service tenant
 paths); those values are unchecked and reach only database, ClickHouse and cache lookups.
 
-The rule is one constant per service that checks it (`TenantId.PATTERN` in api-gateway,
-admin-service, document-service); `TenantIdTest` in each runs the table above.
-`scripts/check-tenant-id-copies.sh` (CI) fails when the copies differ beyond the package line.
+The rule is one constant, `TenantId.PATTERN` in `lib/docintel-identity-kotlin`, the module api-gateway,
+admin-service and document-service all build with; its `TenantIdTest` runs the table above.
 
 ## Tenants created before the rule
 
@@ -47,7 +46,7 @@ still delete it: `DELETE /api/v1/tenants/{id}` does not apply the rule to the pa
 them: `SELECT id FROM admin.tenants WHERE id !~ '^[a-z0-9][a-z0-9-]{0,51}[a-z0-9]$';`
 There is no database constraint yet: it would make every update of such a row fail.
 
-Proved by `TenantIdTest` (each service); api-gateway `TenantFilterTest` "rejects a JWT whose
+Proved by `TenantIdTest` (`lib/docintel-identity-kotlin`); api-gateway `TenantFilterTest` "rejects a JWT whose
 tenant_id claim is not a tenant id with 403 TENANT_CLAIM_INVALID"; admin-service
 `TenantLifecycleZitadelTest` "a tenant id that cannot be a bucket name is 400 and nothing is
 created anywhere"; document-service `DocumentControllerTest` "POST cleanup preview for a

@@ -86,6 +86,7 @@ later stages react to.** Every hop into an object (upload, ingest, delete) carri
 |---|---|
 | `services/` | one directory per deployable: Kotlin (`api-gateway`, `document-service`, `admin-service`), Python (`rag-service`, `ingestion-service`, `data-loader`, `analytics-service-py`), `web-ui` (SvelteKit) |
 | `lib/docintel-common/` | shared Python mechanisms: messaging, errors, tracing, internal auth, object store |
+| `lib/docintel-identity-kotlin/` | the identity code the Kotlin services share: tenant-id rule, identity-token verifier, service-token signer and verifier; a Gradle included build, no Spring |
 | `config/` | Postgres init, Zitadel blueprints, OPA policies, Prometheus/Grafana |
 | `scripts/` | setup/start/stop/cleanup/backup; `scripts/lib/` holds the sourced helpers |
 | `terraform/` | the OpenTofu stack `start.sh` applies: `identity` (Zitadel orgs, project, users, application) |
@@ -119,7 +120,8 @@ Open decisions:
   row-level security, foreign keys and check constraints are absent there; constraint-name
   mappings are proven against a constructed exception, not the database.
 - **Shared Kotlin config.** `ObjectStoreProperties`/`ObjectStoreConfig` are duplicated in
-  document-service and admin-service because there is no shared Kotlin module yet.
+  document-service and admin-service; whether they move to a shared module, as identity did
+  (`lib/docintel-identity-kotlin`), is not decided.
 - **Colour contrast.** The glass theme's muted text fails WCAG AA contrast on every page; the
   e2e axe gate excludes only that rule until the palette is revisited.
 - **Shared stores and published ports cross the network groups.** Zitadel, Langfuse and the
@@ -743,3 +745,8 @@ Open decisions:
   object store, ingestion-service and Redis one at a time on a development stack, checks what a
   caller sees, starts each again and proves the stack works without a manual restart. The
   stream harness now returns the error event's `code`.
+- **PR #65 — one Kotlin identity module (2026-12-19):** the tenant-id rule, the identity-token
+  verifier and the service-token signer and verifier, until now copied into document-service
+  and admin-service (and `TenantId` into the gateway), live in `lib/docintel-identity-kotlin` and are built into
+  each service as a Gradle included build. The three Kotlin images build from the repository
+  root (`Dockerfile.dockerignore` beside each Dockerfile). No behaviour changed.

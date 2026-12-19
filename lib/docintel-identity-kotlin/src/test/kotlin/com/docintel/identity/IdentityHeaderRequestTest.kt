@@ -1,4 +1,4 @@
-package com.docintel.document.filter
+package com.docintel.identity
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse

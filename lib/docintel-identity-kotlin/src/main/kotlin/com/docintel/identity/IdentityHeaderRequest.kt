@@ -1,4 +1,4 @@
-package com.docintel.document.filter
+package com.docintel.identity
 
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletRequestWrapper
@@ -8,7 +8,7 @@ import java.util.Enumeration
 /**
  * A request whose identity headers are answered from the verified caller and from nowhere else.
  *
- * Controllers and [com.docintel.document.tenant.TenantContextFilter] read `X-Tenant-Id`,
+ * Controllers and the service's tenant context filter read `X-Tenant-Id`,
  * `X-User-*` and `X-Org-*` as headers. Behind this wrapper those names return only [identity];
  * whatever the inbound request carried under them is invisible, so a header nobody signed (a
  * forged `X-User-Role`, a stray `X-User-Roles` on a service call) cannot reach a decision. All

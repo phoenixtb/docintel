@@ -525,16 +525,16 @@ collection.
 | `services/api-gateway/.../config/InternalIdentityProperties.kt`, `RouteAudienceCheck.kt` | private key parsed and checked at startup (P-256, never echoed); every route must name a known audience |
 | `services/api-gateway/.../error/ErrorEnvelope.kt` | `{"error":{"code","message","request_id"}}` for every gateway-emitted error |
 | `services/{document,admin}-service/.../filter/InternalAuthFilter.kt` | identity token or service token required on every non-actuator, non-docs path; caller kind; verified log context |
-| `services/{document,admin}-service/.../filter/InternalIdentityVerifier.kt` | the checks of the identity token, each with a logged reason |
-| `services/{document,admin}-service/.../filter/SignedTokenChecks.kt` | what both tokens share: size, shape, `alg`, `typ`, `crit`, signature against a key list, whole-second times, `iss`/`aud`/lifetime |
-| `services/{document,admin}-service/.../filter/ServiceToken.kt` | `ServiceTokenVerifier` (a signature by a listed issuer that names itself) and `ServiceTokenSigner` (outbound calls) |
-| `services/{document,admin}-service/.../filter/IdentityHeaderRequest.kt` | identity header names answered from the verified caller only |
+| `lib/docintel-identity-kotlin/.../InternalIdentityVerifier.kt` | the checks of the identity token, each with a logged reason |
+| `lib/docintel-identity-kotlin/.../SignedTokenChecks.kt` | what both tokens share: size, shape, `alg`, `typ`, `crit`, signature against a key list, whole-second times, `iss`/`aud`/lifetime |
+| `lib/docintel-identity-kotlin/.../ServiceToken.kt` | `ServiceTokenVerifier` (a signature by a listed issuer that names itself) and `ServiceTokenSigner` (outbound calls) |
+| `lib/docintel-identity-kotlin/.../IdentityHeaderRequest.kt` | identity header names answered from the verified caller only |
 | `services/{document,admin}-service/.../config/InternalIdentityProperties.kt` | gateway public keys, the trusted-service list and this service's signing key parsed at startup; the audience this service accepts |
 | `lib/docintel-common/docintel_common/internal_auth.py` | `authenticate_request`, `verify_identity_token`, `verify_service_token`, `sign_service_token` and the key loaders for the Python services |
 | `lib/docintel-common/docintel_common/identity_testing.py` | `TestGateway` and `TestService`: the signers every Python service's tests use; not imported by service code |
 | `scripts/lib/service_token.py` | the operator's signer: standard library plus `openssl`, the key on an inherited pipe |
 | `scripts/lib/setup-common.sh` `ensure_service_key_pairs` | one key pair per name in `SERVICE_KEY_NAMES`, written to `.env` once |
-| `TenantId.kt` (api-gateway, admin-service, document-service) + `scripts/check-tenant-id-copies.sh` | the tenant-id rule where an id enters; CI diffs the three copies and their tests |
+| `lib/docintel-identity-kotlin/.../TenantId.kt` | the tenant-id rule where an id enters; one copy, built into api-gateway, admin-service and document-service |
 | `docs/contracts/internal-auth.vectors.json` + `scripts/check-identity-vector-copies.sh` | tokens the Kotlin signer and all verifiers are tested against; CI diffs the per-module copies |
 | `services/{document,admin}-service/.../tenant/TenantContextFilter.kt` | the verified tenant, role and user → RLS session variables |
 | `services/data-loader/src/api/main.py`, `services/analytics-service-py/src/main.py`, `services/ingestion-service/src/api/main.py`, `services/rag-service/src/api/dependencies.py` | `require_internal_token`, a thin dependency over `authenticate_request`; the audience constant |

@@ -86,14 +86,17 @@ gradle_java_home() {
 
 run_gradle_tests() {
     local service="$1"; shift
+    # A name is a service; a path (lib/...) is a module that builds alone.
+    local dir="services/$service"
+    case "$service" in */*) dir="$service" ;; esac
     local jh
     if ! jh=$(gradle_java_home); then
         echo -e "${RED}JDK 21 not found (Gradle 8.11 cannot run on newer JDKs). Install a JDK 21 or set JAVA_HOME.${NC}"
         return 1
     fi
     echo -e "${DIM}JDK: $jh${NC}"
-    echo -e "${DIM}Reports: services/$service/build/reports/tests/test/index.html${NC}"
-    (cd "$PROJECT_DIR/services/$service" && JAVA_HOME="$jh" ./gradlew test "$@")
+    echo -e "${DIM}Reports: $dir/build/reports/tests/test/index.html${NC}"
+    (cd "$PROJECT_DIR/$dir" && JAVA_HOME="$jh" ./gradlew test "$@")
 }
 
 # ── Python ────────────────────────────────────────────────────────────────────
@@ -160,6 +163,7 @@ run_e2e() {
 run_action() {
     case "$1" in
         all)
+            run_suite "identity (Kotlin)"  run_gradle_tests lib/docintel-identity-kotlin
             run_suite "document-service"   run_gradle_tests document-service
             run_suite "admin-service"      run_gradle_tests admin-service
             run_suite "api-gateway"        run_gradle_tests api-gateway

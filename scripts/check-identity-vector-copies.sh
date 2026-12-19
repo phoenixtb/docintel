@@ -12,8 +12,7 @@ source_file="docs/contracts/internal-auth.vectors.json"
 copies=(
     "lib/docintel-common/tests/fixtures/internal-auth.vectors.json"
     "services/api-gateway/src/test/resources/internal-auth.vectors.json"
-    "services/document-service/src/test/resources/internal-auth.vectors.json"
-    "services/admin-service/src/test/resources/internal-auth.vectors.json"
+    "lib/docintel-identity-kotlin/src/test/resources/internal-auth.vectors.json"
 )
 
 status=0

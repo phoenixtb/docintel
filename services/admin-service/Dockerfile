@@ -3,12 +3,18 @@
 
 FROM eclipse-temurin:21-jdk-alpine AS build
 
+# Build context: the repository root (see Dockerfile.dockerignore beside this file). The
+# service includes lib/docintel-identity-kotlin as a Gradle build by relative path, so both
+# keep the places they have in the repository.
 WORKDIR /app
+COPY lib/docintel-identity-kotlin/build.gradle.kts lib/docintel-identity-kotlin/settings.gradle.kts ./lib/docintel-identity-kotlin/
+
+WORKDIR /app/services/admin-service
 
 # gradle-wrapper.jar is committed — no curl needed.
-COPY build.gradle.kts settings.gradle.kts ./
-COPY gradle ./gradle
-COPY gradlew ./
+COPY services/admin-service/build.gradle.kts services/admin-service/settings.gradle.kts ./
+COPY services/admin-service/gradle ./gradle
+COPY services/admin-service/gradlew ./
 RUN chmod +x gradlew
 
 # Resolve deps with a persistent Gradle cache (like ~/.gradle on the host).
@@ -19,7 +25,8 @@ RUN chmod +x gradlew
 RUN --mount=type=cache,target=/root/.gradle,sharing=locked \
     ./gradlew dependencies --no-daemon -Dorg.gradle.vfs.watch=false || true
 
-COPY src ./src
+COPY lib/docintel-identity-kotlin/src /app/lib/docintel-identity-kotlin/src
+COPY services/admin-service/src ./src
 RUN --mount=type=cache,target=/root/.gradle,sharing=locked \
     ./gradlew bootJar --no-daemon -Dorg.gradle.vfs.watch=false
 
@@ -34,9 +41,9 @@ RUN apk upgrade --no-cache
 
 WORKDIR /app
 
-COPY --from=build /app/build/libs/*.jar app.jar
+COPY --from=build /app/services/admin-service/build/libs/*.jar app.jar
 
-COPY --chmod=755 docker-entrypoint.sh /docker-entrypoint.sh
+COPY --chmod=755 services/admin-service/docker-entrypoint.sh /docker-entrypoint.sh
 
 RUN addgroup -S appgroup && adduser -S appuser -G appgroup
 USER appuser

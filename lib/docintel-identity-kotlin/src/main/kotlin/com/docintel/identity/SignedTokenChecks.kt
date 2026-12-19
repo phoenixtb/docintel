@@ -1,4 +1,4 @@
-package com.docintel.document.filter
+package com.docintel.identity
 
 import com.nimbusds.jose.JOSEException
 import com.nimbusds.jose.JWSAlgorithm

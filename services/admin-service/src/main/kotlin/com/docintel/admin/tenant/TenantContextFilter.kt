@@ -5,7 +5,7 @@ import com.docintel.admin.domain.CoarseRole
 import com.docintel.admin.error.writeErrorEnvelope
 import com.docintel.admin.filter.FilterOrder
 import com.docintel.admin.filter.InternalAuthFilter
-import com.docintel.admin.filter.PublicPaths
+import com.docintel.identity.PublicPaths
 import com.fasterxml.jackson.databind.ObjectMapper
 import jakarta.servlet.FilterChain
 import jakarta.servlet.http.HttpServletRequest

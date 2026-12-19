@@ -1,5 +1,7 @@
 package com.docintel.document.filter
 
+import com.docintel.identity.InternalIdentityVerifier
+import com.docintel.identity.ServiceTokenVerifier
 import com.docintel.document.support.TestIdentity
 import com.docintel.document.support.TestServices
 import com.fasterxml.jackson.databind.ObjectMapper

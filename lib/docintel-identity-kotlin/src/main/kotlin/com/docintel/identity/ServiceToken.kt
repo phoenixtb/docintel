@@ -1,4 +1,4 @@
-package com.docintel.admin.filter
+package com.docintel.identity
 
 import com.nimbusds.jose.JOSEObjectType
 import com.nimbusds.jose.JWSAlgorithm

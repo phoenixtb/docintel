@@ -1,6 +1,6 @@
 package com.docintel.admin.service
 
-import com.docintel.admin.filter.ServiceTokenSigner
+import com.docintel.identity.ServiceTokenSigner
 import org.slf4j.LoggerFactory
 import org.slf4j.MDC
 import org.springframework.beans.factory.annotation.Value

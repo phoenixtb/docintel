@@ -4,7 +4,7 @@ import com.docintel.document.error.writeErrorEnvelope
 import com.docintel.document.filter.CallerKind
 import com.docintel.document.filter.FilterOrder
 import com.docintel.document.filter.InternalAuthFilter
-import com.docintel.document.filter.PublicPaths
+import com.docintel.identity.PublicPaths
 import com.fasterxml.jackson.databind.ObjectMapper
 import jakarta.servlet.FilterChain
 import jakarta.servlet.http.HttpServletRequest

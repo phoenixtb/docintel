@@ -1,9 +1,9 @@
 package com.docintel.document.service
 
-import com.docintel.document.filter.ServiceTokenSigner
-import com.docintel.document.filter.ServiceTokenVerifier
-import com.docintel.document.filter.ServiceVerification
-import com.docintel.document.filter.VerifiedService
+import com.docintel.identity.ServiceTokenSigner
+import com.docintel.identity.ServiceTokenVerifier
+import com.docintel.identity.ServiceVerification
+import com.docintel.identity.VerifiedService
 import com.docintel.document.support.TestServices
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking

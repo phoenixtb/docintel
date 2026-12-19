@@ -1,6 +1,6 @@
 package com.docintel.admin.service
 
-import com.docintel.admin.filter.ServiceTokenSigner
+import com.docintel.identity.ServiceTokenSigner
 import com.docintel.admin.support.TestServices
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.AfterEach

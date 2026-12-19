@@ -1,4 +1,4 @@
-package com.docintel.document.filter
+package com.docintel.identity
 
 /** Paths served without an internal token: health probes, metrics, the OpenAPI export. */
 object PublicPaths {

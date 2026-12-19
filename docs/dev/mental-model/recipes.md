@@ -205,11 +205,18 @@ private key) in compose, and add it to `AUDIENCE_SOURCES` in
   `services/ingestion-service/src/document_client.py` does). Never cache a token: it lives 60 s.
 - A route meant for one caller checks the issuer, as rag-service `require_service_caller` does.
 
-**Change the identity token's claims or header:** change `InternalIdentitySigner`, both
-`InternalIdentityVerifier`s and `internal_auth.py` together, regenerate
+**Change the identity token's claims or header:** change `InternalIdentitySigner`,
+`InternalIdentityVerifier` (`lib/docintel-identity-kotlin`) and `internal_auth.py` together, regenerate
 `docs/contracts/internal-auth.vectors.json` (a token from the gateway's signer and one from
-`TestGateway`, with a throwaway key), copy it to the four module copies
+`TestGateway`, with a throwaway key), copy it to the three module copies
 (`scripts/check-identity-vector-copies.sh` lists them) and update the contract's claim table.
+
+**Share code between the Kotlin services:** one module per concern under `lib/`, as
+`lib/docintel-identity-kotlin`: its own wrapper and `build.gradle.kts` (versions from the Boot
+BOM, no Spring Boot plugin applied), no business rules. A service takes it with
+`includeBuild("../../lib/<module>")` in `settings.gradle.kts` and
+`implementation("com.docintel:<name>")`; add the module to the service's `Dockerfile` (`COPY`)
+and `Dockerfile.dockerignore` (`!lib/<module>`), and give it a job in `.github/workflows/ci.yml`.
 
 **Add a tenant-scoped admin endpoint:**
 1. Name the path variable `tenantId` in `AdminController`; `TenantScopeInterceptor` then guards

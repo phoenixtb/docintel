@@ -26,6 +26,10 @@ extra["netty.version"] = "4.1.142.Final"
 extra["jackson-bom.version"] = "2.21.10"
 
 dependencies {
+    // Tenant id rule, identity-token verifier, service-token signer and verifier: the module
+    // every Kotlin service shares (lib/docintel-identity-kotlin, an included build).
+    implementation("com.docintel:docintel-identity")
+
     constraints {
         // Not managed by Spring Boot; arrives through spring-cloud-starter. Same reason as the
         // version properties above.
