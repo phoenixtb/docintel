@@ -16,13 +16,9 @@ on:
   schedule:
     - cron: "17 5 * * 1"
 
-# Only the user name, and only to let a step ask "are the secrets there?" —
-# `secrets` cannot be read in a step's `if`. The token is passed to the login step alone.
-# After that step the token is in the job's Docker config, readable by the steps that follow
-# (test code of the branch included), so it must be a read-only token. The login action is
-# pinned to a commit because it is handed the secret.
-env:
-  DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+# No job signs in to Docker Hub. Signed in, every job of every run draws on one account's
+# hourly pull quota, and three runs within an hour used it up ("You have reached your pull
+# rate limit"); anonymous pulls from GitHub's runners had never been refused here.
 
 jobs:
   # ===========================================================================
@@ -56,14 +52,6 @@ jobs:
         run: |
           uv run mypy src/ --ignore-missing-imports
 
-      # The tests start Qdrant, Postgres and OPA (Testcontainers).
-      - name: Log in to Docker Hub
-        if: env.DOCKERHUB_USERNAME != ''
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
       - name: Run tests
         run: |
           uv run pytest tests/ -v
@@ -89,14 +77,6 @@ jobs:
 
       - name: Install dependencies
         run: uv sync --extra dev
-
-      # The tests start ClickHouse (Testcontainers).
-      - name: Log in to Docker Hub
-        if: env.DOCKERHUB_USERNAME != ''
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Run tests
         run: uv run pytest tests/ -v
@@ -128,14 +108,6 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked --extra dev
 
-      # ingestion-service starts a Qdrant container (Testcontainers); data-loader pulls nothing.
-      - name: Log in to Docker Hub
-        if: env.DOCKERHUB_USERNAME != '' && matrix.service == 'ingestion-service'
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
       - name: Run tests
         run: uv run pytest tests/ -v
 
@@ -161,16 +133,6 @@ jobs:
 
       - name: Install dependencies
         run: uv sync --extra s3 --extra dev
-
-      # Signed-in pulls have their own Docker Hub limit instead of the one shared
-      # by every job on the runner's address. Pull requests from forks get no
-      # secrets, so the step is skipped there and the pulls stay anonymous.
-      - name: Log in to Docker Hub
-        if: env.DOCKERHUB_USERNAME != ''
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Lint object-store adapter
         run: |
@@ -214,13 +176,6 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-
-      - name: Log in to Docker Hub
-        if: env.DOCKERHUB_USERNAME != ''
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Scan uv.lock and package-lock.json
         run: scripts/scan-vulnerabilities.sh locks
@@ -293,16 +248,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Signed-in pulls have their own Docker Hub limit instead of the one shared
-      # by every job on the runner's address. Pull requests from forks get no
-      # secrets, so the step is skipped there and the pulls stay anonymous.
-      - name: Log in to Docker Hub
-        if: env.DOCKERHUB_USERNAME != ''
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
       - name: opa test
         run: >-
           docker run --rm -v "$PWD/config/opa:/work:ro"
@@ -327,16 +272,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-
-      # Signed-in pulls have their own Docker Hub limit instead of the one shared
-      # by every job on the runner's address. Pull requests from forks get no
-      # secrets, so the step is skipped there and the pulls stay anonymous.
-      - name: Log in to Docker Hub
-        if: env.DOCKERHUB_USERNAME != ''
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -485,16 +420,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-
-      # Signed-in pulls have their own Docker Hub limit instead of the one shared
-      # by every job on the runner's address. Pull requests from forks get no
-      # secrets, so the step is skipped there and the pulls stay anonymous.
-      - name: Log in to Docker Hub
-        if: env.DOCKERHUB_USERNAME != ''
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
