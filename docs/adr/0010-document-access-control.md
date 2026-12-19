@@ -1,6 +1,6 @@
 # ADR-0010 — A document's access list is set at upload and travels with every chunk
 
-- Status: accepted; the write path is in code, the read paths follow (see "Not covered")
+- Status: accepted; the write path and retrieval are in code, document-service reads follow (see "Not covered")
 - Date: 2026-12-19
 
 ## Context
@@ -57,11 +57,23 @@ Two smaller facts shaped the model:
 - Documents loaded by data-loader are `internal` and open: `files.available` carries no ACL.
 - Role names are part of the contract; a new coarse role is a constraint change (V12) and a
   contract change.
+- A caller without a clearance (a service acting for a tenant, a token with an unknown one)
+  retrieves nothing. rag-service used to read such a caller as `internal`.
+- A chunk ingested before ACLs existed has no ACL fields and is read as `internal` and open,
+  in all three places that apply the rule.
+- Department, region and expiry are gone from the chunk payload, its indexes, the policy and
+  `UserContext`: nothing ever set them.
 
 ## Not covered
 
-- Until the read-path changes ship, retrieval still matches `allowed_roles` against permissions
-  and document-service lists every document of the tenant; a restricted document is protected
-  by its classification (OPA chunk check, cache) but not yet by its role list.
+- document-service still lists and returns every document of the tenant to any caller with
+  `documents:r`: the ACL keeps a document out of answers, not yet out of the list, its detail
+  or its chunks.
+- A follow-up question in a conversation is not cached: its answer is built from the asker's
+  earlier turns as well, and an entry records only the chunks of the current one.
+- A cache hit is not audited and not put to OPA; the rule is applied to the entry in rag-service.
+- A cached answer is served within one role and clearance. A reader named individually on a
+  document the first asker could not read gets that asker's answer, without the document, until
+  the tenant's cache is invalidated. Nothing is disclosed; the answer is incomplete.
 - Editing an ACL in place (needs a payload update of every chunk and a cache purge).
 - ACLs on data-loader sources.

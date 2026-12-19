@@ -95,17 +95,17 @@ def _make_service(settings: Settings | None = None) -> RAGService:
 def _make_stream_kwargs(svc: RAGService, **overrides) -> dict:
     from docintel_common.security import Classification, UserContext
     user_ctx = UserContext(
-        user_id="user-1",
+        user_id=overrides.get("user_id", "user-1"),
         org_id="tenant-1",
         tenant_id="tenant-1",
-        roles=["employee"],
+        role="tenant_user",
+        roles=["query:execute"],
         clearance=Classification.INTERNAL,
     )
     return {
         "question": "What is the termination clause?",
         "tenant_id": "tenant-1",
         "user_context": user_ctx,
-        "user_roles": ["employee"],
         "user_id": "user-1",
         "history": None,
         "context_state": None,
@@ -400,6 +400,12 @@ async def test_stream_writes_cache_after_completion():
                 await asyncio.gather(*coros, return_exceptions=True)
 
     assert svc._cache_writer.run.called
+    # What decides who may be served the entry: the asker and the chunks of the answer.
+    written = writer_called[0]
+    assert written["user_context"].role == "tenant_user"
+    assert [d.id for d in written["documents"]] == [
+        d.id for d in svc._reranker.run.return_value["documents"]
+    ]
 
 
 @pytest.mark.asyncio
@@ -1076,7 +1082,7 @@ async def test_a_request_that_overlaps_another_keeps_its_own_outcome():
     svc = _make_service()
     svc._retriever.run.side_effect = lambda **kw: {
         "documents": [_make_doc()],
-        "retrieval_mode": "hybrid" if kw["user_id"] == "user-a" else "dense",
+        "retrieval_mode": "hybrid" if kw["user_context"].user_id == "user-a" else "dense",
     }
     tracer = MagicMock()
     tracer.enabled = True
@@ -1324,3 +1330,50 @@ def test_outbound_limits_that_cannot_work_stop_the_service_at_startup(bad):
 
     with pytest.raises(ValidationError):
         _make_settings(**bad)
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_a_turn_with_conversation_history_neither_reads_nor_writes_the_cache():
+    """A follow-up is answered from the asker's earlier turns as well as from the
+    chunks: cached, it would reach the next caller who asks 'repeat that'."""
+    svc = _make_service()
+    svc._cache_checker = MagicMock()
+    svc._cache_checker.run.return_value = {
+        "cache_hit": True,
+        "cached_response": "someone else's follow-up answer",
+        "cached_sources": [],
+    }
+    svc._cache_writer = MagicMock()
+    history = [
+        {"role": "user", "content": "Which desk holds the relocation budget?"},
+        {"role": "assistant", "content": "Desk BASALTWREN."},
+    ]
+
+    with _patch_llm(svc, ["Desk BASALTWREN, as said."]):
+        events = await _collect(
+            svc.stream(**_make_stream_kwargs(svc, use_cache=True, history=history))
+        )
+        # A cache write, had one been scheduled, is a task: let every one finish.
+        pending = asyncio.all_tasks() - {asyncio.current_task()}
+        await asyncio.gather(*pending, return_exceptions=True)
+
+    svc._cache_checker.run.assert_not_called()
+    svc._cache_writer.run.assert_not_called()
+    answer = "".join(e.text for e in events if isinstance(e, TokenEvent))
+    assert answer == "Desk BASALTWREN, as said."
+
+
+@pytest.mark.unit
+def test_sources_do_not_show_who_else_is_named_on_the_document():
+    from src.pipelines.query import _build_sources
+
+    doc = _make_doc()
+    doc.meta.update(
+        {"classification": "internal", "allowed_roles": ["tenant_admin"], "allowed_users": ["u7"]}
+    )
+
+    metadata = _build_sources([doc])[0]["metadata"]
+
+    assert not {"classification", "allowed_roles", "allowed_users"} & metadata.keys()
+    assert metadata["document_id"] == doc.meta["document_id"]

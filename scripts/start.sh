@@ -489,6 +489,9 @@ ok "generated.env (ids), actions.env (viewer PAT, signing key, project id), admi
 # Write E2E service account key (JSON) — used by run_tests.py for JWT Bearer auth
 printf '%s\n' "$E2E_SA_KEY" | write_private_file config/zitadel/e2e-sa-key.json
 ok "e2e-sa-key.json written (mode 600)."
+# The tenant_user identity of the access-control suite (run_acl_suite.py)
+printf '%s\n' "$E2E_READER_SA_KEY" | write_private_file config/zitadel/e2e-reader-sa-key.json
+ok "e2e-reader-sa-key.json written (mode 600)."
 
 # A container's environment is fixed when it is created: `docker compose restart`
 # keeps the old one. `up -d` compares the service's config hash, which includes the

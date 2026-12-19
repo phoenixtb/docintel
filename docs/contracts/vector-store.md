@@ -12,7 +12,7 @@ below ([ADR-0008](../adr/0008-one-vector-schema-one-creator.md)). In code it exi
 | Name | `documents_{tenantId}` |
 | Dense vector | named `text-dense`; size = the embedding model's dimension (`LLM_EMBED_DIM` in ingestion-service, `QDRANT_EMBEDDING_DIM` in rag-service; 1024); distance `Cosine` |
 | Sparse vector | named `text-sparse`; modifier `idf` |
-| Payload indexes | `meta.document_id`, `meta.document_type`, `meta.classification`, `meta.allowed_roles`, `meta.allowed_users`, `meta.department`, `meta.region` (keyword); `meta.expires_at` (datetime) |
+| Payload indexes | `meta.document_id`, `meta.document_type`, `meta.classification`, `meta.allowed_roles`, `meta.allowed_users` (keyword) |
 | Set at creation, not part of the contract | HNSW `m=16`, `ef_construct=100`; payload on disk; scalar `int8` quantization (quantile 0.99, kept in RAM) |
 
 The vector names are those `qdrant-haystack` uses for a store with sparse embeddings; both
@@ -27,7 +27,7 @@ from three sources, the later winning (`chunk_meta` in `services/ingestion-servi
 |---|---|
 | upload metadata (`metadata` of the upload or of `files.available`) | any key not listed below |
 | the document and its run | `tenant_id`, `document_id`, `attempt_id`, `filename`, `domain`, `document_type` |
-| the document's ACL | `classification`, `allowed_roles`, `allowed_users`, `department`, `region`, `expires_at` |
+| the document's ACL ([document-acl.md](document-acl.md)) | `classification`, `allowed_roles`, `allowed_users` |
 
 Per chunk, conversion sets `file_path`, `page_number`, `dl_meta` (which of them depends on the
 converter), splitting and extraction set `split_id`, `split_idx_start`, `split_idx_end`,
@@ -87,8 +87,9 @@ Not covered:
 ## Response cache
 
 `response_cache` belongs to rag-service alone and is not part of this contract: one unnamed
-dense vector of the embedding dimension, `Cosine`, payload indexes `tenant_id` and
-`max_classification_level`. rag-service creates it at startup, adds the indexes it lacks and
+dense vector of the embedding dimension, `Cosine`, payload indexes `tenant_id`, `reader_role` and
+`reader_clearance` (who may be served an entry: [document-acl.md](document-acl.md#where-it-is-enforced)).
+rag-service creates it at startup, adds the indexes it lacks and
 replaces one of another vector size (`TestResponseCacheCollection`); it holds nothing that
 cannot be computed again. admin-service counts and deletes its points and never creates or
 drops it (`CacheServiceTest`).

@@ -23,3 +23,9 @@ output "e2e_sa_key_json" {
   value       = zitadel_machine_key.e2e_sa.key_details
   sensitive   = true
 }
+
+output "e2e_reader_sa_key_json" {
+  description = "JSON key for the E2E reader service account (tenant_user; JWT Bearer auth, RFC 7523)"
+  value       = zitadel_machine_key.e2e_reader_sa.key_details
+  sensitive   = true
+}

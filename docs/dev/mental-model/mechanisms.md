@@ -57,7 +57,7 @@ retrieval gets worse. So one service creates the collection and every opener che
 | `services/ingestion-service/src/document_client.py` | chunk writes and `run_is_current` as a run; `SupersededRunError` for 409 `INGEST_RUN_SUPERSEDED` |
 | `services/ingestion-service/src/tools/vector_schema.py` | operator command: `check`, `recreate <tenant> --yes` |
 | `services/rag-service/src/stores.py` | `open_tenant_store` (verify, then open), `create_qdrant_client` |
-| `services/rag-service/src/components/cache.py` | `response_cache`, rag-service's own: created at startup with the configured size, replaced if the size differs, missing indexes added |
+| `services/rag-service/src/components/cache.py` | `response_cache`, rag-service's own: created at startup with the configured size, replaced if the size differs, missing indexes added; who is served an entry: §Query pipeline |
 | `services/admin-service/.../service/CacheService.kt` | counts and deletes cache points; never creates or drops the collection |
 
 ### Outbox
@@ -577,8 +577,24 @@ reported the cost of the query before it.
 |---|---|---|
 | query embedding (LMForge, OpenAI client) | `LLM_EMBED_TIMEOUT_S` 10 s per attempt, `LLM_EMBED_MAX_RETRIES` 1; the client retries timeouts, connection errors, 408, 409, 429 and 5xx with jittered backoff, so about 21 s at worst, longer if the server sends `Retry-After`; twice that when query expansion embeds a second query (library default was 30 s × 6 attempts) | `EMBEDDING_FAILED` |
 | rerank (LMForge) | 15 s for the whole call including its one retry; nothing while the circuit breaker (`src/components/circuit_breaker.py`) is open | degraded: retrieval order, no relevance gate ([contract](../../contracts/reranker.md#bounds-on-a-failing-lmforge)) |
-| per-chunk access check (OPA) | 1 s per chunk, chunks checked one after another: a hanging OPA costs up to a second per retrieved chunk (no breaker yet) | the chunk is denied (fail closed) |
+| access check of the retrieved chunks (OPA) | one request per query, 1 s (no breaker yet) | `ACCESS_CHECK_FAILED`: without a decision nothing is answered |
 | query expansion | `rag_query_expansion_timeout_s` 2 s | original query only |
+
+**Who a query may read from.** A document's ACL is on each of its chunks
+([contract](../../contracts/document-acl.md)); the tenant boundary is the collection, the ACL
+decides within it. The rule is applied three times, because each place can leak on its own:
+
+| Step | What it prevents | Where |
+|---|---|---|
+| retrieval | an unreadable chunk becoming a candidate, and unreadable chunks using up the top k so the caller gets fewer or worse results | `acl_filter` in `src/components/retrieval.py`: the rule as a Qdrant filter |
+| before reranking | an answer resting on a query filter alone; one decision per retrieval, logged as a `RetrievalAuditEvent` (a cache hit skips it and is not audited) | `src/components/opa.py` → `docintel.chunk.allowed` (`config/opa/policies/docintel_chunk.rego`); a denial here means the two disagree and is logged at WARNING |
+| cache | one caller's answer reaching a caller who could not read what it was built from | `src/components/cache.py`: entry = asker's role and clearance + the chunks' ACLs; checked with `acl_permits` on a hit. `RAGService.stream` uses the cache only without conversation history: a follow-up answer repeats earlier turns, which no entry describes |
+
+The caller is `UserContext` (`docintel_common.security`), built from the signed identity in
+`extract_user_context`: `role` is the coarse role the lists name, `roles` the permissions routes
+need, `clearance` is `None` when the identity has none, and then nothing is readable. The three
+implementations are held to `acl_permits` by `tests/test_document_acl.py`, which runs every
+reader against every ACL on a real Qdrant and a real OPA.
 
 ### Gateway edge: timeouts, breakers, actuator
 

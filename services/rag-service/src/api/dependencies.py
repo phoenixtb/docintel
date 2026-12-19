@@ -139,17 +139,17 @@ def extract_user_context(caller: TenantCallerDep) -> UserContext:
     """
     Build UserContext from the verified caller alone.
 
-    A SERVICE caller has no user, no permissions and the default clearance. The
-    organisation is the tenant, and department and region are not part of the signed
-    identity, so they take their defaults. The JWT is NOT re-decoded: the gateway is
-    the sole JWT validation point.
+    A SERVICE caller has no user, no permissions and no clearance, so it reads no
+    document. The organisation is the tenant. The JWT is NOT re-decoded: the gateway
+    is the sole JWT validation point.
     """
     return UserContext.from_gateway_headers(
         {
             "X-Tenant-Id": caller.tenant_id,
             "X-User-Id": caller.user_id,
+            "X-User-Role": caller.role,
             "X-User-Roles": ",".join(caller.roles),
-            "X-User-Clearance": caller.clearance or "internal",
+            "X-User-Clearance": caller.clearance or "",
         }
     )
 

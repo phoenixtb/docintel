@@ -129,6 +129,31 @@ resource "zitadel_user_grant" "e2e_sa" {
   role_keys        = ["tenant_admin"]
 }
 
+# A second identity in the e2e org with the ordinary role (tenant_user, clearance
+# internal). The access-control suite (tests/integration/run_acl_suite.py) asks as this
+# one for what the admin account uploaded with a narrower ACL.
+resource "zitadel_machine_user" "e2e_reader_sa" {
+  org_id            = var.e2e_org_id
+  user_name         = "docintel-e2e-reader-sa"
+  name              = "DocIntel E2E Reader Service Account"
+  description       = "Service account for the access-control suite (run_acl_suite.py). Has tenant_user in the e2e org: reads, never uploads."
+  access_token_type = "ACCESS_TOKEN_TYPE_JWT"
+}
+
+resource "zitadel_machine_key" "e2e_reader_sa" {
+  org_id   = var.e2e_org_id
+  user_id  = zitadel_machine_user.e2e_reader_sa.id
+  key_type = "KEY_TYPE_JSON"
+}
+
+resource "zitadel_user_grant" "e2e_reader_sa" {
+  org_id           = var.e2e_org_id
+  user_id          = zitadel_machine_user.e2e_reader_sa.id
+  project_id       = var.project_id
+  project_grant_id = var.e2e_grant_id
+  role_keys        = ["tenant_user"]
+}
+
 # ── Machine accounts ──────────────────────────────────────────────────────────
 # Two accounts, one per consumer, each PAT written to its own env file by start.sh:
 #   admin_sa      read-only (IAM_OWNER_VIEWER)  → config/zitadel/actions.env       → docintel-actions

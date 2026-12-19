@@ -225,6 +225,7 @@ extract_identity_outputs() {
     ACTIONS_VIEWER_PAT=$(echo "$TF_OUTPUTS" | jq -r '.actions_viewer_pat.value')
     ADMIN_WRITER_PAT=$(echo "$TF_OUTPUTS" | jq -r '.admin_writer_pat.value')
     E2E_SA_KEY=$(echo "$TF_OUTPUTS" | jq -r '.e2e_sa_key_json.value')
+    E2E_READER_SA_KEY=$(echo "$TF_OUTPUTS" | jq -r '.e2e_reader_sa_key_json.value')
 }
 
 _tf_output_bad() {

@@ -130,6 +130,9 @@ def _extract_think(raw: str) -> tuple[str, str]:
     return "", raw.strip()
 
 
+_SOURCE_META_HIDDEN = frozenset({"content", "classification", "allowed_roles", "allowed_users"})
+
+
 def _build_sources(documents: list[Any]) -> list[dict[str, Any]]:
     """Build the canonical source list from Haystack Document objects."""
     sources = []
@@ -147,7 +150,8 @@ def _build_sources(documents: list[Any]) -> list[dict[str, Any]]:
                 "score": doc.score or 0.0,
                 "content": content[:600],
                 "domain": doc.meta.get("document_type") or doc.meta.get("domain") or "",
-                "metadata": {k: v for k, v in doc.meta.items() if k != "content"},
+                # Without the ACL: who else is named on a document is not for its readers.
+                "metadata": {k: v for k, v in doc.meta.items() if k not in _SOURCE_META_HIDDEN},
             }
         )
     return sources
@@ -511,7 +515,6 @@ class RAGService:
         question: str,
         tenant_id: str,
         user_context: UserContext,
-        user_roles: list[str] | None,
         user_id: str | None,
         history: list[dict[str, Any]] | None,
         context_state: dict[str, Any] | None,
@@ -600,7 +603,13 @@ class RAGService:
             return
 
         # ── 3. Cache check ────────────────────────────────────────────────────
-        if use_cache and self._cache_checker:
+        # An answer with a conversation behind it is built from that conversation as
+        # well as from the retrieved chunks: it may repeat what an earlier turn read
+        # from a document the next asker may not read, and it is the asker's own
+        # exchange. The cache entry records the chunks' ACLs only, so such a turn is
+        # neither answered from the cache nor written to it.
+        cacheable = use_cache and not history
+        if cacheable and self._cache_checker:
             try:
                 cache_result = await loop.run_in_executor(
                     None,
@@ -688,8 +697,7 @@ class RAGService:
                     query_embedding=query_embedding,
                     query_sparse_embedding=query_sparse_embedding,
                     tenant_id=tenant_id,
-                    user_roles=user_roles or None,
-                    user_id=user_id,
+                    user_context=user_context,
                     domain_filter=domain_filter,
                 ),
             )
@@ -711,8 +719,7 @@ class RAGService:
                         query_embedding=expanded_embedding,
                         query_sparse_embedding=expanded_sparse_embedding,
                         tenant_id=tenant_id,
-                        user_roles=user_roles or None,
-                        user_id=user_id,
+                        user_context=user_context,
                         domain_filter=domain_filter,
                     ),
                 )
@@ -1142,7 +1149,7 @@ class RAGService:
             trace.flush()
 
         # ── 14. Cache write (fire-and-forget) ─────────────────────────────────
-        if use_cache and self._cache_writer and answer:
+        if cacheable and self._cache_writer and answer:
 
             async def _write_cache() -> None:
                 try:
@@ -1154,6 +1161,8 @@ class RAGService:
                             response=answer,
                             sources=sources,
                             tenant_id=tenant_id,
+                            user_context=user_context,
+                            documents=documents,
                         ),
                     )
                 except Exception as e:
@@ -1199,7 +1208,6 @@ class RAGService:
         question: str,
         tenant_id: str,
         user_context: UserContext,
-        user_roles: list[str] | None = None,
         user_id: str | None = None,
         history: list[dict[str, Any]] | None = None,
         context_state: dict[str, Any] | None = None,
@@ -1240,7 +1248,6 @@ class RAGService:
             question=question,
             tenant_id=tenant_id,
             user_context=user_context,
-            user_roles=user_roles,
             user_id=user_id,
             history=history,
             context_state=context_state,

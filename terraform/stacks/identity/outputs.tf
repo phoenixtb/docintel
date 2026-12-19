@@ -50,3 +50,9 @@ output "alpha_org_id" {
 output "beta_org_id" {
   value = module.orgs.beta_org_id
 }
+
+output "e2e_reader_sa_key_json" {
+  description = "JSON key for the E2E reader SA — written to config/zitadel/e2e-reader-sa-key.json by start.sh"
+  value       = module.users.e2e_reader_sa_key_json
+  sensitive   = true
+}

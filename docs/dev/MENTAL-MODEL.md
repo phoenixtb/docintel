@@ -108,7 +108,7 @@ later stages react to.** Every hop into an object (upload, ingest, delete) carri
 | A tenant's Qdrant collection has one schema, is created by ingestion-service only, and is checked by every service that opens it; one that differs is refused, never repaired in place | [ADR-0008](../adr/0008-one-vector-schema-one-creator.md), [contracts/vector-store.md](../contracts/vector-store.md), §3 Vector store |
 | A deleted tenant's id is retired, never reused | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#tenant-lifecycle-and-user-list), `V8__retire_deleted_tenant_ids.sql`, §3 Tenancy and internal auth |
 | A tenant's deletion is a recorded task with ordered, repeatable steps, retried without limit; nothing is removed until issued tokens have expired; the tenant row goes last. Creation stays one synchronous request | [ADR-0009](../adr/0009-tenant-deletion-task.md) |
-| A document's access list (classification, allowed roles, allowed users) is set at upload within the uploader's own reach, stored by document-service, carried in `documents.ready` and stamped on every chunk; the same content keeps its ACL | [ADR-0010](../adr/0010-document-access-control.md), [contracts/document-acl.md](../contracts/document-acl.md) |
+| A document's access list (classification, allowed roles, allowed users) is set at upload within the uploader's own reach, stored by document-service, carried in `documents.ready` and stamped on every chunk; the same content keeps its ACL. A query applies it in the Qdrant filter, in one OPA decision and on every cache hit | [ADR-0010](../adr/0010-document-access-control.md), [contracts/document-acl.md](../contracts/document-acl.md) |
 
 Open decisions:
 - **Tests do not run the Flyway schema.** document-service tests use Hibernate `create-drop`, so
@@ -583,3 +583,16 @@ Open decisions:
   - `documents.ready` carries the ACL and ingestion stamps it on the chunks (every chunk was
     `internal` and open before); an unreadable ACL fails the document.
   - Read paths still to follow: role and user lists in retrieval, document-service reads.
+- **PR #40 — a query reads only what the caller's ACL allows (2026-12-19):**
+  - Retrieval filters by the whole rule in Qdrant (was: role list compared with permissions, a
+    user list alone left the document open, classification checked after the top k were cut).
+  - OPA decides all chunks of a query in one request (`docintel.chunk.allowed`, was one request
+    per chunk to `allow`); no decision is `ACCESS_CHECK_FAILED` (was: chunks silently dropped).
+  - The response cache records the asker's role and clearance and the chunks' ACLs; it recorded
+    neither before, so an answer built from a confidential document was served to every member
+    of the tenant with `internal` clearance. Older entries are never served. A question with
+    conversation history no longer uses the cache (its answer repeats earlier turns).
+  - A caller without clearance reads nothing (was read as `internal`). Department, region and
+    expiry removed from chunks, indexes, policy and `UserContext`.
+  - Second E2E service account (`tenant_user`) and `tests/integration/run_acl_suite.py`.
+  - Still to follow: document-service list, detail and chunks.

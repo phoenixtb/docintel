@@ -22,7 +22,6 @@ def test_system_and_acl_keys_are_set_without_upload_metadata() -> None:
         "tenant_id": "acme", "document_id": "doc-1", "attempt_id": "run-1", "filename": "policy.pdf",
         "domain": "hr_policy", "document_type": "hr_policy",
         "classification": "internal", "allowed_roles": [], "allowed_users": [],
-        "department": None, "region": "global", "expires_at": None,
     }
 
 
@@ -44,9 +43,6 @@ def test_upload_metadata_adds_its_own_keys() -> None:
         ("classification", "public", "confidential"),
         ("allowed_roles", ["everyone"], ["hr"]),
         ("allowed_users", ["mallory"], []),
-        ("department", "sales", None),
-        ("region", "eu", "global"),
-        ("expires_at", "2999-01-01T00:00:00Z", None),
     ],
 )
 def test_upload_metadata_cannot_replace_a_system_or_acl_key(key: str, value: object, kept: object) -> None:
