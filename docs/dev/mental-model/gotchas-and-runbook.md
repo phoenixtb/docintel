@@ -10,6 +10,24 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
     so lines of the security chain (before it) have a request id and no tenant.
   - A Gradle `test` run is not repeated when only an environment variable changed: checking a
     test against a switched-off setting needs `./gradlew test --rerun`.
+- **A hand-built `RestTemplate` or `WebClient` is in no trace and reports nothing.** Only Boot's
+  builders carry the observation registry; the backends' clients are built by hand for their
+  timeouts and take the registry as a parameter (§6).
+- **The gateway's server span is named `http get` with `uri` = `UNKNOWN`.** WebFlux has no
+  handler pattern for a proxied request; the path is in `http.url` and the route id on the
+  client span beside it.
+- **A Micrometer `SpanFilter` cannot remove an exception's message.** It can change tags and
+  events, not the span's status, which holds the message too; hence the wrapper around the
+  exporters (`ScrubbedSpanExporter`), which works on the OpenTelemetry span.
+- **`management.tracing.enabled=false` does not remove the tracer.** Only the exporter and the
+  header propagation are conditional; spans are still made and `traceId` still reaches the MDC.
+- **Two writers of the MDC key `traceId` in document-service.** The tracer removes the key when
+  an observation's scope closes, and `EventTrace.under` removes it when it ends. They do not
+  meet today: stream consumers make no observed call. A consumer that calls an observed HTTP
+  client would lose the event's id for the rest of its handling.
+- **Tracing handlers are first-match.** `PropagatingSenderTracingObservationHandler` must come
+  before `DefaultTracingObservationHandler` in one `FirstMatchingCompositeObservationHandler`
+  (`TestTracing`); registered separately, both open a span for the same call.
 - **Docker's DNS answers with a 600 s lifetime, and Reactor Netty honours it.** A client that
   resolves a compose service by name keeps the address that long unless told otherwise
   (`BackendAddresses`). A container stopped and started again has so far come back with its

@@ -1,0 +1,65 @@
+# ADR-0013 — Traces go to Tempo over OTLP, straight from each service
+
+- Status: accepted; in code for the three Kotlin services over HTTP. The Python services and the
+  stream hops are future.
+- Date: 2026-12-20
+
+## Context
+
+A request crosses the gateway and one or two backends. Until now the only thing that tied its
+log lines together was `requestId`; where the time went between services, and which call of a
+chain failed, had to be read out of three logs. Langfuse records the steps of a query inside
+rag-service, not the hops around it. The compose stack already has Prometheus for metrics and
+Grafana to look at them.
+
+The project default is OpenTelemetry over OTLP with `grafana/otel-lgtm` locally. That image
+bundles its own Prometheus and Grafana beside Loki and Tempo; the stack would then run two of
+each, or move its dashboards, alert rules and scrape configuration into the bundle.
+
+## Decision
+
+1. **The wire format is OTLP over HTTP, the context header W3C `traceparent`.** Nothing in a
+   service names the store; another OTLP backend is a change of one URL.
+2. **The store is Grafana Tempo, one container, shown in the Grafana that is already there.**
+   Not `otel-lgtm`: the stack keeps one Prometheus and one Grafana. Tempo keeps blocks on a
+   local volume for 72 hours; it is not published to the host and not exposed through the
+   gateway.
+3. **No collector.** Each service sends to Tempo itself. A collector earns its place when there
+   is a second destination, tail sampling, or something to strip centrally; none exists.
+4. **Kotlin services use Micrometer Tracing with the OpenTelemetry bridge**, as Spring Boot
+   wires it, not the OpenTelemetry Java agent: the observations that feed the request timers
+   become the spans, and no agent is added to the images.
+5. **Tracing is off unless switched on** (`TRACING_ENABLED`), so tests and a service run by hand
+   export nothing and send no trace header. Spring Boot keeps a tracer either way, so log lines
+   then carry ids that are local to the service. Compose switches it on and samples every request; the default when only the
+   switch is set is one request in ten (`TRACING_SAMPLING_PROBABILITY`).
+6. **A span holds a path, never a query string**, and nothing of a request or response body.
+   An exception is sent as its type: its message and stack trace stay in the log, because the
+   message of a binding or parsing failure quotes what the caller sent. Every exporter is
+   wrapped to enforce this (`ScrubbedSpanExporter`). Spans of actuator requests, scheduled
+   tasks and security filters are not produced or not sent.
+7. **A trace starts at the gateway.** Trace and baggage headers of a caller are dropped at the
+   edge: honoured, they would let anyone pick the trace id a request is stored under and set
+   the sampled flag, which overrides the sampling rate.
+
+## Consequences
+
+- A request through the gateway is one trace with the gateway's server and client spans, the
+  backend's server span and the backend's own calls to other services. Its log lines carry
+  `traceId` and `spanId`.
+- A trace ends where a request writes to the outbox: stream events carry a `traceparent` of
+  their own (ADR-0007) that the tracer does not feed yet. The Python services receive the header
+  and ignore it.
+- Each service holds up to 2048 finished spans in memory until they are sent. With Tempo down
+  the spans of that time are dropped, the exporter logs its failures, and requests are
+  unaffected; services do not wait for Tempo at start-up.
+- Tempo has no authentication and sits on the `backend` network, as Prometheus does: any
+  backend container can read every trace or write spans.
+- A proxy in front of the gateway that starts traces itself would need decision 7 revisited.
+- Sampling every request is a development setting. A deployment with real traffic sets the
+  probability, and decides who may read Tempo: span attributes include tenant ids and document
+  ids in paths.
+- Three more moving parts per Kotlin service's dependency set (Micrometer Tracing, the bridge,
+  the OTLP exporter) and one more container (512 MB limit).
+- Metrics stay on Prometheus scraping; logs stay in Docker's buffers. Moving either to OTLP is a
+  separate decision.

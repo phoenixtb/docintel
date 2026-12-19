@@ -26,6 +26,7 @@ Gradle 8.11.1 does not start on JDK 25 or newer: run `./gradlew` with a JDK 21 `
 |---|---|---|
 | Spring Boot | 3.5.16 | Kotlin services. The last release of the 3.5 line (June 2026); the maintained line is 4.x |
 | Spring Cloud (BOM) | 2025.0.3 | api-gateway — Spring Cloud Gateway 4.3.5 |
+| Micrometer Tracing / OpenTelemetry SDK | 1.5.12 / 1.49.0 (Spring Boot BOM) | the three Kotlin services: `micrometer-tracing-bridge-otel`, `opentelemetry-exporter-otlp` |
 | Tomcat / Netty / Jackson (BOM) | 10.1.63 / 4.1.142.Final / 2.21.10 | Kotlin services: `extra["…version"]` in each `build.gradle.kts`, ahead of what Spring Boot 3.5.16 manages (Tomcat: document-service, admin-service) |
 | PostgreSQL JDBC / HttpCore 5 | 42.7.15 / 5.4.4 | document-service, admin-service — same mechanism |
 | Bouncy Castle (`bcprov-jdk18on`) | 1.87 | api-gateway — dependency constraint (not managed by Spring Boot) |
@@ -59,4 +60,5 @@ Gradle 8.11.1 does not start on JDK 25 or newer: run `./gradlew` with a JDK 21 `
 | `openpolicyagent/opa` | 0.70.0-static | compose |
 | `traefik` | v3.6.8 | compose |
 | `prom/prometheus` / `grafana/grafana` | v3.2.1 / 11.4.0 | compose |
+| `grafana/tempo` | 3.1.2 | compose: the trace store (ADR-0013) |
 | `aquasec/trivy` | 0.77.0 (by digest) | `scripts/scan-vulnerabilities.sh`: the vulnerability gate, locally and in CI |

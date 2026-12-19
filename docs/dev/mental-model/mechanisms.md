@@ -337,8 +337,47 @@ Python, the same fields by other means:
 | The ids live in context variables, set from `X-Request-Id` by each service's HTTP middleware and again with the verified tenant and user | `TraceContext`; the HTTP middleware in each `api/main.py`; `require_internal_token` (ingestion-service, data-loader), `require_tenant` (rag-service `api/dependencies.py`) |
 | A filter copies them onto every record; the formatter writes JSON when `LOG_FORMAT=ecs` | `TraceLogFilter`, `EcsJsonFormatter` |
 
-analytics-service has no request-id middleware, so its lines carry no `requestId`. Traces
-across services do not exist yet (open decisions).
+analytics-service has no request-id middleware, so its lines carry no `requestId`.
+
+### Tracing
+
+The idea to own: a span exists because an observation exists. Spring's HTTP server and client
+observations already feed the request timers; with tracing on, the same observations become
+spans and a client observation writes `traceparent` into the call. A client that is not given
+the `ObservationRegistry` makes no span and sends no header, so the trace ends there without an
+error ([ADR-0013](../../adr/0013-traces-to-tempo.md)).
+
+```mermaid
+sequenceDiagram
+  participant C as caller
+  participant GW as api-gateway
+  participant ADM as admin-service
+  participant AN as analytics-service
+  participant T as Tempo
+  C->>GW: GET /api/v1/tenants/acme/usage
+  Note over GW: server span, new trace id
+  GW->>ADM: traceparent (client span)
+  Note over ADM: server span, same trace id
+  ADM->>AN: traceparent (client span)
+  Note over AN: header ignored: no tracer yet
+  GW-->>T: spans, OTLP/HTTP, in batches
+  ADM-->>T: spans
+```
+
+| Step | Where |
+|---|---|
+| Switch, sampling and endpoint, all from the environment; off by default (no export, no header; log lines then carry local ids) | `management.tracing.*`, `management.otlp.tracing.endpoint` in each Kotlin `application.yml`; `TRACING_ENABLED`, `TRACING_SAMPLING_PROBABILITY`, `OTLP_TRACES_ENDPOINT` in `docker-compose.yml` |
+| Observations that would only add noise are not made: scheduled tasks, Spring Security's filter chain | `management.observations.enable.*` in each `application.yml` |
+| A caller's `traceparent`, `tracestate` and `baggage` are dropped before the server span is made: a trace starts at the gateway | `config/EdgeTraceHeaders.kt` (api-gateway) |
+| Actuator spans are dropped at export; every exporter is wrapped so that a URL loses its query string and an exception its message and stack trace | `config/TracingConfig.kt` (`ScrubbedSpanExporter`) in each Kotlin service |
+| The gateway's proxied call is a client span with the route id | Spring Cloud Gateway, no code here |
+| A backend's own call is a client span because its client holds the registry | `DocumentServiceClient`, `RagServiceClient`, `AnalyticsServiceClient` (admin-service); `VectorStoreClient` (document-service) |
+| `traceId` and `spanId` reach the MDC, and so every log line of the request | Micrometer Tracing; in the gateway through the same Reactor context propagation as §Logging |
+| The store: one Tempo container, 72 h on a volume, read through Grafana's `Tempo` data source | `config/tempo/tempo.yaml`, `config/grafana/provisioning/datasources/tempo.yml` |
+
+What is not traced: the Python services (they receive `traceparent` and ignore it), calls to
+Zitadel, OPA, Qdrant, Postgres, Redis and the object store, and the stream hops: document-service's
+`EventTrace` gives an event a trace id of its own, unrelated to the request that queued it.
 
 ### Tenancy and internal auth
 

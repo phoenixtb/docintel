@@ -1,5 +1,6 @@
 package com.docintel.document.service
 
+import io.micrometer.observation.ObservationRegistry
 import com.docintel.identity.ServiceTokenSigner
 import com.fasterxml.jackson.annotation.JsonProperty
 import io.netty.channel.ChannelOption
@@ -33,6 +34,9 @@ class VectorStoreClient(
     @Value("\${ingestion-service.url:http://localhost:8001}")
     private val ingestionServiceUrl: String,
     private val serviceTokenSigner: ServiceTokenSigner,
+    // The registry makes each call an observation: with tracing on it is a client span and the
+    // call carries `traceparent`, so the callee's spans join this trace. Tests pass none.
+    observations: ObservationRegistry = ObservationRegistry.NOOP,
 ) {
     private val httpClient = HttpClient.create()
         .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 5_000)
@@ -44,6 +48,7 @@ class VectorStoreClient(
 
     private val webClient = WebClient.builder()
         .baseUrl(ingestionServiceUrl)
+        .observationRegistry(observations)
         .clientConnector(ReactorClientHttpConnector(httpClient))
         .build()
 
@@ -56,7 +61,8 @@ class VectorStoreClient(
     suspend fun deleteDocumentVectors(tenantId: String, documentId: UUID): Boolean {
         return try {
             webClient.delete()
-                .uri("/vectors/$tenantId/$documentId")
+                // A template, not a built string: the template is the `uri` label of the client timer.
+                .uri("/vectors/{tenantId}/{documentId}", tenantId, documentId)
                 .headers { applyInternalAuth(it, tenantId) }
                 .retrieve()
                 .awaitBody<VectorDeleteResponse>()
@@ -69,7 +75,7 @@ class VectorStoreClient(
     suspend fun deleteTenantVectors(tenantId: String): Boolean {
         return try {
             webClient.delete()
-                .uri("/vectors/$tenantId")
+                .uri("/vectors/{tenantId}", tenantId)
                 .headers { applyInternalAuth(it, tenantId) }
                 .retrieve()
                 .awaitBody<VectorDeleteResponse>()

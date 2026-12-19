@@ -23,11 +23,11 @@ MEMBERS = {
         "api-gateway", "document-service", "rag-service", "data-loader", "ingestion-service",
         "analytics-service", "admin-service", "opa", "qdrant", "postgres", "redis",
         "object-store", "object-store-init", "clickhouse", "zitadel-oidc",
-        "redis-exporter", "postgres-exporter", "prometheus",
+        "redis-exporter", "postgres-exporter", "prometheus", "tempo",
     },
     "identity": {"zitadel-proxy", "zitadel-api", "zitadel-login", "zitadel-oidc", "docintel-actions", "postgres"},
     "langfuse": {"langfuse-web", "langfuse-worker", "langfuse-redis", "postgres", "clickhouse", "object-store", "rag-service"},
-    "monitoring": {"prometheus", "grafana", "clickhouse"},
+    "monitoring": {"prometheus", "grafana", "clickhouse", "tempo"},
     "gateway-session": {"api-gateway", "gateway-redis"},
 }
 
@@ -96,7 +96,7 @@ def test_grafana_shares_a_network_with_every_provisioned_data_source():
             url = source.get("url") or ""
             host = re.sub(r"^https?://", "", url).split(":")[0] or (source.get("jsonData") or {}).get("host")
             hosts.add(host)
-    assert hosts == {"prometheus", "clickhouse"}
+    assert hosts == {"prometheus", "clickhouse", "tempo"}
     assert sorted(h for h in hosts if not _reachable("grafana", h)) == []
 
 

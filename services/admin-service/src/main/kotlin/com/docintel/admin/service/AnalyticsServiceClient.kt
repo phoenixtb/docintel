@@ -1,5 +1,6 @@
 package com.docintel.admin.service
 
+import io.micrometer.observation.ObservationRegistry
 import com.docintel.admin.dto.TenantQueryStats
 import com.docintel.identity.ServiceTokenSigner
 import org.slf4j.LoggerFactory
@@ -25,12 +26,15 @@ import org.springframework.web.client.RestTemplate
 class AnalyticsServiceClient(
     @Value("\${analytics-service.url:http://analytics-service:8001}") private val analyticsUrl: String,
     private val serviceTokenSigner: ServiceTokenSigner,
+    // The registry makes each call an observation: with tracing on it is a client span and the
+    // call carries `traceparent`, so the callee's spans join this trace. Tests pass none.
+    observations: ObservationRegistry = ObservationRegistry.NOOP,
 ) {
     private val log = LoggerFactory.getLogger(AnalyticsServiceClient::class.java)
     private val rest = RestTemplate(SimpleClientHttpRequestFactory().apply {
         setConnectTimeout(3_000)
         setReadTimeout(10_000)
-    })
+    }).apply { observationRegistry = observations }
 
     /** Headers of one call: a service token signed for this request, this tenant and analytics-service. */
     private fun headers(tenantId: String): HttpHeaders = HttpHeaders().apply {

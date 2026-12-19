@@ -13,7 +13,7 @@ Sections 1, 2, 8 and 11 are in this file. The others each have their own file, n
 |---|---|---|---|
 | 1 | Start here | this file | |
 | 2 | System map | this file | |
-| 3 | Cross-cutting mechanisms | [mental-model/mechanisms.md](mental-model/mechanisms.md) | object storage, messaging, config and secrets, logging, tenancy and internal auth, the gateway edge |
+| 3 | Cross-cutting mechanisms | [mental-model/mechanisms.md](mental-model/mechanisms.md) | object storage, messaging, config and secrets, logging, tracing, tenancy and internal auth, the gateway edge |
 | 4 | Flows | [mental-model/flows.md](mental-model/flows.md) | one per capability: upload and ingestion, document status, document deletion, tenant bucket lifecycle |
 | 5 | Data and contracts | [mental-model/data-and-contracts.md](mental-model/data-and-contracts.md) | tables, streams and schemas in brief, linking to the contracts |
 | 6 | Recipes | [mental-model/recipes.md](mental-model/recipes.md) | checklists for adding an endpoint, a consumer, a migration, a test, a config knob |
@@ -76,6 +76,9 @@ flowchart LR
   ING -->|embed| LMF[LMForge on host]
   RAG -->|LLM| LMF
   LF[Langfuse] -->|S3| OS
+  GW -.->|spans, OTLP/HTTP| TP[(Tempo)]
+  DOC -.-> TP
+  ADM -.-> TP
 ```
 
 Rule of thumb: **REST for questions and commands that need an answer now; streams for facts that
@@ -87,7 +90,7 @@ later stages react to.** Every hop into an object (upload, ingest, delete) carri
 | `services/` | one directory per deployable: Kotlin (`api-gateway`, `document-service`, `admin-service`), Python (`rag-service`, `ingestion-service`, `data-loader`, `analytics-service-py`), `web-ui` (SvelteKit) |
 | `lib/docintel-common/` | shared Python mechanisms: messaging, errors, tracing, internal auth, object store |
 | `lib/docintel-identity-kotlin/` | the identity code the Kotlin services share: tenant-id rule, identity-token verifier, service-token signer and verifier; a Gradle included build, no Spring |
-| `config/` | Postgres init, Zitadel blueprints, OPA policies, Prometheus/Grafana |
+| `config/` | Postgres init, Zitadel blueprints, OPA policies, Prometheus/Grafana, Tempo |
 | `scripts/` | setup/start/stop/cleanup/backup; `scripts/lib/` holds the sourced helpers |
 | `terraform/` | the OpenTofu stack `start.sh` applies: `identity` (Zitadel orgs, project, users, application) |
 | `tests/` | cross-service contract, e2e, integration and script (bats) tests |
@@ -111,6 +114,7 @@ later stages react to.** Every hop into an object (upload, ingest, delete) carri
 | A tenant's Qdrant collection has one schema, is created by ingestion-service only, and is checked by every service that opens it; one that differs is refused, never repaired in place | [ADR-0008](../adr/0008-one-vector-schema-one-creator.md), [contracts/vector-store.md](../contracts/vector-store.md), §3 Vector store |
 | A deleted tenant's id is retired, never reused | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#tenant-lifecycle-and-user-list), `V8__retire_deleted_tenant_ids.sql`, §3 Tenancy and internal auth |
 | A Redis outage costs a request a bounded wait at the gateway: rate limits and quotas let it through uncounted; access rules (token, OPA) still fail closed | [ADR-0012](../adr/0012-redis-outage-at-the-gateway.md) |
+| Traces: OTLP over HTTP straight to one Tempo container shown in the existing Grafana; Micrometer Tracing in the Kotlin services; off unless switched on; no query strings in spans | [ADR-0013](../adr/0013-traces-to-tempo.md), §3 Tracing |
 | A tenant's deletion is a recorded task with ordered, repeatable steps, retried without limit; nothing is removed until issued tokens have expired; the tenant row goes last. Creation stays one synchronous request | [ADR-0009](../adr/0009-tenant-deletion-task.md) |
 | The gateway holds the browser's session: it is the OIDC client, tokens stay in a session store only it reaches (`gateway-redis`), the browser gets an HttpOnly cookie; a request is authenticated by a bearer token or by the session's token, through the same checks | [ADR-0011](../adr/0011-browser-session-at-the-gateway.md), [contracts/browser-session.md](../contracts/browser-session.md), §3 Browser session at the gateway |
 | A document's access list (classification, allowed roles, allowed users) is set at upload within the uploader's own reach, stored by document-service, carried in `documents.ready` and stamped on every chunk; the same content keeps its ACL. A query applies it in the Qdrant filter, in one OPA decision and on every cache hit; document-service on every read of a document | [ADR-0010](../adr/0010-document-access-control.md), [contracts/document-acl.md](../contracts/document-acl.md) |
@@ -180,8 +184,11 @@ Open decisions:
 - **A 500 on the sign-in callback logs the authorization code.** Boot's default error handler
   logs the URI with its query string (`docs/contracts/log-fields.md`). Closing it needs the
   gateway's own handler for unexpected errors, which would also give them the error envelope.
-- **Traces and log storage.** No service exports traces, and compose keeps logs only in
-  Docker's per-container buffers. analytics-service's lines carry no request id.
+- **Log storage.** Compose keeps logs only in Docker's per-container buffers.
+  analytics-service's lines carry no request id.
+- **Traces stop at the Python services and at the outbox** (ADR-0013 marks both as future). Who
+  may read the trace store outside development, and the sampling rate there, are undecided:
+  spans carry tenant and document ids in paths.
 
 ## 11. Changelog
 
@@ -776,3 +783,9 @@ Open decisions:
   (`BackendAddresses`), and the route client closes connections idle for 30 s. The client
   that fetches the IdP's key set has a connect and a response timeout. The failure suite has a
   case that moves data-loader to another address.
+- **PR #69 — traces for the Kotlin services (2026-12-20):** api-gateway, document-service and
+  admin-service export spans over OTLP to a Tempo container that Grafana reads (ADR-0013); a
+  request through the gateway is one trace down to a backend's own calls, and its log lines
+  carry `traceId` and `spanId`. Off unless `TRACING_ENABLED` is set; compose sets it. The
+  backends' hand-built HTTP clients take the observation registry. Spans hold no query string
+  and no exception message; a caller's trace headers are dropped at the gateway.

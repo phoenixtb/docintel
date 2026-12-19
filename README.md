@@ -22,7 +22,9 @@ before exposing it to a network you do not control.
 - **Local models**: generation, embeddings and reranking are served by an OpenAI-compatible
   runtime on the host ([LMForge](https://github.com/phoenixtb/lmforge) by default; Ollama and vLLM are alternatives).
   No cloud API key is needed.
-- **Observability**: Langfuse traces, Prometheus and Grafana, query analytics in ClickHouse.
+- **Observability**: JSON logs with request and trace ids, request traces in Tempo (the Kotlin
+  services so far), Langfuse traces of the query pipeline, Prometheus and Grafana, query analytics
+  in ClickHouse.
 
 ## Architecture
 
@@ -115,7 +117,7 @@ Demo accounts (created by `start.sh`, for local use only):
 | API gateway (REST + SSE) | <http://localhost:8080> |
 | Zitadel console | <http://localhost:9095> |
 | Langfuse | <http://localhost:3000> (`admin@docintel.local`, password from `.env`) |
-| Grafana / Prometheus | <http://localhost:3002> / <http://localhost:9091> |
+| Grafana (dashboards; traces under Explore → Tempo) / Prometheus | <http://localhost:3002> / <http://localhost:9091> |
 | Object store browser | <http://localhost:19001> (keys from `.env`) |
 | Qdrant dashboard | <http://localhost:6333/dashboard> (asks for `QDRANT_API_KEY` from `.env`) |
 

@@ -70,6 +70,10 @@ dependencies {
 
     // Observability
     implementation("io.micrometer:micrometer-registry-prometheus")
+    // Traces: Micrometer's observations as OpenTelemetry spans, exported by OTLP/HTTP.
+    // Versions from the Boot BOM.
+    implementation("io.micrometer:micrometer-tracing-bridge-otel")
+    implementation("io.opentelemetry:opentelemetry-exporter-otlp")
     
     // Testing
     testImplementation("org.springframework.boot:spring-boot-starter-test")
