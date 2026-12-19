@@ -35,6 +35,7 @@ from docintel_common.internal_auth import (
     load_service_private_key,
     load_service_public_keys,
 )
+from docintel_common.telemetry import configure_tracing
 from docintel_common.tracing import TraceContext, configure_trace_logging
 from docintel_common.errors import ApiError, install_error_handlers
 
@@ -128,6 +129,8 @@ if _METRICS_ENABLED:
     Instrumentator().instrument(app).expose(app)
 
 configure_trace_logging(service="ingestion-service")
+# Requests served and httpx calls made become spans when TRACING_ENABLED=true (ADR-0013).
+configure_tracing(app, service="ingestion-service")
 
 
 @app.middleware("http")

@@ -25,6 +25,17 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   an observation's scope closes, and `EventTrace.under` removes it when it ends. They do not
   meet today: stream consumers make no observed call. A consumer that calls an observed HTTP
   client would lose the event's id for the rest of its handling.
+- **`loop.run_in_executor` starts its function with an empty context.** Unlike
+  `asyncio.to_thread`, it copies no context variables: the trace is lost in the worker thread,
+  and so are `TraceContext`'s request, tenant and user ids on log lines written there.
+  `carry_trace_into_executor_threads()` carries the trace context only; the ids are still left
+  behind (`_run_db` in rag-service copies everything, for the calls that need the tenant).
+- **The httpx instrumentation does not see `httpx.MockTransport`.** A test of trace propagation
+  needs a real socket (`tests/test_telemetry.py` in docintel-common starts an HTTP server).
+- **One tracer provider per Python process.** The SDK ignores a second
+  `set_tracer_provider`; `test_telemetry.py` therefore traces one application for the whole module.
+- **A `traceparent` may end in `-02`.** The last field is a bit set: bit 0 is "sampled", bit 1
+  "random trace id". OpenTelemetry Python sets bit 1; "not sampled" is an even value, not `00`.
 - **Tracing handlers are first-match.** `PropagatingSenderTracingObservationHandler` must come
   before `DefaultTracingObservationHandler` in one `FirstMatchingCompositeObservationHandler`
   (`TestTracing`); registered separately, both open a span for the same call.

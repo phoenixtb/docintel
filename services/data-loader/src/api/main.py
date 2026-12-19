@@ -29,6 +29,7 @@ from docintel_common.internal_auth import (
     load_service_public_keys,
 )
 from docintel_common.object_store import ObjectStore
+from docintel_common.telemetry import configure_tracing
 from docintel_common.tracing import TraceContext, configure_trace_logging
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -106,6 +107,8 @@ if _METRICS_ENABLED:
     Instrumentator().instrument(app).expose(app)
 
 configure_trace_logging(service="data-loader")
+# Requests served and httpx calls made become spans when TRACING_ENABLED=true (ADR-0013).
+configure_tracing(app, service="data-loader")
 
 
 @app.middleware("http")

@@ -162,6 +162,10 @@ services:
     environment:
       # One JSON object per log line, ECS field names (docs/contracts/log-fields.md).
       - LOG_FORMAT=ecs
+      # Every request is traced and its spans sent to Tempo (docs/adr/0013-traces-to-tempo.md).
+      - TRACING_ENABLED=${TRACING_ENABLED:-true}
+      - TRACING_SAMPLING_PROBABILITY=${TRACING_SAMPLING_PROBABILITY:-1.0}
+      - OTLP_TRACES_ENDPOINT=http://tempo:4318/v1/traces
       - QDRANT_URL=http://qdrant:6333
       - QDRANT_API_KEY=${QDRANT_API_KEY:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       # LLM Engine — OpenAI-compatible chat completions endpoint.
@@ -275,6 +279,10 @@ services:
     environment:
       # One JSON object per log line, ECS field names (docs/contracts/log-fields.md).
       - LOG_FORMAT=ecs
+      # Every request is traced and its spans sent to Tempo (docs/adr/0013-traces-to-tempo.md).
+      - TRACING_ENABLED=${TRACING_ENABLED:-true}
+      - TRACING_SAMPLING_PROBABILITY=${TRACING_SAMPLING_PROBABILITY:-1.0}
+      - OTLP_TRACES_ENDPOINT=http://tempo:4318/v1/traces
       - OBJECT_STORE_ENDPOINT=${OBJECT_STORE_ENDPOINT:-http://object-store:7070}
       - OBJECT_STORE_REGION=${OBJECT_STORE_REGION:-us-east-1}
       - OBJECT_STORE_ACCESS_KEY=${OBJECT_STORE_ACCESS_KEY:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
@@ -326,6 +334,10 @@ services:
     environment:
       # One JSON object per log line, ECS field names (docs/contracts/log-fields.md).
       - LOG_FORMAT=ecs
+      # Every request is traced and its spans sent to Tempo (docs/adr/0013-traces-to-tempo.md).
+      - TRACING_ENABLED=${TRACING_ENABLED:-true}
+      - TRACING_SAMPLING_PROBABILITY=${TRACING_SAMPLING_PROBABILITY:-1.0}
+      - OTLP_TRACES_ENDPOINT=http://tempo:4318/v1/traces
       - OBJECT_STORE_ENDPOINT=${OBJECT_STORE_ENDPOINT:-http://object-store:7070}
       - OBJECT_STORE_REGION=${OBJECT_STORE_REGION:-us-east-1}
       - OBJECT_STORE_ACCESS_KEY=${OBJECT_STORE_ACCESS_KEY:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
@@ -402,6 +414,10 @@ services:
     environment:
       # One JSON object per log line, ECS field names (docs/contracts/log-fields.md).
       - LOG_FORMAT=ecs
+      # Every request is traced and its spans sent to Tempo (docs/adr/0013-traces-to-tempo.md).
+      - TRACING_ENABLED=${TRACING_ENABLED:-true}
+      - TRACING_SAMPLING_PROBABILITY=${TRACING_SAMPLING_PROBABILITY:-1.0}
+      - OTLP_TRACES_ENDPOINT=http://tempo:4318/v1/traces
       - CLICKHOUSE_HOST=clickhouse
       - CLICKHOUSE_PORT=8123
       - CLICKHOUSE_USER=${CLICKHOUSE_USER}

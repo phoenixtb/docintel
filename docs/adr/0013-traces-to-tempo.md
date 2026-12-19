@@ -1,7 +1,6 @@
 # ADR-0013 — Traces go to Tempo over OTLP, straight from each service
 
-- Status: accepted; in code for the three Kotlin services over HTTP. The Python services and the
-  stream hops are future.
+- Status: accepted; in code for all seven services over HTTP. The stream hops are future.
 - Date: 2026-12-20
 
 ## Context
@@ -29,6 +28,9 @@ each, or move its dashboards, alert rules and scrape configuration into the bund
 4. **Kotlin services use Micrometer Tracing with the OpenTelemetry bridge**, as Spring Boot
    wires it, not the OpenTelemetry Java agent: the observations that feed the request timers
    become the spans, and no agent is added to the images.
+   **Python services use the OpenTelemetry SDK with the FastAPI and httpx instrumentation**,
+   set up in one place (`docintel_common.telemetry`), not the auto-instrumentation launcher:
+   what is instrumented is in the code and the same in tests.
 5. **Tracing is off unless switched on** (`TRACING_ENABLED`), so tests and a service run by hand
    export nothing and send no trace header. Spring Boot keeps a tracer either way, so log lines
    then carry ids that are local to the service. Compose switches it on and samples every request; the default when only the
@@ -38,6 +40,7 @@ each, or move its dashboards, alert rules and scrape configuration into the bund
    message of a binding or parsing failure quotes what the caller sent. Every exporter is
    wrapped to enforce this (`ScrubbedSpanExporter`). Spans of actuator requests, scheduled
    tasks and security filters are not produced or not sent.
+   The Python services apply the same rule in `docintel_common.telemetry.scrubbed`.
 7. **A trace starts at the gateway.** Trace and baggage headers of a caller are dropped at the
    edge: honoured, they would let anyone pick the trace id a request is stored under and set
    the sampled flag, which overrides the sampling rate.
@@ -45,11 +48,18 @@ each, or move its dashboards, alert rules and scrape configuration into the bund
 ## Consequences
 
 - A request through the gateway is one trace with the gateway's server and client spans, the
-  backend's server span and the backend's own calls to other services. Its log lines carry
+  backend's server span and the backend's own HTTP calls: to other services and, from the
+  Python services, to the vector store, the policy engine and the model runtime. Its log lines carry
   `traceId` and `spanId`.
 - A trace ends where a request writes to the outbox: stream events carry a `traceparent` of
-  their own (ADR-0007) that the tracer does not feed yet. The Python services receive the header
-  and ignore it.
+  their own (ADR-0007) that the tracer does not feed yet. Ingestion, which runs from the
+  stream, is therefore in no trace.
+- In a Python service a call made outside any request starts no trace (model downloads at
+  start-up, a client library's background flush, the stream worker's calls); it goes out marked
+  not sampled, so the callee stores nothing either. A Kotlin service's scheduled job does start
+  a trace with its first outbound call. The difference goes when stream hops are traced.
+- rag-service's default thread pool carries the trace context into its worker threads, and only
+  that context, when tracing is on.
 - Each service holds up to 2048 finished spans in memory until they are sent. With Tempo down
   the spans of that time are dropped, the exporter logs its failures, and requests are
   unaffected; services do not wait for Tempo at start-up.

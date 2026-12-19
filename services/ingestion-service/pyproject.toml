@@ -11,7 +11,7 @@ license = {text = "MIT"}
 dependencies = [
     # Shared DocIntel library. [ml]: get_domain_classifier (DeBERTa zero-shot).
     # [db]: model_profile_resolver.py needs psycopg2. [s3]: object-store adapter.
-    "docintel-common[ml,db,s3,qdrant]",
+    "docintel-common[ml,db,s3,qdrant,otel]",
 
     # Web Framework
     "fastapi>=0.115.0",
