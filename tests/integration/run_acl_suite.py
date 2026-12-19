@@ -11,7 +11,8 @@ start.sh writes keys for:
 
 The admin uploads four short documents about one made-up project, each holding a fact
 found nowhere else: one open, one confidential, one that lists the tenant_admin role,
-one that names the admin's user. For each closed document the admin asks first (the
+one that names the admin's user. The reader finds only the open one in the document list,
+by id and by its chunks. For each closed document the admin asks first (the
 answer must cite it, and the same question again must come from the response cache),
 then the reader asks the same question: no source of that document, its fact not in
 the answer, and not the admin's cached answer. The open document is the control: the
@@ -189,6 +190,14 @@ class Gateway:
         if resp.status_code not in (200, 204):
             raise RuntimeError(f"could not clear the tenant's cache: {resp.status_code} {resp.text[:200]}")
 
+    def lists(self, subject: Subject) -> bool:
+        resp = httpx.get(f"{self.base}/api/v1/documents?size=200&sort=createdAt,desc", headers=self.headers, timeout=30)
+        resp.raise_for_status()
+        return any(doc["id"] == subject.document_id for doc in resp.json()["content"])
+
+    def status_of(self, path: str) -> int:
+        return httpx.get(f"{self.base}{path}", headers=self.headers, timeout=30).status_code
+
     def ask(self, question: str) -> dict:
         return run_tests.call_streaming(
             base_url=self.base,
@@ -236,6 +245,18 @@ def run_suite(admin: Gateway, reader: Gateway, docs: list[Subject], report: Repo
         result = gateway.ask(open_doc.question)
         report.check(result["error"] is None, f"{who}: the query succeeds ({result['error']})")
         report.check(cites(result, open_doc), f"{who}: the open document is among the sources")
+
+    print("\n[document list, detail and chunks]")
+    for doc in docs:
+        detail = f"/api/v1/documents/{doc.document_id}"
+        # The gateway routes no /chunks path; chunks come with the detail.
+        chunks = f"{detail}?include_chunks=true"
+        report.check(admin.lists(doc), f"admin: '{doc.name}' is in the list")
+        report.check(admin.status_of(detail) == 200, f"admin: '{doc.name}' is found by id")
+        expected = 200 if doc is open_doc else 404
+        report.check(reader.lists(doc) is (doc is open_doc), f"reader: '{doc.name}' in the list: {doc is open_doc}")
+        report.check(reader.status_of(detail) == expected, f"reader: '{doc.name}' by id is {expected}")
+        report.check(reader.status_of(chunks) == expected, f"reader: chunks of '{doc.name}' are {expected}")
 
     for doc in closed:
         print(f"\n[{doc.name}]")

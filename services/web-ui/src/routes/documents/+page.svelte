@@ -1,6 +1,17 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
-  import { getTenantId } from '$lib/auth';
+  import { getRole, getTenantId } from '$lib/auth';
+  import {
+    CLASSIFICATION_LABELS,
+    DEFAULT_CLASSIFICATION,
+    aclLabel,
+    canLimitToAdmins,
+    classificationsFor,
+    uploadAcl,
+    uploadError,
+    type Classification,
+    type DocumentAcl,
+  } from '$lib/documentAcl';
   import { apiFetch } from '$lib/api';
   import { toast } from 'svelte-sonner';
   import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
@@ -13,6 +24,7 @@
     chunkCount: number;
     status: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
     metadata: Record<string, string>;
+    acl?: DocumentAcl;
     createdAt: string;
     updatedAt: string;
   }
@@ -62,6 +74,11 @@
   let success = $state<string | null>(null);
   let selectedFile = $state<File | null>(null);
   let selectedDomain = $state('auto');
+  // Who may read the upload; the default (internal, whole tenant) sends no `acl` at all.
+  let selectedClassification = $state<Classification>(DEFAULT_CLASSIFICATION);
+  let adminsOnly = $state(false);
+  const classificationOptions = $derived(classificationsFor(getRole()));
+  const mayLimitToAdmins = $derived(canLimitToAdmins(getRole()));
   let availableDatasets: DatasetInfo[] = $state([]);
   let selectedDatasets: string[] = $state([]);
   let samplesPerDataset = $state(100);
@@ -189,18 +206,24 @@
       const formData = new FormData();
       formData.append('file', selectedFile);
       formData.append('domain', selectedDomain);
+      const acl = uploadAcl(selectedClassification, adminsOnly && mayLimitToAdmins);
+      if (acl) formData.append('acl', JSON.stringify(acl));
 
       const response = await apiFetch(`/api/v1/documents`, {
         method: 'POST',
         body: formData,
       });
 
-      if (!response.ok) throw new Error(`Upload failed: HTTP ${response.status}`);
+      if (!response.ok) {
+        throw new Error(uploadError(response.status, await response.json().catch(() => null)));
+      }
 
       const result = await response.json();
       success = `Uploaded "${result.filename}" successfully`;
       selectedFile = null;
       selectedDomain = 'auto';
+      selectedClassification = DEFAULT_CLASSIFICATION;
+      adminsOnly = false;
 
       const fileInput = document.getElementById('file-upload') as HTMLInputElement;
       if (fileInput) fileInput.value = '';
@@ -1049,6 +1072,28 @@
         {/each}
       </div>
 
+      <div class="flex flex-wrap items-center gap-4 mb-4 text-sm">
+        <label class="flex items-center gap-2 text-gray-700 dark:text-gray-300">
+          Classification
+          <select
+            bind:value={selectedClassification}
+            disabled={isUploading}
+            class="px-2 py-1.5 border border-gray-300 dark:border-gray-600 rounded-lg
+              bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
+          >
+            {#each classificationOptions as level}
+              <option value={level}>{CLASSIFICATION_LABELS[level]}</option>
+            {/each}
+          </select>
+        </label>
+        {#if mayLimitToAdmins}
+          <label class="flex items-center gap-2 text-gray-700 dark:text-gray-300">
+            <input type="checkbox" bind:checked={adminsOnly} disabled={isUploading} class="h-4 w-4 text-blue-600" />
+            Admins only
+          </label>
+        {/if}
+      </div>
+
       <div class="flex items-center gap-4">
         <input
           id="file-upload"
@@ -1123,6 +1168,11 @@
                   </td>
                   <td class="py-3 px-4">
                     <span class="text-gray-900 dark:text-white font-medium">{doc.filename}</span>
+                    {#if aclLabel(doc.acl)}
+                      <span class="ml-2 px-2 py-0.5 text-xs rounded-full bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200">
+                        {aclLabel(doc.acl)}
+                      </span>
+                    {/if}
                   </td>
                   <td class="py-3 px-4">
                     {#if doc.metadata?.domain}
@@ -1259,6 +1309,11 @@
                   </td>
                   <td class="py-3 px-4">
                     <span class="text-gray-900 dark:text-white font-medium">{doc.filename}</span>
+                    {#if aclLabel(doc.acl)}
+                      <span class="ml-2 px-2 py-0.5 text-xs rounded-full bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200">
+                        {aclLabel(doc.acl)}
+                      </span>
+                    {/if}
                   </td>
                   <td class="py-3 px-4">
                     {#if doc.metadata?.domain}

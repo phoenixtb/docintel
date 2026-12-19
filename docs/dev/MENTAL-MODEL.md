@@ -108,7 +108,7 @@ later stages react to.** Every hop into an object (upload, ingest, delete) carri
 | A tenant's Qdrant collection has one schema, is created by ingestion-service only, and is checked by every service that opens it; one that differs is refused, never repaired in place | [ADR-0008](../adr/0008-one-vector-schema-one-creator.md), [contracts/vector-store.md](../contracts/vector-store.md), §3 Vector store |
 | A deleted tenant's id is retired, never reused | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#tenant-lifecycle-and-user-list), `V8__retire_deleted_tenant_ids.sql`, §3 Tenancy and internal auth |
 | A tenant's deletion is a recorded task with ordered, repeatable steps, retried without limit; nothing is removed until issued tokens have expired; the tenant row goes last. Creation stays one synchronous request | [ADR-0009](../adr/0009-tenant-deletion-task.md) |
-| A document's access list (classification, allowed roles, allowed users) is set at upload within the uploader's own reach, stored by document-service, carried in `documents.ready` and stamped on every chunk; the same content keeps its ACL. A query applies it in the Qdrant filter, in one OPA decision and on every cache hit | [ADR-0010](../adr/0010-document-access-control.md), [contracts/document-acl.md](../contracts/document-acl.md) |
+| A document's access list (classification, allowed roles, allowed users) is set at upload within the uploader's own reach, stored by document-service, carried in `documents.ready` and stamped on every chunk; the same content keeps its ACL. A query applies it in the Qdrant filter, in one OPA decision and on every cache hit; document-service on every read of a document | [ADR-0010](../adr/0010-document-access-control.md), [contracts/document-acl.md](../contracts/document-acl.md) |
 
 Open decisions:
 - **Tests do not run the Flyway schema.** document-service tests use Hibernate `create-drop`, so
@@ -596,3 +596,17 @@ Open decisions:
     expiry removed from chunks, indexes, policy and `UserContext`.
   - Second E2E service account (`tenant_user`) and `tests/integration/run_acl_suite.py`.
   - Still to follow: document-service list, detail and chunks.
+- **PR #41 — document-service shows a document only to its readers; the upload form sets the ACL (2026-12-19):**
+  - List (and its total), detail, chunks, delete, reprocess and the status stream apply the ACL;
+    an unreadable document is 404. They returned every document of the tenant before.
+  - Uploading the bytes of a document the uploader may not read is 409 `ACL_CONFLICT` without
+    the document (was 200 with it).
+  - A service caller is listed no documents (no clearance).
+  - A clean-up preview counts, and a clean-up job deletes, only what its caller may read
+    (both took every document matching the filter before).
+  - Delete and reprocess check the ACL on the locked row. An upload refused for its ACL
+    stores no object.
+  - The status stream ends a connection after `docintel.status-stream.max-age` (15 min); it
+    was open until the client left.
+  - Web UI: classification and "Admins only" on upload, a label on documents that are not
+    internal and open, the server's reason shown for a refused upload.

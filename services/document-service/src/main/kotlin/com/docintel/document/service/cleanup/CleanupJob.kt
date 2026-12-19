@@ -1,5 +1,6 @@
 package com.docintel.document.service.cleanup
 
+import com.docintel.document.domain.AclSubject
 import com.docintel.document.dto.CleanupFiltersRequest
 import com.docintel.document.dto.CleanupJobStatus
 import com.docintel.document.dto.CleanupJobStatusResponse
@@ -18,6 +19,8 @@ class CleanupJob(
     val tenantId: String,
     val filters: CleanupFiltersRequest,
     val startedAt: Instant,
+    /** Who started the job: it deletes only what this caller may read. */
+    val reader: AclSubject,
 ) {
     val status: AtomicReference<CleanupJobStatus> = AtomicReference(CleanupJobStatus.QUEUED)
     val total: AtomicLong = AtomicLong(0)

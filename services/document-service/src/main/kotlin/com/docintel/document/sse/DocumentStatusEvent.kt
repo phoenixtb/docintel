@@ -1,5 +1,7 @@
 package com.docintel.document.sse
 
+import com.docintel.document.domain.DocumentAcl
+
 /**
  * Optional shard-level progress payload attached to [DocumentStatusEvent].
  * Published by the ingestion-service after each page shard completes.
@@ -29,4 +31,9 @@ data class DocumentStatusEvent(
     val chunkCount: Int = 0,
     val errorMessage: String? = null,
     val progress: ProgressPayload? = null,
+    /**
+     * Who may read the document: a subscriber is sent the event only if this permits them.
+     * Null (the publisher could not tell) is sent to nobody.
+     */
+    val acl: DocumentAcl? = null,
 )

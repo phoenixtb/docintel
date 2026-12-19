@@ -31,10 +31,12 @@ sequenceDiagram
    clearance and user id (`DocumentAcl.requested`; [contract](../../contracts/document-acl.md)),
    then hashes tenant id + bytes; the hash is the document id. A known document that is not
    FAILED or DELETING is returned as is (dedup) before anything is stored, or refused with 409
-   `ACL_CONFLICT` if the upload asks for another ACL than it has.
+   `ACL_CONFLICT` if the upload asks for another ACL than it has or the uploader may not read
+   it. A FAILED or DELETING one is refused here, too, for an uploader its ACL shuts out
+   (`refuseStartingOver`), so a refusal stores no object.
 2. `StorageService.storeFile` ensures the tenant bucket and PUTs at the content-addressable key,
    with no database transaction open.
-3. One transaction: lock the row (`findForUpdate`), decide again, insert the document or reset a
+3. One transaction: lock the row (`findForUpdate`), decide again (both refusals of step 1), insert the document or reset a
    FAILED/DELETING one on the same row (a queued deletion is cancelled), move it to PROCESSING
    (a start from PENDING gets a new attempt id) and insert its `documents.ready` event, which
    names that attempt, into `document_outbox` (`processDocument`). If the move is refused nothing is queued.
@@ -52,7 +54,8 @@ sequenceDiagram
    accepts them only from the document's run and removes the rows other runs left. It publishes `documents.progress` on the way.
    After the last write it removes the document's points of earlier runs
    (`_remove_points_of_earlier_runs`) and publishes `ingestion.complete`.
-7. `DocumentProgressConsumer` forwards progress to SSE and restarts the document's stale window
+7. `DocumentProgressConsumer` forwards progress to SSE, with the document's ACL so that only
+   its readers are sent it (`SseEmitterRegistry`), and restarts the document's stale window
    (`touchProcessing`, at most one write per 30 s per document). `IngestionCompleteConsumer` moves
    PROCESSING to COMPLETED or FAILED, and FAILED to COMPLETED (a document failed by the
    sweeper's attempt limit can still be completed by the ingestion it was waiting for); any
@@ -121,17 +124,28 @@ stateDiagram-v2
 | `service/DocumentService.kt` | `register` (upload and re-upload), `reprocessDocument`, `mark*` returning whether the move happened, `markForDeletion`, `deleteAllDocuments` |
 | `entity/Document.kt` | `@Version`, `ingestAttempts`, `Persistable` so a new document always INSERTs |
 
+Who is told: every transition is published as a `DocumentStatusEvent` carrying the document's
+ACL, and `SseEmitterRegistry` sends it, like the snapshot on connect, only to subscribers that
+ACL admits. A connection is ended at `docintel.status-stream.max-age` (15 min) so the identity
+it filters by is renewed ([sse-contracts.md](../../api/sse-contracts.md)).
+
 Which protection applies where: a status move that needs no prior read is a guarded UPDATE; a
-read-modify-write of one document (upload, delete) takes the row lock; `@Version` catches any
+read-modify-write of one document (upload, delete, reprocess) takes the row lock, and a
+caller's right to read it is checked on the locked row; `@Version` catches any
 `save` from a stale read that slipped past both.
 
 ### Document deletion
 
-Trigger: `DELETE /internal/documents/{id}` (202), or `DELETE /internal/documents/all`.
+Trigger: `DELETE /internal/documents/{id}` (202), a clean-up job
+(`POST /internal/documents/cleanup/jobs`, a filter), or `DELETE /internal/documents/all`.
 
-1. `markForDeletion` locks the row, sets `DELETING` and inserts a `deletion_tasks` row in one
+1. `markForDeletion` locks the row, checks the caller against the row's ACL (a document the
+   caller may not read answers 404 and is left alone), sets `DELETING` and inserts a `deletion_tasks` row in one
    transaction, and drops the document's unpublished outbox event. Delete-all drops the tenant's vectors, then marks its documents page by page
-   (200 per transaction, so the tenant's rows are not all locked at once), each with a task.
+   (200 per transaction, so the tenant's rows are not all locked at once), each with a task;
+   it is the one deletion that ignores the ACL. A clean-up job (`CleanupJobService`) snapshots
+   the ids matching its filter that its caller may read (`DocumentSpecifications.fromFilters`)
+   and calls `markForDeletion` for each as that caller.
 2. `DeletionTaskWorker` runs every 30 s. It claims due tasks with `FOR UPDATE SKIP LOCKED` and
    sets a lease (`claimed_until`), commits, then works outside any transaction, one task at a
    time. Before each task it renews that task's lease to 15 min (`renewLease`); a task that was

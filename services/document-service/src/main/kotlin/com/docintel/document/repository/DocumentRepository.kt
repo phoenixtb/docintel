@@ -36,6 +36,36 @@ interface DocumentRepository : JpaRepository<Document, UUID>, JpaSpecificationEx
     fun findByIdAndTenantId(id: UUID, tenantId: String): Document?
 
     /**
+     * The tenant's documents in one of [statuses] that a reader may read: the rule of
+     * [com.docintel.document.domain.DocumentAcl.permits] as a predicate, so a page holds
+     * readable documents only and its total counts no others.
+     *
+     * [readable] are the classifications at or below the reader's clearance (never empty:
+     * a reader without clearance is not asked about). [role] and [userId] are the empty
+     * string for a caller that has none; no list can hold it (roles: the V12 constraint; users:
+     * the user-id pattern an upload is checked against).
+     */
+    @Query(
+        """
+        SELECT d FROM Document d
+        WHERE d.tenantId = :tenantId
+          AND d.status IN :statuses
+          AND d.classification IN :readable
+          AND ((coalesce(array_length(d.allowedRoles), 0) = 0 AND coalesce(array_length(d.allowedUsers), 0) = 0)
+               OR array_contains(d.allowedRoles, :role)
+               OR array_contains(d.allowedUsers, :userId))
+        """
+    )
+    fun findReadable(
+        tenantId: String,
+        statuses: Collection<ProcessingStatus>,
+        readable: Collection<String>,
+        role: String,
+        userId: String,
+        pageable: Pageable,
+    ): Page<Document>
+
+    /**
      * The document, with its row locked until the transaction ends. For read-modify-write
      * (upload over an existing row, marking for deletion): a concurrent guarded update waits,
      * then re-checks its status condition against what this transaction committed.

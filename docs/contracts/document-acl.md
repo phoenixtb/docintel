@@ -66,11 +66,11 @@ Same content again (the document id is the content hash):
 
 | Stored document | Upload names | Result |
 |---|---|---|
+| any, and the uploader may not read the stored document | anything | 409 `ACL_CONFLICT`, without the document: holding its bytes is no right to its name, status or ACL. Nothing changes |
 | PENDING, PROCESSING, COMPLETED | no ACL, or the stored one | 200, the stored document |
 | PENDING, PROCESSING, COMPLETED | another ACL | 409 `ACL_CONFLICT`; the stored ACL is kept |
 | FAILED, DELETING (started over) | none, or the stored one | 201, the ACL it had |
 | FAILED, DELETING (started over) | another ACL, uploader may read the stored document | 201 with the new ACL |
-| FAILED, DELETING (started over) | another ACL, uploader may not | 409 `ACL_CONFLICT`; nothing changes |
 
 There is no call to edit an ACL. `POST /internal/documents/from-path` and `files.available`
 carry none: a new document from them is `internal` and open, one started over keeps its ACL.
@@ -98,7 +98,14 @@ is ingested.
 | retrieval (rag-service) | the rule is part of the Qdrant query, so the candidates are the best chunks the caller may read. For a caller without clearance retrieval is skipped: no chunk is a candidate |
 | before the answer (rag-service) | the retrieved chunks' ACLs go to OPA in one request (`POST /v1/data/docintel/chunk/allowed`, input `user` {`clearance`, `role`, `user_id`} and `chunks`; result: the indexes the caller may read). No decision (OPA down, error, policy not loaded, an index not asked about) fails the query with `ACCESS_CHECK_FAILED` ([query-errors.md](query-errors.md)) |
 | response cache (rag-service) | an entry records the asker's role and clearance and the ACL of every chunk of the answer; it is served only to a caller of the same tenant, role and clearance whom the rule lets read every one of them. Entries from before these fields are never served. A question asked with conversation history is neither answered from the cache nor written to it: its answer also rests on the asker's earlier turns, which an entry does not describe. A cache hit is not put to OPA and writes no audit event |
-| document list, detail, chunks (document-service) | not yet |
+| document list (`GET /api/v1/documents`) | the rule is a predicate of the query (`DocumentRepository.findReadable`): pages and `totalElements` are over readable documents only |
+| detail with or without chunks, delete (`/api/v1/documents/{id}`); chunks and reprocess (`/internal/documents/{id}/…`, not routed by the gateway) | a document the caller may not read answers 404, as one that does not exist |
+| status stream (`GET /api/v1/documents/events`) | the snapshot on connect and every `document_status` event go only to subscribers the document's ACL admits. A connection is filtered by the identity it was opened with and is ended by the service after `docintel.status-stream.max-age` (15 min, the access-token lifetime); the client reconnects and is checked again |
+| clean-up (`POST /api/v1/documents/cleanup/preview`, `…/cleanup/jobs`) | the rule narrows the filter (`DocumentSpecifications.readableBy`): the preview counts, and a job deletes, only documents the caller who started it may read; each deletion checks the ACL again on the locked row |
+
+Not by the ACL: `GET /api/v1/documents/stats` counts every document of the tenant, and
+`DELETE /api/v1/documents/all` (permission `documents:delete_all`) removes them whatever their
+ACL.
 
 The sources of an answer carry a chunk's metadata without its three ACL fields.
 
@@ -125,6 +132,13 @@ never with the permissions in `X-User-Roles`.
   `test_a_turn_with_conversation_history_neither_reads_nor_writes_the_cache`.
 - Malformed ACLs are denied whoever asks:
   `test_a_chunk_with_an_acl_the_contract_does_not_write_is_denied_whoever_asks`.
+- document-service reads, every reader against every ACL with `DocumentAcl.permits` as the
+  oracle: `DocumentAclReadTest` "the list holds exactly the documents the rule lets the reader
+  read, and counts no others", "a document is found by id, with its chunks, only by a reader the
+  rule admits", "a document the caller may not read is not deleted or reprocessed by them",
+  "uploading the bytes of a document one may not read answers 409 without the document", "a
+  failed document is not started over by an uploader its ACL shuts out", "status events and the
+  snapshot on connect reach only readers of the document".
 - End to end, two identities of one tenant: `tests/integration/run_acl_suite.py`.
 - Rule and request checks: `DocumentAclTest` (document-service).
 - Upload, storage, event, conflict, start-over: `DocumentAclUploadTest`.

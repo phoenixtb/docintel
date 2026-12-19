@@ -114,7 +114,13 @@ class DocumentAclUploadTest : BaseIntegrationTest() {
         assertEquals(listOf("tenant_admin"), event.acl!!.allowedRoles)
         assertEquals(listOf("u-2", "u-9"), event.acl!!.allowedUsers)
 
-        mockMvc.perform(get("/internal/documents/$id").header("X-Tenant-Id", tenant))
+        mockMvc.perform(
+            get("/internal/documents/$id")
+                .header("X-Tenant-Id", tenant)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
+        )
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.acl.classification").value("confidential"))
     }

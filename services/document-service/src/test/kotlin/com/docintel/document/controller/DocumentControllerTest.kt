@@ -81,6 +81,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
             multipart("/internal/documents")
                 .file(file)
                 .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
         )
             .andExpect(status().isCreated)
             .andExpect(jsonPath("$.filename").value("test-document.txt"))
@@ -97,6 +100,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
             multipart("/internal/documents")
                 .file(file)
                 .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
                 .param("domain", "hr_policy")
         )
             .andExpect(status().isCreated)
@@ -113,6 +119,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
             multipart("/internal/documents")
                 .file(file)
                 .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
                 .param("metadata", metadata)
         )
             .andExpect(status().isCreated)
@@ -127,6 +136,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
         mockMvc.perform(
             get("/internal/documents/$docId")
                 .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
         )
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.id").value(docId.toString()))
@@ -138,6 +150,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
         mockMvc.perform(
             get("/internal/documents/${UUID.randomUUID()}")
                 .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
         )
             .andExpect(status().isNotFound)
     }
@@ -149,6 +164,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
         mockMvc.perform(
             get("/internal/documents/$docId")
                 .header("X-Tenant-Id", "different-tenant")
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
         )
             .andExpect(status().isNotFound)
     }
@@ -162,6 +180,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
         mockMvc.perform(
             get("/internal/documents")
                 .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
                 .param("size", "3")
         )
             .andExpect(status().isOk)
@@ -178,6 +199,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
         mockMvc.perform(
             get("/internal/documents")
                 .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
                 .param("status", "PENDING")
         )
             .andExpect(status().isOk)
@@ -189,6 +213,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
         mockMvc.perform(
             get("/internal/documents")
                 .header("X-Tenant-Id", "empty-tenant")
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
         )
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.content").isEmpty)
@@ -205,6 +232,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
         mockMvc.perform(
             delete("/internal/documents/$docId")
                 .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
         )
             .andExpect(status().isAccepted)
 
@@ -212,6 +242,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
         mockMvc.perform(
             get("/internal/documents/$docId")
                 .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
         )
             .andExpect(jsonPath("$.status").value("DELETING"))
         val tasks = deletionTaskRepository.findByTaskStatus(DeletionTaskStatus.PENDING, PageRequest.of(0, 100))
@@ -223,6 +256,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
         mockMvc.perform(
             delete("/internal/documents/${UUID.randomUUID()}")
                 .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
         )
             .andExpect(status().isNotFound)
     }
@@ -235,6 +271,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
         mockMvc.perform(
             delete("/internal/documents/$docId")
                 .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
         )
             .andExpect(status().isAccepted)
 
@@ -256,6 +295,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
             multipart("/internal/documents")
                 .file(file)
                 .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
                 .param("domain", "hr_policy")
         )
             .andExpect(status().isCreated)
@@ -266,6 +308,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
         mockMvc.perform(
             get("/internal/documents/$docId")
                 .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
         )
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.filename").value("hr_policy_leave.txt"))
@@ -289,6 +334,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(body))
                 .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
         )
             .andExpect(status().isCreated)
             .andExpect(jsonPath("$.document.filename").value("stream-doc.txt"))
@@ -313,6 +361,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(json)
                 .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
         ).andExpect(status().isCreated)
 
         mockMvc.perform(
@@ -320,6 +371,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(json)
                 .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
         )
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.deduplicated").value(true))
@@ -344,6 +398,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(json)
                 .header("X-Tenant-Id", "tenant-alpha")
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
         ).andExpect(status().isCreated)
 
         mockMvc.perform(
@@ -351,6 +408,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(json)
                 .header("X-Tenant-Id", "tenant-beta")
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
         )
             .andExpect(status().isConflict)
             .andExpect(jsonPath("$.error.code").value("DOCUMENT_CONFLICT"))
@@ -368,6 +428,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""{"sourceType":"huggingface","sourceConfig":{"dataset_key":"cuad"}}""")
                 .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
         )
             .andExpect(status().isCreated)
             .andExpect(jsonPath("$.id").exists())
@@ -384,6 +447,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
         mockMvc.perform(
             get("/internal/documents/data-sources")
                 .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
         )
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.length()").value(2))
@@ -396,6 +462,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
         mockMvc.perform(
             get("/internal/documents/data-sources/$dsId")
                 .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
         )
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.id").value(dsId.toString()))
@@ -409,6 +478,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
         mockMvc.perform(
             get("/internal/documents/data-sources/$dsId")
                 .header("X-Tenant-Id", "wrong-tenant")
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
         )
             .andExpect(status().isNotFound)
     }
@@ -420,6 +492,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
         mockMvc.perform(
             post("/internal/documents/data-sources/$dsId/complete")
                 .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
                 .param("document_count", "42")
         )
             .andExpect(status().isOk)
@@ -434,6 +509,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
         mockMvc.perform(
             post("/internal/documents/data-sources/$dsId/fail")
                 .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
         )
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.status").value("FAILED"))
@@ -447,6 +525,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""{"sourceType":"huggingface","sourceConfig":{"dataset_key":"techqa"}}""")
                 .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
         )
             .andExpect(status().isCreated)
             .andReturn()
@@ -463,6 +544,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
             multipart("/internal/documents")
                 .file(file)
                 .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
         )
             .andExpect(status().isCreated)
             .andReturn()
@@ -484,6 +568,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{}")
                 .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
         )
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.matchCount").value(2))
@@ -499,6 +586,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""{"statuses":["FAILED"]}""")
                 .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
         )
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.matchCount").value(0))
@@ -511,6 +601,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""{"targetTenantId":"other-tenant"}""")
                 .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
                 .header("X-User-Roles", "documents:r,documents:delete")
         )
             .andExpect(status().isForbidden)
@@ -524,6 +617,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
                     .contentType(MediaType.APPLICATION_JSON)
                     .content("""{"targetTenantId":"$target"}""")
                     .header("X-Tenant-Id", testTenantId)
+                    .header("X-User-Role", "tenant_admin")
+                    .header("X-User-Clearance", "confidential")
+                    .header("X-User-Id", "u-admin")
                     .header("X-User-Roles", "documents:delete_all")
             )
                 .andExpect(status().isBadRequest)
@@ -538,6 +634,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{}")
                 .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
         )
             .andExpect(status().isAccepted)
             .andExpect(jsonPath("$.jobId").exists())
@@ -548,7 +647,7 @@ class DocumentControllerTest : BaseIntegrationTest() {
     fun `POST cleanup jobs returns 409 when another job is active`() {
         // Register the active job directly: a real job on an empty tenant can finish before
         // the second request arrives, which made this assertion racy.
-        val active = CleanupJob(jobId = UUID.randomUUID(), tenantId = testTenantId, filters = CleanupFiltersRequest(), startedAt = java.time.Instant.now())
+        val active = CleanupJob(jobId = UUID.randomUUID(), tenantId = testTenantId, filters = CleanupFiltersRequest(), startedAt = java.time.Instant.now(), reader = com.docintel.document.domain.AclSubject("tenant_admin", com.docintel.document.domain.Classification.CONFIDENTIAL, "u-admin"))
         check(cleanupJobRegistry.tryRegister(active)) { "another cleanup job is already active" }
         try {
             mockMvc.perform(
@@ -556,6 +655,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
                     .contentType(MediaType.APPLICATION_JSON)
                     .content("{}")
                     .header("X-Tenant-Id", testTenantId)
+                    .header("X-User-Role", "tenant_admin")
+                    .header("X-User-Clearance", "confidential")
+                    .header("X-User-Id", "u-admin")
             ).andExpect(status().isConflict)
         } finally {
             active.status.set(CleanupJobStatus.CANCELLED)
@@ -569,6 +671,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{}")
                 .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
         ).andExpect(status().isAccepted).andReturn()
 
         val jobId = objectMapper.readTree(result.response.contentAsString)["jobId"].asText()
@@ -576,6 +681,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
         mockMvc.perform(
             get("/internal/documents/cleanup/jobs/$jobId")
                 .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
         )
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.jobId").value(jobId))
@@ -585,12 +693,15 @@ class DocumentControllerTest : BaseIntegrationTest() {
     fun `DELETE cleanup job cancels active job`() {
         // Register the active job directly: a real job on an empty tenant can finish before
         // the cancel request arrives, which made this assertion racy (seen on CI).
-        val active = CleanupJob(jobId = UUID.randomUUID(), tenantId = testTenantId, filters = CleanupFiltersRequest(), startedAt = java.time.Instant.now())
+        val active = CleanupJob(jobId = UUID.randomUUID(), tenantId = testTenantId, filters = CleanupFiltersRequest(), startedAt = java.time.Instant.now(), reader = com.docintel.document.domain.AclSubject("tenant_admin", com.docintel.document.domain.Classification.CONFIDENTIAL, "u-admin"))
         check(cleanupJobRegistry.tryRegister(active)) { "another cleanup job is already active" }
         try {
             mockMvc.perform(
                 delete("/internal/documents/cleanup/jobs/${active.jobId}")
                     .header("X-Tenant-Id", testTenantId)
+                    .header("X-User-Role", "tenant_admin")
+                    .header("X-User-Clearance", "confidential")
+                    .header("X-User-Id", "u-admin")
             )
                 .andExpect(status().isOk)
                 .andExpect(jsonPath("$.cancelled").value(true))
@@ -623,6 +734,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
             mockMvc.perform(
                 post("/internal/documents/${doc.id}/$path").param("attemptId", run.toString())
                     .header("X-Tenant-Id", testTenantId).contentType(MediaType.APPLICATION_JSON).content(oneChunk())
+                    .header("X-User-Role", "tenant_admin")
+                    .header("X-User-Clearance", "confidential")
+                    .header("X-User-Id", "u-admin")
             )
                 .andExpect(status().isOk)
                 .andExpect(jsonPath("$.saved").value(1))
@@ -640,6 +754,9 @@ class DocumentControllerTest : BaseIntegrationTest() {
             mockMvc.perform(
                 post("/internal/documents/${doc.id}/$path").param("attemptId", earlier.toString())
                     .header("X-Tenant-Id", testTenantId).contentType(MediaType.APPLICATION_JSON).content(oneChunk())
+                    .header("X-User-Role", "tenant_admin")
+                    .header("X-User-Clearance", "confidential")
+                    .header("X-User-Id", "u-admin")
             )
                 .andExpect(status().isConflict)
                 .andExpect(jsonPath("$.error.code").value("INGEST_RUN_SUPERSEDED"))

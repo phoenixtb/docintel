@@ -1,10 +1,14 @@
 package com.docintel.document.sse
 
+import com.docintel.document.config.StatusStreamProperties
+import com.docintel.document.domain.AclSubject
 import org.slf4j.LoggerFactory
 import org.springframework.context.event.EventListener
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
+import java.time.Clock
+import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
@@ -22,16 +26,29 @@ import java.util.concurrent.atomic.AtomicLong
  * reconnectTime (retry:) is sent with every event so the browser knows to wait 3s
  * before reconnecting if the connection drops.  No per-connection scheduled task
  * is used — the single shared @EventListener handles all tenants.
+ *
+ * A connection is filtered by the identity it was opened with, so none is served longer than
+ * [StatusStreamProperties.maxAge]: the heartbeat ends it, the client reconnects with its
+ * current token and gets a new snapshot.
  */
 @Component
-class SseEmitterRegistry {
+class SseEmitterRegistry(
+    private val clock: Clock,
+    private val properties: StatusStreamProperties,
+) {
 
     private val logger = LoggerFactory.getLogger(SseEmitterRegistry::class.java)
     private val emitters = ConcurrentHashMap<String, CopyOnWriteArrayList<SseEmitter>>()
+
+    /** Who listens on an emitter: a status event goes only to those its document's ACL permits. */
+    private val readers = ConcurrentHashMap<SseEmitter, AclSubject>()
+    private val openedAt = ConcurrentHashMap<SseEmitter, Instant>()
     private val eventSequence = AtomicLong(0)
 
-    fun register(tenantId: String): SseEmitter {
+    fun register(tenantId: String, reader: AclSubject): SseEmitter {
         val emitter = SseEmitter(Long.MAX_VALUE)
+        readers[emitter] = reader
+        openedAt[emitter] = clock.instant()
         emitters.getOrPut(tenantId) { CopyOnWriteArrayList() }.add(emitter)
 
         val cleanup = Runnable { remove(tenantId, emitter) }
@@ -83,6 +100,8 @@ class SseEmitterRegistry {
         }
         val dead = mutableListOf<SseEmitter>()
         for (emitter in list) {
+            val reader = readers[emitter]
+            if (reader == null || event.acl?.permits(reader) != true) continue
             try {
                 emitter.send(
                     SseEmitter.event()
@@ -96,6 +115,7 @@ class SseEmitterRegistry {
             }
         }
         list.removeAll(dead)
+        dead.forEach(::forget)
     }
 
     /**
@@ -103,24 +123,41 @@ class SseEmitterRegistry {
      * can go minutes between status transitions, so send a comment-only ": keepalive"
      * line (no `data:`, ignored by EventSource/fetch-stream parsers) on every
      * connection roughly every 20s. See docs/api/sse-contracts.md.
+     *
+     * The same pass ends the connections that have reached their maximum age.
      */
     @Scheduled(fixedRate = 20_000L, initialDelay = 20_000L)
     fun sendHeartbeat() {
-        for ((tenantId, list) in emitters) {
+        val oldest = clock.instant().minus(properties.maxAge)
+        for ((_, list) in emitters) {
             val dead = mutableListOf<SseEmitter>()
             for (emitter in list) {
+                if (openedAt[emitter]?.isAfter(oldest) != true) {
+                    dead += emitter
+                    runCatching { emitter.complete() }
+                    continue
+                }
                 try {
                     emitter.send(SseEmitter.event().comment("keepalive"))
                 } catch (_: Exception) {
                     dead += emitter
                 }
             }
-            if (dead.isNotEmpty()) list.removeAll(dead)
+            if (dead.isNotEmpty()) {
+                list.removeAll(dead)
+                dead.forEach(::forget)
+            }
         }
     }
 
     private fun remove(tenantId: String, emitter: SseEmitter) {
         emitters[tenantId]?.remove(emitter)
+        forget(emitter)
         logger.debug("SSE client removed for tenant={}", tenantId)
+    }
+
+    private fun forget(emitter: SseEmitter) {
+        readers.remove(emitter)
+        openedAt.remove(emitter)
     }
 }

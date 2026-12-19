@@ -1,5 +1,6 @@
 package com.docintel.document.service.cleanup
 
+import com.docintel.document.domain.AclSubject
 import com.docintel.document.dto.CleanupFiltersRequest
 import com.docintel.document.dto.CleanupJobStartResponse
 import com.docintel.document.dto.CleanupJobStatus
@@ -52,13 +53,14 @@ class CleanupJobService(
      *
      * @throws IllegalStateException if another job is already active for this tenant.
      */
-    fun startJob(tenantId: String, filters: CleanupFiltersRequest): CleanupJobStartResponse {
-        val matchCount = documentService.previewCleanup(tenantId, filters)
+    fun startJob(tenantId: String, filters: CleanupFiltersRequest, reader: AclSubject): CleanupJobStartResponse {
+        val matchCount = documentService.previewCleanup(tenantId, filters, reader)
         val job = CleanupJob(
             jobId = UUID.randomUUID(),
             tenantId = tenantId,
             filters = filters,
             startedAt = clock.instant(),
+            reader = reader,
         )
 
         if (!jobRegistry.tryRegister(job)) {
@@ -99,7 +101,7 @@ class CleanupJobService(
         sseRegistry.sendProgress(job)
 
         val ids = try {
-            documentService.snapshotMatchingIds(job.tenantId, job.filters)
+            documentService.snapshotMatchingIds(job.tenantId, job.filters, job.reader)
         } catch (e: Exception) {
             logger.error("Cleanup job {} failed during ID snapshot: {}", job.jobId, e.message, e)
             job.status.set(CleanupJobStatus.FAILED)
@@ -116,9 +118,9 @@ class CleanupJobService(
             if (job.cancelRequested.get()) break
 
             try {
-                val queued = documentService.markForDeletion(id, job.tenantId)
+                val queued = documentService.markForDeletion(id, job.tenantId, job.reader)
                 if (queued) job.succeeded.incrementAndGet()
-                // markForDeletion returns false only if the document no longer exists — not a failure.
+                // False when the document is gone, or no longer the caller's to read: not a failure.
             } catch (e: Exception) {
                 job.failed.incrementAndGet()
                 job.addError("$id: ${e.message}")

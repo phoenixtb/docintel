@@ -36,7 +36,8 @@ data class DocumentAcl(
         val clearance = reader.clearance ?: return false
         if (!classification.coveredBy(clearance)) return false
         if (!restrictsReaders) return true
-        return reader.role in allowedRoles || (reader.userId != null && reader.userId in allowedUsers)
+        return (!reader.role.isNullOrEmpty() && reader.role in allowedRoles) ||
+            (!reader.userId.isNullOrEmpty() && reader.userId in allowedUsers)
     }
 
     companion object {
@@ -112,7 +113,11 @@ data class DocumentAcl(
 }
 
 /** The part of a caller's signed identity an ACL is checked against. A service caller has none. */
-data class AclSubject(val role: String?, val clearance: Classification?, val userId: String?)
+data class AclSubject(val role: String?, val clearance: Classification?, val userId: String?) {
+    /** The classifications at or below the clearance, in wire form; none without a clearance. */
+    val readableClassifications: List<String>
+        get() = clearance?.let { top -> Classification.entries.filter { it.coveredBy(top) }.map { it.wire } }.orEmpty()
+}
 
 enum class AclRefusal { INVALID, REQUIRES_USER, ABOVE_CLEARANCE, EXCLUDES_UPLOADER }
 
