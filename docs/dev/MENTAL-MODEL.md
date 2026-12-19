@@ -120,7 +120,8 @@ Open decisions:
   row-level security, foreign keys and check constraints are absent there; constraint-name
   mappings are proven against a constructed exception, not the database.
 - **Shared Kotlin config.** `ObjectStoreProperties`/`ObjectStoreConfig` are duplicated in
-  document-service and admin-service because there is no shared Kotlin module yet.
+  document-service and admin-service; whether they move to a shared module, as identity did
+  (`lib/docintel-identity-kotlin`), is not decided.
 - **Colour contrast.** The glass theme's muted text fails WCAG AA contrast on every page; the
   e2e axe gate excludes only that rule until the palette is revisited.
 - **Shared stores and published ports cross the network groups.** Zitadel, Langfuse and the

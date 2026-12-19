@@ -9,9 +9,9 @@ family. The web UI pins through `package-lock.json`. This table lists the anchor
 
 | Item | Version | Where |
 |---|---|---|
-| Java (toolchain, runtime images) | 21 (`eclipse-temurin:21-*-alpine`) | `services/*/build.gradle.kts`, Dockerfiles |
+| Java (toolchain, runtime images) | 21 (`eclipse-temurin:21-*-alpine`) | `services/*/build.gradle.kts`, `lib/docintel-identity-kotlin/build.gradle.kts`, Dockerfiles |
 | Kotlin | 1.9.25 | `services/*/build.gradle.kts`, `lib/docintel-identity-kotlin/build.gradle.kts` |
-| Gradle wrapper | 8.11.1 | `services/*/gradle/wrapper/gradle-wrapper.properties` |
+| Gradle wrapper | 8.11.1 | `gradle/wrapper/gradle-wrapper.properties` in each service and in `lib/docintel-identity-kotlin` |
 | Python | ≥ 3.11 (images `python:3.11-slim`); ingestion-service < 3.13 | `pyproject.toml`, Dockerfiles |
 | Node (web UI build) | 22 (`node:22-alpine`) | `services/web-ui/Dockerfile` |
 | LMForge (host) | ≥ 0.3.0 with rerank `score_type: "probability"` | rag-service reranker ([contract](contracts/reranker.md)); older versions make every rerank call degraded |

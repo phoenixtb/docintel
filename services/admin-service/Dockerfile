@@ -7,7 +7,7 @@ FROM eclipse-temurin:21-jdk-alpine AS build
 # service includes lib/docintel-identity-kotlin as a Gradle build by relative path, so both
 # keep the places they have in the repository.
 WORKDIR /app
-COPY lib/docintel-identity-kotlin ./lib/docintel-identity-kotlin
+COPY lib/docintel-identity-kotlin/build.gradle.kts lib/docintel-identity-kotlin/settings.gradle.kts ./lib/docintel-identity-kotlin/
 
 WORKDIR /app/services/admin-service
 
@@ -25,6 +25,7 @@ RUN chmod +x gradlew
 RUN --mount=type=cache,target=/root/.gradle,sharing=locked \
     ./gradlew dependencies --no-daemon -Dorg.gradle.vfs.watch=false || true
 
+COPY lib/docintel-identity-kotlin/src /app/lib/docintel-identity-kotlin/src
 COPY services/admin-service/src ./src
 RUN --mount=type=cache,target=/root/.gradle,sharing=locked \
     ./gradlew bootJar --no-daemon -Dorg.gradle.vfs.watch=false

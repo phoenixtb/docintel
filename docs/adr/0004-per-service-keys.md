@@ -80,9 +80,10 @@ The calls that exist:
   (`docs/dev/mental-model/recipes.md`). It is pinned by
   `tests/scripts/test_internal_identity_wiring.py`, which fails when a container holds a key the
   call graph does not give it.
-- **Two Kotlin copies remain.** `ServiceToken.kt` and `SignedTokenChecks.kt` exist in
-  document-service and admin-service, as `InternalIdentityVerifier` already did; the vectors file
-  holds the copies and the Python implementation to one behaviour.
+- **One Kotlin copy** (amended: this ADR first recorded two, in document-service and
+  admin-service). `ServiceToken.kt`, `SignedTokenChecks.kt` and `InternalIdentityVerifier.kt` live
+  in `lib/docintel-identity-kotlin`, which both services include; the vectors file holds it and
+  the Python implementation to one behaviour.
 - **Rotation is per issuer**, with the same two-restart shape as the gateway key
   (`docs/dev/mental-model/gotchas-and-runbook.md`).
 - **An existing `.env` gains the key pairs on the next `scripts/setup.sh` run.** Its
