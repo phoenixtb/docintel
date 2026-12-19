@@ -64,6 +64,9 @@ dependencies {
 
     // Observability
     implementation("io.micrometer:micrometer-registry-prometheus")
+    // Carries the request, tenant and user ids from the Reactor context into the logging MDC
+    // (logging/LogContext.kt). Version from the Boot BOM.
+    implementation("io.micrometer:context-propagation")
     
     // Testing
     testImplementation("org.springframework.boot:spring-boot-starter-test")

@@ -80,9 +80,15 @@ springdoc:
     path: /swagger-ui.html
 
 # Logging
+# Logging. Text by default; LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs (set by docker-compose.yml)
+# switches the console to one JSON object per line with the same ids as fields
+# (docs/contracts/log-fields.md).
 logging:
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%X{requestId:--}] [%X{traceId:--}] [%X{tenantId:--}] [%X{userId:--}] %-5level %logger{36} - %msg%n"
   level:
     com.docintel: DEBUG
+    org.springframework.web: WARN
 
 # Tenant deletions are recorded and worked through in the background (TenantDeletionWorker).
 # Durations are ISO-8601. quiet-period must exceed the access-token lifetime (15 minutes):

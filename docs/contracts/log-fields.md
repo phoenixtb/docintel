@@ -1,0 +1,48 @@
+# Contract — log lines of the Kotlin services
+
+What api-gateway, document-service and admin-service write to standard output in compose, and
+which fields a query, a dashboard or an alert may rely on. The Python services do not follow it
+yet (see the open decisions in the [mental model](../dev/MENTAL-MODEL.md)).
+
+## Format
+
+One JSON object per line, [Elastic Common Schema](https://www.elastic.co/guide/en/ecs/8.11/index.html)
+8.11 field names, produced by Spring Boot's structured logging
+(`LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs`, set per service in `docker-compose.yml`). Without that
+variable (`bootRun`, tests) the same ids are printed as text:
+`timestamp [requestId] [traceId] [tenantId] [userId] LEVEL logger - message`.
+
+```json
+{"@timestamp":"2026-12-19T20:38:22.406Z","log":{"level":"INFO","logger":"com.docintel.gateway.access"},
+ "process":{"pid":1,"thread":{"name":"reactor-http-epoll-3"}},
+ "service":{"name":"api-gateway","version":"0.1.0","node":{}},
+ "message":"GET /api/v1/documents -> 200 in 41 ms",
+ "requestId":"b1e5318c-f3a0-424e-af6e-126ab2c5f711","tenantId":"acme","userId":"404111727865848073",
+ "http":{"request":{"method":"GET"},"response":{"status_code":200}},"url":{"path":"/api/v1/documents"},
+ "event":{"duration":41203917},"ecs":{"version":"8.11"}}
+```
+
+## Fields
+
+| Field | On | Meaning |
+|---|---|---|
+| `@timestamp` | every line | UTC, ISO-8601 |
+| `log.level`, `log.logger` | every line | level name; logger name |
+| `service.name` | every line | `api-gateway`, `document-service`, `admin-service` |
+| `message` | every line | for humans; may change. Queries filter on fields, not on its text |
+| `error.type`, `error.message`, `error.stack_trace` | lines logged with an exception | |
+| `requestId` | lines written while a request is handled | the gateway's `X-Request-Id` ([gateway-errors](gateway-errors.md)); the same value in the gateway, the backend it forwarded to and the error envelope |
+| `tenantId` | from the point the caller's tenant is verified | the tenant id ([tenant-id](tenant-id.md)); `-` in a backend before that point |
+| `userId` | as `tenantId` | the IdP's subject, an opaque id; absent or `-` for a service caller |
+| `traceId` | document-service, while a stream entry is handled | the W3C trace id of the entry ([events](events.md)) |
+| `http.request.method`, `url.path`, `http.response.status_code`, `event.duration` | the gateway's access line (`log.logger` = `com.docintel.gateway.access`), one per request on the API port | nested objects in the JSON (`http.request.method` is `http` → `request` → `method`); the line also has `tenantId` and `userId` when the caller was authenticated; `url.path` has no query string; `event.duration` is nanoseconds to the response's commit; no status when the connection ended before a response |
+
+## What is never in a line
+
+Access tokens, session cookies, the authorization code, e-mail addresses and names. The gateway's
+access line leaves the query string out for that reason, and no service logs request headers.
+
+## Not JSON
+
+Lines the JVM or a library prints before logging is configured (`Picked up JAVA_TOOL_OPTIONS…`,
+the commons-logging notice) are plain text. A consumer skips lines that do not start with `{`.

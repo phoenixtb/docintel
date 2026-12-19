@@ -2,6 +2,16 @@
 
 Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N) refer to its outline.
 
+- **The MDC in the gateway is per operator, not per request.**
+  - A WebFlux request moves between threads, so `MDC.put` in a filter labels whatever runs next
+    on that thread. Ids go into the Reactor context; `spring.reactor.context-propagation: auto`
+    copies the keys registered in `LogContext` into the MDC around each operator.
+  - A `contextWrite` reaches only what is subscribed inside it. `TenantFilter` writes the tenant,
+    so lines of the security chain (before it) have a request id and no tenant.
+  - A Gradle `test` run is not repeated when only an environment variable changed: checking a
+    test against a switched-off setting needs `./gradlew test --rerun`.
+- **A custom `logback-spring.xml` switches structured logging off** unless it wires Boot's
+  structured encoder itself. The services have none; format and pattern are properties.
 - **Reranker scores are probabilities, and only they meet the relevance gate.**
   - `rag_min_relevance_score` (0.70) is calibrated on LMForge's `score_type: "probability"`.
   - It applies only when the reranker actually scored the documents. Reranking off, G5-skipped
@@ -368,7 +378,7 @@ Runbook:
 | See which ingestion instance holds what | `docker compose exec redis redis-cli XPENDING documents.ready ingestion-service - + 20`: consumer is `ingestion-service-<host>`, idle stays under 20 s while the worker lives. "has run for more than … s" in the ingestion log means a hung document still occupies a slot: restart the container to free it |
 | See what document-service could not process | `docker compose exec redis redis-cli XRANGE files.available.dlq - +` (or `ingestion.complete.dlq`); `reason` says why, `originalId` names the entry in the source stream. `docker compose exec redis redis-cli XPENDING ingestion.complete document-service` shows what is still being retried |
 | Replay a dead-lettered entry | fix the cause first, then publish its payload again: `docker compose exec redis redis-cli XADD <stream> '*' payload '<payload field of the dead letter>'`, and remove the dead letter with `XDEL <stream>.dlq <its id>`. A replay is a new entry with a fresh delivery count; add `traceparent '<its traceparent>'` to keep the trace when the dead letter has one |
-| Follow one file through the pipeline | take the trace id from the document's `Queued for ingestion` line in the document-service log (second bracket) or from the entry's `traceparent` field (`XREVRANGE ingestion.complete + - COUNT 1`; the 32 hex digits); `docker compose logs document-service ingestion-service \| grep <trace id>`. A document queued again by the sweeper or a reprocess continues under a new trace: search by document id across that boundary |
+| Follow one file through the pipeline | take the trace id from the document's `Queued for ingestion` line in the document-service log (its `traceId` field) or from the entry's `traceparent` field (`XREVRANGE ingestion.complete + - COUNT 1`; the 32 hex digits); `docker compose logs document-service ingestion-service \| grep <trace id>`. A document queued again by the sweeper or a reprocess continues under a new trace: search by document id across that boundary |
 | See the ingestion backlog | `docker compose exec redis redis-cli XLEN documents.ready`: entries waiting plus in flight. `XPENDING documents.ready ingestion-service` gives the in-flight part |
 | `RedisMemoryHigh` fires | `docker compose exec redis redis-cli --bigkeys` and `XLEN` of each stream and `.dlq`. A stream at its bound is expected; `documents.ready` near 50 000 means ingestion is down or far behind (`docker compose logs ingestion-service`); a dead-letter stream filling means a producer bug. Raise `--maxmemory` in `docker-compose.yml` only once the cause is known |
 | Remove `documents.ready` history written before entries were deleted on acknowledge | only when nothing waits and nothing is in flight: `XINFO GROUPS documents.ready` shows `lag` 0 and `pending` 0 for `ingestion-service`, and no document is PENDING or PROCESSING. Then `docker compose exec redis redis-cli XTRIM documents.ready MAXLEN 0`. With work in flight or waiting, leave it: the 50 000 cap removes the old entries first |

@@ -2,6 +2,11 @@ spring:
   application:
     name: api-gateway
 
+  # Reactor copies the ids a filter wrote to the reactive context into the logging MDC around
+  # every operator (logging/LogContext.kt). Without it gateway log lines carry no request id.
+  reactor:
+    context-propagation: auto
+
   # The Redis shared with the backends: rate limits and quotas. Both let a request through
   # when Redis gives no answer, so these bounds are what a Redis outage adds to every request.
   # Lettuce's own default is 60 s a command, during which a request would hang.
@@ -484,9 +489,12 @@ resilience4j:
           - java.util.concurrent.TimeoutException
           - org.springframework.web.reactive.function.client.WebClientRequestException
 
-# Logging
+# Logging. Text by default; LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs (set by docker-compose.yml)
+# switches the console to one JSON object per line with the same ids as fields
+# (docs/contracts/log-fields.md).
 logging:
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%X{requestId:--}] [%X{traceId:--}] [%X{tenantId:--}] [%X{userId:--}] %-5level %logger{36} - %msg%n"
   level:
-    com.docintel: DEBUG
-    org.springframework.cloud.gateway: DEBUG
+    com.docintel: ${LOG_LEVEL:INFO}
     reactor.netty: INFO

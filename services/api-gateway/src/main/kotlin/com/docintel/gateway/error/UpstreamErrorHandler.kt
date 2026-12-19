@@ -1,5 +1,6 @@
 package com.docintel.gateway.error
 
+import com.docintel.gateway.logging.LogContext
 import org.slf4j.LoggerFactory
 import org.springframework.cloud.gateway.route.Route
 import org.springframework.cloud.gateway.support.ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR
@@ -37,7 +38,10 @@ class UpstreamErrorHandler : WebExceptionHandler {
         }
 
         val routeId = exchange.getAttribute<Route>(GATEWAY_ROUTE_ATTR)?.id
-        log.warn("Upstream failure on route {}: {} ({})", routeId, failure, original.toString())
+        // Outside the filter chain, so the Reactor context that carries the id is not in reach.
+        LogContext.withRequestId(exchange) {
+            log.warn("Upstream failure on route {}: {} ({})", routeId, failure, original.toString())
+        }
         return writeErrorEnvelope(exchange, status, code, message)
     }
 }

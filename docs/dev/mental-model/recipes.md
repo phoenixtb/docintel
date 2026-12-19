@@ -254,6 +254,16 @@ never from a header or the body: `UserContextDep` (tenant, coarse role, permissi
 
 Examples: `tests/chat.spec.ts`, `tests/auth.spec.ts`.
 
+**Add a field to log lines:**
+- An id that belongs to the request: in a backend `MDC.put` it where it becomes known and remove
+  it in the same filter's `finally` (`RequestContextFilter`); in the gateway add the key to
+  `LogContext.KEYS` and write it with `contextWrite` in the filter that learns it (`TenantFilter`).
+  `MDC.put` in a gateway filter is wrong: the next operator may run on another thread.
+- A value of one line only: `log.atInfo().addKeyValue("name", value).log(...)`, as
+  `AccessLogFilter` does. Use the ECS name when one exists.
+- Add the field to `docs/contracts/log-fields.md`; a test that reads the MDC or key-value pairs
+  of the line (`LogContextTest`, `AccessLogFilterTest`).
+
 **Add an admin-schema migration:**
 1. Add `services/admin-service/src/main/resources/db/migration/V<next>__<name>.sql` with
    schema-qualified names (`admin.<table>`). Never edit init.sql's admin tables or add a file to
