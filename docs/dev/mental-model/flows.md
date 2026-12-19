@@ -150,10 +150,66 @@ Trigger: `DELETE /internal/documents/{id}` (202), or `DELETE /internal/documents
 | two replicas poll at once | each claims different tasks; neither waits |
 | the same content is uploaded during deletion | deletion cancelled, document re-ingested under the same id |
 
-### Tenant bucket lifecycle
+### Tenant deletion
 
-- Tenant creation calls `ProvisioningService.createTenantBucket`.
-  - It is best-effort: document-service creates the bucket lazily anyway.
-- Tenant deletion calls `deleteTenantBucket` after queueing document deletion.
-  - S3 refuses to delete a non-empty bucket. That is logged as `BucketNotEmpty`, and the bucket
-    stays for an operator (see §8).
+Trigger: `DELETE /internal/tenants/{id}` (platform admin) → 202. Why a task and not a
+request: [ADR-0009](../../adr/0009-tenant-deletion-task.md).
+
+```mermaid
+sequenceDiagram
+    participant A as admin-service
+    participant W as TenantDeletionWorker
+    participant Z as Zitadel
+    participant D as document-service
+    participant O as rag, analytics, Qdrant, object store
+    A->>A: tenant DELETING + task (one transaction)
+    W->>Z: deactivate organisation
+    Note over W: quiet period, 16 min: issued tokens expire
+    loop every 15 s until 0
+        W->>D: DELETE /internal/tenant-data
+        D-->>W: documents_remaining
+    end
+    W->>O: conversations, analytics rows, cache entries, collection, bucket
+    W->>A: users, tenant row, id retired, task DONE (one transaction)
+```
+
+1. `TenantManagementService.requestDeletion` refuses `default` and an unknown tenant, locks
+   the tenant row, sets `status = DELETING` and writes the task (`step =
+   DEACTIVATE_ORGANISATION`).
+2. `TenantDeletionWorker.runDue` (every 15 s) claims the task that has been due longest with a
+   10-minute lease, runs its step through `TenantDeletionSteps` with no transaction open, and
+   records what `TenantDeletionPolicy` decides, in a statement that names the lease.
+3. After the deactivation the next step is due 16 minutes later.
+4. `PURGE_DOCUMENTS` asks document-service until it reports no document row; the per-document
+   work there is the document deletion flow above.
+5. `REMOVE_TENANT` is one transaction: users, tenant row, `tenant_zitadel_orgs.deleted_at`,
+   task `DONE`.
+
+| File | Role |
+|---|---|
+| `admin-service/.../domain/TenantDeletion.kt` | steps and their order; `TenantDeletionPolicy`: what follows an outcome (advance, poll, back off, block) |
+| `.../repository/TenantDeletionTaskRepository.kt` | the task row; claim with lease; lease-guarded writes |
+| `.../service/TenantDeletionSteps.kt` | one remote call per step; failure thrown, refusal returned |
+| `.../scheduler/TenantDeletionWorker.kt` | claim → run → record; the last step's transaction; `TenantDeletionSchedule` |
+| `.../config/TenantDeletionProperties.kt` | `docintel.tenant-deletion.*`: poll interval, quiet period, lease, backoff |
+| `document-service/.../controller/TenantDataController.kt` | `DELETE /internal/tenant-data`, admin-service only |
+| `analytics-service-py/src/tenant_data.py` | removal of the tenant's ClickHouse rows |
+
+| When | Then |
+|---|---|
+| a step fails (dependency down, 5xx, timeout) | same step again after 30 s, doubling to 15 min, for as long as it fails; ERROR log per failure; `GET …/deletion` shows `attempts` and `detail` |
+| document-service still has documents | not a failure: asked again in 15 s; `detail` says how many remain |
+| the organisation owns the DocIntel project or holds no grant of it | task `BLOCKED`, nothing removed; asking for the deletion again makes it due |
+| a row still refers to the tenant at the last step (written by a job with a service token after the removal) | the transaction fails, the tenant row stays, and after 15 min the task goes back to `PURGE_DOCUMENTS` and removes again |
+| analytics-service has queued the removal and not finished (503 `TENANT_REMOVAL_PENDING`) | not a failure: asked again in 15 s |
+| a step has been "not complete yet" for over an hour | WARN log per poll; `detail` says what remains |
+| the worker dies mid-step | the lease runs out after 10 min and the step is run again |
+| a worker overruns its lease | another worker runs the step; the late result is not recorded |
+| the deletion is requested twice | one task; the second request returns it unchanged |
+
+Demo: `DELETE /api/v1/tenants/{id}` as a platform admin, then
+`GET /api/v1/admin/tenants/{id}/deletion`; with `TENANT_DELETION_QUIET_PERIOD=PT10S` on
+admin-service the whole run takes under a minute.
+
+Tenant creation calls `ProvisioningService.createTenantBucket`, best-effort: document-service
+creates the bucket on the first upload anyway.

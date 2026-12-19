@@ -30,7 +30,9 @@ data class TenantSummary(
     val queryCount: Long,
     val quotaDocuments: Int = 1000,
     val quotaQueriesPerDay: Int = 10000,
-    val settings: Map<String, Any?> = emptyMap()
+    val settings: Map<String, Any?> = emptyMap(),
+    /** ACTIVE, or DELETING from the request for its deletion until the tenant row is gone. */
+    val status: String = "ACTIVE",
 )
 
 data class TenantUsage(
@@ -93,9 +95,20 @@ data class UpdateTenantRequest(
     val quotaQueriesPerDay: Int?
 )
 
-data class DeleteTenantResponse(
-    val success: Boolean,
-    val tenantId: String
+/**
+ * How far a tenant's deletion has got. [status] is PENDING (being worked on), BLOCKED (a step
+ * was refused; ask for the deletion again once the cause is removed) or DONE. [step] is the
+ * step to run next; [detail] says why it did not complete the last time it ran.
+ */
+data class TenantDeletion(
+    val tenantId: String,
+    val status: String,
+    val step: String,
+    val attempts: Int,
+    val detail: String?,
+    val nextAttemptAt: java.time.Instant,
+    val requestedAt: java.time.Instant,
+    val completedAt: java.time.Instant?,
 )
 
 // ---- User Management DTOs ----

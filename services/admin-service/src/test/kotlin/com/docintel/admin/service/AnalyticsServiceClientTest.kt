@@ -6,8 +6,10 @@ import com.docintel.admin.support.TestServices
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.springframework.web.client.HttpServerErrorException
 import java.net.InetSocketAddress
 import java.time.Clock
 import java.util.concurrent.CopyOnWriteArrayList
@@ -60,6 +62,14 @@ class AnalyticsServiceClientTest {
         body = """{"error": {"code": "ANALYTICS_STORE_UNAVAILABLE", "message": "x"}}"""
 
         assertEquals(TenantQueryStats(), client.getTenantStats("tenant-a"))
+    }
+
+    @Test
+    fun `a removal analytics-service did not confirm is thrown, so the deletion step is retried`() {
+        status = 503
+        body = """{"error": {"code": "TENANT_REMOVAL_PENDING", "message": "x"}}"""
+
+        assertThrows(HttpServerErrorException.ServiceUnavailable::class.java) { client.deleteTenantData("tenant-a") }
     }
 
     @Test

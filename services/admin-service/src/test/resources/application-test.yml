@@ -45,3 +45,8 @@ qdrant:
 logging:
   level:
     com.docintel: DEBUG
+
+# Tests run the deletion worker by hand; the schedule would race their assertions.
+docintel:
+  tenant-deletion:
+    enabled: false

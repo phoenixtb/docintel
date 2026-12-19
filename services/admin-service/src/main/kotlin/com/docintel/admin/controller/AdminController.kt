@@ -128,15 +128,23 @@ class AdminController(
     }
 
     /**
-     * Delete a tenant and all associated data.
+     * Ask for a tenant's deletion. 202: the deletion is recorded and worked through in the
+     * background; `GET /tenants/{tenantId}/deletion` shows how far it has got.
      */
     @PlatformOnly
     @DeleteMapping("/tenants/{tenantId}")
-    fun deleteTenant(@PathVariable tenantId: String): ResponseEntity<DeleteTenantResponse> {
-        val result = tenantManagementService.deleteTenant(tenantId)
-        return if (result.success) ResponseEntity.ok(result)
-        else ResponseEntity.notFound().build()
-    }
+    fun deleteTenant(@PathVariable tenantId: String): ResponseEntity<TenantDeletion> =
+        ResponseEntity.accepted().body(tenantManagementService.requestDeletion(tenantId))
+
+    /**
+     * The state of a tenant's deletion; still answers after the tenant is gone. 404 when no
+     * deletion of this tenant was ever requested.
+     */
+    @PlatformOnly
+    @GetMapping("/tenants/{tenantId}/deletion")
+    fun getTenantDeletion(@PathVariable tenantId: String): ResponseEntity<TenantDeletion> =
+        tenantManagementService.deletionOf(tenantId)?.let { ResponseEntity.ok(it) }
+            ?: ResponseEntity.notFound().build()
 
     /**
      * List users for a tenant (sourced from Zitadel).

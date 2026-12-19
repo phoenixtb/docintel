@@ -223,8 +223,11 @@ records which request the token was issued for and is not compared with the head
   ingestion-service it cannot name another tenant in a path. It is not refused on tenant routes for its own tenant,
   whatever the operation: backends leave the question of which role may perform an operation to
   OPA at the gateway, which a service call does not pass (see Limitations). Some routes are written
-  for one service: rag-service `DELETE /internal/conversations/tenant` and analytics-service-py
-  `GET /internal/analytics/tenant/stats` and `DELETE /internal/analytics/tenant` accept only a
+  for one service: rag-service `DELETE /internal/conversations/tenant`, analytics-service-py
+  `GET /internal/analytics/tenant/stats` and `DELETE /internal/analytics/tenant`, and
+  document-service `DELETE /internal/tenant-data` (queues every document of the tenant for
+  deletion, answers `{"tenant_id", "documents_remaining"}`, and at 0 has removed the tenant's
+  data sources) accept only a
   SERVICE caller whose issuer is `admin-service` (403 `SERVICE_CALLER_REQUIRED`); they act on
   the tenant the token was signed for and take none from the path. rag-service's
   path-tenant and platform checks let a SERVICE caller through because the calling backend has

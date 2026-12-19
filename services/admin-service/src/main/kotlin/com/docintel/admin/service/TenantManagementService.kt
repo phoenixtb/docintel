@@ -10,6 +10,8 @@ import com.docintel.admin.error.RoleAssignmentForbiddenException
 import com.docintel.admin.error.TenantAlreadyExistsException
 import com.docintel.admin.error.TenantIdRetiredException
 import com.docintel.admin.error.TenantNotFoundException
+import com.docintel.admin.repository.TenantDeletionTask
+import com.docintel.admin.repository.TenantDeletionTaskRepository
 import com.docintel.admin.repository.TenantOrganisationRepository
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
@@ -20,18 +22,19 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionTemplate
+import java.sql.Timestamp
+import java.time.Clock
+import java.time.temporal.ChronoUnit
 
 @Service
 class TenantManagementService(
     private val jdbcTemplate: JdbcTemplate,
     private val zitadelService: ZitadelService,
-    private val cacheService: CacheService,
     private val provisioningService: ProvisioningService,
-    private val documentServiceClient: DocumentServiceClient,
-    private val ragServiceClient: RagServiceClient,
-    private val analyticsServiceClient: AnalyticsServiceClient,
     private val modelProfileService: ModelProfileService,
     private val tenantOrganisations: TenantOrganisationRepository,
+    private val deletionTasks: TenantDeletionTaskRepository,
+    private val clock: Clock,
     transactionManager: PlatformTransactionManager,
     @Value("\${docintel.default-llm-model:qwen3.5:4b}") private val defaultLlmModel: String,
 ) {
@@ -109,45 +112,38 @@ class TenantManagementService(
     }
 
     /**
-     * Refuses the platform's fallback tenant (409) and an unknown tenant (404) before any remote
-     * call. Then deactivates the tenant's Zitadel organisation first, so a Zitadel failure
-     * (502) or a refusal to deactivate a non-tenant organisation (409) leaves the tenant intact.
-     * Deactivation stops new sign-ins; access tokens already issued stay valid until they
-     * expire (at most 15 minutes), because the gateway validates them locally.
-     * Deactivation is skipped when the organisation is absent or already inactive, so a retry
-     * after a later step failed starts over cleanly. The tenant row is deleted and the id
-     * retired in one transaction: those still-valid tokens can write rows under the id, so it is
-     * never given to another tenant (see TenantOrganisationRepository.retire).
+     * Records that the tenant is to be deleted and returns at once; [TenantDeletionWorker]
+     * does the work, step by step (docs/adr/0009-tenant-deletion-task.md). Refuses the
+     * platform's fallback tenant (409) and an unknown tenant (404). In one transaction the
+     * tenant becomes DELETING and its task is written, so there is no deletion nobody works
+     * on and no task without its tenant. Asking again changes nothing, except that a task
+     * blocked by a refusal is made due again.
      */
-    fun deleteTenant(tenantId: String): DeleteTenantResponse {
+    fun requestDeletion(tenantId: String): TenantDeletion {
         if (tenantId == PLATFORM_DEFAULT_TENANT) throw ProtectedTenantException(tenantId)
-        if (!tenantExists(tenantId)) throw TenantNotFoundException(tenantId)
-        zitadelService.deactivateTenantOrganisation(tenantId)
-
-        // Step 1: Delete cross-schema data via service APIs (each service owns its schema)
-        // document-service owns documents + chunks (cascade handles chunks)
-        documentServiceClient.deleteAllDocuments(tenantId)
-        // rag-service owns conversations + messages
-        ragServiceClient.deleteAllConversations(tenantId)
-        // analytics-service owns ClickHouse data
-        analyticsServiceClient.deleteTenantData(tenantId)
-
-        // Step 2: Delete admin-schema data that admin-service owns and retire the id
-        val affected = transactionTemplate.execute {
-            jdbcTemplate.update("DELETE FROM users WHERE tenant_id = ?", tenantId)
-            jdbcTemplate.update("DELETE FROM tenants WHERE id = ?", tenantId).also {
-                tenantOrganisations.retire(tenantId)
-            }
-        } ?: 0
-
-        // Step 3: Deprovision Qdrant + object-store resources
-        cacheService.clearTenantCache(tenantId)
-        provisioningService.deleteQdrantCollection(tenantId)
-        provisioningService.deleteTenantBucket(tenantId)
-
-        log.info("Deleted tenant $tenantId")
-        return DeleteTenantResponse(success = affected > 0, tenantId = tenantId)
+        val now = clock.instant().truncatedTo(ChronoUnit.MILLIS)
+        val task = transactionTemplate.execute {
+            // The row lock makes two requests for the same tenant take turns.
+            jdbcTemplate.query("SELECT id FROM tenants WHERE id = ? FOR UPDATE", { rs, _ -> rs.getString(1) }, tenantId)
+                .firstOrNull() ?: throw TenantNotFoundException(tenantId)
+            jdbcTemplate.update(
+                "UPDATE tenants SET status = 'DELETING', updated_at = ? WHERE id = ? AND status <> 'DELETING'",
+                Timestamp.from(now), tenantId,
+            )
+            deletionTasks.request(tenantId, now)
+            deletionTasks.find(tenantId)!!
+        }!!
+        log.info("Deletion of tenant {} requested; next step {}", tenantId, task.step)
+        return task.toDto()
     }
+
+    /** How far the deletion of [tenantId] has got; null when none was ever requested. */
+    fun deletionOf(tenantId: String): TenantDeletion? = deletionTasks.find(tenantId)?.toDto()
+
+    private fun TenantDeletionTask.toDto() = TenantDeletion(
+        tenantId = tenantId, status = status.name, step = step.name, attempts = attempts,
+        detail = detail, nextAttemptAt = nextAttemptAt, requestedAt = requestedAt, completedAt = completedAt,
+    )
 
     fun getTenantUsers(tenantId: String): List<TenantUser> {
         return zitadelService.getUsersByTenant(tenantId)

@@ -208,7 +208,11 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   minutes (fail closed); signing in again after Zitadel recovers gives a correct token.
 - **Deleting a tenant does not end its sessions at once.** The org is deactivated first, which
   stops new sign-ins, but the gateway validates JWTs locally, so tokens already issued work for
-  up to 15 minutes while the tenant's data is being deleted.
+  up to 15 minutes. The deletion removes nothing for 16 minutes for that reason; a deletion
+  that sits at `PURGE_DOCUMENTS` with no `detail` right after the request is waiting, not stuck.
+- **A test clock replaces the application's clock for token checks too.** admin-service tests
+  that import `MutableClockConfig` verify identity tokens against it; `MutableClock` starts at
+  the real time and tests `reset()` it before a request sent after `advance`.
 - **A bats negative assertion mid-test (`! grep …`) never fails the test**: bash exempts `!` from
   errexit. `tests/scripts/test_zitadel_env_files.bats` uses a `refute_match` helper instead.
 - **A custom `ReactiveJwtDecoder` drops Boot's issuer and audience checks.**
@@ -336,5 +340,6 @@ Runbook:
 | Browse objects | WebUI `http://localhost:19001`, S3 API `http://localhost:19000` (keys from `.env`) |
 | See the admin schema version | `docker exec docintel-postgres-1 psql -U docintel docintel -c "SELECT version, type, success FROM admin.flyway_schema_history ORDER BY installed_rank"`; a volume migrated by this rule shows `6 BASELINE`, then `7 SQL`, `8 SQL` |
 | admin-service stops with "Schema admin has neither Flyway history nor a tenants table" | the database was not initialised from `config/postgres`; point it at one that was, or start from an empty volume so `00-roles.sh` and `init.sql` run |
+| See why a tenant's deletion does not finish | `GET /api/v1/admin/tenants/<id>/deletion` as a platform admin: `step` is what runs next, `attempts` its failures, `detail` the last reason, `nextAttemptAt` when it is tried again. Or `docker exec docintel-postgres-1 psql -U docintel docintel -c "SELECT tenant_id, status, step, attempts, next_attempt_at, detail FROM admin.tenant_deletion_tasks"`. `PURGE_DOCUMENTS` with documents remaining: look at document-service's `deletion_tasks` for `DEAD` rows. `BLOCKED`: remove the cause (the Zitadel organisation of the tenant's name is not a tenant organisation), then send the `DELETE` again |
 | Reuse a deleted tenant's id (deliberate; the id is retired) | as the DB owner, delete every row of the id in `documents.*`, `conversations.*` and `admin.users`/`user_preferences`/`model_profiles`; delete its analytics data (analytics-service `DELETE /internal/analytics/tenant`, which acts on the tenant of a service token only admin-service can sign; without one, `ALTER TABLE docintel_analytics.query_events DELETE WHERE tenant_id = '<id>'` and the same for `feedback_events`, in ClickHouse), the Qdrant collection `documents_<id>` and the bucket `docintel-<id>`; remove the deactivated org in Zitadel; then `docker exec docintel-postgres-1 psql -U docintel docintel -c "DELETE FROM admin.tenant_zitadel_orgs WHERE tenant_id = '<id>' AND deleted_at IS NOT NULL"`. Wait at least the access-token lifetime (15 min) after the deletion before starting, so no token of the old tenant can still write |
 | An old volume lacks a column or policy init.sql has | apply the `config/postgres/migrations/*.sql` files it lacks by hand, in file-name order. Their DDL is guarded, but the `UPDATE`s of the 2026-04 files rewrite the `*` profiles' sampling values, so a file already applied is not run again. A baseline at V6 does not check the schema |

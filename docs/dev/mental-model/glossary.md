@@ -39,6 +39,8 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 | Audience | the backend an identity or service token is for (`aud`); set per gateway route in `metadata.audience`, accepted only by that backend |
 | Coarse role | `platform_admin`, `tenant_admin` or `tenant_user`; the access token's `role` claim, signed into the identity token, used by RLS and analytics scoping |
 | Permission | fine-grained right such as `admin.tenants.settings:rw` that a coarse role expands to (`GROUP_ROLES`); the identity token's `roles` claim and OPA's `input.user.roles` |
+| Tenant deletion task | the row in `admin.tenant_deletion_tasks` that records how far a tenant's deletion has got: the next step, its failures, when it is tried again (ADR-0009) |
+| Quiet period | the 16 minutes between the deactivation of a tenant's organisation and the first removal of its data: the lifetime of an access token plus a margin |
 | Tenant scope | the rule that a request may name only the caller's own tenant unless the caller is a platform admin |
 | Project grant | Zitadel's share of the DocIntel project with a tenant's organisation; it limits which role keys users of that organisation can be granted |
 | Instance member | a Zitadel user holding an `IAM_*` role on the whole instance, so its permissions apply in every organisation, including ones created later; both DocIntel machine accounts are instance members |

@@ -9,6 +9,13 @@ import com.docintel.admin.service.ModelProfileService
 import com.docintel.admin.service.ProvisioningService
 import com.docintel.admin.service.RagServiceClient
 import com.docintel.admin.service.ZitadelService.Companion.GRANT_ACTIVE
+import com.docintel.admin.config.Jitter
+import com.docintel.admin.repository.TenantDeletionTask
+import com.docintel.admin.repository.TenantDeletionTaskRepository
+import com.docintel.admin.scheduler.TenantDeletionWorker
+import com.docintel.admin.support.MutableClock
+import com.docintel.admin.support.MutableClockConfig
+import com.docintel.admin.support.TestIdentity
 import com.docintel.admin.support.asGatewayUser
 import com.github.tomakehurst.wiremock.WireMockServer
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder
@@ -30,6 +37,7 @@ import io.mockk.every
 import io.mockk.just
 import io.mockk.runs
 import io.mockk.verify
+import io.mockk.verifyOrder
 import org.hamcrest.Matchers.containsString
 import org.hamcrest.Matchers.not
 import org.junit.jupiter.api.AfterAll
@@ -37,6 +45,9 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
+import org.springframework.context.annotation.Import
+import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpStatus
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
@@ -46,12 +57,19 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import org.springframework.web.client.HttpServerErrorException
+import java.time.Duration
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private const val PROJECT = "project-1"
+// The defaults of TenantDeletionProperties.
+private val QUIET_PERIOD: Duration = Duration.ofMinutes(16)
+private val POLL_INTERVAL: Duration = Duration.ofSeconds(15)
+private val LEASE: Duration = Duration.ofMinutes(10)
+private val MAX_BACKOFF: Duration = Duration.ofMinutes(15)
 private const val GAMMA_ORG = "org-gamma"
 private const val PLATFORM_ORG = "org-platform"
 private const val FOREIGN_ORG = "org-someone-else"
@@ -69,10 +87,14 @@ private const val INACTIVE = "ORGANIZATION_STATE_INACTIVE"
  * is never adopted or granted the project; a non-tenant organisation is never deactivated.
  */
 @AutoConfigureMockMvc
+@Import(MutableClockConfig::class)
 class TenantLifecycleZitadelTest : BaseIntegrationTest() {
 
     @Autowired private lateinit var mockMvc: MockMvc
     @Autowired private lateinit var jdbcTemplate: JdbcTemplate
+    @Autowired private lateinit var worker: TenantDeletionWorker
+    @Autowired private lateinit var deletionTasks: TenantDeletionTaskRepository
+    @Autowired private lateinit var clock: MutableClock
 
     @MockkBean private lateinit var provisioningService: ProvisioningService
     @MockkBean private lateinit var modelProfileService: ModelProfileService
@@ -80,6 +102,8 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
     @MockkBean private lateinit var documentServiceClient: DocumentServiceClient
     @MockkBean private lateinit var ragServiceClient: RagServiceClient
     @MockkBean private lateinit var analyticsServiceClient: AnalyticsServiceClient
+    // No jitter: the tests assert the exact time of the next attempt.
+    @MockkBean private lateinit var jitter: Jitter
 
     companion object {
         private val zitadel = WireMockServer(WireMockConfiguration.options().dynamicPort()).apply { start() }
@@ -105,13 +129,17 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
         jdbcTemplate.execute("DELETE FROM admin.user_preferences")
         jdbcTemplate.execute("DELETE FROM admin.tenants")
         jdbcTemplate.execute("DELETE FROM admin.tenant_zitadel_orgs")
+        jdbcTemplate.execute("DELETE FROM admin.tenant_deletion_tasks")
+        clock.reset()
 
+        every { jitter.next() } returns 0.0
         every { provisioningService.createTenantBucket(any()) } just runs
         every { provisioningService.deleteQdrantCollection(any()) } just runs
-        every { provisioningService.deleteTenantBucket(any()) } just runs
+        every { provisioningService.purgeTenantBucket(any()) } returns 0
         every { modelProfileService.seedTenantProfiles(any()) } returns emptyList()
         every { cacheService.clearTenantCache(any()) } answers { ClearCacheResponse(true, 0, firstArg()) }
-        every { documentServiceClient.deleteAllDocuments(any()) } just runs
+        every { cacheService.removeTenantEntries(any()) } just runs
+        every { documentServiceClient.purgeTenant(any()) } returns 0L
         every { ragServiceClient.deleteAllConversations(any()) } just runs
         every { analyticsServiceClient.deleteTenantData(any()) } just runs
     }
@@ -297,32 +325,306 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
     }
 
     // ---- Tenant deletion ---------------------------------------------------------------------
+    //
+    // The request records the deletion (202); the worker, run by hand here, does the steps.
 
     @Test
-    fun `deleting a tenant deactivates its organisation, deletes its data and retires the tenant id`() {
+    fun `asking for a tenant's deletion records it, marks the tenant DELETING and calls nothing`() {
+        insertGamma()
+
+        deleteGamma()
+            .andExpect(status().isAccepted)
+            .andExpect(jsonPath("$.tenantId").value("gamma"))
+            .andExpect(jsonPath("$.status").value("PENDING"))
+            .andExpect(jsonPath("$.step").value("DEACTIVATE_ORGANISATION"))
+
+        assertEquals("DELETING", tenantStatus("gamma"))
+        zitadel.verify(0, anyRequestedFor(anyUrl()))
+        verify(exactly = 0) { documentServiceClient.purgeTenant(any()) }
+    }
+
+    @Test
+    fun `a deletion deactivates the organisation, waits out the tokens, removes the data and retires the id`() {
         insertGamma()
         reserveGammaOrg()
         stubTenantOrgForDeletion()
         stubDeactivate(okJson("""{"changeDate": "2026-12-16T00:00:00Z"}"""))
+        deleteGamma().andExpect(status().isAccepted)
 
-        deleteGamma()
-            .andExpect(status().isOk)
-            .andExpect(jsonPath("$.success").value(true))
+        assertEquals(1, worker.runDue())
 
         zitadel.verify(postRequestedFor(urlPathEqualTo("/v2/organizations/$GAMMA_ORG/deactivate")))
-        verify(exactly = 1) { documentServiceClient.deleteAllDocuments("gamma") }
+        assertEquals("PURGE_DOCUMENTS", deletion("gamma").step.name)
+        // Tokens issued before the deactivation still work: nothing is removed yet.
+        clock.advance(QUIET_PERIOD.minusSeconds(1))
+        assertEquals(0, worker.runDue())
+        verify(exactly = 0) { documentServiceClient.purgeTenant(any()) }
+        assertEquals(1, tenantRows("gamma"))
+
+        clock.advance(Duration.ofSeconds(1))
+        assertEquals(7, worker.runDue())
+
+        verifyOrder {
+            documentServiceClient.purgeTenant("gamma")
+            ragServiceClient.deleteAllConversations("gamma")
+            analyticsServiceClient.deleteTenantData("gamma")
+            cacheService.removeTenantEntries("gamma")
+            provisioningService.deleteQdrantCollection("gamma")
+            provisioningService.purgeTenantBucket("gamma")
+        }
         assertEquals(0, tenantRows("gamma"))
         assertEquals(GAMMA_ORG, reservedOrgId("gamma"))
         assertTrue(retired("gamma"))
+        clock.reset()
+        mockMvc.perform(asPlatformAdmin(MockMvcRequestBuilders.get("/internal/tenants/gamma/deletion")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.status").value("DONE"))
+            .andExpect(jsonPath("$.completedAt").isNotEmpty)
+    }
+
+    @Test
+    fun `the tenant row stays until document-service reports no document left`() {
+        insertGamma()
+        stubOrgSearch("[]")
+        every { documentServiceClient.purgeTenant("gamma") } returnsMany listOf(3L, 1L, 0L)
+        deleteGamma()
+        worker.runDue()
+        clock.advance(QUIET_PERIOD)
+
+        assertEquals(1, worker.runDue())
+        assertEquals("3 document(s) still being removed by document-service", deletion("gamma").detail)
+        assertEquals(0, deletion("gamma").attempts)
+        clock.advance(POLL_INTERVAL)
+        assertEquals(1, worker.runDue())
+        verify(exactly = 0) { ragServiceClient.deleteAllConversations(any()) }
+        assertEquals(1, tenantRows("gamma"))
+
+        clock.advance(POLL_INTERVAL)
+        worker.runDue()
+
+        verify(exactly = 3) { documentServiceClient.purgeTenant("gamma") }
+        assertEquals(0, tenantRows("gamma"))
+    }
+
+    @Test
+    fun `a failing step is retried with a growing wait and the later steps do not run before it`() {
+        insertGamma()
+        stubOrgSearch("[]")
+        var calls = 0
+        every { analyticsServiceClient.deleteTenantData("gamma") } answers {
+            if (++calls <= 2) throw IllegalStateException("503 from analytics")
+        }
+        deleteGamma()
+        worker.runDue()
+        clock.advance(QUIET_PERIOD)
+
+        worker.runDue()
+
+        var task = deletion("gamma")
+        assertEquals("PURGE_ANALYTICS", task.step.name)
+        assertEquals(1, task.attempts)
+        assertEquals("IllegalStateException: 503 from analytics", task.detail)
+        assertEquals(clock.instant().plusSeconds(30), task.nextAttemptAt)
+        verify(exactly = 0) { cacheService.removeTenantEntries(any()) }
+        clock.advance(Duration.ofSeconds(29))
+        assertEquals(0, worker.runDue())
+
+        clock.advance(Duration.ofSeconds(1))
+        worker.runDue()
+        task = deletion("gamma")
+        assertEquals(2, task.attempts)
+        assertEquals(clock.instant().plusSeconds(60), task.nextAttemptAt)
+        assertEquals(1, tenantRows("gamma"))
+
+        clock.advance(Duration.ofSeconds(60))
+        worker.runDue()
+
+        // The steps before the failing one were not run again.
+        verify(exactly = 1) { documentServiceClient.purgeTenant("gamma") }
+        verify(exactly = 1) { ragServiceClient.deleteAllConversations("gamma") }
+        verify(exactly = 3) { analyticsServiceClient.deleteTenantData("gamma") }
+        assertEquals(0, tenantRows("gamma"))
+        assertEquals("DONE", deletion("gamma").status.name)
+    }
+
+    @Test
+    fun `a Zitadel failure is retried and no tenant data is removed meanwhile`() {
+        insertGamma()
+        stubTenantOrgForDeletion()
+        stubDeactivate(aResponse().withStatus(500))
+        deleteGamma()
+
+        worker.runDue()
+
+        assertEquals("DEACTIVATE_ORGANISATION", deletion("gamma").step.name)
+        assertEquals(1, deletion("gamma").attempts)
+        clock.advance(QUIET_PERIOD)
+        stubDeactivate(okJson("""{"changeDate": "2026-12-16T00:00:00Z"}"""))
+        assertEquals(1, worker.runDue())
+        // The quiet period starts when the deactivation succeeded, not when it was first tried.
+        verify(exactly = 0) { documentServiceClient.purgeTenant(any()) }
+        assertEquals(clock.instant().plus(QUIET_PERIOD), deletion("gamma").nextAttemptAt)
+    }
+
+    @Test
+    fun `the organisation that owns the DocIntel project is never deactivated and the deletion is blocked`() {
+        insertGamma()
+        stubOrgSearch("""[{"id": "$PLATFORM_ORG", "name": "gamma", "state": "$ACTIVE"}]""")
+        stubProjectOwner(PLATFORM_ORG)
+        deleteGamma()
+
+        worker.runDue()
+        clock.advance(Duration.ofDays(1))
+        assertEquals(0, worker.runDue())
+
+        zitadel.verify(0, postRequestedFor(urlPathEqualTo("/v2/organizations/$PLATFORM_ORG/deactivate")))
+        assertEquals("BLOCKED", deletion("gamma").status.name)
+        assertEquals(1, tenantRows("gamma"))
+        verify(exactly = 0) { documentServiceClient.purgeTenant(any()) }
+    }
+
+    @Test
+    fun `an organisation that holds no grant of the DocIntel project is never deactivated`() {
+        insertGamma()
+        stubOrgSearch("""[{"id": "$GAMMA_ORG", "name": "gamma", "state": "$ACTIVE"}]""")
+        stubProjectOwner(PLATFORM_ORG)
+        stubGrantedProjects("[]")
+        deleteGamma()
+
+        worker.runDue()
+
+        zitadel.verify(0, postRequestedFor(urlPathEqualTo("/v2/organizations/$GAMMA_ORG/deactivate")))
+        assertEquals("BLOCKED", deletion("gamma").status.name)
+    }
+
+    @Test
+    fun `asking again for a blocked deletion makes it due again, and for a running one changes nothing`() {
+        insertGamma()
+        stubOrgSearch("""[{"id": "$PLATFORM_ORG", "name": "gamma", "state": "$ACTIVE"}]""")
+        stubProjectOwner(PLATFORM_ORG)
+        deleteGamma()
+        worker.runDue()
+        // The operator removed the cause: the organisation of that name is gone.
+        stubOrgSearch("[]")
+
+        deleteGamma().andExpect(status().isAccepted).andExpect(jsonPath("$.status").value("PENDING"))
+        assertEquals(1, worker.runDue())
+        val running = deletion("gamma")
+        assertEquals("PURGE_DOCUMENTS", running.step.name)
+
+        deleteGamma().andExpect(status().isAccepted)
+
+        assertEquals(running, deletion("gamma"))
+    }
+
+    @Test
+    fun `a row written under the tenant after its removal keeps the tenant row, and the removals are run again`() {
+        insertGamma()
+        stubOrgSearch("[]")
+        jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS admin.late_writes (tenant_id VARCHAR(64) REFERENCES admin.tenants(id))")
+        jdbcTemplate.update("INSERT INTO admin.late_writes VALUES ('gamma')")
+        try {
+            // What document-service does when asked again: it removes the late row.
+            var asked = 0
+            every { documentServiceClient.purgeTenant("gamma") } answers {
+                if (++asked == 2) jdbcTemplate.execute("DELETE FROM admin.late_writes")
+                0L
+            }
+            deleteGamma()
+            worker.runDue()
+            clock.advance(QUIET_PERIOD)
+
+            worker.runDue()
+
+            val task = deletion("gamma")
+            assertEquals("PURGE_DOCUMENTS", task.step.name)
+            assertEquals("PENDING", task.status.name)
+            assertEquals(1, task.attempts)
+            assertEquals(clock.instant().plus(MAX_BACKOFF), task.nextAttemptAt)
+            assertTrue(task.detail!!.contains("late_writes"), task.detail)
+            assertEquals(1, tenantRows("gamma"))
+            assertTrue(!retired("gamma"))
+
+            clock.advance(MAX_BACKOFF)
+            worker.runDue()
+
+            assertEquals(0, tenantRows("gamma"))
+            assertTrue(retired("gamma"))
+            verify(exactly = 2) { ragServiceClient.deleteAllConversations("gamma") }
+            verify(exactly = 2) { provisioningService.purgeTenantBucket("gamma") }
+        } finally {
+            jdbcTemplate.execute("DROP TABLE admin.late_writes")
+        }
+    }
+
+    @Test
+    fun `a removal analytics-service has queued and not finished is waited for, not counted as a failure`() {
+        insertGamma()
+        stubOrgSearch("[]")
+        var calls = 0
+        every { analyticsServiceClient.deleteTenantData("gamma") } answers {
+            if (++calls == 1) {
+                throw HttpServerErrorException.create(
+                    HttpStatus.SERVICE_UNAVAILABLE, "Service Unavailable", HttpHeaders(),
+                    """{"error":{"code":"TENANT_REMOVAL_PENDING","message":"x"}}""".toByteArray(), Charsets.UTF_8,
+                )
+            }
+        }
+        deleteGamma()
+        worker.runDue()
+        clock.advance(QUIET_PERIOD)
+
+        worker.runDue()
+
+        val task = deletion("gamma")
+        assertEquals("PURGE_ANALYTICS", task.step.name)
+        assertEquals(0, task.attempts)
+        assertEquals(clock.instant().plus(POLL_INTERVAL), task.nextAttemptAt)
+        clock.advance(POLL_INTERVAL)
+        worker.runDue()
+        assertEquals("DONE", deletion("gamma").status.name)
+    }
+
+    @Test
+    fun `a step whose worker overran its lease is run again and its late result is not recorded`() {
+        insertGamma()
+        stubOrgSearch("[]")
+        deleteGamma()
+        worker.runDue()
+        clock.advance(QUIET_PERIOD)
+        // The first worker's call to document-service takes longer than the lease; while it
+        // runs, a second worker claims the task and finishes the deletion.
+        var finishedBySecondWorker: TenantDeletionTask? = null
+        var overlapped = false
+        every { documentServiceClient.purgeTenant("gamma") } answers {
+            if (!overlapped) {
+                overlapped = true
+                clock.advance(LEASE.plusSeconds(1))
+                worker.runDue()
+                finishedBySecondWorker = deletion("gamma")
+                clock.advance(Duration.ofSeconds(5))
+            }
+            0L
+        }
+
+        worker.runDue()
+
+        // The first worker's result would have set the step to PURGE_CONVERSATIONS and the
+        // update time to five seconds later; the row is exactly as the second worker left it.
+        assertEquals("DONE", finishedBySecondWorker!!.status.name)
+        assertEquals("REMOVE_TENANT", finishedBySecondWorker!!.step.name)
+        assertEquals(finishedBySecondWorker, deletion("gamma"))
+        assertEquals(0, tenantRows("gamma"))
+        verify(exactly = 2) { documentServiceClient.purgeTenant("gamma") }
+        verify(exactly = 1) { ragServiceClient.deleteAllConversations("gamma") }
     }
 
     @Test
     fun `a deleted tenant's id is refused with 409 TENANT_ID_RETIRED before any Zitadel call`() {
         insertGamma()
         reserveGammaOrg()
-        stubTenantOrgForDeletion()
-        stubDeactivate(okJson("""{"changeDate": "2026-12-16T00:00:00Z"}"""))
-        deleteGamma().andExpect(status().isOk)
+        stubOrgSearch("[]")
+        deleteGammaToTheEnd()
         zitadel.resetAll()
 
         createGamma()
@@ -335,11 +637,21 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
     }
 
     @Test
+    fun `a tenant being deleted cannot be created again`() {
+        insertGamma()
+        deleteGamma()
+
+        createGamma()
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.error.code").value("TENANT_ALREADY_EXISTS"))
+    }
+
+    @Test
     fun `deleting a tenant created before reservations existed retires its id too`() {
         insertGamma()
         stubOrgSearch("[]")
 
-        deleteGamma().andExpect(status().isOk)
+        deleteGammaToTheEnd()
 
         assertTrue(retired("gamma"))
         createGamma()
@@ -356,7 +668,7 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
         insertGamma()
         stubOrgSearch("[]")
 
-        deleteGamma().andExpect(status().isOk)
+        deleteGammaToTheEnd()
 
         assertEquals(
             java.time.Instant.parse("2026-01-01T00:00:00Z"),
@@ -366,13 +678,14 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
     }
 
     @Test
-    fun `deleting an unknown tenant is 404 before any Zitadel call`() {
+    fun `deleting an unknown tenant is 404 and records nothing`() {
         deleteGamma()
             .andExpect(status().isNotFound)
             .andExpect(jsonPath("$.error.code").value("TENANT_NOT_FOUND"))
 
-        zitadel.verify(0, anyRequestedFor(anyUrl()))
-        verify(exactly = 0) { documentServiceClient.deleteAllDocuments(any()) }
+        assertEquals(0, worker.runDue())
+        mockMvc.perform(asPlatformAdmin(MockMvcRequestBuilders.get("/internal/tenants/gamma/deletion")))
+            .andExpect(status().isNotFound)
     }
 
     @Test
@@ -383,68 +696,8 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
             .andExpect(status().isConflict)
             .andExpect(jsonPath("$.error.code").value("TENANT_PROTECTED"))
 
-        zitadel.verify(0, anyRequestedFor(anyUrl()))
-        assertEquals(1, tenantRows("default"))
-        verify(exactly = 0) { documentServiceClient.deleteAllDocuments(any()) }
-    }
-
-    @Test
-    fun `the organisation that owns the DocIntel project is never deactivated`() {
-        insertGamma()
-        stubOrgSearch("""[{"id": "$PLATFORM_ORG", "name": "gamma", "state": "$ACTIVE"}]""")
-        stubProjectOwner(PLATFORM_ORG)
-
-        deleteGamma()
-            .andExpect(status().isConflict)
-            .andExpect(jsonPath("$.error.code").value("TENANT_ORG_PROTECTED"))
-
-        zitadel.verify(0, postRequestedFor(urlPathEqualTo("/v2/organizations/$PLATFORM_ORG/deactivate")))
-        assertEquals(1, tenantRows("gamma"))
-        verify(exactly = 0) { documentServiceClient.deleteAllDocuments(any()) }
-    }
-
-    @Test
-    fun `an organisation that holds no grant of the DocIntel project is never deactivated`() {
-        insertGamma()
-        stubOrgSearch("""[{"id": "$GAMMA_ORG", "name": "gamma", "state": "$ACTIVE"}]""")
-        stubProjectOwner(PLATFORM_ORG)
-        stubGrantedProjects("[]")
-
-        deleteGamma()
-            .andExpect(status().isConflict)
-            .andExpect(jsonPath("$.error.code").value("TENANT_ORG_PROTECTED"))
-
-        zitadel.verify(0, postRequestedFor(urlPathEqualTo("/v2/organizations/$GAMMA_ORG/deactivate")))
-        assertEquals(1, tenantRows("gamma"))
-    }
-
-    @Test
-    fun `a failed deactivation is 502 and no tenant data is deleted`() {
-        insertGamma()
-        stubTenantOrgForDeletion()
-        stubDeactivate(aResponse().withStatus(500))
-
-        deleteGamma()
-            .andExpect(status().isBadGateway)
-            .andExpect(jsonPath("$.error.code").value("IDENTITY_PROVIDER_ERROR"))
-
-        assertEquals(1, tenantRows("gamma"))
-        verify(exactly = 0) { documentServiceClient.deleteAllDocuments(any()) }
-        verify(exactly = 0) { ragServiceClient.deleteAllConversations(any()) }
-        verify(exactly = 0) { provisioningService.deleteQdrantCollection(any()) }
-    }
-
-    @Test
-    fun `a failed organisation lookup on delete is 502 and no tenant data is deleted`() {
-        insertGamma()
-        zitadel.stubFor(post(urlPathEqualTo("/v2/organizations/_search")).willReturn(aResponse().withStatus(503)))
-
-        deleteGamma()
-            .andExpect(status().isBadGateway)
-            .andExpect(jsonPath("$.error.code").value("IDENTITY_PROVIDER_ERROR"))
-
-        assertEquals(1, tenantRows("gamma"))
-        verify(exactly = 0) { documentServiceClient.deleteAllDocuments(any()) }
+        assertEquals("ACTIVE", tenantStatus("default"))
+        assertEquals(0, worker.runDue())
     }
 
     @Test
@@ -452,7 +705,7 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
         insertGamma()
         stubOrgSearch("""[{"id": "$GAMMA_ORG", "name": "gamma", "state": "$INACTIVE"}]""")
 
-        deleteGamma().andExpect(status().isOk)
+        deleteGammaToTheEnd()
 
         zitadel.verify(0, postRequestedFor(urlPathEqualTo("/v2/organizations/$GAMMA_ORG/deactivate")))
         assertEquals(0, tenantRows("gamma"))
@@ -463,7 +716,7 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
         insertGamma()
         stubOrgSearch("[]")
 
-        deleteGamma().andExpect(status().isOk)
+        deleteGammaToTheEnd()
 
         zitadel.verify(1, anyRequestedFor(anyUrl()))
         assertEquals(0, tenantRows("gamma"))
@@ -709,6 +962,21 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
             .contentType("application/json")
             .content("""{"id": "gamma", "name": "Gamma"}"""))
 
+    private fun tenantStatus(id: String): String =
+        jdbcTemplate.queryForObject("SELECT status FROM admin.tenants WHERE id = ?", String::class.java, id)!!
+
+    private fun deletion(tenantId: String): TenantDeletionTask = assertNotNull(deletionTasks.find(tenantId))
+
+    /** Request, deactivation, the quiet period, then every remaining step. */
+    private fun deleteGammaToTheEnd() {
+        deleteGamma().andExpect(status().isAccepted)
+        worker.runDue()
+        clock.advance(QUIET_PERIOD)
+        worker.runDue()
+        assertEquals("DONE", deletion("gamma").status.name)
+        clock.reset()
+    }
+
     private fun deleteGamma(): ResultActions =
         mockMvc.perform(asPlatformAdmin(MockMvcRequestBuilders.delete("/internal/tenants/gamma")))
 
@@ -716,5 +984,12 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
         mockMvc.perform(asPlatformAdmin(MockMvcRequestBuilders.get("/internal/tenants/gamma/users")))
 
     private fun asPlatformAdmin(request: MockHttpServletRequestBuilder): MockHttpServletRequestBuilder =
-        request.asGatewayUser("platform", "platform_admin", userId = "caller")
+        // Issued at the test clock's time, which verifies it: a token issued at the real time
+        // would be from the future or the past once the clock is frozen or moved.
+        request.header(
+            "X-Internal-Identity",
+            TestIdentity.sign(
+                TestIdentity.claims(tenantId = "platform", userId = "caller", role = "platform_admin", issuedAt = clock.instant()),
+            ),
+        )
 }

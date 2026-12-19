@@ -15,8 +15,8 @@ import org.springframework.web.client.RestTemplate
 /**
  * Internal HTTP client for analytics-service (ClickHouse backend).
  *
- * Returns safe zeroes when analytics-service is unavailable so admin dashboards
- * do not fail due to an analytics outage.
+ * Reads return safe zeroes when analytics-service is unavailable so admin dashboards do not
+ * fail due to an analytics outage; the removal of a tenant's data does not hide a failure.
  *
  * The tenant of a call travels in the service token only: analytics-service acts on the
  * tenant the token was signed for, so the paths name none.
@@ -63,17 +63,18 @@ class AnalyticsServiceClient(
         }
     }
 
+    /**
+     * Removes the tenant's analytics rows. Returns only when analytics-service confirmed the
+     * removal; a failure and a removal still running (503) are thrown, and the call is safe
+     * to repeat.
+     */
     fun deleteTenantData(tenantId: String) {
-        try {
-            rest.exchange(
-                "$analyticsUrl/internal/analytics/tenant",
-                HttpMethod.DELETE,
-                HttpEntity<Void>(headers(tenantId)),
-                Void::class.java,
-            )
-            log.info("Deleted analytics data for tenant {}", tenantId)
-        } catch (e: Exception) {
-            log.warn("Failed to delete analytics data for tenant {} (non-fatal): {}", tenantId, e.message)
-        }
+        rest.exchange(
+            "$analyticsUrl/internal/analytics/tenant",
+            HttpMethod.DELETE,
+            HttpEntity<Void>(headers(tenantId)),
+            Void::class.java,
+        )
+        log.info("Deleted analytics data for tenant {}", tenantId)
     }
 }

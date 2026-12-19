@@ -262,7 +262,8 @@
     try {
       const res = await apiFetch(`/api/v1/tenants/${tenantId}`, { method: 'DELETE' });
       if (res.ok) {
-        toast.success(`Tenant "${tenantId}" deleted`);
+        // 202: the deletion is recorded and its data is removed in the background.
+        toast.success(`Deletion of tenant "${tenantId}" started`);
         await loadTenants();
         await loadDashboard();
       } else {
@@ -857,7 +858,12 @@
                   {:else}
                     <div class="flex items-center justify-between">
                       <div>
-                        <p class="text-sm font-medium text-gray-900 dark:text-white">{tenant.name}</p>
+                        <p class="text-sm font-medium text-gray-900 dark:text-white">
+                          {tenant.name}
+                          {#if tenant.status === 'DELETING'}
+                            <span class="ml-2 px-1.5 py-0.5 text-xs rounded border border-red-300 dark:border-red-700 text-red-700 dark:text-red-400">Being deleted</span>
+                          {/if}
+                        </p>
                         <p class="text-xs text-gray-500 dark:text-gray-400 font-mono">{tenant.tenantId} &middot; {tenant.documentCount ?? 0} docs, {tenant.queryCount ?? 0} queries</p>
                       </div>
                       <div class="flex gap-2">
@@ -881,6 +887,7 @@
                         <button
                           onclick={() => confirmDeleteTenant(tenant.tenantId)}
                           disabled={deletingTenant}
+                          title={tenant.status === 'DELETING' ? 'Deletion is running; ask again only if it is blocked' : undefined}
                           class="px-2.5 py-1 text-xs rounded-lg text-red-600 dark:text-red-400
                             hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-50 transition-colors"
                         >

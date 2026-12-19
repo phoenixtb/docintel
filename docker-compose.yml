@@ -403,6 +403,9 @@ services:
       # ZITADEL_SERVICE_ACCOUNT_PAT of docintel-admin-writer (IAM_ORG_MANAGER); admin-service only
       - ./config/zitadel/admin-service.env
     environment:
+      # How long a tenant's deletion waits after deactivating its organisation before it
+      # removes data; must exceed the access-token lifetime (docs/adr/0009).
+      - TENANT_DELETION_QUIET_PERIOD=${TENANT_DELETION_QUIET_PERIOD:-PT16M}
       - SPRING_PROFILES_ACTIVE=docker
       # Heap from the container limit (the JVM default is 25% of it).
       - JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=70
