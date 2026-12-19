@@ -39,7 +39,7 @@ class UpstreamErrorHandler : WebExceptionHandler {
 
         val routeId = exchange.getAttribute<Route>(GATEWAY_ROUTE_ATTR)?.id
         // Outside the filter chain, so the Reactor context that carries the id is not in reach.
-        LogContext.withRequestId(exchange) {
+        LogContext.withIds(exchange) {
             log.warn("Upstream failure on route {}: {} ({})", routeId, failure, original.toString())
         }
         return writeErrorEnvelope(exchange, status, code, message)

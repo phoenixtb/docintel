@@ -96,7 +96,7 @@ class LogContextTest {
     }
 
     @Test
-    fun `a line written by the upstream error handler carries the request id`() {
+    fun `the lines of a request the error handler answered carry its ids and the status sent`() {
         webTestClient.get()
             .uri("/api/v1/documents")
             .header("X-Request-Id", "log-context-2")
@@ -107,6 +107,13 @@ class LogContextTest {
         val line = lines.seen.firstOrNull { it.text.startsWith("Upstream failure") }
         assertNotNull(line, "the handler's line was not written: ${lines.seen.map { it.text }}")
         assertEquals("log-context-2", line.mdc[LogContext.REQUEST_ID])
+        assertEquals("acme", line.mdc[LogContext.TENANT_ID])
+
+        // The access line of the same request is written after the chain failed, by the handler's commit.
+        val access = lines.seen.single { it.logger == "com.docintel.gateway.access" }
+        assertTrue(access.text.startsWith("GET /api/v1/documents -> 503 in "), access.text)
+        assertEquals("log-context-2", access.mdc[LogContext.REQUEST_ID])
+        assertEquals("acme", access.mdc[LogContext.TENANT_ID])
     }
 
     @Test

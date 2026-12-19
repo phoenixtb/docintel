@@ -497,4 +497,6 @@ logging:
     console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%X{requestId:--}] [%X{traceId:--}] [%X{tenantId:--}] [%X{userId:--}] %-5level %logger{36} - %msg%n"
   level:
     com.docintel: ${LOG_LEVEL:INFO}
+    # The access line keeps its own level, so LOG_LEVEL=WARN does not silence it.
+    com.docintel.gateway.access: INFO
     reactor.netty: INFO

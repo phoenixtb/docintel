@@ -79,7 +79,6 @@ springdoc:
   swagger-ui:
     path: /swagger-ui.html
 
-# Logging
 # Logging. Text by default; LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs (set by docker-compose.yml)
 # switches the console to one JSON object per line with the same ids as fields
 # (docs/contracts/log-fields.md).

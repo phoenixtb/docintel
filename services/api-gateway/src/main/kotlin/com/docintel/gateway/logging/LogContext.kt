@@ -16,7 +16,8 @@ import org.springframework.web.server.ServerWebExchange
  * each operator, and clears it afterwards.
  *
  * The context reaches what is subscribed *inside* the filter that wrote it. Code that runs
- * outside the filter chain (a `WebExceptionHandler`) does not see it and uses [withRequestId].
+ * outside the filter chain (a `WebExceptionHandler`, the access line of a failed request) does
+ * not see it and uses [withIds], which reads the same ids from the exchange's attributes.
  */
 object LogContext {
     const val REQUEST_ID = "requestId"
@@ -38,11 +39,28 @@ object LogContext {
         }
     }
 
-    /** Runs [block] with the exchange's request id in the MDC, for code outside the filter chain. */
-    inline fun <T> withRequestId(exchange: ServerWebExchange, block: () -> T): T {
-        val requestId = exchange.getAttribute<String>(RequestCorrelationFilter.REQUEST_ID_ATTRIBUTE)
-            ?: return block()
-        return MDC.putCloseable(REQUEST_ID, requestId).use { block() }
+    /** Exchange attributes [com.docintel.gateway.filter.TenantFilter] sets once the claims are read. */
+    val TENANT_ID_ATTRIBUTE: String = LogContext::class.java.name + ".tenantId"
+    val USER_ID_ATTRIBUTE: String = LogContext::class.java.name + ".userId"
+
+    /**
+     * Runs [block] with the exchange's ids in the MDC, for code outside the filter chain. What
+     * the thread's MDC held before is put back afterwards, so a caller that is inside a scope
+     * Reactor filled keeps its ids.
+     */
+    fun <T> withIds(exchange: ServerWebExchange, block: () -> T): T {
+        val ids = mapOf(
+            REQUEST_ID to exchange.getAttribute<String>(RequestCorrelationFilter.REQUEST_ID_ATTRIBUTE),
+            TENANT_ID to exchange.getAttribute<String>(TENANT_ID_ATTRIBUTE),
+            USER_ID to exchange.getAttribute<String>(USER_ID_ATTRIBUTE),
+        )
+        val before = KEYS.associateWith { MDC.get(it) }
+        try {
+            ids.forEach { (key, value) -> if (value != null) MDC.put(key, value) else MDC.remove(key) }
+            return block()
+        } finally {
+            before.forEach { (key, value) -> if (value != null) MDC.put(key, value) else MDC.remove(key) }
+        }
     }
 }
 

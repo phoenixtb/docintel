@@ -177,6 +177,9 @@ Open decisions:
   rather than Terraform, and the role must stay in step with Zitadel upgrades.
 - **Service-account PAT lifetime.** Both Zitadel PATs expire in 2099 and nothing rotates them;
   rotation is by hand (`.env.example`, Secrets Rotation Runbook).
+- **A 500 on the sign-in callback logs the authorization code.** Boot's default error handler
+  logs the URI with its query string (`docs/contracts/log-fields.md`). Closing it needs the
+  gateway's own handler for unexpected errors, which would also give them the error envelope.
 - **Logs of the Python services, traces, log storage.** rag-service, ingestion-service,
   data-loader and analytics-service-py log unformatted text without the fields of
   `docs/contracts/log-fields.md`. No service exports traces, and compose keeps logs only in

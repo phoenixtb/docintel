@@ -18,12 +18,14 @@ import java.util.concurrent.atomic.AtomicBoolean
  * the gateway refused itself (401, 403, 429), which no backend ever sees.
  *
  * Written when the response is committed, so a streamed answer (SSE) is logged when its headers
- * go out and its duration is the time to the first byte. A request whose connection ends
- * before any response is logged without a status.
+ * go out and its duration is the time to the first byte. A request that ends before anything
+ * was committed (the client went away) is logged without a status: the response object answers
+ * 200 until one is set, which would be a lie.
  *
  * The query string is left out: `/auth/callback` carries the authorization code in it.
- * Requests on the management port are not logged: the actuator's server shares this filter, and
- * a health probe and a metrics scrape every few seconds would bury the lines that matter.
+ * Requests on the management port are not logged when it is a port of its own: the actuator's
+ * server shares this filter, and a health probe and a metrics scrape every few seconds would
+ * bury the lines that matter.
  *
  * Runs directly inside [com.docintel.gateway.filter.RequestCorrelationFilter], which has chosen
  * the request id by then.
@@ -32,23 +34,27 @@ import java.util.concurrent.atomic.AtomicBoolean
 @Order(Ordered.HIGHEST_PRECEDENCE + 1)
 class AccessLogFilter(
     @Value("\${management.server.port:-1}") private val managementPort: Int,
+    @Value("\${server.port:8080}") private val serverPort: Int,
 ) : WebFilter {
+
+    private val skipManagementPort = managementPort > 0 && managementPort != serverPort
+
 
     private val log = LoggerFactory.getLogger("com.docintel.gateway.access")
 
     override fun filter(exchange: ServerWebExchange, chain: WebFilterChain): Mono<Void> {
-        if (exchange.request.localAddress?.port == managementPort) return chain.filter(exchange)
+        if (skipManagementPort && exchange.request.localAddress?.port == managementPort) return chain.filter(exchange)
         val started = System.nanoTime()
         // Commit and completion can arrive on different threads; the line is written by whichever is first.
         val written = AtomicBoolean(false)
 
-        fun write() {
+        fun write(committed: Boolean) {
             if (!written.compareAndSet(false, true)) return
-            val status = exchange.response.statusCode?.value()
+            val status = if (committed) exchange.response.statusCode?.value() else null
             val method = exchange.request.method.name()
             val path = exchange.request.path.value()
             val nanos = System.nanoTime() - started
-            LogContext.withRequestId(exchange) {
+            LogContext.withIds(exchange) {
                 log.atInfo()
                     .addKeyValue("http.request.method", method)
                     .addKeyValue("url.path", path)
@@ -58,7 +64,8 @@ class AccessLogFilter(
             }
         }
 
-        exchange.response.beforeCommit { Mono.fromRunnable { write() } }
-        return chain.filter(exchange).doFinally { write() }
+        exchange.response.beforeCommit { Mono.fromRunnable { write(committed = true) } }
+        // Reached first only when nothing was committed. An error handler commits before this runs.
+        return chain.filter(exchange).doFinally { write(committed = exchange.response.isCommitted) }
     }
 }

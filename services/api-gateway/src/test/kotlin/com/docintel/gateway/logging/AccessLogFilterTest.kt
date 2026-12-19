@@ -8,6 +8,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
+import org.slf4j.MDC
 import org.springframework.http.HttpStatus
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest
 import org.springframework.mock.web.server.MockServerWebExchange
@@ -34,7 +35,7 @@ class AccessLogFilterTest {
         }
     }
     private val logger = LoggerFactory.getLogger("com.docintel.gateway.access") as Logger
-    private val filter = AccessLogFilter(managementPort = 9080)
+    private val filter = AccessLogFilter(managementPort = 9080, serverPort = 8080)
 
     @BeforeEach
     fun attach() {
@@ -88,9 +89,13 @@ class AccessLogFilterTest {
     }
 
     @Test
-    fun `a request that ends without a response is logged without a status`() {
+    fun `a request that ends with nothing committed is logged without a status`() {
         val exchange = exchange("/api/v1/documents")
-        val chain = WebFilterChain { Mono.empty() }
+        // A status was set and never sent: what a proxied call leaves when the client goes away.
+        val chain = WebFilterChain { ex ->
+            ex.response.statusCode = HttpStatus.OK
+            Mono.empty()
+        }
 
         filter.filter(exchange, chain).block()
 
@@ -108,6 +113,39 @@ class AccessLogFilterTest {
         filter.filter(exchange, WebFilterChain { it.response.setComplete() }).block()
 
         assertEquals(0, lines.size)
+    }
+
+    @Test
+    fun `a management port that is the API port skips nothing`() {
+        val sharedPort = AccessLogFilter(managementPort = 8080, serverPort = 8080)
+        val exchange = MockServerWebExchange.from(
+            MockServerHttpRequest.get("/api/v1/documents").localAddress(InetSocketAddress("127.0.0.1", 8080)),
+        )
+
+        sharedPort.filter(exchange, WebFilterChain { it.response.setComplete() }).block()
+
+        assertEquals(1, lines.size)
+    }
+
+    @Test
+    fun `the line carries the tenant and user the exchange holds, and leaves the thread's MDC as it was`() {
+        val exchange = exchange("/api/v1/documents")
+        exchange.attributes[LogContext.TENANT_ID_ATTRIBUTE] = "acme"
+        exchange.attributes[LogContext.USER_ID_ATTRIBUTE] = "user-1"
+        MDC.put(LogContext.REQUEST_ID, "another-scope")
+
+        try {
+            filter.filter(exchange, WebFilterChain { it.response.setComplete() }).block()
+
+            val line = lines.single()
+            assertEquals("req-1", line.mdc[LogContext.REQUEST_ID])
+            assertEquals("acme", line.mdc[LogContext.TENANT_ID])
+            assertEquals("user-1", line.mdc[LogContext.USER_ID])
+            assertEquals("another-scope", MDC.get(LogContext.REQUEST_ID))
+            assertNull(MDC.get(LogContext.TENANT_ID))
+        } finally {
+            MDC.clear()
+        }
     }
 
     @Test

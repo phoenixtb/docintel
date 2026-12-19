@@ -35,12 +35,19 @@ variable (`bootRun`, tests) the same ids are printed as text:
 | `tenantId` | from the point the caller's tenant is verified | the tenant id ([tenant-id](tenant-id.md)); `-` in a backend before that point |
 | `userId` | as `tenantId` | the IdP's subject, an opaque id; absent or `-` for a service caller |
 | `traceId` | document-service, while a stream entry is handled | the W3C trace id of the entry ([events](events.md)) |
-| `http.request.method`, `url.path`, `http.response.status_code`, `event.duration` | the gateway's access line (`log.logger` = `com.docintel.gateway.access`), one per request on the API port | nested objects in the JSON (`http.request.method` is `http` → `request` → `method`); the line also has `tenantId` and `userId` when the caller was authenticated; `url.path` has no query string; `event.duration` is nanoseconds to the response's commit; no status when the connection ended before a response |
+| `http.request.method`, `url.path`, `http.response.status_code`, `event.duration` | the gateway's access line (`log.logger` = `com.docintel.gateway.access`), one per request on the API port | nested objects in the JSON (`http.request.method` is `http` → `request` → `method`); the line also has `tenantId` and `userId` when the caller was authenticated; `url.path` has no query string; `event.duration` is nanoseconds to the response's commit; no status when the request ended with nothing committed (the client went away) |
 
 ## What is never in a line
 
-Access tokens, session cookies, the authorization code, e-mail addresses and names. The gateway's
-access line leaves the query string out for that reason, and no service logs request headers.
+Access tokens, session cookies, e-mail addresses and names: no service logs request headers or
+token contents. The gateway's access line leaves the query string out, because `/auth/callback`
+carries the authorization code there.
+
+One known exception: when the gateway answers 500 through Spring Boot's default error handler,
+that handler logs the request URI with its query string at ERROR. On `/auth/callback` (the token
+endpoint unreachable, the session store down) that line holds the authorization code, which is
+single-use, short-lived and useless without the client secret. It is listed in the open
+decisions of the [mental model](../dev/MENTAL-MODEL.md).
 
 ## Not JSON
 

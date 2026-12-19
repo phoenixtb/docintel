@@ -324,8 +324,10 @@ services write one JSON object per line with ECS names ([contract](../../contrac
 | A backend puts the forwarded `X-Request-Id` in the MDC, then the verified tenant and user | `RequestContextFilter`, `InternalAuthFilter` (document-service, admin-service) |
 | The format: JSON when `LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs`, else the text pattern | `docker-compose.yml`; `logging.pattern.console` in each `application.yml` |
 
-A gateway line written outside the filter chain (a `WebExceptionHandler`) is outside the context
-that carries the ids; it takes the request id from the exchange (`LogContext.withRequestId`).
+A gateway line written outside the filter chain (a `WebExceptionHandler`, the access line of a
+request an error handler answered) is outside the context that carries the ids; it takes them
+from the exchange's attributes (`LogContext.withIds`). `LOG_LEVEL` sets the level of
+`com.docintel`; the access logger keeps INFO.
 The Python services log unformatted text without these fields; traces across services do not
 exist yet (both in the open decisions).
 

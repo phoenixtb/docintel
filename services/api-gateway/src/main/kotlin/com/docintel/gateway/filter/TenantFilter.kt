@@ -179,6 +179,9 @@ class TenantFilter : GlobalFilter, Ordered {
             }
             .build()
 
+        // Attributes for lines written outside this filter's subscription, context for those inside.
+        exchange.attributes[LogContext.TENANT_ID_ATTRIBUTE] = claims.tenantId
+        if (claims.userId.isNotBlank()) exchange.attributes[LogContext.USER_ID_ATTRIBUTE] = claims.userId
         return chain.filter(exchange.mutate().request(mutatedRequest).build())
             .contextWrite { context ->
                 val withTenant = context.put(LogContext.TENANT_ID, claims.tenantId)
