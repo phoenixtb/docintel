@@ -266,6 +266,12 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   to the response headers, so a 100 MB upload over a slow link needs the 300 s of
   `document-service-root`, not the 60 s default. For the same reason a POST, PUT or PATCH
   timeout does not count against the breaker.
+- **Lettuce waits 60 s for a command unless told otherwise.** With the Redis container
+  stopped no command got an error, each waited for that timeout, and every request through the
+  gateway's rate limiter hung for a minute. A refused connection fails at once, so a test that
+  points Redis at a closed port does not show this; `RedisSilentTest` uses a socket that accepts
+  and never answers. `spring.data.redis.timeout` and `connect-timeout` are set to
+  1 s in the gateway's `application.yml`; a new Redis client needs its own.
 - **Key rotation window.** A token already verified stays valid in `CachingReactiveJwtDecoder`
   for up to 5 minutes, capped at its `exp`, even if the IdP has since removed its key. Nimbus
   caches the JWKS and refetches it only when a token names a `kid` it does not hold: a new key is

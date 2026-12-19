@@ -1,8 +1,10 @@
 package com.docintel.gateway
 
 import com.docintel.gateway.support.GatewayTestInfra
-import com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor
-import com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching
+import com.github.tomakehurst.wiremock.client.WireMock.okJson
+import com.github.tomakehurst.wiremock.client.WireMock.post
+import com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor
+import com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -15,8 +17,9 @@ import org.springframework.test.web.reactive.server.WebTestClient
 
 /**
  * Only a failure of the proxied call itself is answered as an upstream failure. Here Redis
- * (quota counters) and document-service both point at a port nothing listens on: both fail with
- * a refused connection, and only the second is the backend's.
+ * (rate limits, quota counters) and document-service both point at a port nothing listens on:
+ * both fail with a refused connection. The first costs a request nothing; the second is the
+ * backend's and is answered as such.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("test")
@@ -45,20 +48,22 @@ class UpstreamFailureAttributionTest {
     }
 
     @Test
-    fun `answers a Redis outage in the quota filter with Boot's 500, not UPSTREAM_UNAVAILABLE, and calls no backend`() {
-        // POST /api/v1/query: the quota filter reads its Redis counters before routing to rag-service (WireMock).
+    fun `a Redis outage costs a query neither its quota check's answer nor its backend`() {
+        // POST /api/v1/query: the rate limiter and the quota filter both ask Redis before the
+        // request is routed to rag-service (WireMock). Neither gets an answer; both let it through.
+        wireMock.stubFor(post(urlPathEqualTo("/query")).willReturn(okJson("""{"answer": "a"}""")))
+
         webTestClient.post()
             .uri("/api/v1/query")
             .headers { it.setBearerAuth(GatewayTestInfra.token()) }
             .contentType(MediaType.APPLICATION_JSON)
             .bodyValue("""{"query": "q"}""")
             .exchange()
-            .expectStatus().isEqualTo(500)
+            .expectStatus().isOk
             .expectBody()
-            .jsonPath("$.status").isEqualTo(500)
-            .jsonPath("$.error.code").doesNotExist()
+            .jsonPath("$.answer").isEqualTo("a")
 
-        wireMock.verify(0, anyRequestedFor(urlPathMatching("/query.*")))
+        wireMock.verify(1, postRequestedFor(urlPathEqualTo("/query")))
     }
 
     @Test

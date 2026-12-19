@@ -360,7 +360,7 @@ Gateway filter chain for a routed request (order values in brackets):
    permissions and tenant. A denial or an OPA outage → 403 `FORBIDDEN`. OPA reads the raw path;
    it can, because Spring Security's firewall has already answered 400 to `//`, `/./`, `/../`,
    `;` and encoded `/` or `.`.
-6. `QuotaEnforcementFilter` [-97] checks Redis quotas on uploads and queries → 429.
+6. `QuotaEnforcementFilter` [-97] checks Redis quotas on uploads and queries → 429; no answer from Redis within 1 s → the request passes, logged.
 7. Route filters (rate limiter), then `UpstreamCallFilter` [10001] and the proxied call
    ([Gateway edge](#gateway-edge-timeouts-breakers-actuator)).
 
@@ -622,9 +622,11 @@ A proxied call, after the filters above:
    counts. Nothing is retried.
 4. `UpstreamErrorHandler` (a `WebExceptionHandler` ahead of Boot's) answers only an
    `UpstreamCallException`: 504 `UPSTREAM_TIMEOUT`, or 503 `UPSTREAM_UNAVAILABLE` for a refused or
-   unresolvable backend or an open breaker. A failure raised before routing (Redis in the quota
-   filter, OPA) never passes through `UpstreamCallFilter`, so it keeps Boot's 500 even when it is
-   a refused connection; so does a connection reset mid-call.
+   unresolvable backend or an open breaker. A failure raised before routing never passes through
+   `UpstreamCallFilter`, so it is not an `UPSTREAM_*` answer; a connection reset mid-call keeps
+   Boot's 500. The shared Redis is the exception to "a dependency down fails the request": the
+   rate limiter and the quota filter wait at most 1 s for it and then let the request through
+   uncounted ([ADR-0012](../../adr/0012-redis-outage-at-the-gateway.md)).
 
 Accepted trade-off: the breaker is per backend, not per tenant. One tenant's bodiless requests
 that stall a backend open its breaker for every tenant for 15 s; slow uploads cannot.

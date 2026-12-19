@@ -109,6 +109,7 @@ later stages react to.** Every hop into an object (upload, ingest, delete) carri
 | Token roles come only from active grants on the DocIntel project; a role change on a deactivated grant is refused, not reactivated | `config/zitadel/actions-v2/main.py` docstring, [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#token-roles), §3 Tenancy and internal auth |
 | A tenant's Qdrant collection has one schema, is created by ingestion-service only, and is checked by every service that opens it; one that differs is refused, never repaired in place | [ADR-0008](../adr/0008-one-vector-schema-one-creator.md), [contracts/vector-store.md](../contracts/vector-store.md), §3 Vector store |
 | A deleted tenant's id is retired, never reused | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#tenant-lifecycle-and-user-list), `V8__retire_deleted_tenant_ids.sql`, §3 Tenancy and internal auth |
+| A Redis outage costs a request a bounded wait at the gateway: rate limits and quotas let it through uncounted; access rules (token, OPA) still fail closed | [ADR-0012](../adr/0012-redis-outage-at-the-gateway.md) |
 | A tenant's deletion is a recorded task with ordered, repeatable steps, retried without limit; nothing is removed until issued tokens have expired; the tenant row goes last. Creation stays one synchronous request | [ADR-0009](../adr/0009-tenant-deletion-task.md) |
 | The gateway holds the browser's session: it is the OIDC client, tokens stay in a session store only it reaches (`gateway-redis`), the browser gets an HttpOnly cookie; a request is authenticated by a bearer token or by the session's token, through the same checks | [ADR-0011](../adr/0011-browser-session-at-the-gateway.md), [contracts/browser-session.md](../contracts/browser-session.md), §3 Browser session at the gateway |
 | A document's access list (classification, allowed roles, allowed users) is set at upload within the uploader's own reach, stored by document-service, carried in `documents.ready` and stamped on every chunk; the same content keeps its ACL. A query applies it in the Qdrant filter, in one OPA decision and on every cache hit; document-service on every read of a document | [ADR-0010](../adr/0010-document-access-control.md), [contracts/document-acl.md](../contracts/document-acl.md) |
@@ -159,9 +160,6 @@ Open decisions:
   for requests without a body, so slow uploads cannot open a breaker; one tenant's stalling
   GETs still open it for every tenant of that backend for 15 s. A per-tenant bulkhead or
   tenant-keyed breaker would remove that and is undecided.
-- **Gateway dependencies down before routing.** With Redis down the quota filter fails the request
-  with Boot's 500, while the rate limiter on the same Redis lets requests through. Failing open,
-  or a code of its own (503), is undecided.
 - **Requests of a tenant being deleted.** For the 16-minute quiet period a `DELETING`
   tenant's users with a valid token still read and write; the gateway holds no tenant state
   to refuse them with. Refusing earlier needs a revocation list at the gateway.
@@ -736,3 +734,7 @@ Open decisions:
   `tests/integration/baseline.json` records each question's result of a `--retrieval-only` run
   and `--compare-baseline` fails on a per-question regression (`baseline.py`,
   `test_baseline.py`). Measured: hit@5 1.0, MRR 0.992, abstention 0.969 over 97 questions.
+- **PR #63 — gateway: Redis outage (2026-12-19):** with the shared Redis stopped every request
+  hung for Lettuce's 60 s default, and the quota filter failed uploads and queries with a 500.
+  The connection now has 1 s timeouts and the quota filter lets a request through, logged, when
+  Redis gives no answer (ADR-0012). Found by the failure suite.
