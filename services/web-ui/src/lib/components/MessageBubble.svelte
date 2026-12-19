@@ -14,7 +14,8 @@
 
   interface Message {
     id: string;
-    role: 'user' | 'assistant';
+    // Not read here: the chat page decides which roles reach this component.
+    role: string;
     content: string;
     thinking?: string;
     sources?: Source[];

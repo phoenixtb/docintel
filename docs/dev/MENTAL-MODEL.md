@@ -645,3 +645,13 @@ Open decisions:
   - The identity stack no longer creates "DocIntel Web UI"; the next `./scripts/start.sh`
     deletes it from an existing Zitadel. `ZITADEL_CLIENT_ID` is no longer written to
     `generated.env`. Clients left: "DocIntel Web Session" (the gateway) and "DocIntel Mobile".
+- **PR #46 — CI runs what the repository holds (2026-12-19):**
+  - New jobs: ingestion-service and data-loader tests (`python-service-tests`); their images
+    join `docker-build`. Neither service has a lint step: both fail `ruff` today.
+  - `scripts` runs the whole of `tests/scripts` (pytest and bats) instead of a list of files;
+    `test_compose_profile_args.py`, `test_dockerfile_torch_arg.py`, `test_detect_hardware.bats`
+    and `test_profile_config.bats` had never run in CI. `test_dockerfile_torch_arg.py` looked
+    for an install command the Dockerfiles no longer use and is corrected.
+  - `web-ui` runs `svelte-check`; its two type errors are fixed.
+  - `rag-service.yml` and `document-service.yml` are removed: each repeated a `ci.yml` job.
+  - Jobs that pull from Docker Hub sign in when the repository secrets are present.
