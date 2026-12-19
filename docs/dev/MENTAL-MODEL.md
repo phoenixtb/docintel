@@ -140,7 +140,8 @@ Open decisions:
   Security, WebFlux, Tomcat, Netty); in the Python locks Pillow (held below its fixed major by
   other packages), docling, litellm, soupsieve and mail-parser; in the web UI Vite 5 (fixed
   from Vite 6) and one SvelteKit finding fixed only in SvelteKit 3, which concerns the
-  SvelteKit server the static build does not run; the Alpine packages of the base images. Every entry expires on
+  SvelteKit server the static build does not run; three Alpine findings (busybox, SQLite)
+  whose fixes the release's package index does not offer yet. Every entry expires on
   2027-01-31. Whether the JVM services move to Spring Boot 3.5 or to 4 is undecided; some
   findings are fixed only in Spring Framework 7.
 - **Where the gateway's private key lives outside development.** It is a line in `.env` and an
@@ -680,3 +681,7 @@ Open decisions:
 - **PR #51 — web UI dependency refresh (2026-12-19):** within the declared ranges: SvelteKit
   2.70.4, Svelte 5.61.1, devalue 5.9.4, PostCSS 8.5.35, Rollup 4.71.1 and four smaller build
   packages; 14 entries leave `.trivyignore.yaml`.
+- **PR #52 — Alpine images upgrade their OS packages (2026-12-19):** the gateway,
+  admin-service, document-service, web UI and claims-webhook images run `apk upgrade` after
+  `FROM`; the build argument `OS_PACKAGES_AS_OF` (CI passes the ISO week) re-runs the cached
+  layer. OpenSSL and part of the busybox findings are gone; `.trivyignore.yaml` keeps three.

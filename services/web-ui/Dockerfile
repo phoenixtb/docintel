@@ -13,6 +13,13 @@ RUN npm run build && node csp.mjs build > security-headers.conf
 # Production stage — lightweight nginx to serve the static SPA
 FROM nginx:alpine
 
+# OS package fixes reach Alpine's index before the base image is rebuilt, so the
+# packages are upgraded here. The layer is cached like any other: a new value of
+# OS_PACKAGES_AS_OF (CI passes the ISO week) or `docker compose build --no-cache`
+# runs it again.
+ARG OS_PACKAGES_AS_OF=unset
+RUN apk upgrade --no-cache
+
 COPY --from=build /app/build /usr/share/nginx/html
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/security-headers.conf /etc/nginx/security-headers.conf
