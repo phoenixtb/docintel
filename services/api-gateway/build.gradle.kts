@@ -19,7 +19,19 @@ repositories {
     mavenCentral()
 }
 
+// Spring Boot 3.5.16 is the last release of its line: the versions it manages no longer follow
+// upstream security fixes. These properties replace the managed version with the current patch
+// release of the same line (docs/versions.md); the vulnerability gate says when one is behind.
+extra["netty.version"] = "4.1.142.Final"
+extra["jackson-bom.version"] = "2.21.10"
+
 dependencies {
+    constraints {
+        // Not managed by Spring Boot; arrives through spring-cloud-starter. Same reason as the
+        // version properties above.
+        implementation("org.bouncycastle:bcprov-jdk18on:1.87")
+    }
+
     // Spring Boot
     implementation("org.springframework.boot:spring-boot-starter-webflux")
     implementation("org.springframework.cloud:spring-cloud-starter-gateway")

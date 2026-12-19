@@ -26,6 +26,9 @@ Gradle 8.11.1 does not start on JDK 25 or newer: run `./gradlew` with a JDK 21 `
 |---|---|---|
 | Spring Boot | 3.5.16 | Kotlin services. The last release of the 3.5 line (June 2026); the maintained line is 4.x |
 | Spring Cloud (BOM) | 2025.0.3 | api-gateway — Spring Cloud Gateway 4.3.5 |
+| Tomcat / Netty / Jackson (BOM) | 10.1.63 / 4.1.142.Final / 2.21.10 | Kotlin services: `extra["…version"]` in each `build.gradle.kts`, ahead of what Spring Boot 3.5.16 manages (Tomcat: document-service, admin-service) |
+| PostgreSQL JDBC / HttpCore 5 | 42.7.15 / 5.4.4 | document-service, admin-service — same mechanism |
+| Bouncy Castle (`bcprov-jdk18on`) | 1.87 | api-gateway — dependency constraint (not managed by Spring Boot) |
 | springdoc-openapi | 2.8.9 | document-service, admin-service |
 | AWS SDK for Java v2 (BOM) | 2.55.11 | document-service, admin-service — `s3`, `apache-client` |
 | Testcontainers (Java) | 1.21.4 | document-service, admin-service tests (first line with Docker Engine 29 API support) |

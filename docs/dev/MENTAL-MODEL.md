@@ -138,9 +138,10 @@ Open decisions:
 - **Known vulnerable dependencies and Spring Boot 4.** `.trivyignore.yaml` lists the HIGH and
   CRITICAL findings the vulnerability gate still lets through, each expiring on 2027-01-31.
   JVM services: Spring Boot 3.5.16 is the last release of its line, so what it manages no
-  longer follows upstream fixes — Tomcat, Netty, Jackson, the PostgreSQL driver, HttpCore and
-  Bouncy Castle have fixed patch releases it does not select, and four Spring WebFlux/MVC
-  findings are fixed only in Spring Framework 7. Moving to Spring Boot 4 is undecided.
+  longer follows upstream fixes. Tomcat, Netty, Jackson, the PostgreSQL driver, HttpCore and
+  Bouncy Castle are therefore pinned to their current patch releases in each build file
+  (`docs/versions.md`) and have to be moved by hand; three critical Spring WebFlux/MVC findings
+  are fixed only in Spring Framework 7. Moving to Spring Boot 4 is undecided.
   Python locks: Pillow (held below its fixed major by other packages), docling, litellm,
   soupsieve, mail-parser. Web UI: Vite 5 (fixed from Vite 6) and one SvelteKit finding fixed
   only in SvelteKit 3, which concerns the SvelteKit server the static build does not run.
@@ -691,3 +692,6 @@ Open decisions:
   3.4.1 to 3.5.16 and the gateway from Spring Cloud 2024.0.0 to 2025.0.3 (Gateway 4.3.5,
   Spring Security 6.5.11); no code change. JVM entries in `.trivyignore.yaml`: 78 to 25. The
   gateway logs that `spring-cloud-starter-gateway` is deprecated (§9).
+- **PR #54 — patch releases pinned in the Kotlin builds (2026-12-19):** Tomcat 10.1.63, Netty
+  4.1.142, Jackson 2.21.10, PostgreSQL JDBC 42.7.15, HttpCore 5.4.4 by Spring Boot version
+  properties, Bouncy Castle 1.87 by a constraint. JVM entries in `.trivyignore.yaml`: 25 to 3.

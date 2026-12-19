@@ -74,6 +74,13 @@ locks` (Docker only; Trivy runs from its pinned image). A HIGH or CRITICAL findi
 fix fails CI unless `.trivyignore.yaml` excuses that exact package version until a date. An
 upgrade that removes a finding also removes its entries from that file.
 
+**Move a library Spring Boot manages (Kotlin services):** set its version property next to the
+others in the service's `build.gradle.kts` (`extra["tomcat.version"] = "…"`; the property names
+are in Spring Boot's "Dependency Versions" appendix), in every service that ships the library,
+and update `docs/versions.md`. A library Boot does not manage gets a `constraints` entry, as
+`bcprov-jdk18on` has in api-gateway. Then rebuild the image and run
+`scripts/scan-vulnerabilities.sh image <tag>`.
+
 **Add an interactive menu to a script:** source `scripts/lib/menu.sh` and call
 `menu_select <var> <title> KEYS LABELS [preselect] [--cancel]` or
 `menu_multiselect <array> <title> KEYS LABELS`. Do not hand-roll key loops. Add a pty case to
