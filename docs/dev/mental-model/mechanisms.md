@@ -551,6 +551,26 @@ collection.
 | `lib/docintel-common/docintel_common/internal_auth.py` | Python token compute; one-form and either-form verify; the `:` rule |
 | `config/zitadel/actions-v2/main.py` | Zitadel action that puts `tenant_id`, `role`, `roles`, `clearance` into every token from the user's active grants on the DocIntel project only (`ZITADEL_PROJECT_ID`; none configured → no permissions); `GROUP_ROLES` maps roles to permissions |
 
+### Query pipeline: one service object, many requests
+
+The idea to own: **`RAGService` is built once per process and every query runs through it at the
+same time, so anything that describes one request travels with the request and never sits on
+`self`.** A value stored on the object by one request is read by whichever request finishes next:
+token counts, cost and trace ids were attributed to the wrong query that way, and a cache hit
+reported the cost of the query before it.
+
+| What one request produces | Where it lives |
+|---|---|
+| what the client sees, in order | `PipelineEvent`s yielded by `RAGService.stream` |
+| what the caller needs afterwards for metrics and the analytics event (tokens, cost, trace id, thinking truncated) | the `QueryOutcome` the caller creates and passes as `outcome=`; `stream` also keeps its retrieval and rerank facts there, which callers take from the `MetadataEvent`s |
+| why a stage failed | the log line, with `query_id`; the client gets an `ErrorCode` ([contract](../../contracts/query-errors.md)) |
+
+| File | Role |
+|---|---|
+| `services/rag-service/src/events.py` | `QueryOutcome`, `ErrorCode` with its fixed messages, `ErrorEvent`, `PipelineError` |
+| `services/rag-service/src/pipelines/query.py` | `stream` fills the outcome and yields `ErrorEvent(code)`; `query` drains it and raises `PipelineError` |
+| `services/rag-service/src/api/main.py` | one `QueryOutcome` per request; `_serialize_sse` writes `error` + `code`; `/query` raises `ApiError(500, code, fixed sentence)` |
+
 ### Gateway edge: timeouts, breakers, actuator
 
 The idea to own: **a slow or dead backend costs the caller a bounded wait and a stable error

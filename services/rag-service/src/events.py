@@ -28,10 +28,15 @@ No-docs path:
 
 Error path:
   MetadataEvent(cache_hit=False)
-  ErrorEvent(message=...)
+  ErrorEvent(code=...)
+
+Values that describe one request but are not part of the stream (token usage,
+cost, trace id, …) are written to the QueryOutcome the caller passes in, never
+to the shared RAGService instance.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Any
 
 
@@ -83,9 +88,66 @@ class SourcesEvent:
     done: bool = True
 
 
+class ErrorCode(StrEnum):
+    """Stable codes a client may branch on. The cause stays in the server log."""
+
+    EMBEDDING_FAILED = "EMBEDDING_FAILED"
+    RETRIEVAL_FAILED = "RETRIEVAL_FAILED"
+    ACCESS_CHECK_FAILED = "ACCESS_CHECK_FAILED"
+    PROMPT_BUILD_FAILED = "PROMPT_BUILD_FAILED"
+    GENERATION_FAILED = "GENERATION_FAILED"
+    INTERNAL_ERROR = "INTERNAL_ERROR"
+
+
+# One fixed sentence per code: what the client is told is never derived from the
+# exception, which can carry hostnames, collection names, prompts or SQL.
+ERROR_MESSAGES: dict[ErrorCode, str] = {
+    ErrorCode.EMBEDDING_FAILED: "The question could not be processed. Please try again.",
+    ErrorCode.RETRIEVAL_FAILED: "The document search failed. Please try again.",
+    ErrorCode.ACCESS_CHECK_FAILED: "Access to the matching documents could not be verified.",
+    ErrorCode.PROMPT_BUILD_FAILED: "The answer could not be prepared. Please try again.",
+    ErrorCode.GENERATION_FAILED: "The language model did not produce an answer. Please try again.",
+    ErrorCode.INTERNAL_ERROR: "The request failed. Please try again.",
+}
+
+
 @dataclass(frozen=True)
 class ErrorEvent:
-    message: str
+    code: ErrorCode
+
+    @property
+    def message(self) -> str:
+        return ERROR_MESSAGES[self.code]
+
+
+class PipelineError(Exception):
+    """Raised by RAGService.query() when the stream ended in an ErrorEvent."""
+
+    def __init__(self, code: ErrorCode):
+        super().__init__(code.value)
+        self.code = code
+
+
+@dataclass
+class QueryOutcome:
+    """What one request produced besides its events.
+
+    The caller creates one per request and passes it to RAGService.stream(),
+    which fills it in as the pipeline advances. RAGService is a process-wide
+    singleton serving concurrent requests, so nothing request-scoped may live
+    on it; the defaults here are what an early exit (cache hit, error) reports.
+    """
+
+    retrieval_mode: str = ""
+    rerank_candidates_in: int = 0
+    rerank_candidates_out: int = 0
+    reranker_degraded: bool = False
+    query_expanded: bool = False
+    rerank_skipped: bool = False
+    trace_id: str = ""
+    thinking_truncated: bool = False
+    tokens_used: dict[str, int] = field(default_factory=lambda: {"prompt": 0, "completion": 0})
+    cost_usd: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -122,6 +184,10 @@ __all__ = [
     "StatusEvent",
     "TokenEvent",
     "SourcesEvent",
+    "ErrorCode",
+    "ERROR_MESSAGES",
     "ErrorEvent",
+    "PipelineError",
+    "QueryOutcome",
     "PipelineEvent",
 ]

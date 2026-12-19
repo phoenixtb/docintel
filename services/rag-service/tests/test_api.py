@@ -103,6 +103,32 @@ class TestQueryEndpoint:
         # May timeout or fail if LLM not available
         assert response.status_code in [200, 500, 504]
 
+    def test_a_failed_query_answers_with_a_code_and_never_the_exception_text(
+        self, client: TestClient
+    ):
+        response = client.post("/query", json={"question": "What is the leave policy?"})
+
+        assert response.status_code == 500
+        error = response.json()["error"]
+        assert error["code"] == "INTERNAL_ERROR"
+        assert error["message"] == "The request failed. Please try again."
+        assert error["request_id"] == response.headers["X-Request-Id"]
+        assert "LLM not available" not in response.text
+
+    def test_a_failed_pipeline_stage_answers_with_that_stage_code(self, client: TestClient):
+        from unittest.mock import AsyncMock
+
+        from src.events import ErrorCode, PipelineError
+
+        app.state.rag_service.query = AsyncMock(
+            side_effect=PipelineError(ErrorCode.RETRIEVAL_FAILED)
+        )
+
+        response = client.post("/query", json={"question": "What is the leave policy?"})
+
+        assert response.status_code == 500
+        assert response.json()["error"]["code"] == "RETRIEVAL_FAILED"
+
     def test_query_requires_question(self, client: TestClient):
         """Query requires non-empty question."""
         request = {
@@ -136,6 +162,39 @@ class TestQueryStreamEndpoint:
         
         # Should return SSE content type
         assert response.headers.get("content-type", "").startswith("text/event-stream")
+
+    def test_an_unexpected_failure_mid_stream_sends_a_code_and_no_exception_text(
+        self, client: TestClient
+    ):
+        def exploding_stream(**kwargs):
+            raise RuntimeError("redis://:hunter2@redis:6379 refused")
+
+        app.state.rag_service.stream = exploding_stream
+
+        response = client.post("/query/stream", json={"question": "What is the policy?"})
+
+        assert response.status_code == 200
+        assert '"code": "INTERNAL_ERROR"' in response.text
+        assert "hunter2" not in response.text
+        assert "RuntimeError" not in response.text
+
+    def test_a_failure_after_events_were_sent_ends_the_stream_with_a_code(
+        self, client: TestClient
+    ):
+        from src.events import MetadataEvent
+
+        async def stream_that_breaks(**kwargs):
+            yield MetadataEvent(query_id=kwargs["request_id"], cache_hit=False)
+            raise RuntimeError("redis://:hunter2@redis:6379 refused")
+
+        app.state.rag_service.stream = stream_that_breaks
+
+        response = client.post("/query/stream", json={"question": "What is the policy?"})
+
+        events = [line for line in response.text.splitlines() if line.startswith("data: ")]
+        assert '"query_id"' in events[0]
+        assert '"code": "INTERNAL_ERROR"' in events[-1]
+        assert "hunter2" not in response.text
 
 
 @pytest.mark.unit

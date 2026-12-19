@@ -35,7 +35,7 @@ JSON. There is no `id:` and no `retry:` — reconnection is a fresh `POST`
 | `{"status": "generating_answer"}` | Only when the model re-prefills after its thinking budget is exhausted — the UI should show an indicator since no tokens arrive for several seconds. |
 | `{"token": "..."}` | One per answer token — concatenate in order to build the answer text. |
 | `{"sources": [...], "done": true}` | Last event in a successful stream. `sources` is the list of cited chunks (id, document, snippet, score, etc. — see OpenAPI spec). |
-| `{"error": "..."}` | Terminal error event — no further events follow. |
+| `{"error": "...", "code": "..."}` | Terminal error event — no further events follow. `error` is a fixed sentence per `code`; codes in [contracts/query-errors.md](../contracts/query-errors.md). |
 | `: keepalive` (comment, no `data:`) | Heartbeat — see below. Not a JSON event; discard. |
 
 ### Keepalive

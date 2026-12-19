@@ -9,6 +9,8 @@ import json
 import pytest
 
 from src.events import (
+    ERROR_MESSAGES,
+    ErrorCode,
     ErrorEvent,
     MetadataEvent,
     QueuedEvent,
@@ -206,11 +208,15 @@ class TestSourcesEventSerialisation:
 @pytest.mark.unit
 class TestErrorEventSerialisation:
     def test_shape(self):
-        event = ErrorEvent(message="Something went wrong")
+        event = ErrorEvent(code=ErrorCode.RETRIEVAL_FAILED)
         payload = _parse(_serialize_sse(event))
-        assert payload == {"error": "Something went wrong"}
+        assert payload == {
+            "error": "The document search failed. Please try again.",
+            "code": "RETRIEVAL_FAILED",
+        }
 
-    def test_message_is_string(self):
-        event = ErrorEvent(message="oops")
-        payload = _parse(_serialize_sse(event))
-        assert isinstance(payload["error"], str)
+    def test_every_code_has_a_fixed_message(self):
+        assert set(ERROR_MESSAGES) == set(ErrorCode)
+        for code in ErrorCode:
+            payload = _parse(_serialize_sse(ErrorEvent(code=code)))
+            assert payload == {"error": ERROR_MESSAGES[code], "code": code.value}

@@ -561,3 +561,12 @@ Open decisions:
     removals report failures instead of logging them.
   - document-service gains `DELETE /internal/tenant-data` (admin-service only), which also
     removes the tenant's data sources. `tenants.status` (`ACTIVE`, `DELETING`), admin V9.
+- **PR #37 — a query's outcome belongs to the request (2026-12-19):**
+  - rag-service kept token counts, cost, trace id and rerank facts of "the last request" on the
+    shared `RAGService`; concurrent queries read each other's, and a cache hit reported the
+    previous query's cost. They now live in a `QueryOutcome` per request.
+  - Error events and the `/query` 500 carried the exception text. They now carry a code and a
+    fixed sentence ([contract](../contracts/query-errors.md)); on `/query` the envelope's
+    `message` was the exception text and its `code` always `INTERNAL_ERROR`.
+  - A cache hit or a failed stream no longer adds the previous query's tokens and cost to the
+    Prometheus counters and the analytics event.

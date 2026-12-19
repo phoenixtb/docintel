@@ -56,9 +56,12 @@ from ..components.retrieval import SecureRetriever
 from ..components.routing import DomainFilterBuilder
 from ..config import Settings, get_settings
 from ..events import (
+    ErrorCode,
     ErrorEvent,
     MetadataEvent,
+    PipelineError,
     PipelineEvent,
+    QueryOutcome,
     QueuedEvent,
     RoutingEvent,
     SourcesEvent,
@@ -520,6 +523,7 @@ class RAGService:
         summarizer: "AnchoredSummarizer | None" = None,
         tracer: LangfuseTracer | None = None,
         retrieve_only: bool = False,
+        outcome: QueryOutcome | None = None,
     ) -> AsyncIterator[PipelineEvent]:
         """
         Unified RAG streaming generator — single source of truth for both paths.
@@ -530,7 +534,13 @@ class RAGService:
         retrieve_only: short-circuit after the min-score/top-k gate (step 8),
         skipping prompt build + LLM generation. Embed/retrieve/rerank/gate all
         still run — used for cheap CI/local retrieval-quality checks.
+
+        outcome: filled in with the per-request values that are not events
+        (token usage, cost, trace id, …). This object is shared by every
+        concurrent request, so nothing about one request is stored on self.
         """
+        if outcome is None:
+            outcome = QueryOutcome()
         loop = asyncio.get_running_loop()
         cfg = settings
         effective_top_k = top_k if top_k is not None else cfg.rag_default_top_k
@@ -538,16 +548,6 @@ class RAGService:
 
         if not self._ready:
             await loop.run_in_executor(None, self.warm_up)
-
-        # Defaults for exit paths that skip retrieval/rerank entirely
-        # (cache hit, embedding/retrieval error) — read by main.py via
-        # getattr(rag_service, "_last_*") once the generator completes.
-        self._last_retrieval_mode = ""
-        self._last_rerank_candidates_in = 0
-        self._last_rerank_candidates_out = 0
-        self._last_reranker_degraded = False
-        self._last_query_expanded = False
-        self._last_rerank_skipped = False
 
         # B4 — create a Langfuse trace with an explicit id equal to request_id
         # (== query_id) so ClickHouse can store a single id that both
@@ -562,9 +562,7 @@ class RAGService:
                 session_id=conversation_id,
                 tags=[tenant_id],
             )
-            self._last_trace_id = request_id
-        else:
-            self._last_trace_id = ""
+            outcome.trace_id = request_id
 
         # ── 1. Initial metadata ───────────────────────────────────────────────
         initial_context = (
@@ -590,8 +588,8 @@ class RAGService:
             )
             query_sparse_embedding = sparse_result.get("sparse_embedding")
         except Exception as e:
-            logger.error("Embedding failed: %s", e)
-            yield ErrorEvent(message=f"Embedding failed: {e}")
+            logger.error("Embedding failed: query_id=%s %s", request_id, e)
+            yield ErrorEvent(code=ErrorCode.EMBEDDING_FAILED)
             return
 
         # ── 3. Cache check ────────────────────────────────────────────────────
@@ -655,7 +653,7 @@ class RAGService:
                     )
                     expanded_embedding = exp_embed_result["embedding"]
                     expanded_sparse_embedding = exp_sparse_result.get("sparse_embedding")
-                    self._last_query_expanded = True
+                    outcome.query_expanded = True
                 except Exception as e:
                     logger.warning(
                         "Embedding expanded query failed, using original candidates only: %s", e
@@ -689,10 +687,10 @@ class RAGService:
                 ),
             )
             retrieved_docs = retrieval_result["documents"]
-            self._last_retrieval_mode = retrieval_result.get("retrieval_mode", "dense")
+            outcome.retrieval_mode = retrieval_result.get("retrieval_mode", "dense")
         except Exception as e:
-            logger.error("Retrieval failed: %s", e)
-            yield ErrorEvent(message=f"Retrieval failed: {e}")
+            logger.error("Retrieval failed: query_id=%s %s", request_id, e)
+            yield ErrorEvent(code=ErrorCode.RETRIEVAL_FAILED)
             return
 
         # G2 — union in candidates retrieved via the expanded query, deduped by
@@ -724,8 +722,8 @@ class RAGService:
         yield MetadataEvent(
             query_id=request_id,
             cache_hit=False,
-            retrieval_mode=self._last_retrieval_mode,
-            query_expanded=self._last_query_expanded,
+            retrieval_mode=outcome.retrieval_mode,
+            query_expanded=outcome.query_expanded,
         )
 
         # ── 6. OPA validate (A6/A7) ───────────────────────────────────────────
@@ -741,8 +739,8 @@ class RAGService:
                 )
                 documents = opa_result["documents"]
             except Exception as e:
-                logger.error("OPA validation failed (fail-closed): %s", e)
-                yield ErrorEvent(message=f"Access policy check failed: {e}")
+                logger.error("OPA validation failed (fail-closed): query_id=%s %s", request_id, e)
+                yield ErrorEvent(code=ErrorCode.ACCESS_CHECK_FAILED)
                 return
         else:
             documents = []
@@ -780,7 +778,7 @@ class RAGService:
             # skipped and ambiguous.
             can_skip_rerank = (
                 cfg.rag_rerank_skip_enabled
-                and self._last_retrieval_mode == "hybrid"
+                and outcome.retrieval_mode == "hybrid"
                 and top_fused_score >= cfg.rag_rerank_skip_min_score
             )
 
@@ -789,8 +787,8 @@ class RAGService:
                 # just cap to the same candidate count the reranker would have
                 # returned, so downstream top_k/prompt sizing is unaffected.
                 documents = documents[: cfg.rag_reranker_top_k]
-                self._last_reranker_degraded = False
-                self._last_rerank_skipped = True
+                outcome.reranker_degraded = False
+                outcome.rerank_skipped = True
             else:
                 try:
                     rerank_result = await loop.run_in_executor(
@@ -801,8 +799,8 @@ class RAGService:
                         ),
                     )
                     documents = rerank_result["documents"]
-                    self._last_reranker_degraded = bool(rerank_result.get("reranker_degraded"))
-                    if self._last_reranker_degraded:
+                    outcome.reranker_degraded = bool(rerank_result.get("reranker_degraded"))
+                    if outcome.reranker_degraded:
                         logger.warning(
                             "Reranker degraded (%s): answering from retrieval order, "
                             "relevance threshold not applied",
@@ -812,27 +810,27 @@ class RAGService:
                         reranker_scored = True
                 except Exception as e:
                     logger.warning("Reranker failed, falling back to retrieval order: %s", e)
-                    self._last_reranker_degraded = True
+                    outcome.reranker_degraded = True
 
             logger.info(
                 "rerank_gate mode=%s skipped=%s degraded=%s top_fused=%.4f n_in=%d n_out=%d",
-                self._last_retrieval_mode,
-                self._last_rerank_skipped,
-                self._last_reranker_degraded,
+                outcome.retrieval_mode,
+                outcome.rerank_skipped,
+                outcome.reranker_degraded,
                 top_fused_score,
                 candidates_in,
                 len(documents),
             )
 
-            self._last_rerank_candidates_in = candidates_in
-            self._last_rerank_candidates_out = len(documents)
+            outcome.rerank_candidates_in = candidates_in
+            outcome.rerank_candidates_out = len(documents)
             yield MetadataEvent(
                 query_id=request_id,
                 cache_hit=False,
-                reranker_degraded=self._last_reranker_degraded,
-                rerank_candidates_in=self._last_rerank_candidates_in,
-                rerank_candidates_out=self._last_rerank_candidates_out,
-                rerank_skipped=self._last_rerank_skipped,
+                reranker_degraded=outcome.reranker_degraded,
+                rerank_candidates_in=outcome.rerank_candidates_in,
+                rerank_candidates_out=outcome.rerank_candidates_out,
+                rerank_skipped=outcome.rerank_skipped,
             )
 
         # ── 8. Min-score / top-k filter ───────────────────────────────────────
@@ -934,8 +932,8 @@ class RAGService:
             )
             messages = prompt_result["messages"]
         except Exception as e:
-            logger.error("Prompt build failed: %s", e)
-            yield ErrorEvent(message=f"Prompt build failed: {e}")
+            logger.error("Prompt build failed: query_id=%s %s", request_id, e)
+            yield ErrorEvent(code=ErrorCode.PROMPT_BUILD_FAILED)
             return
 
         # ── 11. Queue notification ────────────────────────────────────────────
@@ -1055,7 +1053,7 @@ class RAGService:
                 except asyncio.CancelledError:
                     logger.info("LLM task cancelled (client disconnected)")
                 except Exception as e:
-                    logger.error("Streaming LLM failed: %s", e)
+                    logger.error("Streaming LLM failed: query_id=%s %s", request_id, e)
                     llm_error.append(e)
                 finally:
                     queue.put_nowait(None)
@@ -1097,19 +1095,16 @@ class RAGService:
         await task
 
         if llm_error and not full_answer_parts and not full_thinking_parts:
-            yield ErrorEvent(message=f"LLM generation failed: {llm_error[0]}")
+            yield ErrorEvent(code=ErrorCode.GENERATION_FAILED)
             return
 
         answer = "".join(full_answer_parts).strip()
 
         # Heuristic: flag when the reasoning hit ≥90% of the budget.
-        # Approximate token count as chars/4.  Stored on self for the stream
-        # caller (main.py) to read after iteration.
+        # Approximate token count as chars/4.
         if effective_thinking and thinking_budget_resolved:
             thinking_chars = sum(len(t) for t in full_thinking_parts)
-            self._last_thinking_truncated = (thinking_chars / 4) >= 0.9 * thinking_budget_resolved
-        else:
-            self._last_thinking_truncated = False
+            outcome.thinking_truncated = (thinking_chars / 4) >= 0.9 * thinking_budget_resolved
 
         # Cost/token accounting — engines that don't honour stream_options.include_usage
         # (see extract_usage) leave usage_holder empty; CostTracker degrades to zero
@@ -1129,8 +1124,8 @@ class RAGService:
         cost_result = self._cost_tracker.run(
             response=answer, tenant_id=tenant_id, litellm_response=litellm_response
         )
-        self._last_tokens_used = cost_result["tokens_used"]
-        self._last_cost_usd = cost_result["cost_usd"]
+        outcome.tokens_used = cost_result["tokens_used"]
+        outcome.cost_usd = cost_result["cost_usd"]
 
         # ── 13. Build sources ─────────────────────────────────────────────────
         sources = _build_sources(documents)
@@ -1232,6 +1227,7 @@ class RAGService:
         reranker_degraded: bool | None = None
         query_expanded: bool | None = None
         rerank_skipped: bool | None = None
+        outcome = QueryOutcome()
 
         async for event in self.stream(
             question=question,
@@ -1256,6 +1252,7 @@ class RAGService:
             summarizer=summarizer,
             tracer=tracer,
             retrieve_only=retrieve_only,
+            outcome=outcome,
         ):
             match event:
                 case MetadataEvent(
@@ -1288,8 +1285,8 @@ class RAGService:
                     full_answer.append(t)
                 case SourcesEvent(sources=s):
                     sources = list(s)
-                case ErrorEvent(message=m):
-                    raise RuntimeError(m)
+                case ErrorEvent(code=c):
+                    raise PipelineError(c)
                 case QueuedEvent():
                     pass
                 case StatusEvent():
@@ -1303,14 +1300,14 @@ class RAGService:
             "latency_ms": int((time.time() - start_time) * 1000),
             "model_used": effective_model,
             "detected_domain": detected_domain,
-            "thinking_truncated": getattr(self, "_last_thinking_truncated", False),
-            "tokens_used": getattr(self, "_last_tokens_used", {"prompt": 0, "completion": 0}),
-            "cost_usd": getattr(self, "_last_cost_usd", 0.0),
+            "thinking_truncated": outcome.thinking_truncated,
+            "tokens_used": outcome.tokens_used,
+            "cost_usd": outcome.cost_usd,
             "retrieval_mode": retrieval_mode or "",
             "rerank_candidates_in": rerank_candidates_in or 0,
             "rerank_candidates_out": rerank_candidates_out or 0,
             "reranker_degraded": bool(reranker_degraded),
             "query_expanded": bool(query_expanded),
             "rerank_skipped": bool(rerank_skipped),
-            "trace_id": getattr(self, "_last_trace_id", ""),
+            "trace_id": outcome.trace_id,
         }

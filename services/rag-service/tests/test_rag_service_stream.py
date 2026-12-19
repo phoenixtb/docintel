@@ -12,7 +12,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from src.events import (
+    ErrorCode,
     ErrorEvent,
+    PipelineError,
+    QueryOutcome,
     MetadataEvent,
     QueuedEvent,
     RoutingEvent,
@@ -453,16 +456,17 @@ async def test_query_drains_stream_into_dict():
 async def test_stream_captures_token_usage_when_engine_reports_it():
     """
     A5: when the engine sends a trailing usage chunk, RAGService records
-    prompt/completion tokens via CostTracker on _last_tokens_used/_last_cost_usd
+    prompt/completion tokens via CostTracker on the request's QueryOutcome
     (read by api/main.py after the stream completes).
     """
     svc = _make_service()
+    outcome = QueryOutcome()
     usage = {"prompt_tokens": 120, "completion_tokens": 45, "total_tokens": 165}
     with _patch_llm(svc, ["The ", "answer."], usage=usage):
-        await _collect(svc.stream(**_make_stream_kwargs(svc)))
+        await _collect(svc.stream(**_make_stream_kwargs(svc, outcome=outcome)))
 
-    assert svc._last_tokens_used == {"prompt": 120, "completion": 45}
-    assert isinstance(svc._last_cost_usd, float)
+    assert outcome.tokens_used == {"prompt": 120, "completion": 45}
+    assert isinstance(outcome.cost_usd, float)
 
 
 @pytest.mark.asyncio
@@ -471,11 +475,12 @@ async def test_stream_zero_tokens_when_engine_omits_usage():
     """Engines that don't honour stream_options.include_usage leave usage absent
     — CostTracker must degrade to zero tokens/cost, not raise."""
     svc = _make_service()
+    outcome = QueryOutcome()
     with _patch_llm(svc, ["The ", "answer."]):
-        await _collect(svc.stream(**_make_stream_kwargs(svc)))
+        await _collect(svc.stream(**_make_stream_kwargs(svc, outcome=outcome)))
 
-    assert svc._last_tokens_used == {"prompt": 0, "completion": 0}
-    assert svc._last_cost_usd == 0.0
+    assert outcome.tokens_used == {"prompt": 0, "completion": 0}
+    assert outcome.cost_usd == 0.0
 
 
 @pytest.mark.asyncio
@@ -500,13 +505,14 @@ async def test_query_result_includes_tokens_used_and_cost():
 async def test_stream_emits_retrieval_mode_metadata():
     """Retriever reports retrieval_mode; stream() must surface it in a MetadataEvent."""
     svc = _make_service()
+    outcome = QueryOutcome()
     svc._retriever.run.return_value = {"documents": [_make_doc()], "retrieval_mode": "hybrid"}
     with _patch_llm(svc, ["answer"]):
-        events = await _collect(svc.stream(**_make_stream_kwargs(svc)))
+        events = await _collect(svc.stream(**_make_stream_kwargs(svc, outcome=outcome)))
 
     modes = [e.retrieval_mode for e in events if isinstance(e, MetadataEvent) and e.retrieval_mode is not None]
     assert modes == ["hybrid"]
-    assert svc._last_retrieval_mode == "hybrid"
+    assert outcome.retrieval_mode == "hybrid"
 
 
 @pytest.mark.asyncio
@@ -514,11 +520,12 @@ async def test_stream_emits_retrieval_mode_metadata():
 async def test_stream_emits_rerank_candidate_counts():
     """Reranker receives N docs and returns M — stream() must report both counts."""
     svc = _make_service()
+    outcome = QueryOutcome()
     svc._retriever.run.return_value = {"documents": [_make_doc(), _make_doc(), _make_doc()]}
     svc._opa_validator.run.return_value = {"documents": [_make_doc(), _make_doc(), _make_doc()]}
     svc._reranker.run.return_value = {"documents": [_make_doc()], "reranker_degraded": False}
     with _patch_llm(svc, ["answer"]):
-        events = await _collect(svc.stream(**_make_stream_kwargs(svc)))
+        events = await _collect(svc.stream(**_make_stream_kwargs(svc, outcome=outcome)))
 
     meta_with_counts = [
         e for e in events
@@ -528,9 +535,9 @@ async def test_stream_emits_rerank_candidate_counts():
     assert meta_with_counts[0].rerank_candidates_in == 3
     assert meta_with_counts[0].rerank_candidates_out == 1
     assert meta_with_counts[0].reranker_degraded is False
-    assert svc._last_rerank_candidates_in == 3
-    assert svc._last_rerank_candidates_out == 1
-    assert svc._last_reranker_degraded is False
+    assert outcome.rerank_candidates_in == 3
+    assert outcome.rerank_candidates_out == 1
+    assert outcome.reranker_degraded is False
 
 
 @pytest.mark.asyncio
@@ -538,28 +545,30 @@ async def test_stream_emits_rerank_candidate_counts():
 async def test_stream_reranker_failure_marks_degraded_with_counts():
     """Reranker exception → degraded=True, candidates_out falls back to candidates_in."""
     svc = _make_service()
+    outcome = QueryOutcome()
     svc._retriever.run.return_value = {"documents": [_make_doc(), _make_doc()]}
     svc._opa_validator.run.return_value = {"documents": [_make_doc(), _make_doc()]}
     svc._reranker.run.side_effect = RuntimeError("reranker unreachable")
     with _patch_llm(svc, ["answer"]):
-        events = await _collect(svc.stream(**_make_stream_kwargs(svc)))
+        events = await _collect(svc.stream(**_make_stream_kwargs(svc, outcome=outcome)))
 
     degraded_events = [
         e for e in events
         if isinstance(e, MetadataEvent) and e.reranker_degraded is True
     ]
     assert degraded_events
-    assert svc._last_reranker_degraded is True
+    assert outcome.reranker_degraded is True
 
 
 @pytest.mark.asyncio
 @pytest.mark.unit
 async def test_stream_no_trace_id_when_tracer_absent():
-    """No tracer passed in → _last_trace_id is empty (no Langfuse dependency)."""
+    """No tracer passed in → the outcome's trace_id is empty (no Langfuse dependency)."""
     svc = _make_service()
+    outcome = QueryOutcome()
     with _patch_llm(svc, ["answer"]):
-        await _collect(svc.stream(**_make_stream_kwargs(svc)))
-    assert svc._last_trace_id == ""
+        await _collect(svc.stream(**_make_stream_kwargs(svc, outcome=outcome)))
+    assert outcome.trace_id == ""
 
 
 @pytest.mark.asyncio
@@ -568,17 +577,18 @@ async def test_stream_creates_trace_with_request_id_when_tracer_enabled():
     """B4 — when the tracer is enabled, the Langfuse trace id equals request_id
     so ClickHouse's trace_id column can deep-link straight to it."""
     svc = _make_service()
+    outcome = QueryOutcome()
     mock_tracer = MagicMock()
     mock_tracer.enabled = True
     mock_trace = MagicMock()
     mock_tracer.start_trace.return_value = mock_trace
 
     with _patch_llm(svc, ["answer"]):
-        await _collect(svc.stream(**_make_stream_kwargs(svc, tracer=mock_tracer)))
+        await _collect(svc.stream(**_make_stream_kwargs(svc, outcome=outcome, tracer=mock_tracer)))
 
     mock_tracer.start_trace.assert_called_once()
     assert mock_tracer.start_trace.call_args.kwargs["trace_id"] == "req-001"
-    assert svc._last_trace_id == "req-001"
+    assert outcome.trace_id == "req-001"
     mock_trace.update.assert_called_once()
     mock_trace.flush.assert_called_once()
 
@@ -633,6 +643,7 @@ async def test_stream_expansion_unions_candidates_before_rerank():
     union (deduped by id) is what reaches the reranker."""
     settings = _make_settings(use_query_expansion=True)
     svc = _make_service(settings)
+    outcome = QueryOutcome()
     svc._query_expander = MagicMock()
     svc._query_expander.run.return_value = {
         "original_query": "remote work",
@@ -649,7 +660,7 @@ async def test_stream_expansion_unions_candidates_before_rerank():
     svc._reranker.run.side_effect = lambda query, documents: {"documents": documents, "reranker_degraded": False}
 
     with _patch_llm(svc, ["answer"]):
-        events = await _collect(svc.stream(**_make_stream_kwargs(svc, settings=settings)))
+        events = await _collect(svc.stream(**_make_stream_kwargs(svc, outcome=outcome, settings=settings)))
 
     assert svc._dense_embedder.run.call_count == 2
     assert svc._retriever.run.call_count == 2
@@ -658,7 +669,7 @@ async def test_stream_expansion_unions_candidates_before_rerank():
 
     meta_events = [e for e in events if isinstance(e, MetadataEvent) and e.query_expanded is not None]
     assert meta_events and meta_events[0].query_expanded is True
-    assert svc._last_query_expanded is True
+    assert outcome.query_expanded is True
 
 
 @pytest.mark.asyncio
@@ -668,6 +679,7 @@ async def test_stream_expansion_noop_when_rewrite_equals_original():
     embed/retrieve call, query_expanded stays False."""
     settings = _make_settings(use_query_expansion=True)
     svc = _make_service(settings)
+    outcome = QueryOutcome()
     svc._query_expander = MagicMock()
     svc._query_expander.run.return_value = {
         "original_query": "What is the termination clause?",
@@ -675,11 +687,11 @@ async def test_stream_expansion_noop_when_rewrite_equals_original():
         "search_terms": ["What is the termination clause?"],
     }
     with _patch_llm(svc, ["answer"]):
-        await _collect(svc.stream(**_make_stream_kwargs(svc, settings=settings)))
+        await _collect(svc.stream(**_make_stream_kwargs(svc, outcome=outcome, settings=settings)))
 
     assert svc._dense_embedder.run.call_count == 1
     assert svc._retriever.run.call_count == 1
-    assert svc._last_query_expanded is False
+    assert outcome.query_expanded is False
 
 
 @pytest.mark.asyncio
@@ -689,15 +701,16 @@ async def test_stream_expansion_fails_open_on_expander_exception():
     original query only; no crash, query_expanded=False."""
     settings = _make_settings(use_query_expansion=True)
     svc = _make_service(settings)
+    outcome = QueryOutcome()
     svc._query_expander = MagicMock()
     svc._query_expander.run.side_effect = RuntimeError("LMForge unreachable")
 
     with _patch_llm(svc, ["answer"]):
-        events = await _collect(svc.stream(**_make_stream_kwargs(svc, settings=settings)))
+        events = await _collect(svc.stream(**_make_stream_kwargs(svc, outcome=outcome, settings=settings)))
 
     assert svc._dense_embedder.run.call_count == 1
     assert svc._retriever.run.call_count == 1
-    assert svc._last_query_expanded is False
+    assert outcome.query_expanded is False
     sources_events = [e for e in events if isinstance(e, SourcesEvent)]
     assert sources_events  # stream completed normally despite expander failure
 
@@ -709,6 +722,7 @@ async def test_stream_expansion_fails_open_on_timeout():
     raises TimeoutError, caught and treated identically to any other failure."""
     settings = _make_settings(use_query_expansion=True, rag_query_expansion_timeout_s=0.01)
     svc = _make_service(settings)
+    outcome = QueryOutcome()
 
     def _slow_run(query):
         import time
@@ -719,9 +733,9 @@ async def test_stream_expansion_fails_open_on_timeout():
     svc._query_expander.run.side_effect = _slow_run
 
     with _patch_llm(svc, ["answer"]):
-        events = await _collect(svc.stream(**_make_stream_kwargs(svc, settings=settings)))
+        events = await _collect(svc.stream(**_make_stream_kwargs(svc, outcome=outcome, settings=settings)))
 
-    assert svc._last_query_expanded is False
+    assert outcome.query_expanded is False
     assert svc._retriever.run.call_count == 1
     assert any(isinstance(e, SourcesEvent) for e in events)
 
@@ -736,15 +750,16 @@ async def test_stream_rerank_skip_disabled_by_default_always_reranks():
     """rag_rerank_skip_enabled=False (default) — reranker always runs, even
     when the top fused score would clear the (unused) skip threshold."""
     svc = _make_service()
+    outcome = QueryOutcome()
     assert svc._settings.rag_rerank_skip_enabled is False
     svc._retriever.run.return_value = {
         "documents": [_make_doc(score=0.99)], "retrieval_mode": "hybrid",
     }
     with _patch_llm(svc, ["answer"]):
-        events = await _collect(svc.stream(**_make_stream_kwargs(svc)))
+        events = await _collect(svc.stream(**_make_stream_kwargs(svc, outcome=outcome)))
 
     svc._reranker.run.assert_called_once()
-    assert svc._last_rerank_skipped is False
+    assert outcome.rerank_skipped is False
     skipped_meta = [e for e in events if isinstance(e, MetadataEvent) and e.rerank_skipped is not None]
     assert skipped_meta and skipped_meta[0].rerank_skipped is False
 
@@ -756,15 +771,16 @@ async def test_stream_rerank_skipped_when_fused_score_clears_gate():
     never called; fused order/top-k is used as-is; rerank_skipped=True."""
     settings = _make_settings(rag_rerank_skip_enabled=True, rag_rerank_skip_min_score=0.8)
     svc = _make_service(settings)
+    outcome = QueryOutcome()
     docs = [_make_doc_id(f"chunk-{i}", score=0.9 - i * 0.01) for i in range(3)]
     svc._retriever.run.return_value = {"documents": docs, "retrieval_mode": "hybrid"}
     svc._opa_validator.run.side_effect = lambda documents, **kw: {"documents": documents}
 
     with _patch_llm(svc, ["answer"]):
-        events = await _collect(svc.stream(**_make_stream_kwargs(svc, settings=settings)))
+        events = await _collect(svc.stream(**_make_stream_kwargs(svc, outcome=outcome, settings=settings)))
 
     svc._reranker.run.assert_not_called()
-    assert svc._last_rerank_skipped is True
+    assert outcome.rerank_skipped is True
     skipped_meta = [e for e in events if isinstance(e, MetadataEvent) and e.rerank_skipped is not None]
     assert skipped_meta and skipped_meta[0].rerank_skipped is True
 
@@ -775,16 +791,17 @@ async def test_stream_rerank_not_skipped_below_threshold():
     """Enabled + top fused score below threshold → full rerank still runs."""
     settings = _make_settings(rag_rerank_skip_enabled=True, rag_rerank_skip_min_score=0.8)
     svc = _make_service(settings)
+    outcome = QueryOutcome()
     svc._retriever.run.return_value = {
         "documents": [_make_doc(score=0.6)], "retrieval_mode": "hybrid",
     }
     svc._opa_validator.run.side_effect = lambda documents, **kw: {"documents": documents}
 
     with _patch_llm(svc, ["answer"]):
-        await _collect(svc.stream(**_make_stream_kwargs(svc, settings=settings)))
+        await _collect(svc.stream(**_make_stream_kwargs(svc, outcome=outcome, settings=settings)))
 
     svc._reranker.run.assert_called_once()
-    assert svc._last_rerank_skipped is False
+    assert outcome.rerank_skipped is False
 
 
 @pytest.mark.asyncio
@@ -795,15 +812,16 @@ async def test_stream_rerank_never_skipped_outside_hybrid_mode():
     regardless of how high the raw score is."""
     settings = _make_settings(rag_rerank_skip_enabled=True, rag_rerank_skip_min_score=0.8)
     svc = _make_service(settings)
+    outcome = QueryOutcome()
     svc._retriever.run.return_value = {
         "documents": [_make_doc(score=0.99)], "retrieval_mode": "dense",
     }
 
     with _patch_llm(svc, ["answer"]):
-        await _collect(svc.stream(**_make_stream_kwargs(svc, settings=settings)))
+        await _collect(svc.stream(**_make_stream_kwargs(svc, outcome=outcome, settings=settings)))
 
     svc._reranker.run.assert_called_once()
-    assert svc._last_rerank_skipped is False
+    assert outcome.rerank_skipped is False
 
 
 @pytest.mark.asyncio
@@ -819,14 +837,15 @@ async def test_stream_rerank_skip_bypasses_tau_relevance_gate():
         rag_min_relevance_score=0.95,  # deliberately higher than the fused score below
     )
     svc = _make_service(settings)
+    outcome = QueryOutcome()
     svc._retriever.run.return_value = {
         "documents": [_make_doc(score=0.85)], "retrieval_mode": "hybrid",
     }
 
     with _patch_llm(svc, ["answer"]):
-        events = await _collect(svc.stream(**_make_stream_kwargs(svc, settings=settings)))
+        events = await _collect(svc.stream(**_make_stream_kwargs(svc, outcome=outcome, settings=settings)))
 
-    assert svc._last_rerank_skipped is True
+    assert outcome.rerank_skipped is True
     svc._reranker.run.assert_not_called()
     sources_events = [e for e in events if isinstance(e, SourcesEvent)]
     assert sources_events and sources_events[0].sources  # not abstained/filtered by tau
@@ -878,15 +897,16 @@ async def test_degraded_reranker_answers_from_retrieval_order_without_tau():
 async def test_reranker_exception_also_answers_from_retrieval_order():
     settings = _make_settings(rag_min_relevance_score=0.2)
     svc = _make_service(settings)
+    outcome = QueryOutcome()
     svc._opa_validator.run.return_value = {"documents": [_make_doc(score=0.016)]}
     svc._reranker.run.side_effect = RuntimeError("connection reset")
 
     with _patch_llm(svc, ["answer"]):
-        events = await _collect(svc.stream(**_make_stream_kwargs(svc, settings=settings)))
+        events = await _collect(svc.stream(**_make_stream_kwargs(svc, outcome=outcome, settings=settings)))
 
     sources = [e for e in events if isinstance(e, SourcesEvent)]
     assert sources and sources[0].sources
-    assert svc._last_reranker_degraded is True
+    assert outcome.reranker_degraded is True
 
 
 @pytest.mark.asyncio
@@ -1016,3 +1036,253 @@ async def test_a_bare_refusal_from_the_model_is_still_sent():
 
     streamed = "".join(e.text for e in events if isinstance(e, TokenEvent))
     assert streamed == "I don't have that information in the available documents."
+
+
+# ---------------------------------------------------------------------------
+# Per-request outcome — RAGService is one object shared by all requests
+# ---------------------------------------------------------------------------
+
+def _patch_llm_with_usage_per_model(usage_by_model: dict[str, dict]):
+    """Like _patch_llm, but the trailing usage chunk depends on the model asked for."""
+
+    def _fake_build(**kwargs):
+        callback = kwargs["streaming_callback"]
+        usage = usage_by_model[kwargs["model"]]
+        llm_mock = MagicMock()
+
+        def _run(messages):
+            token = MagicMock()
+            token.content = "answer"
+            token.meta = {}
+            callback(token)
+            trailer = MagicMock()
+            trailer.content = ""
+            trailer.meta = {"usage": usage}
+            callback(trailer)
+
+        llm_mock.run.side_effect = _run
+        return llm_mock
+
+    return patch("src.pipelines.query.build_streaming_generator", side_effect=_fake_build)
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_a_request_that_overlaps_another_keeps_its_own_outcome():
+    """A is paused after its first event while B runs to the end, and paused
+    again on its last event (usage already recorded) while C runs to the end.
+    With one shared slot B would wipe A's trace id and C would replace A's
+    token counts before A's caller reads them."""
+    svc = _make_service()
+    svc._retriever.run.side_effect = lambda **kw: {
+        "documents": [_make_doc()],
+        "retrieval_mode": "hybrid" if kw["user_id"] == "user-a" else "dense",
+    }
+    tracer = MagicMock()
+    tracer.enabled = True
+    usage = {
+        "model-a": {"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110},
+        "model-b": {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10},
+        "model-c": {"prompt_tokens": 900, "completion_tokens": 90, "total_tokens": 990},
+    }
+    outcome_a, outcome_b, outcome_c = QueryOutcome(), QueryOutcome(), QueryOutcome()
+
+    with _patch_llm_with_usage_per_model(usage):
+        stream_a = svc.stream(
+            **_make_stream_kwargs(
+                svc,
+                user_id="user-a",
+                request_id="req-a",
+                effective_model="model-a",
+                tracer=tracer,
+                outcome=outcome_a,
+            )
+        )
+        await stream_a.__anext__()  # A has started and is waiting to be read
+
+        await _collect(
+            svc.stream(
+                **_make_stream_kwargs(
+                    svc,
+                    user_id="user-b",
+                    request_id="req-b",
+                    effective_model="model-b",
+                    use_reranking=False,
+                    outcome=outcome_b,
+                )
+            )
+        )
+        while not isinstance(await stream_a.__anext__(), SourcesEvent):
+            pass  # A has recorded its usage; its caller has not read it yet
+
+        await _collect(
+            svc.stream(
+                **_make_stream_kwargs(
+                    svc,
+                    user_id="user-c",
+                    request_id="req-c",
+                    effective_model="model-c",
+                    outcome=outcome_c,
+                )
+            )
+        )
+        await _collect(stream_a)
+
+    assert outcome_c.tokens_used == {"prompt": 900, "completion": 90}
+    assert outcome_a.trace_id == "req-a"
+    assert outcome_a.tokens_used == {"prompt": 100, "completion": 10}
+    assert outcome_a.retrieval_mode == "hybrid"
+    assert outcome_b.trace_id == ""
+    assert outcome_b.tokens_used == {"prompt": 7, "completion": 3}
+    assert outcome_b.retrieval_mode == "dense"
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_requests_running_at_the_same_time_keep_their_own_token_counts():
+    svc = _make_service()
+    models = [f"model-{i}" for i in range(8)]
+    usage = {
+        m: {"prompt_tokens": 10 + i, "completion_tokens": i, "total_tokens": 10 + 2 * i}
+        for i, m in enumerate(models)
+    }
+    outcomes = [QueryOutcome() for _ in models]
+
+    with _patch_llm_with_usage_per_model(usage):
+        await asyncio.gather(
+            *(
+                _collect(
+                    svc.stream(
+                        **_make_stream_kwargs(
+                            svc, request_id=f"req-{i}", effective_model=m, outcome=outcomes[i]
+                        )
+                    )
+                )
+                for i, m in enumerate(models)
+            )
+        )
+
+    assert [o.tokens_used for o in outcomes] == [
+        {"prompt": 10 + i, "completion": i} for i in range(len(models))
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_cache_hit_reports_no_usage_from_an_earlier_request():
+    svc = _make_service()
+    with _patch_llm(
+        svc, ["answer"], usage={"prompt_tokens": 50, "completion_tokens": 5, "total_tokens": 55}
+    ):
+        await _collect(svc.stream(**_make_stream_kwargs(svc)))
+
+    svc._cache_checker = MagicMock()
+    svc._cache_checker.run.return_value = {
+        "cache_hit": True,
+        "cached_response": "cached",
+        "cached_sources": [],
+    }
+    settings = _make_settings(rag_cache_replay_chunk_delay_ms=0)
+    outcome = QueryOutcome()
+    await _collect(
+        svc.stream(
+            **_make_stream_kwargs(svc, use_cache=True, settings=settings, outcome=outcome)
+        )
+    )
+
+    assert outcome.tokens_used == {"prompt": 0, "completion": 0}
+    assert outcome.cost_usd == 0.0
+    assert outcome.thinking_truncated is False
+
+
+def test_the_service_keeps_no_per_request_attributes():
+    import inspect
+
+    from src.pipelines import query
+
+    assert "self._last_" not in inspect.getsource(query)
+
+
+# ---------------------------------------------------------------------------
+# Errors — a code for the client, the cause for the log
+# ---------------------------------------------------------------------------
+
+_CAUSE = "connect to qdrant.internal:6333 failed for collection tenant_tenant-1 key=s3cr3t"
+
+
+def _fail_embedding(svc: RAGService) -> None:
+    svc._dense_embedder.run.side_effect = RuntimeError(_CAUSE)
+
+
+def _fail_retrieval(svc: RAGService) -> None:
+    svc._retriever.run.side_effect = RuntimeError(_CAUSE)
+
+
+def _fail_access_check(svc: RAGService) -> None:
+    svc._opa_validator.run.side_effect = RuntimeError(_CAUSE)
+
+
+def _fail_prompt_build(svc: RAGService) -> None:
+    svc._prompt_builder.run.side_effect = RuntimeError(_CAUSE)
+
+
+def _patch_failing_llm():
+    def _fake_build(**kwargs):
+        llm_mock = MagicMock()
+        llm_mock.run.side_effect = RuntimeError(_CAUSE)
+        return llm_mock
+
+    return patch("src.pipelines.query.build_streaming_generator", side_effect=_fake_build)
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("break_stage", "code"),
+    [
+        (_fail_embedding, ErrorCode.EMBEDDING_FAILED),
+        (_fail_retrieval, ErrorCode.RETRIEVAL_FAILED),
+        (_fail_access_check, ErrorCode.ACCESS_CHECK_FAILED),
+        (_fail_prompt_build, ErrorCode.PROMPT_BUILD_FAILED),
+        (lambda svc: None, ErrorCode.GENERATION_FAILED),
+    ],
+)
+async def test_a_failed_stage_ends_the_stream_with_its_code_and_no_exception_text(
+    break_stage, code
+):
+    from src.api.main import _serialize_sse
+
+    svc = _make_service()
+    break_stage(svc)
+    with _patch_failing_llm():
+        events = await _collect(svc.stream(**_make_stream_kwargs(svc)))
+
+    assert events[-1] == ErrorEvent(code=code)
+    assert [e for e in events if isinstance(e, ErrorEvent)] == [events[-1]]
+    wire = "".join(_serialize_sse(e) for e in events)
+    for fragment in ("qdrant.internal", "tenant_tenant-1", "s3cr3t", "RuntimeError"):
+        assert fragment not in wire
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_a_failed_stage_is_logged_with_its_cause_and_request_id(caplog):
+    svc = _make_service()
+    _fail_retrieval(svc)
+    with caplog.at_level("ERROR", logger="src.pipelines.query"):
+        await _collect(svc.stream(**_make_stream_kwargs(svc, request_id="req-log")))
+
+    assert any("req-log" in r.getMessage() and "s3cr3t" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_query_raises_the_pipeline_error_code_not_the_cause():
+    svc = _make_service()
+    _fail_retrieval(svc)
+
+    with pytest.raises(PipelineError) as raised:
+        await svc.query(**_make_stream_kwargs(svc))
+
+    assert raised.value.code is ErrorCode.RETRIEVAL_FAILED
+    assert "s3cr3t" not in str(raised.value)
