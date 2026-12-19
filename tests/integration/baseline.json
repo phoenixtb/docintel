@@ -1,0 +1,595 @@
+{
+  "aggregates": {
+    "abstention_correct": 0.969,
+    "context_recall": 0.992,
+    "hit_at_k": 1.0,
+    "mrr": 0.992,
+    "questions": 97
+  },
+  "commit": "f3fdf27+changes",
+  "k": 5,
+  "questions": {
+    "Contracts :: Are there any cryptocurrency or blockchain payment provisions in these contracts?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Contracts :: Are there environmental compliance or carbon offset obligations in these contracts?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Contracts :: Does this agreement include GDPR or data privacy compliance obligations?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Contracts :: Does this agreement include a non-compete or non-solicitation clause?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Contracts :: Under what circumstances can the contract be renewed or extended?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Contracts :: What are the indemnification obligations of each party?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Contracts :: What are the payment terms and conditions?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Contracts :: What are the termination clauses in these contracts?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Contracts :: What is the limitation of liability in this contract?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Contracts :: Who owns intellectual property developed under this agreement?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Golden: HR :: Am I protected from retaliation if I report a concern in good faith?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: HR :: Can I claim overtime without getting approval first?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: HR :: Can the company take legal action against someone who breaks company policy?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: HR :: How do I get an exception to the gift policy?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: HR :: How long is the probation period for new employees?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Golden: HR :: How much maternity leave am I entitled to?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Golden: HR :: How often is the company policy reviewed?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: HR :: What are the steps of a whistleblower investigation at Kreeda Labs?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: HR :: What does the Prevention and Complaints Committee do with a sexual harassment complaint?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: HR :: What happens if my performance drops while I work remotely?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: HR :: What is the dress code for client meetings?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Golden: HR :: What should I do if I see a colleague being bullied?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: HR :: Why must business partners be told about the anti-bribery and anti-corruption policy?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: contracts :: Under which agreement does a bank resell a company's debentures to new investors?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: contracts :: What are the delivery and quality terms of the supply contract with Shenzhen LOHAS Supply Chain Management?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: contracts :: What are the terms of Gianluca Rotino's consulting agreement with Kiromic?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: contracts :: What do the undersigned agree to file jointly under the joint filing agreement for Schedule 13G or 13D?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: contracts :: What does Tom Watson's endorsement agreement with Adams Golf require of him?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: contracts :: What does WhiteSmoke agree to do with Google's toolbar under the promotion and distribution agreement?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: contracts :: What does the aircraft lease agreement say about engine maintenance reserves?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Golden: contracts :: What is the earn-out formula in the share purchase agreement?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Golden: contracts :: What is the initial term of the strategic alliance between EDGE Communications Solutions and FTE Networks?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: contracts :: What is the role of the remarketing agent for MetLife's Series E senior component debentures?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: contracts :: What must a franchisee's personnel agree to in the sample non-disclosure and non-competition agreement?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: contracts :: What rights to DepoDur does Pacira grant to EKR Therapeutics?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: contracts :: What services does i-on provide to Centrack International under the web site hosting agreement, and what are the fees?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: contracts :: What territory does the distributor agreement between Electric City Corp. and Electric City of Illinois cover?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: contracts :: When did the amendment and termination of the Veoneer joint venture agreement with Nissin take effect?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: contracts :: Which agreement governs two drug companies promoting a medicine together?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: contracts :: Which agreement has a professional golfer endorse a company's clubs?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: contracts :: Which agreement sets out what a mutual fund's sponsor pays for?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: contracts :: Which agreement winds up a joint venture between two automotive suppliers?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: contracts :: Which contract covers hosting a company's web site for a recurring fee?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: contracts :: Which expenses does Domini Social Investments pay as sponsor of the Domini Advisor Trust?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: contracts :: Which intellectual property does Nuance assign or license to Cerence?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: contracts :: Which product do Dova Pharmaceuticals and Valeant co-promote, and how is Valeant compensated?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: technical :: How can I push to the Hub from git without typing my password each time?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 0.5
+    },
+    "Golden: technical :: How can I query Hugging Face Hub datasets with DuckDB?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: technical :: How do I add a Sign in with Hugging Face button to my Space?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: technical :: How do I add an SSH key to my Hugging Face account so that I can push to a repository over SSH?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: technical :: How do I configure which data files the dataset viewer shows for my dataset?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: technical :: How do I extract intermediate feature maps from a timm model?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: technical :: How do I keep state between events in a Gradio Blocks app?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: technical :: How do I plot geographic data on a map in a Gradio app?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: technical :: How do I restrict what a token is allowed to do on my Hugging Face account?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: technical :: How do I serve a model with NVIDIA Triton Inference Server?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Golden: technical :: How do I submit a training job to a Slurm cluster with the Hugging Face libraries?": {
+      "abstention_correct": false,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Golden: technical :: How does BigBird's sparse attention let it handle long sequences?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: technical :: How does Q-learning update its Q-table?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 0.5,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: technical :: How does Swin Transformer V2 scale to larger image resolutions?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: technical :: How is the F1 score computed and what do its averaging options mean?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: technical :: My batches hold sequences of very different lengths. How do I avoid padding every one to the longest in the dataset?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: technical :: My dataset is too large to download. How can I iterate over it without loading it into memory?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: technical :: What are the advantages and disadvantages of policy-gradient methods compared with value-based methods?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: technical :: What are the steps to create an Inference Endpoint after logging in for the first time?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: technical :: What changes did RemBERT make to the embedding layers compared with BERT?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: technical :: What does the ROUGE metric measure and what inputs does it take?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: technical :: What does the Trainer class provide, and which arguments customise training?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: technical :: What is MAPE and what are its limitations as a forecasting metric?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: technical :: What is a squeeze-and-excitation block in SE-ResNet?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: technical :: What is contrastive search and how does it improve generated text?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: technical :: What is dynamic padding and why does it speed up training?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: technical :: What is the difference between a Dataset and an IterableDataset, and when should I use each?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: technical :: What roles can a Hugging Face user access token have, and what does each allow?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: technical :: Where can I read the logs of my Inference Endpoint?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: technical :: Which convolutional network recalibrates channel responses with a small gating network?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: technical :: Which error metric expresses a forecast's error as a percentage of the actual value?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: technical :: Which metric scores a summary by its n-gram overlap with a reference summary?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "HR Policies :: Does the company offer stock options or equity compensation to employees?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "HR Policies :: How do I submit a workplace complaint?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "HR Policies :: How many days of annual leave am I entitled to?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "HR Policies :: What are the consequences of not complying with the code of conduct?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "HR Policies :: What is Kreeda Labs' work-life balance policy?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "HR Policies :: What is the formal grievance redressal procedure?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "HR Policies :: What is the policy on compassionate leave following a family bereavement?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "HR Policies :: What is the process for requesting parental leave?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "HR Policies :: What is the work from home policy?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "HR Policies :: What should I do if I experience workplace harassment?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Technical :: How do I create a Gradio demo for my machine learning model?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Technical :: How do I deploy a HuggingFace model with TensorRT-LLM for low-latency inference?": {
+      "abstention_correct": false,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Technical :: How do I evaluate a model using the evaluate library?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Technical :: How do I fine-tune a pre-trained transformer model?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Technical :: How do I integrate a HuggingFace model with a blockchain smart contract for on-chain inference?": {
+      "abstention_correct": false,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Technical :: How do I load a dataset using the HuggingFace datasets library?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Technical :: How do I orchestrate multi-node distributed training with Kubernetes?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Technical :: How do I push a model to the HuggingFace Hub?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Technical :: What is the difference between AutoModel and pipeline in Transformers?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    }
+  }
+}

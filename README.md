@@ -149,6 +149,7 @@ comes from `.env`: `docker compose` refuses to start when one is missing.
 
 cd tests/integration
 uv run --frozen python run_tests.py        # product harness against the running stack, through the gateway
+uv run --frozen python run_tests.py --retrieval-only --compare-baseline  # retrieval per question against baseline.json
 uv run --frozen python run_authz_suite.py  # who may call what, and that forged tokens are refused
 uv run --frozen python run_acl_suite.py    # document access lists, as two users of one tenant
 uv run --frozen python run_ingestion_suite.py  # each accepted file type, from upload to a cited answer
@@ -157,6 +158,9 @@ uv run --frozen python run_ingestion_suite.py  # each accepted file type, from u
 The harness seeds three public datasets (HR policies, Hugging Face documentation, CUAD commercial
 contracts) into a throwaway tenant, asks 29 questions of which some must be answered and some must
 be declined, checks sources, keywords and abstention, and removes the tenant's documents again.
+With `--retrieval-only` it skips generation and also asks 68 questions that each name the document
+(or passage) that answers them; `--compare-baseline` fails the run when a question that found its
+document in [`baseline.json`](tests/integration/baseline.json) no longer does.
 Questions and thresholds live in [`tests/integration/queries.yaml`](tests/integration/queries.yaml).
 
 CI runs the build, tests, linters, OPA policy tests and script tests of every module on each pull

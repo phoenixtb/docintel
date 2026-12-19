@@ -37,6 +37,7 @@ import yaml
 
 SCRIPT_DIR = Path(__file__).parent
 DEFAULT_CONFIG = SCRIPT_DIR / "queries.yaml"
+DEFAULT_BASELINE = SCRIPT_DIR / "baseline.json"
 REPORTS_DIR = SCRIPT_DIR / "reports"
 
 
@@ -1012,6 +1013,17 @@ def write_json(report: dict, path: Path) -> None:
 # G3 — CI evaluation gate
 # =============================================================================
 
+def _current_commit() -> str:
+    """The commit a baseline was measured at, with a mark when the tree had changes."""
+    import subprocess
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", *args], cwd=SCRIPT_DIR, capture_output=True, text=True).stdout.strip()
+
+    commit = git("rev-parse", "--short", "HEAD") or "unknown"
+    return f"{commit}+changes" if git("status", "--porcelain", "--", ":!tests/integration/baseline.json") else commit
+
+
 def check_gate(report: dict, gate_cfg: dict, retrieval_only: bool = False) -> list[str]:
     """
     Check aggregate quality metrics (report["quality_summary"]) against the
@@ -1137,10 +1149,24 @@ def main() -> int:
         help="G3: after the run, check aggregate quality metrics against the "
              "config.gate thresholds in queries.yaml; non-zero exit + named metric on breach.",
     )
+    parser.add_argument(
+        "--compare-baseline", dest="compare_baseline", action="store_true",
+        help="After a --retrieval-only run of the whole set, compare each question with "
+             "baseline.json: non-zero exit when a question that found its document no longer "
+             "does, an abstention that was right no longer is, or an average fell.",
+    )
+    parser.add_argument(
+        "--update-baseline", dest="update_baseline", action="store_true",
+        help="After a --retrieval-only run of the whole set, write what it measured to "
+             "baseline.json. Commit it with the change that moved the numbers.",
+    )
+    parser.add_argument("--baseline", default=str(DEFAULT_BASELINE), help="Path to the baseline file")
     args = parser.parse_args()
 
     if args.retrieval_only:
         args.run_metrics = True
+    if (args.compare_baseline or args.update_baseline) and (not args.retrieval_only or args.suite):
+        parser.error("--compare-baseline and --update-baseline need --retrieval-only and the whole set (no --suite)")
 
     config_path = Path(args.config)
     if not config_path.exists():
@@ -1280,6 +1306,12 @@ def main() -> int:
                 print(f"   ⏭  Suite '{suite_name}' skipped (--retrieval-only: generation-dependent suite)")
                 continue
 
+            # The golden suites measure retrieval; generating an answer for each of them
+            # would triple a full run and add nothing the baseline compares.
+            if suite_def.get("retrieval_only") and not args.retrieval_only:
+                print(f"   ⏭  Suite '{suite_name}' skipped (retrieval suite: run with --retrieval-only)")
+                continue
+
             print(f"▶  Suite: {suite_name}  ({doc_type})")
 
             suite_result = {
@@ -1348,6 +1380,7 @@ def main() -> int:
                         sources=result["sources"],
                         relevant_docs=relevant_docs or [],
                         k=5,
+                        relevant_text=qdef.get("relevant_text") or [],
                     )
                     if args.retrieval_only:
                         # No answer text was generated — skip the LLM judge
@@ -1498,8 +1531,40 @@ def main() -> int:
             print("\n✓ GATE PASSED")
     print()
 
+    baseline_regressions: list[str] = []
+    if args.compare_baseline or args.update_baseline:
+        import baseline as _baseline
+
+        measured = _baseline.snapshot(report, _current_commit())
+        baseline_path = Path(args.baseline)
+        if args.compare_baseline:
+            if not baseline_path.exists():
+                print(f"✗ BASELINE — {baseline_path} does not exist; measure it with --update-baseline")
+                return 1
+            recorded = json.loads(baseline_path.read_text())
+            baseline_regressions, notes = _baseline.compare(recorded, measured)
+            print(f"Baseline of {recorded['commit']}: {recorded['aggregates']}")
+            print(f"This run:    {' ' * len(recorded['commit'])}{measured['aggregates']}")
+            for note in notes:
+                print(f"  + {note}")
+            if baseline_regressions:
+                print(f"\n✗ BASELINE — {len(baseline_regressions)} regression(s):")
+                for regression in baseline_regressions:
+                    print(f"  - {regression}")
+            else:
+                print("\n✓ BASELINE HELD" + (" (better than recorded: consider --update-baseline)" if notes else ""))
+        if args.update_baseline:
+            baseline_path.write_text(json.dumps(measured, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+            print(f"Baseline written → {baseline_path} ({measured['aggregates']})")
+        print()
+
     if args.run_gate and gate_breaches:
         return 1
+    if baseline_regressions:
+        return 1
+    if args.compare_baseline or args.update_baseline:
+        # The baseline is the verdict: a question it records as missed is known, not new.
+        return 0
     return 0 if passed == total else 1
 
 

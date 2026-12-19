@@ -62,6 +62,18 @@ takes the fields from `envelope_fields` (`services/data-loader/src/stream_publis
 
 A stale lock fails the image build (`uv export --locked`) and the CI job `python-locks`.
 
+**Change retrieval (chunking, embedding, hybrid weights, reranking, thresholds):** with the stack
+up, run `cd tests/integration && uv run --frozen python run_tests.py --retrieval-only --gate
+--compare-baseline` before and after. A regression names the question that lost its document. When
+the change is meant to move the numbers, run it with `--update-baseline` and commit
+`baseline.json` in the same PR, so the diff of that file is the change's measured effect.
+
+**Add a question to the golden set:** add it to a `Golden:` suite of
+`tests/integration/queries.yaml` with `relevant_docs` (filename substrings of the documents that
+answer it) or `relevant_text` (a phrase the retrieved passage must hold); never the domain name.
+Write it as a user would ask and keep it if the pipeline misses it. Then `--update-baseline`: a
+changed question set fails `--compare-baseline` until the baseline is measured again.
+
 **Add a check to CI:** `.github/workflows/ci.yml` is the only workflow that runs on pull
 requests; a module gets one job there, never a workflow of its own (two path-filtered copies
 drifted from it and were removed). A test file added under `tests/scripts/` (`.py` or `.bats`)
