@@ -61,9 +61,9 @@ dependencies {
     // HTTP Client (for RAG Service communication)
     implementation("org.springframework.boot:spring-boot-starter-webflux")
 
-    // Verifies the gateway's signed identity token (ES256); the version line the gateway gets
-    // through spring-security-oauth2-jose.
-    implementation("com.nimbusds:nimbus-jose-jwt:9.37.4")
+    // Tenant id rule, identity-token verifier, service-token signer and verifier: the module
+    // every Kotlin service shares (lib/docintel-identity-kotlin, an included build).
+    implementation("com.docintel:docintel-identity")
 
     // OpenAPI spec generation (exported + merged into docs/api/openapi.json — see scripts/generate-openapi.sh)
     implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:2.8.9")

@@ -17,7 +17,9 @@ services:
   # ============================================================================
   
   api-gateway:
-    build: ./services/api-gateway
+    build:
+      context: .
+      dockerfile: services/api-gateway/Dockerfile
     ports:
       # API only. Actuator (health for the image healthcheck, /actuator/prometheus for
       # Prometheus) is on the management port 9080, deliberately not published.
@@ -89,7 +91,9 @@ services:
       - gateway-session
 
   document-service:
-    build: ./services/document-service
+    build:
+      context: .
+      dockerfile: services/document-service/Dockerfile
     environment:
       - SPRING_PROFILES_ACTIVE=docker
       # Heap from the container limit (the JVM default is 25% of it).
@@ -414,7 +418,9 @@ services:
       start_period: 10s
 
   admin-service:
-    build: ./services/admin-service
+    build:
+      context: .
+      dockerfile: services/admin-service/Dockerfile
     env_file:
       - ./config/defaults.env
       # ZITADEL_PROJECT_ID

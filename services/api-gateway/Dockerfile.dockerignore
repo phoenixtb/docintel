@@ -1,0 +1,13 @@
+# Used instead of the repository's .dockerignore when this Dockerfile is built (context: the
+# repository root). Everything is left out but this service and the module it includes.
+*
+!lib/docintel-identity-kotlin
+!services/api-gateway
+**/.gradle
+**/build
+**/bin
+**/out
+**/.idea
+**/*.iml
+**/*.md
+**/.env

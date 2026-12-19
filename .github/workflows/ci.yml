@@ -233,9 +233,6 @@ jobs:
       # Same rule, another file: the internal-auth test vectors each signer/verifier tests against.
       - name: Diff internal-auth vector copies against docs/contracts
         run: scripts/check-identity-vector-copies.sh
-      # And the tenant-id rule each checking service keeps (docs/contracts/tenant-id.md).
-      - name: Diff TenantId copies between services
-        run: scripts/check-tenant-id-copies.sh
 
   # ===========================================================================
   # OPA policies — opa test with the OPA image compose runs (tag kept equal
@@ -252,6 +249,44 @@ jobs:
         run: >-
           docker run --rm -v "$PWD/config/opa:/work:ro"
           openpolicyagent/opa:0.70.0-static test /work/policies /work/tests -v
+
+  # ===========================================================================
+  # Shared Kotlin identity module — built and tested alone; the services below
+  # build it again from source as an included build
+  # ===========================================================================
+  docintel-identity-kotlin:
+    name: docintel-identity-kotlin
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: lib/docintel-identity-kotlin
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: "21"
+          distribution: "temurin"
+          cache: gradle
+          cache-dependency-path: |
+            lib/docintel-identity-kotlin/build.gradle.kts
+            lib/docintel-identity-kotlin/gradle/wrapper/gradle-wrapper.properties
+
+      # Same reason and same loop as in the Kotlin Services job.
+      - name: Resolve dependencies
+        run: |
+          for attempt in 1 2 3 4 5; do
+            ./gradlew --quiet dependencies > /dev/null && exit 0
+            echo "::warning::dependency resolution failed (attempt $attempt of 5)"
+            sleep $((attempt * 30))
+          done
+          exit 1
+
+      - name: Build and test
+        run: ./gradlew build
 
   # ===========================================================================
   # Kotlin Services
@@ -286,6 +321,7 @@ jobs:
             services/${{ matrix.service }}/build.gradle.kts
             services/${{ matrix.service }}/settings.gradle.kts
             services/${{ matrix.service }}/gradle/wrapper/gradle-wrapper.properties
+            lib/docintel-identity-kotlin/build.gradle.kts
 
       # Maven Central answers 429 to shared runner addresses for minutes at a time. Resolving
       # is the only step that needs it, so only this step is repeated; a compile or test
@@ -401,16 +437,18 @@ jobs:
             context: config/zitadel/actions-v2
             file: config/zitadel/actions-v2/Dockerfile
             tag: docintel/zitadel-actions:ci
+          # The Kotlin services include lib/docintel-identity-kotlin as a Gradle build, so their
+          # context is the repository root too (each has a Dockerfile.dockerignore).
           - service: api-gateway
-            context: services/api-gateway
+            context: .
             file: services/api-gateway/Dockerfile
             tag: docintel/api-gateway:ci
           - service: admin-service
-            context: services/admin-service
+            context: .
             file: services/admin-service/Dockerfile
             tag: docintel/admin-service:ci
           - service: document-service
-            context: services/document-service
+            context: .
             file: services/document-service/Dockerfile
             tag: docintel/document-service:ci
           - service: web-ui

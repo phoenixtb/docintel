@@ -1,4 +1,4 @@
-package com.docintel.gateway.filter
+package com.docintel.identity
 
 /**
  * The shape of a tenant id (docs/contracts/tenant-id.md). A tenant id becomes part of an S3

@@ -3,12 +3,18 @@
 
 FROM eclipse-temurin:21-jdk-alpine AS build
 
+# Build context: the repository root (see Dockerfile.dockerignore beside this file). The
+# service includes lib/docintel-identity-kotlin as a Gradle build by relative path, so both
+# keep the places they have in the repository.
 WORKDIR /app
+COPY lib/docintel-identity-kotlin ./lib/docintel-identity-kotlin
+
+WORKDIR /app/services/api-gateway
 
 # gradle-wrapper.jar is committed — no curl needed.
-COPY build.gradle.kts settings.gradle.kts ./
-COPY gradle ./gradle
-COPY gradlew ./
+COPY services/api-gateway/build.gradle.kts services/api-gateway/settings.gradle.kts ./
+COPY services/api-gateway/gradle ./gradle
+COPY services/api-gateway/gradlew ./
 RUN chmod +x gradlew
 
 # Resolve deps with a persistent Gradle cache (like ~/.gradle on the host).
@@ -19,7 +25,7 @@ RUN chmod +x gradlew
 RUN --mount=type=cache,target=/root/.gradle,sharing=locked \
     ./gradlew dependencies --no-daemon -Dorg.gradle.vfs.watch=false || true
 
-COPY src ./src
+COPY services/api-gateway/src ./src
 RUN --mount=type=cache,target=/root/.gradle,sharing=locked \
     ./gradlew bootJar --no-daemon -Dorg.gradle.vfs.watch=false
 
@@ -34,7 +40,7 @@ RUN apk upgrade --no-cache
 
 WORKDIR /app
 
-COPY --from=build /app/build/libs/*.jar app.jar
+COPY --from=build /app/services/api-gateway/build/libs/*.jar app.jar
 
 RUN addgroup -S appgroup && adduser -S appuser -G appgroup
 USER appuser

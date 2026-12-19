@@ -48,7 +48,7 @@ one. Each backend accepts only its own name.
 
 ### Verification
 
-Implementations: `InternalIdentityVerifier` in document-service and admin-service (Nimbus JOSE);
+Implementations: `InternalIdentityVerifier` in `lib/docintel-identity-kotlin`, used by document-service and admin-service (Nimbus JOSE);
 `verify_identity_token` in `lib/docintel-common/docintel_common/internal_auth.py` (PyJWT). A
 token is refused unless every row holds, checked in this order:
 
@@ -100,7 +100,7 @@ Kotlin verifiers and the Python verifier run against a copy inside their module;
 ## The service token (`X-Internal-Service-Token`)
 
 A compact JWS signed with ES256 by the calling service, one per request. Signers:
-`ServiceTokenSigner` (`filter/ServiceToken.kt`) in document-service and admin-service;
+`ServiceTokenSigner` (`ServiceToken.kt` in `lib/docintel-identity-kotlin`) for document-service and admin-service;
 `sign_service_token` in `docintel_common.internal_auth`; `scripts/lib/service_token.py` for an
 operator.
 

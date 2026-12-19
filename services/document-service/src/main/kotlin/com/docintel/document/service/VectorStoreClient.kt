@@ -1,6 +1,6 @@
 package com.docintel.document.service
 
-import com.docintel.document.filter.ServiceTokenSigner
+import com.docintel.identity.ServiceTokenSigner
 import com.fasterxml.jackson.annotation.JsonProperty
 import io.netty.channel.ChannelOption
 import io.netty.handler.timeout.ReadTimeoutHandler

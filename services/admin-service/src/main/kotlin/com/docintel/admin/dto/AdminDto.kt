@@ -1,6 +1,6 @@
 package com.docintel.admin.dto
 
-import com.docintel.admin.domain.TenantId
+import com.docintel.identity.TenantId
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.Size

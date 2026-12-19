@@ -6,7 +6,7 @@ import com.docintel.document.domain.AclSubject
 import com.docintel.document.domain.ChunkWrite
 import com.docintel.document.domain.Classification
 import com.docintel.document.domain.DocumentAcl
-import com.docintel.document.domain.TenantId
+import com.docintel.identity.TenantId
 import com.docintel.document.dto.*
 import com.docintel.document.entity.ProcessingStatus
 import com.docintel.document.error.UnsupportedSortException

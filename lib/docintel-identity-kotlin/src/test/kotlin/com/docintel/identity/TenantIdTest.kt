@@ -1,10 +1,10 @@
-package com.docintel.document.domain
+package com.docintel.identity
 
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
-/** The cases of docs/contracts/tenant-id.md; the same file exists in each service that has a TenantId. */
+/** The cases of docs/contracts/tenant-id.md. */
 class TenantIdTest {
 
     @Test
