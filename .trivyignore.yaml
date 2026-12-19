@@ -7,81 +7,6 @@
 # upgrades the package; add one only with a reason and a date.
 vulnerabilities:
   # ── Python lock refresh ───────────────────────────────────────────────────
-  - id: CVE-2026-111064
-    purls:
-      - "pkg:pypi/aiohttp@3.14.1"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 3.14.4. Pending: Python lock refresh."
-  - id: CVE-2026-111066
-    purls:
-      - "pkg:pypi/aiohttp@3.14.1"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 3.14.4. Pending: Python lock refresh."
-  - id: CVE-2026-123817
-    purls:
-      - "pkg:pypi/aiohttp@3.14.1"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 3.14.4. Pending: Python lock refresh."
-  - id: CVE-2026-128124
-    purls:
-      - "pkg:pypi/aiohttp@3.14.1"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 3.14.4. Pending: Python lock refresh."
-  - id: CVE-2026-128126
-    purls:
-      - "pkg:pypi/aiohttp@3.14.1"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 3.14.4. Pending: Python lock refresh."
-  - id: CVE-2026-128127
-    purls:
-      - "pkg:pypi/aiohttp@3.14.1"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 3.14.4. Pending: Python lock refresh."
-  - id: CVE-2026-128128
-    purls:
-      - "pkg:pypi/aiohttp@3.14.1"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 3.14.4. Pending: Python lock refresh."
-  - id: CVE-2026-128129
-    purls:
-      - "pkg:pypi/aiohttp@3.14.1"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 3.14.4. Pending: Python lock refresh."
-  - id: CVE-2026-128130
-    purls:
-      - "pkg:pypi/aiohttp@3.14.1"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 3.14.4. Pending: Python lock refresh."
-  - id: CVE-2026-128131
-    purls:
-      - "pkg:pypi/aiohttp@3.14.1"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 3.14.4. Pending: Python lock refresh."
-  - id: CVE-2026-128132
-    purls:
-      - "pkg:pypi/aiohttp@3.14.1"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 3.14.4. Pending: Python lock refresh."
-  - id: CVE-2026-69244
-    purls:
-      - "pkg:pypi/aiohttp@3.14.1"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 3.14.3. Pending: Python lock refresh."
-  - id: CVE-2026-63349
-    purls:
-      - "pkg:pypi/anyio@4.14.1"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 4.14.2. Pending: Python lock refresh."
-  - id: CVE-2026-63374
-    purls:
-      - "pkg:pypi/anyio@4.14.1"
-    expired_at: 2027-01-31
-    statement: "CRITICAL; fixed in 4.14.2. Pending: Python lock refresh."
-  - id: CVE-2026-144304
-    purls:
-      - "pkg:pypi/certifi@2026.6.17"
-    expired_at: 2027-01-31
-    statement: "CRITICAL; fixed in 2026.10.18. Pending: Python lock refresh."
   - id: CVE-2026-105744
     purls:
       - "pkg:pypi/docling-slim@2.109.0"
@@ -90,11 +15,6 @@ vulnerabilities:
       - "pkg:pypi/docling@2.99.0"
     expired_at: 2027-01-31
     statement: "HIGH; fixed in 2.132.0. Pending: Python lock refresh."
-  - id: CVE-2026-112940
-    purls:
-      - "pkg:pypi/filelock@3.29.5"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 4.2.1. Pending: Python lock refresh."
   - id: CVE-2026-104851
     purls:
       - "pkg:pypi/fsspec@2026.4.0"
@@ -275,16 +195,6 @@ vulnerabilities:
       - "pkg:pypi/soupsieve@2.8.4"
     expired_at: 2027-01-31
     statement: "HIGH; fixed in 3.0.2. Pending: Python lock refresh."
-  - id: CVE-2026-97687
-    purls:
-      - "pkg:pypi/urllib3@2.7.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 2.8.0. Pending: Python lock refresh."
-  - id: CVE-2026-97689
-    purls:
-      - "pkg:pypi/urllib3@2.7.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 2.8.0. Pending: Python lock refresh."
   - id: CVE-2026-24049
     purls:
       - "pkg:pypi/wheel@0.45.1"

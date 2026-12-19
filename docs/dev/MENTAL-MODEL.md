@@ -136,11 +136,12 @@ Open decisions:
   OPA's at the gateway, which a service call does not pass. Narrowing each caller to its routes
   is undecided ([ADR-0004](../adr/0004-per-service-keys.md), "Not decided here").
 - **Known vulnerable dependencies.** `.trivyignore.yaml` lists the HIGH and CRITICAL findings
-  that were present when the gate was introduced: Spring Boot 3.4.1 and what it manages (Spring
-  Security, WebFlux, Tomcat, Netty), the Python locks (Pillow, urllib3, anyio, certifi and
-  others), `devalue` in the web UI and the Alpine packages of the base images. Every entry
-  expires on 2027-01-31. Whether the JVM services move to Spring Boot 3.5 or to 4 is undecided;
-  some findings are fixed only in Spring Framework 7.
+  the vulnerability gate still lets through: Spring Boot 3.4.1 and what it manages (Spring
+  Security, WebFlux, Tomcat, Netty); in the Python locks Pillow (held below its fixed major by
+  other packages), docling, litellm, soupsieve and mail-parser; the web UI's `devalue` and its
+  build chain (Vite, SvelteKit); the Alpine packages of the base images. Every entry expires on
+  2027-01-31. Whether the JVM services move to Spring Boot 3.5 or to 4 is undecided; some
+  findings are fixed only in Spring Framework 7.
 - **Where the gateway's private key lives outside development.** It is a line in `.env` and an
   environment variable of the gateway container. A mounted file or a secret manager is undecided.
 - **Conversation ownership is enforced in rag-service code only.** The row-level-security
@@ -672,3 +673,6 @@ Open decisions:
     expiring 2027-01-31 (§8, open decisions). The harness lock under `tests/` is not scanned.
 - **PR #49 — CI pulls anonymously again (2026-12-19):** the Docker Hub sign-in added in PR #46
   is removed from every job; it exhausted one account's pull quota (§9).
+- **PR #50 — Python lock refresh (2026-12-19):** anyio 4.16.0, certifi 2026.11.20, urllib3
+  2.8.1, aiohttp 3.14.5 (with multidict 7.3.0, yarl 1.25.1), filelock 4.7.0 and fsspec 2026.9.0
+  in the locks that hold them; 18 entries leave `.trivyignore.yaml`.
