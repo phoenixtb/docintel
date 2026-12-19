@@ -9,6 +9,12 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # Advisories are published without anything changing here, so the scans also run
+  # weekly on main. A failure there is only GitHub's notification to the person who
+  # last changed this schedule, and GitHub stops schedules after 60 days without
+  # activity in the repository: it is a backstop, not an alert.
+  schedule:
+    - cron: "17 5 * * 1"
 
 # Only the user name, and only to let a step ask "are the secrets there?" —
 # `secrets` cannot be read in a step's `if`. The token is passed to the login step alone.
@@ -197,6 +203,27 @@ jobs:
             echo "== $project"
             (cd "$project" && uv lock --check)
           done
+
+  # ===========================================================================
+  # Vulnerabilities in the locked Python and npm dependencies. The JVM services
+  # have no lockfile; their JARs are scanned in the built images (docker-build).
+  # ===========================================================================
+  vulnerability-locks:
+    name: Vulnerabilities (lockfiles)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to Docker Hub
+        if: env.DOCKERHUB_USERNAME != ''
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Scan uv.lock and package-lock.json
+        run: scripts/scan-vulnerabilities.sh locks
 
   # ===========================================================================
   # Operational scripts — everything under tests/scripts: menus driven in a
@@ -402,7 +429,8 @@ jobs:
             services/web-ui/test-results/
 
   # ===========================================================================
-  # Docker Build Test — all services
+  # Docker build of every service image, then a vulnerability scan of the result
+  # (OS packages, JARs, Python packages)
   # ===========================================================================
   docker-build:
     name: Docker Build
@@ -433,6 +461,11 @@ jobs:
             file: services/data-loader/Dockerfile
             tag: docintel/data-loader:ci
             cache-mode: min
+          # The claims webhook Zitadel calls on every token (compose: docintel-actions).
+          - service: zitadel-actions
+            context: config/zitadel/actions-v2
+            file: config/zitadel/actions-v2/Dockerfile
+            tag: docintel/zitadel-actions:ci
           - service: api-gateway
             context: services/api-gateway
             file: services/api-gateway/Dockerfile
@@ -472,8 +505,13 @@ jobs:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
           push: false
+          # Loaded into the runner's Docker so the next step can scan what was built.
+          load: true
           tags: ${{ matrix.tag }}
           cache-from: type=gha,scope=${{ matrix.service }}
           # `min` (final layers only) for the two largest images: the repository's Actions
           # cache is 10 GB and also holds the Gradle dependencies the Kotlin jobs rely on.
           cache-to: type=gha,mode=${{ matrix.cache-mode || 'max' }},scope=${{ matrix.service }}
+
+      - name: Scan the image for vulnerabilities
+        run: scripts/scan-vulnerabilities.sh image ${{ matrix.tag }}

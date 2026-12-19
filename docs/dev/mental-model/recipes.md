@@ -70,6 +70,11 @@ needs no workflow change: the `scripts` job runs the directory. A new Python ser
 (Testcontainers, `docker run`, an image build) copies the "Log in to Docker Hub" step, which is
 skipped where the secrets are absent (pull requests from forks).
 
+**Add or upgrade a dependency:** after changing a lock, run `scripts/scan-vulnerabilities.sh
+locks` (Docker only; Trivy runs from its pinned image). A HIGH or CRITICAL finding that has a
+fix fails CI unless `.trivyignore.yaml` excuses that exact package version until a date. An
+upgrade that removes a finding also removes its entries from that file.
+
 **Add an interactive menu to a script:** source `scripts/lib/menu.sh` and call
 `menu_select <var> <title> KEYS LABELS [preselect] [--cancel]` or
 `menu_multiselect <array> <title> KEYS LABELS`. Do not hand-roll key loops. Add a pty case to

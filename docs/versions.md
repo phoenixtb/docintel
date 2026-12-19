@@ -54,3 +54,4 @@ Gradle 8.11.1 does not start on JDK 25 or newer: run `./gradlew` with a JDK 21 `
 | `openpolicyagent/opa` | 0.70.0-static | compose |
 | `traefik` | v3.6.8 | compose |
 | `prom/prometheus` / `grafana/grafana` | v3.2.1 / 11.4.0 | compose |
+| `aquasec/trivy` | 0.77.0 (by digest) | `scripts/scan-vulnerabilities.sh`: the vulnerability gate, locally and in CI |
