@@ -46,7 +46,7 @@
   
   function handleLogin() {
     isOpen = false;
-    login();
+    login(undefined, true);
   }
   
   async function handleLogout() {

@@ -17,7 +17,6 @@
     "chart.js": "^4.5.1",
     "dompurify": "^3.5.1",
     "marked": "^17.0.3",
-    "oidc-client-ts": "^3.4.1",
     "svelte-sonner": "^1.0.7"
   },
   "devDependencies": {

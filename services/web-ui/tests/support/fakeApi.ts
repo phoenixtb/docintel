@@ -1,12 +1,16 @@
 /**
  * A stand-in for the API gateway, served through Playwright request routing.
  *
+ * Like the real one it answers the session endpoints (fakeSession.ts), refuses an API call
+ * from a browser that is not signed in (401) and a write without the session's CSRF token
+ * (403), so a test that reads or changes something also proves the app is allowed to.
+ *
  * Responses follow the shapes the real services return (document-service's
  * Spring page, rag-service's SSE events from src/api/main.py _serialize_sse).
  * Every request is recorded so tests can assert what the UI sent.
  */
 import type { Page, Request, Route } from '@playwright/test';
-import { API_ORIGIN, CORS_HEADERS } from './fakeIdp';
+import { API_ORIGIN, CORS_HEADERS, FakeSession, IDP_ORIGIN, csrfRefusal, unauthorized } from './fakeSession';
 
 export interface Source {
   ref_id: number;
@@ -77,6 +81,8 @@ export class FakeApi {
 
   private readonly overrides = new Map<string, Handler>();
 
+  constructor(readonly session: FakeSession = new FakeSession()) {}
+
   /** Replace the response for one `METHOD /path` (path without query string). */
   on(method: string, path: string, handler: Handler): void {
     this.overrides.set(`${method} ${path}`, handler);
@@ -87,24 +93,34 @@ export class FakeApi {
   }
 
   async install(page: Page): Promise<void> {
+    await page.route(`${IDP_ORIGIN}/**`, (route, request) =>
+      route.fulfill(this.session.idpPage(new URL(request.url()))),
+    );
     await page.route(`${API_ORIGIN}/**`, async (route, request) => {
       if (request.method() === 'OPTIONS') {
         return route.fulfill({ status: 204, headers: CORS_HEADERS });
       }
       const url = new URL(request.url());
+      const withCors = (response: Parameters<Route['fulfill']>[0]) =>
+        route.fulfill({ ...response, headers: { ...CORS_HEADERS, ...(response?.headers ?? {}) } });
+      const ofSession = this.session.handle(request, url);
+      if (ofSession) return withCors(ofSession);
       this.requests.push({
         method: request.method(),
         path: url.pathname,
         headers: request.headers(),
         body: request.postData(),
       });
+      if (!this.session.signedIn) return withCors(unauthorized());
+      if (!['GET', 'HEAD'].includes(request.method()) && request.headers()['x-csrf-token'] !== this.session.csrfToken) {
+        return withCors(csrfRefusal());
+      }
       const handler = this.overrides.get(`${request.method()} ${url.pathname}`) ?? this.defaultHandler(request, url);
       if (!handler) {
         this.unhandled.push(`${request.method()} ${url.pathname}`);
         return route.fulfill({ status: 404, headers: CORS_HEADERS, json: { error: { code: 'NOT_FOUND' } } });
       }
-      const response = await handler(request, url);
-      return route.fulfill({ ...response, headers: { ...CORS_HEADERS, ...(response?.headers ?? {}) } });
+      return withCors(await handler(request, url));
     });
   }
 

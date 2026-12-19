@@ -168,8 +168,7 @@ test.describe('Documents', () => {
 });
 
 test.describe('Landing page', () => {
-  test('has no WCAG 2.1 AA violations when signed out', async ({ page, idp }) => {
-    void idp;
+  test('has no WCAG 2.1 AA violations when signed out', async ({ page }) => {
     await page.goto('/');
     await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible();
 

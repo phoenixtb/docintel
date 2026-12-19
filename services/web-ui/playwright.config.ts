@@ -1,8 +1,8 @@
 import { defineConfig, devices } from '@playwright/test';
 
 /**
- * E2E tests for the static SPA. The IdP and the API gateway are faked with
- * Playwright request routing (tests/support), so no backend is needed.
+ * E2E tests for the static SPA. The API gateway, its browser session included, and the IdP's
+ * pages are faked with Playwright request routing (tests/support), so no backend is needed.
  * The app is the build output under its production Content-Security-Policy
  * (tests/support/serveBuild.mjs); a test fails if the app trips the policy.
  */
@@ -41,8 +41,9 @@ export default defineConfig({
   webServer: {
     // The built app with the headers nginx serves it with; run `npm run build` first.
     command: 'node tests/support/serveBuild.mjs 4173',
-    // The origins the fake gateway and IdP are routed at (tests/support/fakeIdp.ts).
-    env: { CSP_CONNECT_SRC: 'http://api.test http://idp.test' },
+    // The origin the fake gateway is routed at (tests/support/fakeSession.ts): the only one
+    // the app calls. The IdP is only ever navigated to.
+    env: { CSP_CONNECT_SRC: 'http://api.test' },
     url: 'http://localhost:4173',
     // Never a server someone else started: it might serve another build or no policy.
     reuseExistingServer: false,

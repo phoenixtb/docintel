@@ -530,8 +530,8 @@
     cleanupStarting = false;
   }
 
-  // SSE uses fetch (not EventSource) so apiFetch can inject Authorization: Bearer.
-  // EventSource does not support custom headers — the token lives in localStorage, not a cookie.
+  // SSE uses fetch (not EventSource) so it goes through apiFetch like every other call:
+  // same session handling, and an abort signal EventSource does not offer.
   function runCleanupSse(jobId: string) {
     cleanupSseAbort?.abort();
     cleanupSseAbort = new AbortController();

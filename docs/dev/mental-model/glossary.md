@@ -24,7 +24,7 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 | `traceparent` | W3C trace context `00-<trace id>-<span id>-<flags>`; here carried from event to event by hand, no spans are exported |
 | Dead-letter stream | `<stream>.dlq`: where an entry goes that is unreadable or exceeded its delivery limit; read by operators only |
 | Tenant bucket | `docintel-{tenantId}` |
-| PKCE | Proof Key for Code Exchange: the SPA sends `S256(code_verifier)` with the authorization request and the verifier with the code exchange |
+| PKCE | Proof Key for Code Exchange: the client (the gateway, for the browser session) sends `S256(code_verifier)` with the authorization request and the verifier with the code exchange |
 | JWKS | the IdP's published public keys; the gateway verifies JWT signatures against it |
 | Issuer (`iss`), audience (`aud`) | who minted a token, and whom it is for; the gateway requires `ZITADEL_ISSUER_URI` and the Zitadel project id |
 | Management port | the gateway's second server (9080) for actuator endpoints; unpublished |

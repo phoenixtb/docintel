@@ -7,15 +7,12 @@
  */
 
 interface RuntimeEnv {
+  /** The gateway: the API, and where the browser is sent to sign in. */
   PUBLIC_API_URL: string;
-  PUBLIC_ZITADEL_ISSUER: string;
-  PUBLIC_ZITADEL_CLIENT_ID: string;
 }
 
 const DEFAULTS: RuntimeEnv = {
   PUBLIC_API_URL: 'http://localhost:8080',
-  PUBLIC_ZITADEL_ISSUER: 'http://localhost:9090',
-  PUBLIC_ZITADEL_CLIENT_ID: '',
 };
 
 export function getEnv(): RuntimeEnv {

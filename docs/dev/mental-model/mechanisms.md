@@ -272,7 +272,7 @@ into one file per secret holder, because a container that loads a file gets ever
 
 | File (`config/zitadel/`) | Holds | Loaded by (`env_file`) |
 |---|---|---|
-| `generated.env` | `ZITADEL_CLIENT_ID`, `ZITADEL_PROJECT_ID`, e2e settings; no secret | api-gateway, web-ui, admin-service; read by `tests/integration/run_tests.py` |
+| `generated.env` | `ZITADEL_CLIENT_ID`, `ZITADEL_PROJECT_ID`, e2e settings; no secret | api-gateway, admin-service; read by `tests/integration/run_tests.py` |
 | `actions.env` | `ZITADEL_SERVICE_ACCOUNT_PAT` of `docintel-admin-sa` (`IAM_OWNER_VIEWER`), `ZITADEL_ACTIONS_SIGNING_KEY`, `ZITADEL_PROJECT_ID` | docintel-actions |
 | `admin-service.env` | `ZITADEL_SERVICE_ACCOUNT_PAT` of `docintel-admin-writer` (`IAM_ORG_MANAGER`) | admin-service |
 | `gateway.env` | `SESSION_CLIENT_ID`, `SESSION_CLIENT_SECRET` of the browser-session client | api-gateway |
@@ -651,8 +651,15 @@ The idea to own: **the gateway signs the browser's user in and keeps the tokens;
 holds a cookie that names the session, and a request with only that cookie is authenticated by
 the session's access token exactly as one with a bearer token**
 ([ADR-0011](../../adr/0011-browser-session-at-the-gateway.md),
-[contract](../../contracts/browser-session.md)). The web UI does not use it yet: it still signs
-in on its own (§8 open decisions).
+[contract](../../contracts/browser-session.md)). The web UI's side is small: it asks
+`GET /auth/session` who is signed in before the first page renders, sends the browser to the
+gateway to sign in, and calls the API with `credentials: 'include'` and the CSRF token
+(`services/web-ui/src/lib/auth.ts`, `api.ts`, `hooks.client.ts`). It holds no token. Two
+recoveries live there: a write refused for its CSRF token re-asks the session once (the user
+signed in again in another tab), and a sign-in the app starts by itself is not repeated within
+a minute of one that did not stick (cookie not kept: different sites, `Secure` over http, CORS
+origin mismatch), so a misconfigured deployment shows "sign-in did not complete" instead of
+looping through the IdP.
 
 Life of a request with the cookie and no `Authorization` header:
 1. CSRF: an unsafe method needs the session's token in `X-CSRF-Token`, or 403
@@ -693,10 +700,10 @@ clicked, which is why a link always shows its destination.
 | Layer | What it does | Where |
 |---|---|---|
 | sanitiser | `marked` output through DOMPurify with an allow-list of text elements; the only attribute kept is `href` (https without credentials, or mailto reduced to the address); a link shows its host after its text; one whose target was refused or is empty becomes text; citation badges are built from the sanitised DOM, not taken from the answer | `services/web-ui/src/lib/markdown.ts` |
-| policy | `script-src 'self'` plus the hash of the one inline script SvelteKit's static build needs; `connect-src` the API and IdP origins; no objects, no `<base>`, no framing of the app, frames and form targets same-origin only | `services/web-ui/csp.mjs` |
-| serving it | the image build runs `csp.mjs` on the built page and nginx includes the result in every location; `docker-entrypoint.sh` fills `connect-src` from `PUBLIC_API_URL` and `PUBLIC_ZITADEL_ISSUER` and refuses to start on a value that is not an http(s) URL | `services/web-ui/Dockerfile`, `nginx.conf`, `docker-entrypoint.sh` |
+| policy | `script-src 'self'` plus the hash of the one inline script SvelteKit's static build needs; `connect-src` the gateway's origin (the IdP is only navigated to); no objects, no `<base>`, no framing of the app, frames and form targets same-origin only | `services/web-ui/csp.mjs` |
+| serving it | the image build runs `csp.mjs` on the built page and nginx includes the result in every location; `docker-entrypoint.sh` fills `connect-src` from `PUBLIC_API_URL` and refuses to start on a value that is not an http(s) URL | `services/web-ui/Dockerfile`, `nginx.conf`, `docker-entrypoint.sh` |
 | tests | run against the build output with the same headers; a fixture fails any test in which the app trips the policy | `services/web-ui/tests/support/serveBuild.mjs`, `tests/support/fixtures.ts` (`csp`) |
 
 Styles keep `'unsafe-inline'` (Svelte sets style attributes). The app has no inline script of
-its own: the theme script is `static/theme.js`. Tokens are still in `localStorage`
-(§8 open decisions).
+its own: the theme script is `static/theme.js`. Nothing a script could read holds a token
+("Browser session at the gateway" above).

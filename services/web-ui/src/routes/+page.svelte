@@ -1,16 +1,20 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
+  import { page } from '$app/stores';
   import { login, authStore, getAuthState } from '$lib/auth';
 
   let authState = $state(getAuthState());
   authStore.subscribe(s => { authState = s; });
 
+  // The gateway sends the browser here with this mark when a sign-in did not complete.
+  const signInFailed = $derived($page.url.searchParams.get('signin') === 'failed');
+
   function handleGetStarted() {
     if (authState.isAuthenticated) {
       goto('/chat');
     } else {
-      login();
+      login('/chat', true);
     }
   }
 
@@ -151,6 +155,10 @@
 
       <!-- ── Three wide action buttons ── -->
       <div class="flex flex-col gap-3 max-w-[320px]">
+
+        {#if signInFailed}
+          <p role="alert" class="text-sm text-red-300">Sign-in did not complete. Please try again.</p>
+        {/if}
 
         <!-- Primary: Sign In -->
         <button

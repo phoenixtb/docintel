@@ -8,7 +8,7 @@
 
 ## Responsibilities
 
-- OIDC authentication via Zitadel (PKCE flow, `oidc-client-ts`)
+- Sign-in through the gateway's browser session (the app holds no token)
 - Chat interface with SSE streaming and conversation history
 - Document management (upload, list, delete, sample dataset loading)
 - Settings page (usage stats, model selection per tenant)
@@ -19,19 +19,18 @@
 
 ## Authentication (`src/lib/auth.ts`)
 
-Uses `oidc-client-ts` with Zitadel as the OIDC provider.
+The gateway signs the user in and holds the tokens
+([ADR-0011](../adr/0011-browser-session-at-the-gateway.md),
+[contract](../contracts/browser-session.md)); the browser holds an HttpOnly cookie.
 
-**Flow:**
-1. `UserManager` created eagerly at module load (browser-only)
-2. Tokens stored in `localStorage` — survive tab close, shared across tabs
-3. PKCE authorization code flow (no client secret)
-4. Scopes: `openid profile email tenant role offline_access`
-5. `automaticSilentRenew: true` — refreshes access token before expiry using refresh token grant
-6. `getAccessToken()` calls `signinSilent()` if stored token is expired before returning
+1. `hooks.client.ts` asks `GET /auth/session` before the first page renders (`restoreSession`).
+2. `login(path)` sends the browser to the gateway's `/oauth2/authorization/zitadel?return=<path>`.
+3. `apiFetch` (`src/lib/api.ts`) sends the cookie (`credentials: 'include'`) and, on writes,
+   the session's CSRF token; a 401 re-asks the session once, then signs in again.
+4. `logout()` posts to `/auth/logout` and follows the address the gateway answers.
 
-**JWT claim extraction (`oidcUserToState`):**
-- `tenant_id`: from `profile.tenant_id` → `profile.tenant.tenant_id` → `'default'`
-- `role`: from `profile.role` → `'tenant_user'`
+The user's id, name, email, tenant and coarse role come from the session answer and are kept
+in memory only.
 
 **Single source of truth:** `authStore` (Svelte writable store). All reads via `get(authStore)`.
 
@@ -44,10 +43,10 @@ Uses `oidc-client-ts` with Zitadel as the OIDC provider.
 ## API Client (`src/lib/api.ts` — `apiFetch`)
 
 Central fetch wrapper used by all pages:
-- Injects `Authorization: Bearer <token>` on every request
-- Injects `X-Tenant-Id` header from auth state
-- On 401: performs one `signinSilent()` refresh and retries automatically
-- On second 401: clears auth state, calls `triggerSessionExpired()` which redirects to login
+- Sends the session cookie (`credentials: 'include'`); no `Authorization` header
+- Sends `X-CSRF-Token` on requests that change something, and `X-Tenant-Id` from auth state
+- On 401: asks the gateway for the session once; still signed in → repeats the request, otherwise `triggerSessionExpired()` sends the user to sign in
+- On 403 `CSRF_TOKEN_INVALID`: asks the session for its token and repeats the request once
 
 ---
 
@@ -60,7 +59,6 @@ Central fetch wrapper used by all pages:
 | `/documents` | `documents/+page.svelte` | Authenticated | Document management |
 | `/settings` | `settings/+page.svelte` | `tenant_admin`+ | Usage stats, model selection |
 | `/admin` | `admin/+page.svelte` | `platform_admin` | Platform settings, tenant management |
-| `/auth/callback` | `auth/callback/+page.svelte` | Public | OIDC redirect callback handler |
 | _(any error)_ | `+error.svelte` | Any | Branded error page |
 
 ---
@@ -134,8 +132,8 @@ Only visible to `platform_admin` role (guard in layout).
 
 | File | Purpose |
 |------|---------|
-| `src/lib/auth.ts` | OIDC authentication, `authStore`, token refresh, role helpers |
-| `src/lib/api.ts` | `apiFetch` — central HTTP client with auth headers and 401 retry |
+| `src/lib/auth.ts` | who is signed in (the gateway's session), `authStore`, sign-in and sign-out, role helpers |
+| `src/lib/api.ts` | `apiFetch` — central HTTP client: cookie, CSRF token, 401 and stale-token retry |
 | `src/lib/components/MessageBubble.svelte` | Chat message rendering (user/assistant/sources) |
 | `src/lib/components/ConfirmDialog.svelte` | Reusable confirmation modal |
 | `src/lib/components/UserMenu.svelte` | User info + logout dropdown |
@@ -146,8 +144,7 @@ Only visible to `platform_admin` role (guard in layout).
 | `src/routes/documents/+page.svelte` | Document management |
 | `src/routes/settings/+page.svelte` | Usage + model settings |
 | `src/routes/admin/+page.svelte` | Platform admin panel |
-| `src/routes/auth/callback/+page.svelte` | OIDC redirect callback |
-| `src/hooks.client.ts` | Client hooks: session-expired redirect, silent renew error handling |
+| `src/hooks.client.ts` | Client hooks: session restored before the first page, session-expired redirect |
 | `svelte.config.js` | SvelteKit adapter config |
 | `vite.config.ts` | Vite config with API proxy for local dev |
 
@@ -157,7 +154,5 @@ Only visible to `platform_admin` role (guard in layout).
 
 | Variable | Example | Description |
 |----------|---------|-------------|
-| `PUBLIC_ZITADEL_ISSUER` | `http://localhost:9090` | OIDC issuer URL |
-| `PUBLIC_ZITADEL_CLIENT_ID` | `docintel` | OIDC client ID |
 | `PUBLIC_API_URL` | `http://localhost:8080` | API Gateway base URL |
 | `PUBLIC_APP_NAME` | `DocIntel` | App display name |

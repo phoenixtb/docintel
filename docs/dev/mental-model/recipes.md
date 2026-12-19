@@ -194,7 +194,8 @@ never from a header or the body: `UserContextDep` (tenant, coarse role, permissi
 `require_tenant`, which binds the row-level-security variables.
 
 **Write a web-ui e2e test:** import `test`/`expect` from `tests/support/fixtures.ts`. Then:
-- `await signIn('/path')` drives the real OIDC login against the fake IdP;
+- `await signIn('/path')` drives the app's sign-in against the fake gateway's session
+  (`tests/support/fakeSession.ts`);
 - `api.on(method, path, handler)` overrides a gateway response, and `api.requestsTo(...)`
   returns what the UI sent;
 - end the page test with `expectNoA11yViolations(page)`;
