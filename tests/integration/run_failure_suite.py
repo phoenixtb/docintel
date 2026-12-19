@@ -19,8 +19,10 @@ Failures (one dependency stopped, then started again):
   - vector store (qdrant): a question ends with the code RETRIEVAL_FAILED, not an answer;
   - object store: an upload fails and leaves no document behind;
   - ingestion-service: an upload is accepted and is ingested once the service is back;
-  - Redis (streams, quotas, cache): see `redis_down` for what holds.
-After each, the stack has to work again without anything else being restarted: a
+  - Redis (streams, quotas, rate limits, cache): a read answers and an upload is accepted,
+    each after a bounded wait, and the upload is ingested once Redis is back.
+Every service of the project has to be up before a case starts, and a service that does
+not come back ends the run. After each, the stack has to work again without anything else being restarted: a
 document is uploaded, ingested, answered from and deleted.
 
     cd tests/integration && uv run --frozen python run_failure_suite.py [--only opa --only races]
@@ -50,6 +52,8 @@ from run_ingestion_suite import answered, passage_holds
 SCRIPT_DIR = Path(__file__).parent
 REPO = SCRIPT_DIR.parent.parent
 START_TIMEOUT_S = 180
+# The gateway asks Redis twice a request, a second each at most (ADR-0012); the rest is the request.
+REDIS_WAIT_S = 6.0
 
 
 # ── the stack ────────────────────────────────────────────────────────────────
@@ -74,6 +78,41 @@ def state(service: str) -> str:
     return out
 
 
+class StackNotRestored(RuntimeError):
+    """A service the suite stopped did not come back, or the stack was not whole to begin
+    with: the run ends here, since what follows would blame the wrong case."""
+
+
+def running(listing: str) -> set[str]:
+    """Names of the services that are running, from `docker compose ps -a` lines of service|state|health|exit code."""
+    return {line.split("|")[0].strip() for line in listing.splitlines() if line.strip() and line.split("|")[1] == "running"}
+
+
+def not_ready(listing: str, expected: set[str] = frozenset()) -> list[str]:
+    """
+    Services that are not up: running but not healthy (where they have a health check),
+    ended with an error, or ended at all when they are among `expected`, the services
+    that ran when the suite began. A one-off job that ended with 0 is fine.
+    """
+    bad = []
+    for line in filter(None, (line.strip() for line in listing.splitlines())):
+        service, status, health, exit_code = line.split("|")
+        up = status == "running" and health in ("", "healthy")
+        finished_job = status == "exited" and exit_code == "0" and service not in expected
+        if not (up or finished_job):
+            bad.append(f"{service} ({status} {health})".replace(" )", ")"))
+    return bad
+
+
+def require_whole_stack(expected: set[str] = frozenset()) -> set[str]:
+    """Raises unless every service is up; returns the running ones, to expect next time."""
+    listing = compose("ps", "-a", "--format", "{{.Service}}|{{.State}}|{{.Health}}|{{.ExitCode}}")
+    bad = not_ready(listing, expected)
+    if bad:
+        raise StackNotRestored(f"the stack is not whole: {', '.join(bad)}")
+    return running(listing)
+
+
 def wait_started(service: str) -> None:
     deadline = time.monotonic() + START_TIMEOUT_S
     while time.monotonic() < deadline:
@@ -86,17 +125,24 @@ def wait_started(service: str) -> None:
 
 @contextmanager
 def stopped(service: str):
-    """The service down for the length of the block; started again whatever happens in it."""
-    if not state(service).startswith("running"):
-        raise RuntimeError(f"{service} is not running before the case starts: {state(service)}")
-    print(f"  … stopping {service}")
-    compose("stop", "-t", "10", service)
+    """
+    The service down for the length of the block; started again whatever happens in it,
+    an interrupted or failed stop included. A start that fails ends the run.
+    """
+    before = state(service)
+    if before not in ("running healthy", "running"):
+        raise RuntimeError(f"{service} is not running before the case starts: {before}")
     try:
+        print(f"  … stopping {service}")
+        compose("stop", "-t", "10", service)
         yield
     finally:
         print(f"  … starting {service}")
-        compose("start", service)
-        wait_started(service)
+        try:
+            compose("start", service)
+            wait_started(service)
+        except RuntimeError as failure:
+            raise StackNotRestored(f"{service} was stopped by this suite and is not back: {failure}") from failure
 
 
 # ── requests ─────────────────────────────────────────────────────────────────
@@ -125,10 +171,15 @@ def error_code(response: httpx.Response) -> str:
         return ""
 
 
-def lists_file(gateway: Gateway, filename: str) -> bool:
+def id_of_file(gateway: Gateway, filename: str) -> str | None:
     resp = httpx.get(f"{gateway.base}/api/v1/documents?size=200&sort=createdAt,desc", headers=gateway.headers, timeout=30)
     resp.raise_for_status()
-    return any(doc["filename"] == filename for doc in resp.json()["content"])
+    return next((doc["id"] for doc in resp.json()["content"] if doc["filename"] == filename), None)
+
+
+def status_of_document(gateway: Gateway, subject: Subject) -> str:
+    resp = httpx.get(f"{gateway.base}/api/v1/documents/{subject.document_id}", headers=gateway.headers, timeout=30)
+    return resp.json().get("status", "") if resp.status_code == 200 else f"HTTP {resp.status_code}"
 
 
 def remove(gateway: Gateway, subject: Subject) -> bool:
@@ -175,17 +226,17 @@ def races(gateway: Gateway, report: Report) -> None:
     report.check(statuses.count(201) == 1, f"exactly one upload created the document: {statuses.count(201)}")
     report.check(len(ids) == 1, f"one document id: {len(ids)}")
     report.check(
-        all(error_code(r) in ("DOCUMENT_CONFLICT", "ACL_CONFLICT") for r in responses if r.status_code == 409),
-        "a conflict carries its code",
+        all(error_code(r) == "DOCUMENT_CONFLICT" for r in responses if r.status_code == 409),
+        f"a conflict carries the code DOCUMENT_CONFLICT: {sorted({error_code(r) for r in responses if r.status_code == 409})}",
     )
     if ids:
         subject = Subject(name="same file", acl=None, fact="", marker="", question="")
         subject.document_id = next(iter(ids))
         try:
             gateway.wait_completed(subject)
-            report.check(True, "the document is ingested once")
+            report.check(True, "the document is ingested")
         except RuntimeError as failure:
-            report.check(False, f"the document is ingested once ({failure})")
+            report.check(False, f"the document is ingested ({failure})")
         report.check(remove(gateway, subject), "and deleted")
 
     print("\nEight different files at once")
@@ -205,21 +256,38 @@ def races(gateway: Gateway, report: Report) -> None:
     report.check(all([remove(gateway, s) for s in subjects]), "and deleted")
 
     print("\nDeleted while it is being ingested")
+    # How long this kind of file takes here, measured: the wait below is twice that.
+    measured = sample_documents.digital_pdf(uuid.uuid4().hex[:8])
+    response = upload(gateway, measured)
+    if not report.check(response.status_code == 201, f"a PDF to time ingestion with is created: {response.status_code}"):
+        return
+    twin = subject_of(response, "timed")
+    started = time.monotonic()
+    try:
+        gateway.wait_completed(twin)
+    finally:
+        took = time.monotonic() - started
+        remove(gateway, twin)
+    print(f"        a PDF of this kind is ingested in {took:.1f} s")
+
     sample = sample_documents.digital_pdf(uuid.uuid4().hex[:8])
     fact = sample.facts[0]
     response = upload(gateway, sample)
     if report.check(response.status_code == 201, f"upload created: {response.status_code}"):
         subject = subject_of(response, "deleted early")
+        before = status_of_document(gateway, subject)
         status = gateway.delete(subject)
+        report.check(before in ("PENDING", "PROCESSING"), f"the delete is sent before ingestion has finished: {before}")
         report.check(status in (200, 202, 204), f"the delete is accepted at once: {status}")
         report.check(gateway.wait_deleted(subject), "the document is gone")
-        time.sleep(20)  # longer than this PDF takes to ingest: a run that lost the race has finished
-        report.check(gateway.status_of(f"/api/v1/documents/{subject.document_id}") == 404, "and stays gone after its ingestion would have finished")
+        time.sleep(max(10.0, 2 * took))  # a run that lost the race has finished by now
+        report.check(gateway.status_of(f"/api/v1/documents/{subject.document_id}") == 404, "and is still gone after twice the time its ingestion takes")
         gateway.clear_cache()
         result = gateway.ask(fact.question)
+        report.check(result.get("error") is None, f"a question about it is served: error {result.get('error')!r}")
         report.check(
             not any(s.get("document_id") == subject.document_id for s in result["sources"]),
-            "no passage of it is retrieved afterwards",
+            "and no passage of it is retrieved",
         )
 
 
@@ -276,10 +344,16 @@ def object_store_down(gateway: Gateway, report: Report) -> None:
         response = upload(gateway, sample, timeout=120)
         report.check(500 <= response.status_code < 600, f"an upload fails with a server error: {response.status_code} {error_code(response)}")
         report.check(error_code(response) != "", "in the error envelope, with a code")
-        report.check(not lists_file(gateway, sample.filename), "and no document is registered")
+        left = id_of_file(gateway, sample.filename)
+        report.check(left is None, "and no document is registered")
     retry = upload(gateway, sample)
-    if report.check(retry.status_code == 201, f"the same upload succeeds once the store is back: {retry.status_code}"):
+    report.check(retry.status_code == 201, f"the same upload creates the document once the store is back: {retry.status_code}")
+    if retry.status_code in (200, 201):
         remove(gateway, subject_of(retry, "retry"))
+    elif left:
+        leftover = Subject(name="left behind", acl=None, fact="", marker="", question="")
+        leftover.document_id = left
+        remove(gateway, leftover)
     works_again(gateway, report, "the object store")
 
 
@@ -287,50 +361,59 @@ def ingestion_down(gateway: Gateway, report: Report) -> None:
     print("\ningestion-service down")
     sample = sample_documents.plain_text(uuid.uuid4().hex[:8])
     subject = None
-    with stopped("ingestion-service"):
-        response = upload(gateway, sample)
-        if report.check(response.status_code == 201, f"an upload is accepted: {response.status_code}"):
-            subject = subject_of(response, "waiting")
-            time.sleep(10)
-            status = httpx.get(f"{gateway.base}/api/v1/documents/{subject.document_id}", headers=gateway.headers, timeout=30).json().get("status")
-            report.check(status in ("PENDING", "PROCESSING"), f"and waits: {status}")
-    if subject:
-        try:
-            gateway.wait_completed(subject)
-            report.check(True, "it is ingested once the service is back")
-        except RuntimeError as failure:
-            report.check(False, f"it is ingested once the service is back ({failure})")
-        remove(gateway, subject)
+    try:
+        with stopped("ingestion-service"):
+            response = upload(gateway, sample)
+            if report.check(response.status_code == 201, f"an upload is accepted: {response.status_code}"):
+                subject = subject_of(response, "waiting")
+                time.sleep(10)
+                status = status_of_document(gateway, subject)
+                report.check(status in ("PENDING", "PROCESSING"), f"and waits: {status}")
+        if subject:
+            try:
+                gateway.wait_completed(subject)
+                report.check(True, "it is ingested once the service is back")
+            except RuntimeError as failure:
+                report.check(False, f"it is ingested once the service is back ({failure})")
+    finally:
+        if subject:
+            remove(gateway, subject)
     works_again(gateway, report, "ingestion-service")
 
 
 def redis_down(gateway: Gateway, report: Report) -> None:
     """
-    Redis carries the streams, the quota counters and the answer cache. While it is
-    down a read that needs none of them still answers; an upload either is accepted
-    (and its event waits in the outbox) or is refused with a 5xx, but never half
-    registered; nothing is lost once Redis is back.
+    Redis carries the streams, the quota counters, the rate limits and the answer cache.
+    The gateway waits a bounded time for it and lets the request through
+    (docs/adr/0012-redis-outage-at-the-gateway.md): a read still answers, an upload is
+    accepted (its event waits in document-service's outbox) and is ingested once Redis
+    is back.
     """
     print("\nRedis down")
     sample = sample_documents.plain_text(uuid.uuid4().hex[:8])
     subject = None
-    with stopped("redis"):
-        listing = httpx.get(f"{gateway.base}/api/v1/documents?size=1", headers=gateway.headers, timeout=60)
-        report.check(listing.status_code == 200, f"the document list still answers: {listing.status_code} {error_code(listing)}")
-        response = upload(gateway, sample, timeout=120)
-        print(f"        upload while Redis is down: {response.status_code} {error_code(response)}")
-        if response.status_code == 201:
-            subject = subject_of(response, "outbox")
-        else:
-            report.check(response.status_code >= 500, f"an upload that is not accepted is a server error: {response.status_code}")
-            report.check(not lists_file(gateway, sample.filename), "and registers nothing")
-    if subject:
-        try:
-            gateway.wait_completed(subject)
-            report.check(True, "an upload accepted while Redis was down is ingested once it is back")
-        except RuntimeError as failure:
-            report.check(False, f"an upload accepted while Redis was down is ingested once it is back ({failure})")
-        remove(gateway, subject)
+    try:
+        with stopped("redis"):
+            started = time.monotonic()
+            listing = httpx.get(f"{gateway.base}/api/v1/documents?size=1", headers=gateway.headers, timeout=60)
+            took = time.monotonic() - started
+            report.check(listing.status_code == 200, f"the document list still answers: {listing.status_code} {error_code(listing)}")
+            report.check(took < REDIS_WAIT_S, f"after a bounded wait for Redis: {took:.1f} s")
+            started = time.monotonic()
+            response = upload(gateway, sample, timeout=120)
+            took = time.monotonic() - started
+            if report.check(response.status_code == 201, f"an upload is accepted: {response.status_code} {error_code(response)}"):
+                subject = subject_of(response, "outbox")
+            report.check(took < REDIS_WAIT_S, f"after a bounded wait for Redis: {took:.1f} s")
+        if subject:
+            try:
+                gateway.wait_completed(subject)
+                report.check(True, "and is ingested once Redis is back")
+            except RuntimeError as failure:
+                report.check(False, f"and is ingested once Redis is back ({failure})")
+    finally:
+        if subject:
+            remove(gateway, subject)
     works_again(gateway, report, "Redis")
 
 
@@ -353,12 +436,17 @@ def main() -> int:
     cfg = yaml.safe_load(Path(args.config).read_text())["config"]
 
     report = Report()
+    expected: set[str] = set()
     for name in args.only or list(CASES):
         # A new token per case: a case can outlast one.
         token, _ = run_tests.acquire_token(cfg["auth"], None, None, key_file=ADMIN_KEY_FILE)
         try:
+            expected |= require_whole_stack(expected)
             CASES[name](Gateway(cfg, token), report)
-        except (RuntimeError, httpx.HTTPError, subprocess.SubprocessError) as failure:
+        except StackNotRestored as failure:
+            report.check(False, f"{name}: {failure}; the run ends here")
+            break
+        except (RuntimeError, ValueError, httpx.HTTPError, subprocess.SubprocessError) as failure:
             report.check(False, f"{name}: ran without an error ({type(failure).__name__}: {failure})")
 
     failed = report.failed

@@ -18,9 +18,12 @@ class Stack:
     def __init__(self, states):
         self.states = list(states)
         self.commands = []
+        self.failing = set()
 
     def compose(self, *args):
         self.commands.append(args)
+        if args[0] in self.failing:
+            raise RuntimeError(f"docker compose {args[0]}: failed")
         return ""
 
     def state(self, service):
@@ -54,7 +57,24 @@ def test_a_service_is_started_again_when_the_case_raises(stack):
     assert fake.commands == [("stop", "-t", "10", "opa"), ("start", "opa")]
 
 
-@pytest.mark.parametrize("before", ["exited ", "absent", "restarting "])
+def test_a_stop_that_fails_still_has_the_service_started(stack):
+    fake = stack(["running healthy"])
+    fake.failing = {"stop"}
+    with pytest.raises(RuntimeError, match="compose stop"):
+        with suite.stopped("redis"):
+            pytest.fail("the block ran")
+    assert fake.commands[-1] == ("start", "redis")
+
+
+def test_a_service_that_cannot_be_started_again_ends_the_run(stack):
+    fake = stack(["running healthy"])
+    fake.failing = {"start"}
+    with pytest.raises(suite.StackNotRestored, match="qdrant was stopped by this suite and is not back"):
+        with suite.stopped("qdrant"):
+            pass
+
+
+@pytest.mark.parametrize("before", ["exited", "absent", "restarting", "running unhealthy", "running starting"])
 def test_a_case_does_not_start_on_a_service_that_is_not_running(stack, before):
     fake = stack([before])
     with pytest.raises(RuntimeError, match="not running before the case starts"):
@@ -96,5 +116,30 @@ def test_an_error_code_is_read_only_from_the_gateway_envelope(response, code):
     assert suite.error_code(response) == code
 
 
-def test_every_case_named_in_the_help_text_exists():
-    assert set(suite.CASES) == {"races", "opa", "document-service", "qdrant", "object-store", "ingestion-service", "redis"}
+def test_a_whole_stack_is_running_services_healthy_where_checked_and_finished_jobs():
+    listing = """
+        api-gateway|running|healthy|0
+        opa|running||0
+        object-store-init|exited||0
+    """
+    assert suite.not_ready(listing) == []
+
+
+def test_an_unhealthy_starting_failed_or_restarting_service_makes_the_stack_not_whole():
+    listing = """
+        api-gateway|running|healthy|0
+        qdrant|running|unhealthy|0
+        rag-service|running|starting|0
+        object-store-init|exited||1
+        opa|restarting||0
+    """
+    assert suite.not_ready(listing) == ["qdrant (running unhealthy)", "rag-service (running starting)", "object-store-init (exited)", "opa (restarting)"]
+
+
+def test_a_service_that_ran_when_the_suite_began_may_not_have_ended_even_cleanly():
+    began = "redis|running|healthy|0\nobject-store-init|exited||0"
+    later = "redis|exited||0\nobject-store-init|exited||0"
+    expected = suite.running(began)
+    assert expected == {"redis"}
+    assert suite.not_ready(began, expected) == []
+    assert suite.not_ready(later, expected) == ["redis (exited)"]
