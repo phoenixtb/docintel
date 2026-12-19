@@ -142,7 +142,10 @@ keeps it out of the circuit breaker. Add the path's rule to `docintel.rego`. Giv
 `metadata.audience` = the backend its URI points at (one of `InternalIdentityFilter.AUDIENCES`):
 the identity token is issued for that name, the gateway does not start without it
 (`RouteAudienceCheck`), and `tests/scripts/test_internal_identity_wiring.py` checks it against
-the URI.
+the URI. Add a row for the path to `matrix()` in
+`tests/integration/run_authz_suite.py` with the verdict for no token, the tenant user and the
+tenant admin, using a request that changes nothing when it is allowed (a read, an empty body, an
+id that does not exist); leave a cell `None` where no such request exists.
 
 **Read the caller's identity in a backend:** never from a request header as sent.
 - Kotlin (document-service, admin-service): `@RequestHeader("X-Tenant-Id")`, `X-User-Id`,

@@ -127,11 +127,15 @@ def acquire_token(
     password: str | None,        # unused
     client_id: str | None = None,
     key_file: str | None = None,
+    project_audience: bool = True,
 ) -> tuple[str | None, int]:
     """
     Acquire a bearer JWT via JWT Bearer Grant (RFC 7523) for the service account of
     `key_file` (default: the E2E admin account).
     Returns None only if auth_cfg has no token_url (i.e. auth fully disabled).
+
+    `project_audience=False` leaves out the project-audience scope: the provider then issues
+    a genuine token the gateway must refuse (run_authz_suite.py).
     """
     if not auth_cfg.get("token_url"):
         return None, 0
@@ -176,7 +180,11 @@ def acquire_token(
             token_url,
             data={
                 "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
-                "scope":      token_scopes(auth_cfg.get("scopes", "openid email profile"), _load_project_id()),
+                "scope":      (
+                    token_scopes(auth_cfg.get("scopes", "openid email profile"), _load_project_id())
+                    if project_audience
+                    else auth_cfg.get("scopes", "openid email profile")
+                ),
                 "assertion":  assertion,
             },
             timeout=30,
