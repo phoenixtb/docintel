@@ -14,7 +14,7 @@ from docx import Document
 from pypdf import PdfReader
 
 import sample_documents
-from run_ingestion_suite import answered
+from run_ingestion_suite import answered, passage_holds
 
 RUN = "0a1b2c3d"
 
@@ -23,10 +23,29 @@ def pdf_text(content: bytes) -> list[str]:
     return [page.extract_text() or "" for page in PdfReader(io.BytesIO(content)).pages]
 
 
-def test_there_is_one_sample_per_file_type_the_upload_form_accepts():
+def test_samples_are_text_markdown_word_and_two_pdfs_with_distinct_names():
     samples = sample_documents.all_samples(RUN)
     assert [sample.filename.rsplit(".", 1)[1] for sample in samples] == ["txt", "md", "docx", "pdf", "pdf"]
     assert len({sample.name for sample in samples}) == len(samples)
+    assert len({sample.filename for sample in samples}) == len(samples)
+
+
+def test_no_marker_of_one_run_is_a_marker_of_another():
+    def markers(run):
+        return {fact.marker for sample in sample_documents.all_samples(run) for fact in sample.facts}
+
+    assert not markers(RUN) & markers("ffffffff")
+    assert markers(RUN) == markers(RUN)
+
+
+def test_word_markers_use_only_letters_ocr_keeps_apart_and_numbers_have_four_digits():
+    for sample in sample_documents.all_samples(RUN):
+        for fact in sample.facts:
+            if fact.marker.isdigit():
+                assert len(fact.marker) == 4
+            else:
+                assert fact.marker.isalpha() and fact.marker.isupper()
+                assert not set(fact.marker[5:]) & set("IOQJUVWXYZ")
 
 
 def test_samples_of_two_runs_differ_in_every_file_and_question():
@@ -106,3 +125,15 @@ def test_scanned_pdf_has_two_pages_of_pictures_and_no_text_layer():
 )
 def test_answered(answer, marker, found):
     assert answered(answer, marker) is found
+
+
+def test_passage_holds_only_for_a_source_of_this_document_that_holds_the_marker():
+    result = {"sources": [
+        {"document_id": "mine", "content": "Out-of-hours incidents go to extension 4471."},
+        {"document_id": "other", "content": "The badge phrase is COPPERSISKIN."},
+        {"document_id": "mine", "content": None},
+    ]}
+    assert passage_holds(result, "mine", "4471")
+    assert not passage_holds(result, "mine", "COPPERSISKIN")
+    assert not passage_holds(result, "absent", "4471")
+    assert not passage_holds({"sources": []}, "mine", "4471")

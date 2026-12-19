@@ -3,9 +3,13 @@ Documents the ingestion suite uploads, one per file type the product accepts, ma
 at run time so that every run uploads content never seen before (a document's id is
 the hash of its bytes).
 
-Each sample is about one made-up project and holds facts found nowhere else. A fact
-is checked by a literal marker an answer has to repeat. Markers are single made-up
-words in capitals and plain numbers: what survives OCR and a model's rewording.
+Each sample is about one made-up project and holds facts found nowhere else, not
+even in the samples of another run: a fact is checked by a literal marker an answer
+has to repeat, and the markers are derived from the run id. They are single made-up
+words in capitals (letters OCR does not confuse) and plain numbers: what survives OCR
+and a model's rewording.
+
+One sample per file type the web UI's upload form offers (.txt, .md, .docx, .pdf).
 
 Pure functions of the run id: no network, no clock. Used by run_ingestion_suite.py;
 tested in test_ingestion_suite.py.
@@ -13,6 +17,7 @@ tested in test_ingestion_suite.py.
 
 from __future__ import annotations
 
+import hashlib
 import io
 from dataclasses import dataclass
 
@@ -33,6 +38,18 @@ class Sample:
     content_type: str
     content: bytes
     facts: tuple[Fact, ...]
+
+
+def word_marker(run: str, stem: str) -> str:
+    """A made-up word no other run has: the stem and eight letters from the run id."""
+    digest = hashlib.sha256(f"{run}:{stem}".encode()).digest()
+    return stem + "".join("ABCDEFGHKLMNPRST"[byte % 16] for byte in digest[:8])
+
+
+def number_marker(run: str, thousand: int) -> str:
+    """A four-digit number in a range of its own (2000s, 3000s, …), so no two samples of a run share one."""
+    digest = hashlib.sha256(f"{run}:{thousand}".encode()).digest()
+    return str(thousand * 1000 + int.from_bytes(digest[:4], "big") % 1000)
 
 
 def _table(project: str, owner: str) -> list[list[str]]:
@@ -65,16 +82,19 @@ def _facts(project: str, phrase: str, owner: str | None, extension: str) -> tupl
 
 def plain_text(run: str) -> Sample:
     project = f"Project Kestrel {run}"
-    access, _, escalation = _sentences(project, "IRONWAGTAIL", "5123")
+    phrase, extension = word_marker(run, "IRONW"), number_marker(run, 2)
+    access, _, escalation = _sentences(project, phrase, extension)
     text = f"{project} facilities handbook\n\nAccess\n{access}\n\nEscalation\n{escalation}\n"
     return Sample("plain text", f"ingestion-suite-{run}.txt", "text/plain", text.encode(),
-                  _facts(project, "IRONWAGTAIL", None, "5123"))
+                  _facts(project, phrase, None, extension))
 
 
 def markdown(run: str) -> Sample:
     project = f"Project Linnet {run}"
-    access, intro, escalation = _sentences(project, "SLATEDUNLIN", "6238")
-    rows = _table(project, "AMBERPLOVER")
+    phrase, extension = word_marker(run, "SLATE"), number_marker(run, 3)
+    owner = word_marker(run, "AMBER")
+    access, intro, escalation = _sentences(project, phrase, extension)
+    rows = _table(project, owner)
     table = "\n".join(
         ["| " + " | ".join(rows[0]) + " |", "|---|---|---|"] + ["| " + " | ".join(row) + " |" for row in rows[1:]]
     )
@@ -83,21 +103,23 @@ def markdown(run: str) -> Sample:
         f"## Maintenance windows\n\n{intro}\n\n{table}\n\n## Escalation\n\n{escalation}\n"
     )
     return Sample("Markdown", f"ingestion-suite-{run}.md", "text/markdown", text.encode(),
-                  _facts(project, "SLATEDUNLIN", "AMBERPLOVER", "6238"))
+                  _facts(project, phrase, owner, extension))
 
 
 def word(run: str) -> Sample:
     from docx import Document
 
     project = f"Project Merlin {run}"
-    access, intro, escalation = _sentences(project, "CHALKREDSTART", "7345")
+    phrase, extension = word_marker(run, "CHALK"), number_marker(run, 4)
+    owner = word_marker(run, "OCHRE")
+    access, intro, escalation = _sentences(project, phrase, extension)
     document = Document()
     document.add_heading(f"{project} facilities handbook", level=0)
     document.add_heading("Access", level=1)
     document.add_paragraph(access)
     document.add_heading("Maintenance windows", level=1)
     document.add_paragraph(intro)
-    rows = _table(project, "OCHREGODWIT")
+    rows = _table(project, owner)
     table = document.add_table(rows=len(rows), cols=3)
     for r, row in enumerate(rows):
         for c, cell in enumerate(row):
@@ -107,7 +129,7 @@ def word(run: str) -> Sample:
     out = io.BytesIO()
     document.save(out)
     return Sample("Word", f"ingestion-suite-{run}.docx", DOCX, out.getvalue(),
-                  _facts(project, "CHALKREDSTART", "OCHREGODWIT", "7345"))
+                  _facts(project, phrase, owner, extension))
 
 
 def digital_pdf(run: str) -> Sample:
@@ -118,7 +140,9 @@ def digital_pdf(run: str) -> Sample:
     from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
     project = f"Project Osprey {run}"
-    access, intro, escalation = _sentences(project, "COPPERSISKIN", "4471")
+    phrase, extension = word_marker(run, "COPPE"), number_marker(run, 5)
+    owner = word_marker(run, "TEALB")
+    access, intro, escalation = _sentences(project, phrase, extension)
     styles = getSampleStyleSheet()
     out = io.BytesIO()
     SimpleDocTemplate(out, pagesize=A4, title=f"{project} facilities handbook").build([
@@ -128,7 +152,7 @@ def digital_pdf(run: str) -> Sample:
         Spacer(1, 12),
         Paragraph("2. Maintenance windows", styles["Heading1"]),
         Paragraph(intro, styles["BodyText"]),
-        Table(_table(project, "TEALBITTERN"), style=TableStyle([
+        Table(_table(project, owner), style=TableStyle([
             ("GRID", (0, 0), (-1, -1), 0.5, colors.black),
             ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey),
         ])),
@@ -137,7 +161,7 @@ def digital_pdf(run: str) -> Sample:
         Paragraph(escalation, styles["BodyText"]),
     ])
     return Sample("PDF with a text layer", f"ingestion-suite-{run}.pdf", "application/pdf", out.getvalue(),
-                  _facts(project, "COPPERSISKIN", "TEALBITTERN", "4471"))
+                  _facts(project, phrase, owner, extension))
 
 
 def scanned_pdf(run: str) -> Sample:
@@ -148,7 +172,8 @@ def scanned_pdf(run: str) -> Sample:
     from PIL import Image, ImageDraw, ImageFont
 
     project = f"Project Harrier {run}"
-    access, _, escalation = _sentences(project, "FLINTWHINCHAT", "8456")
+    phrase, extension = word_marker(run, "FLINT"), number_marker(run, 6)
+    access, _, escalation = _sentences(project, phrase, extension)
 
     def page(title: str, body: str) -> Image.Image:
         # A4 at 150 dpi, black on white, type large enough for any OCR engine.
@@ -170,7 +195,7 @@ def scanned_pdf(run: str) -> Sample:
     out = io.BytesIO()
     first.save(out, format="PDF", resolution=150.0, save_all=True, append_images=[second])
     return Sample("scanned PDF", f"ingestion-suite-{run}-scan.pdf", "application/pdf", out.getvalue(),
-                  _facts(project, "FLINTWHINCHAT", None, "8456"))
+                  _facts(project, phrase, None, extension))
 
 
 def all_samples(run: str) -> list[Sample]:

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Ingestion suite: every file type the product accepts is read, indexed and answered
+Ingestion suite: every file type the upload form offers is read, indexed and answered
 from, end to end.
 
 Against the running stack, through the gateway, as the E2E tenant admin. For each of
@@ -8,13 +8,17 @@ plain text, Markdown, Word, a PDF with a text layer and a scanned PDF (pages tha
 pictures of text, readable by OCR only), made by sample_documents.py with content
 unique to the run:
 
-  upload -> COMPLETED within the time limit -> it has chunks -> for each fact of the
-  document (a paragraph, a table cell, a sentence of the last section or page) a
-  question is answered with the fact's literal marker and cites the document ->
-  delete, and it is gone.
+  upload (201: new content, not an existing document) -> COMPLETED within the time
+  limit -> it has chunks -> for each fact of the document (a paragraph, a sentence of
+  the last section or page and, where the format has one, a table cell) a question
+  is answered, not from the cache, with a passage of this document that holds the
+  fact's marker among its sources, and with the marker in the answer -> delete, and
+  it is gone.
 
-The verdict rests on sources and literal markers, not on how the model words an
-answer. Everything uploaded is deleted at the end, passed or failed.
+The verdict rests on sources and literal markers, which are unique to the run, not on
+how the model words an answer. The table check shows the cell's text was indexed with
+its row, not which extractor recovered the table. A document whose upload was answered
+is deleted at the end, passed or failed; one sample failing does not stop the others.
 
     cd tests/integration && uv run --frozen python run_ingestion_suite.py [--only "scanned PDF"]
 
@@ -60,43 +64,69 @@ def upload(gateway: Gateway, sample: sample_documents.Sample) -> Subject:
         data={"domain": DOMAIN},
         timeout=60,
     )
-    if resp.status_code not in (200, 201):
-        raise RuntimeError(f"upload of the {sample.name} sample refused: {resp.status_code} {resp.text[:200]}")
+    # 200 would be an existing document with the same bytes: nothing new would be ingested.
+    if resp.status_code != 201:
+        raise RuntimeError(f"upload of the {sample.name} sample not created: {resp.status_code} {resp.text[:200]}")
     subject = Subject(name=sample.name, acl=None, fact="", marker="", question="")
     subject.document_id = resp.json()["id"]
     return subject
 
 
+def passage_holds(result: dict, document_id: str, marker: str) -> bool:
+    """Whether a source of the answer is a passage of this document that holds the marker."""
+    return any(
+        source.get("document_id") == document_id and answered(source.get("content") or "", marker)
+        for source in result["sources"]
+    )
+
+
+def check_ingested(gateway: Gateway, sample: sample_documents.Sample, subject: Subject, report: Report) -> None:
+    started = time.monotonic()
+    try:
+        gateway.wait_completed(subject)
+        completed = True
+    except RuntimeError as failure:
+        completed = False
+        print(f"  {failure}")
+    if not report.check(completed, f"{sample.name}: ingested ({time.monotonic() - started:.0f} s)"):
+        return
+    document = httpx.get(
+        f"{gateway.base}/api/v1/documents/{subject.document_id}", headers=gateway.headers, timeout=30
+    ).json()
+    chunks = document.get("chunkCount") or 0
+    report.check(chunks >= 1, f"{sample.name}: has chunks ({chunks})")
+    gateway.clear_cache()
+    for fact in sample.facts:
+        result = gateway.ask(fact.question)
+        if result.get("error"):
+            print(f"        query error: {str(result['error'])[:160]}")
+        report.check(not result.get("cache_hit"), f"{sample.name}, {fact.where}: answered by the pipeline, not the cache")
+        report.check(
+            passage_holds(result, subject.document_id, fact.marker),
+            f"{sample.name}, {fact.where}: a source is a passage of the document holding {fact.marker}",
+        )
+        if not report.check(answered(result["answer"], fact.marker), f"{sample.name}, {fact.where}: the answer says {fact.marker}"):
+            print(f"        answer: {result['answer'][:160]!r}")
+
+
 def check_sample(gateway: Gateway, sample: sample_documents.Sample, report: Report) -> None:
     print(f"\n{sample.name} ({sample.filename}, {len(sample.content)} bytes)")
-    started = time.monotonic()
-    subject = upload(gateway, sample)
     try:
-        try:
-            gateway.wait_completed(subject)
-            completed = True
-        except RuntimeError as failure:
-            completed = False
-            print(f"  {failure}")
-        if not report.check(completed, f"{sample.name}: ingested ({time.monotonic() - started:.0f} s)"):
-            return
-        document = httpx.get(
-            f"{gateway.base}/api/v1/documents/{subject.document_id}", headers=gateway.headers, timeout=30
-        ).json()
-        chunks = document.get("chunkCount") or 0
-        report.check(chunks >= 1, f"{sample.name}: has chunks ({chunks})")
-        gateway.clear_cache()
-        for fact in sample.facts:
-            result = gateway.ask(fact.question)
-            cited = any(source.get("document_id") == subject.document_id for source in result["sources"])
-            report.check(cited, f"{sample.name}, {fact.where}: the answer cites the document")
-            said = answered(result["answer"], fact.marker)
-            if not report.check(said, f"{sample.name}, {fact.where}: the answer says {fact.marker}"):
-                print(f"        answer: {result['answer'][:160]!r}")
+        subject = upload(gateway, sample)
+    except (RuntimeError, httpx.HTTPError, ValueError, KeyError) as failure:
+        report.check(False, f"{sample.name}: uploaded ({failure})")
+        return
+    try:
+        check_ingested(gateway, sample, subject, report)
+    except (RuntimeError, httpx.HTTPError, ValueError, KeyError) as failure:
+        report.check(False, f"{sample.name}: checked without an error ({type(failure).__name__}: {failure})")
     finally:
-        status = gateway.delete(subject)
-        gone = gateway.wait_deleted(subject)
-        report.check(status in (200, 202, 204) and gone, f"{sample.name}: deleted ({status})")
+        try:
+            status = gateway.delete(subject)
+            gone = gateway.wait_deleted(subject)
+            report.check(status in (200, 202, 204) and gone, f"{sample.name}: deleted ({status})")
+        except httpx.HTTPError as failure:
+            report.check(False, f"{sample.name}: deleted ({type(failure).__name__}: {failure})")
 
 
 def main() -> int:

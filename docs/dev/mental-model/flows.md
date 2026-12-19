@@ -91,7 +91,7 @@ sequenceDiagram
 | tenant row missing | 404 `TENANT_NOT_FOUND` (constraint name mapping in `GlobalExceptionHandler`) |
 
 Demo: upload in the UI, then find the object in the WebUI at `http://localhost:19001`. Every
-accepted file type end to end (text, Markdown, Word, PDF with a text layer, scanned PDF), from
+file type the upload form offers end to end (text, Markdown, Word, PDF with a text layer, scanned PDF), from
 upload to a cited answer and deletion: `cd tests/integration && uv run --frozen python
 run_ingestion_suite.py`.
 
