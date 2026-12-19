@@ -151,6 +151,7 @@ cd tests/integration
 uv run --frozen python run_tests.py        # product harness against the running stack, through the gateway
 uv run --frozen python run_authz_suite.py  # who may call what, and that forged tokens are refused
 uv run --frozen python run_acl_suite.py    # document access lists, as two users of one tenant
+uv run --frozen python run_ingestion_suite.py  # each accepted file type, from upload to a cited answer
 ```
 
 The harness seeds three public datasets (HR policies, Hugging Face documentation, CUAD commercial

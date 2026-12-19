@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""
+Ingestion suite: every file type the upload form offers is read, indexed and answered
+from, end to end.
+
+Against the running stack, through the gateway, as the E2E tenant admin. For each of
+plain text, Markdown, Word, a PDF with a text layer and a scanned PDF (pages that are
+pictures of text, readable by OCR only), made by sample_documents.py with content
+unique to the run:
+
+  upload (201: new content, not an existing document) -> COMPLETED within the time
+  limit -> it has chunks -> for each fact of the document (a paragraph, a sentence of
+  the last section or page and, where the format has one, a table cell) a question
+  is answered, not from the cache, with a passage of this document that holds the
+  fact's marker among its sources, and with the marker in the answer -> delete, and
+  it is gone.
+
+The verdict rests on sources and literal markers, which are unique to the run, not on
+how the model words an answer. The table check shows the cell's text was indexed with
+its row, not which extractor recovered the table. A document whose upload was answered
+is deleted at the end, passed or failed; one sample failing does not stop the others.
+
+    cd tests/integration && uv run --frozen python run_ingestion_suite.py [--only "scanned PDF"]
+
+Exit code 0 when every check passed, 1 otherwise.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+import time
+import uuid
+from pathlib import Path
+
+import httpx
+import yaml
+
+import run_tests
+import sample_documents
+from run_acl_suite import ADMIN_KEY_FILE, DOMAIN, Gateway, Report, Subject
+
+SCRIPT_DIR = Path(__file__).parent
+
+
+def answered(answer: str, marker: str) -> bool:
+    """
+    Whether an answer states the marker. A number has to stand as written, not inside
+    a longer one. A word is found whatever the case and however the model spaced or
+    emphasised it.
+    """
+    if marker.isdigit():
+        return re.search(rf"(?<!\d){marker}(?!\d)", answer) is not None
+    squeezed = "".join(ch for ch in answer.upper() if ch.isalpha())
+    return marker.upper() in squeezed
+
+
+def upload(gateway: Gateway, sample: sample_documents.Sample) -> Subject:
+    resp = httpx.post(
+        f"{gateway.base}/api/v1/documents",
+        headers=gateway.headers,
+        files={"file": (sample.filename, sample.content, sample.content_type)},
+        data={"domain": DOMAIN},
+        timeout=60,
+    )
+    # 200 would be an existing document with the same bytes: nothing new would be ingested.
+    if resp.status_code != 201:
+        raise RuntimeError(f"upload of the {sample.name} sample not created: {resp.status_code} {resp.text[:200]}")
+    subject = Subject(name=sample.name, acl=None, fact="", marker="", question="")
+    subject.document_id = resp.json()["id"]
+    return subject
+
+
+def passage_holds(result: dict, document_id: str, marker: str) -> bool:
+    """Whether a source of the answer is a passage of this document that holds the marker."""
+    return any(
+        source.get("document_id") == document_id and answered(source.get("content") or "", marker)
+        for source in result["sources"]
+    )
+
+
+def check_ingested(gateway: Gateway, sample: sample_documents.Sample, subject: Subject, report: Report) -> None:
+    started = time.monotonic()
+    try:
+        gateway.wait_completed(subject)
+        completed = True
+    except RuntimeError as failure:
+        completed = False
+        print(f"  {failure}")
+    if not report.check(completed, f"{sample.name}: ingested ({time.monotonic() - started:.0f} s)"):
+        return
+    document = httpx.get(
+        f"{gateway.base}/api/v1/documents/{subject.document_id}", headers=gateway.headers, timeout=30
+    ).json()
+    chunks = document.get("chunkCount") or 0
+    report.check(chunks >= 1, f"{sample.name}: has chunks ({chunks})")
+    gateway.clear_cache()
+    for fact in sample.facts:
+        result = gateway.ask(fact.question)
+        if result.get("error"):
+            print(f"        query error: {str(result['error'])[:160]}")
+        report.check(not result.get("cache_hit"), f"{sample.name}, {fact.where}: answered by the pipeline, not the cache")
+        report.check(
+            passage_holds(result, subject.document_id, fact.marker),
+            f"{sample.name}, {fact.where}: a source is a passage of the document holding {fact.marker}",
+        )
+        if not report.check(answered(result["answer"], fact.marker), f"{sample.name}, {fact.where}: the answer says {fact.marker}"):
+            print(f"        answer: {result['answer'][:160]!r}")
+
+
+def check_sample(gateway: Gateway, sample: sample_documents.Sample, report: Report) -> None:
+    print(f"\n{sample.name} ({sample.filename}, {len(sample.content)} bytes)")
+    try:
+        subject = upload(gateway, sample)
+    except (RuntimeError, httpx.HTTPError, ValueError, KeyError) as failure:
+        report.check(False, f"{sample.name}: uploaded ({failure})")
+        return
+    try:
+        check_ingested(gateway, sample, subject, report)
+    except (RuntimeError, httpx.HTTPError, ValueError, KeyError) as failure:
+        report.check(False, f"{sample.name}: checked without an error ({type(failure).__name__}: {failure})")
+    finally:
+        try:
+            status = gateway.delete(subject)
+            gone = gateway.wait_deleted(subject)
+            report.check(status in (200, 202, 204) and gone, f"{sample.name}: deleted ({status})")
+        except httpx.HTTPError as failure:
+            report.check(False, f"{sample.name}: deleted ({type(failure).__name__}: {failure})")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--config", default=str(SCRIPT_DIR / "queries.yaml"))
+    parser.add_argument("--only", action="append", help="a sample name; may be given more than once")
+    args = parser.parse_args()
+    cfg = yaml.safe_load(Path(args.config).read_text())["config"]
+
+    run = uuid.uuid4().hex[:8]
+    samples = sample_documents.all_samples(run)
+    if args.only:
+        unknown = set(args.only) - {sample.name for sample in samples}
+        if unknown:
+            parser.error(f"no such sample: {', '.join(sorted(unknown))}")
+        samples = [sample for sample in samples if sample.name in args.only]
+
+    token, _ = run_tests.acquire_token(cfg["auth"], None, None, key_file=ADMIN_KEY_FILE)
+    gateway = Gateway(cfg, token)
+    report = Report()
+    print(f"Run {run}")
+    for sample in samples:
+        check_sample(gateway, sample, report)
+
+    failed = report.failed
+    print(f"\n{len(report.checks) - len(failed)}/{len(report.checks)} checks passed")
+    for what in failed:
+        print(f"  FAILED: {what}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

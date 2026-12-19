@@ -90,7 +90,10 @@ sequenceDiagram
 | two uploads of the same new content at once | one inserts, the other gets 409 `DOCUMENT_CONFLICT` (`documents_pkey`) |
 | tenant row missing | 404 `TENANT_NOT_FOUND` (constraint name mapping in `GlobalExceptionHandler`) |
 
-Demo: upload in the UI, then find the object in the WebUI at `http://localhost:19001`.
+Demo: upload in the UI, then find the object in the WebUI at `http://localhost:19001`. Every
+file type the upload form offers end to end (text, Markdown, Word, PDF with a text layer, scanned PDF), from
+upload to a cited answer and deletion: `cd tests/integration && uv run --frozen python
+run_ingestion_suite.py`.
 
 ### Document status
 

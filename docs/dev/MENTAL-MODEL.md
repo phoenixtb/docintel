@@ -718,3 +718,10 @@ Open decisions:
   answer 400 `MALFORMED_REQUEST`, a wrong content type 415, an unsupported method 405; all were
   500 `INTERNAL_ERROR` with a logged stack trace. The authorisation suite's "allowed" no longer
   accepts a 5xx.
+- **PR #60 — ingestion suite (2026-12-19):** `tests/integration/run_ingestion_suite.py` uploads
+  one generated document per file type the upload form offers (text, Markdown, Word, PDF with a
+  text layer, scanned PDF) through the gateway and checks ingestion, an answer and a source
+  passage holding a paragraph fact, a last-page fact and, where the format has one, a table
+  fact, and deletion. `sample_documents.py` makes the files with facts unique to the run;
+  `test_ingestion_suite.py` checks them and the answer rules. The harness gains reportlab,
+  python-docx, Pillow and pypdf. No service code changes.
