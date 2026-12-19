@@ -7,19 +7,19 @@ from docintel_common.security import Classification, DocumentACL
 from haystack.dataclasses import Document
 
 from src import pipeline
-from src.pipeline import MetadataEnricher, chunk_meta
+from src.pipeline import ChunkIdentity, MetadataEnricher, chunk_id, chunk_meta
 
 
 def _meta(extra: dict | None, acl: DocumentACL | None = None) -> dict:
     return chunk_meta(
-        tenant_id="acme", document_id="doc-1", filename="policy.pdf", domain="hr_policy",
-        acl=acl or DocumentACL(), extra_meta=extra,
+        tenant_id="acme", document_id="doc-1", attempt_id="run-1", filename="policy.pdf",
+        domain="hr_policy", acl=acl or DocumentACL(), extra_meta=extra,
     )
 
 
 def test_system_and_acl_keys_are_set_without_upload_metadata() -> None:
     assert _meta(None) == {
-        "tenant_id": "acme", "document_id": "doc-1", "filename": "policy.pdf",
+        "tenant_id": "acme", "document_id": "doc-1", "attempt_id": "run-1", "filename": "policy.pdf",
         "domain": "hr_policy", "document_type": "hr_policy",
         "classification": "internal", "allowed_roles": [], "allowed_users": [],
         "department": None, "region": "global", "expires_at": None,
@@ -37,6 +37,7 @@ def test_upload_metadata_adds_its_own_keys() -> None:
     [
         ("document_id", "someone-elses-doc", "doc-1"),
         ("tenant_id", "globex", "acme"),
+        ("attempt_id", "another-run", "run-1"),
         ("filename", "other.pdf", "policy.pdf"),
         ("domain", "contracts", "hr_policy"),
         ("document_type", "contracts", "hr_policy"),
@@ -106,6 +107,7 @@ class _Ingestion:
 
     def run(self, inputs: dict, include_outputs_from: set[str]) -> dict:
         enriched = MetadataEnricher().run(**inputs["enricher"])["documents"]
+        enriched = ChunkIdentity().run(documents=enriched, **inputs["identity"])["documents"]
         return {"writer": {"documents_written": len(enriched)}, "embedder": {"documents": enriched}}
 
 
@@ -118,8 +120,9 @@ def test_the_text_path_writes_chunks_with_the_documents_own_keys(monkeypatch: py
     result = pipeline.run_ingestion(
         file_paths=[source], document_id="doc-1", tenant_id="acme", filename="notes.txt",
         domain_hint="hr_policy",
-        extra_meta={"document_id": "other", "tenant_id": "globex", "domain": "contracts",
-                    "allowed_roles": ["everyone"], "file_path": "/etc/passwd", "author": "J. Doe"},
+        extra_meta={"document_id": "other", "tenant_id": "globex", "domain": "contracts", "attempt_id": "other-run",
+                    "chunk_index": 9, "allowed_roles": ["everyone"], "file_path": "/etc/passwd", "author": "J. Doe"},
+        attempt_id="run-1",
     )
 
     (chunk,) = result["chunks"]
@@ -127,3 +130,5 @@ def test_the_text_path_writes_chunks_with_the_documents_own_keys(monkeypatch: py
     assert (meta["document_id"], meta["tenant_id"], meta["domain"], meta["document_type"]) == (
         "doc-1", "acme", "hr_policy", "hr_policy")
     assert (meta["allowed_roles"], meta["file_path"], meta["author"]) == ([], "/tmp/x.txt", "J. Doe")
+    assert (meta["attempt_id"], meta["chunk_index"]) == ("run-1", 0)
+    assert chunk["chunk_id"] == chunk_id("doc-1", "run-1", 0)

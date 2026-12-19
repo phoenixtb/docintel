@@ -21,6 +21,7 @@ DoclingConverter accelerator selection (via docintel_common.detect_device):
 Sparse embedding model MUST match rag-service query side (Qdrant/bm25).
 """
 
+import dataclasses
 import gc
 import hashlib
 import logging
@@ -104,6 +105,28 @@ class MetadataEnricher:
         for doc in documents:
             doc.meta = {**doc.meta, **meta_override}
         return {"documents": documents}
+
+
+@component
+class ChunkIdentity:
+    """
+    Gives each chunk the id and position of its place in one ingestion run.
+
+    The id derives from (document, run, position), not from the content as Haystack's default
+    does: the same run delivered twice overwrites its own points, two runs of a document never
+    write the same point, and two documents with an identical page never share one.
+    """
+
+    @component.output_types(documents=list[Document])
+    def run(self, documents: list[Document], document_id: str, attempt_id: str, offset: int = 0) -> dict:
+        return {"documents": [
+            dataclasses.replace(
+                doc,
+                id=chunk_id(document_id, attempt_id, offset + i),
+                meta={**doc.meta, "chunk_index": offset + i},
+            )
+            for i, doc in enumerate(documents)
+        ]}
 
 
 # ---------------------------------------------------------------------------
@@ -408,6 +431,7 @@ def _build_ingestion_pipeline(tenant_id: str, cfg: Settings) -> Pipeline:
 
     pipeline = Pipeline()
     pipeline.add_component("enricher", MetadataEnricher())
+    pipeline.add_component("identity", ChunkIdentity())
     # TokenAwareSplitter counts tokens with bert-base-uncased — the exact tokenizer
     # nomic-embed-text uses — so chunk limits are precise regardless of content.
     # 512 tokens/chunk, 64-token overlap: industry standard for 2048-context models.
@@ -437,7 +461,8 @@ def _build_ingestion_pipeline(tenant_id: str, cfg: Settings) -> Pipeline:
     )
 
     pipeline.connect("enricher.documents", "splitter.documents")
-    pipeline.connect("splitter.documents", "sparse_embedder.documents")
+    pipeline.connect("splitter.documents", "identity.documents")
+    pipeline.connect("identity.documents", "sparse_embedder.documents")
     pipeline.connect("sparse_embedder.documents", "embedder.documents")
     pipeline.connect("embedder.documents", "writer.documents")
 
@@ -492,6 +517,7 @@ def _build_pdf_ingestion_pipeline(tenant_id: str, cfg: Settings) -> Pipeline:
 
     pipeline = Pipeline()
     pipeline.add_component("enricher", MetadataEnricher())
+    pipeline.add_component("identity", ChunkIdentity())
     pipeline.add_component(
         "sparse_embedder",
         FastembedSparseDocumentEmbedder(model="Qdrant/bm25"),
@@ -512,7 +538,8 @@ def _build_pdf_ingestion_pipeline(tenant_id: str, cfg: Settings) -> Pipeline:
         ),
     )
 
-    pipeline.connect("enricher.documents", "sparse_embedder.documents")
+    pipeline.connect("enricher.documents", "identity.documents")
+    pipeline.connect("identity.documents", "sparse_embedder.documents")
     pipeline.connect("sparse_embedder.documents", "embedder.documents")
     pipeline.connect("embedder.documents", "writer.documents")
 
@@ -545,24 +572,26 @@ def invalidate_pipeline_cache(tenant_id: str) -> None:
 # Checkpoint helpers (in-process cache backed by document-service DB via HTTP)
 # ---------------------------------------------------------------------------
 
-_checkpoint_cache: dict[str, dict] = {}
+# Keyed by run: a later run of the document (reprocess, another domain) starts at page one
+# and must not continue where an earlier one stopped.
+_checkpoint_cache: dict[tuple[str, str], dict] = {}
 _checkpoint_lock = threading.Lock()
 
 
-def _load_checkpoint(document_id: str) -> dict | None:
+def _load_checkpoint(document_id: str, attempt_id: str) -> dict | None:
     with _checkpoint_lock:
-        return _checkpoint_cache.get(document_id)
+        return _checkpoint_cache.get((document_id, attempt_id))
 
 
 def _save_checkpoint(
     document_id: str,
-    tenant_id: str,
+    attempt_id: str,
     last_completed_page: int,
     chunk_count_so_far: int,
     total_pages: int,
 ) -> None:
     with _checkpoint_lock:
-        _checkpoint_cache[document_id] = {
+        _checkpoint_cache[(document_id, attempt_id)] = {
             "last_completed_page":  last_completed_page,
             "chunk_count_so_far":   chunk_count_so_far,
             "total_pages":          total_pages,
@@ -573,14 +602,14 @@ def _save_checkpoint(
     )
 
 
-def _delete_checkpoint(document_id: str) -> None:
+def _delete_checkpoint(document_id: str, attempt_id: str) -> None:
     with _checkpoint_lock:
-        _checkpoint_cache.pop(document_id, None)
+        _checkpoint_cache.pop((document_id, attempt_id), None)
 
 
-def _chunk_id_from_index(document_id: str, global_index: int) -> str:
-    """Deterministic chunk UUID = SHA-256(document_id:global_index)[:16 bytes]."""
-    raw = hashlib.sha256(f"{document_id}:{global_index}".encode()).digest()[:16]
+def chunk_id(document_id: str, attempt_id: str, index: int) -> str:
+    """The id of chunk [index] of one run of a document: of its row and, through Haystack, of its point."""
+    raw = hashlib.sha256(f"{document_id}:{attempt_id}:{index}".encode()).digest()[:16]
     return str(uuid.UUID(bytes=raw))
 
 
@@ -659,13 +688,14 @@ def chunk_meta(
     *,
     tenant_id: str,
     document_id: str,
+    attempt_id: str,
     filename: str,
     domain: str,
     acl: DocumentACL,
     extra_meta: dict | None,
 ) -> dict:
     """
-    The metadata merged into every chunk of a document.
+    The metadata merged into every chunk of a document, attempt_id naming the run that wrote it.
 
     Upload metadata is free-form and chosen by the uploader, so it only adds keys: one that
     names a system, ACL or pipeline key is dropped. Otherwise an uploader could give chunks
@@ -675,6 +705,7 @@ def chunk_meta(
     system = {
         "tenant_id":     tenant_id,
         "document_id":   document_id,
+        "attempt_id":    attempt_id,
         "filename":      filename,
         "domain":        domain,
         "document_type": domain,
@@ -693,19 +724,14 @@ def chunk_meta(
     return {**{k: v for k, v in extra.items() if k not in reserved}, **owned}
 
 
-def _build_chunk_payload(doc: Document, chunk_index: int, document_id: str) -> dict:
-    """Build a PG-ready chunk dict from a Haystack Document."""
+def _build_chunk_payload(doc: Document, chunk_index: int) -> dict:
+    """The chunk row of a Haystack Document that ChunkIdentity has given its id."""
     content = doc.content or ""
-    raw_id = doc.id or ""
-    if raw_id and len(raw_id) >= 32:
-        chunk_id = str(uuid.UUID(bytes=bytes.fromhex(raw_id[:32])))
-    else:
-        chunk_id = _chunk_id_from_index(document_id, chunk_index)
     start_char = doc.meta.get("split_idx_start", 0)
     end_char   = doc.meta.get("split_idx_end", start_char + len(content))
     token_count = doc.meta.get("bert_token_count", max(1, len(content.split())))
     return {
-        "chunk_id":    chunk_id,
+        "chunk_id":    doc.id,
         "content":     content,
         "chunk_index": chunk_index,
         "start_char":  start_char,
@@ -728,9 +754,13 @@ def run_ingestion(
     extra_meta: dict | None = None,
     settings: Settings | None = None,
     acl: DocumentACL | None = None,
+    *,
+    attempt_id: str,
 ) -> dict:
     """
-    Run the full ingestion pipeline with smart PDF routing and sharded processing.
+    Run the full ingestion pipeline with smart PDF routing and sharded processing, as run
+    [attempt_id] of the document (attemptId of its documents.ready event): chunk ids, the
+    chunks' attempt_id and the checkpoint are that run's own.
 
     For PDF files:
       1. probe_pdf() → PdfProfile (digital / hybrid / scanned)
@@ -756,9 +786,9 @@ def run_ingestion(
     is_pdf = path.suffix.lower() in {".pdf"}
 
     if is_pdf:
-        return _run_pdf_sharded(path, document_id, tenant_id, filename, domain_hint, extra_meta, cfg, acl)
+        return _run_pdf_sharded(path, document_id, tenant_id, filename, domain_hint, extra_meta, cfg, acl, attempt_id)
     else:
-        return _run_text(file_paths, document_id, tenant_id, filename, domain_hint, extra_meta, cfg, acl)
+        return _run_text(file_paths, document_id, tenant_id, filename, domain_hint, extra_meta, cfg, acl, attempt_id)
 
 
 def _run_text(
@@ -770,6 +800,7 @@ def _run_text(
     extra_meta: dict | None,
     cfg: Settings,
     acl: DocumentACL | None,
+    attempt_id: str,
 ) -> dict:
     """Single-pass ingestion for text/* and other non-PDF files (unchanged from pre-redesign)."""
     str_paths = [str(p) for p in file_paths]
@@ -790,20 +821,23 @@ def _run_text(
 
     effective_acl = acl or DocumentACL()
     meta_override = chunk_meta(
-        tenant_id=tenant_id, document_id=document_id, filename=filename,
+        tenant_id=tenant_id, document_id=document_id, attempt_id=attempt_id, filename=filename,
         domain=domain, acl=effective_acl, extra_meta=extra_meta,
     )
 
     ing_pipeline = _get_ingestion_pipeline(tenant_id, cfg)
     ing_result = ing_pipeline.run(
-        {"enricher": {"documents": raw_docs, "meta_override": meta_override}},
+        {
+            "enricher": {"documents": raw_docs, "meta_override": meta_override},
+            "identity": {"document_id": document_id, "attempt_id": attempt_id},
+        },
         include_outputs_from={"embedder"},
     )
 
     written_docs: int = ing_result.get("writer", {}).get("documents_written", 0)
     embedded_docs: list[Document] = ing_result.get("embedder", {}).get("documents", [])
 
-    chunks = [_build_chunk_payload(doc, i, document_id) for i, doc in enumerate(embedded_docs)]
+    chunks = [_build_chunk_payload(doc, i) for i, doc in enumerate(embedded_docs)]
 
     return {
         "embedded_count": written_docs,
@@ -823,6 +857,7 @@ def _run_pdf_sharded(
     extra_meta: dict | None,
     cfg: Settings,
     acl: DocumentACL | None,
+    attempt_id: str,
 ) -> dict:
     """
     Memory-bounded, crash-resumable PDF ingestion via page_range sharding.
@@ -832,7 +867,7 @@ def _run_pdf_sharded(
     Memory from the previous shard is explicitly released before the next.
     """
     from .pdf_probe import probe_pdf
-    from .document_client import ChunkPayload, DocumentServiceClient
+    from .document_client import ChunkPayload, DocumentServiceClient, SupersededRunError
 
     profile = probe_pdf(path)
     total_pages = profile.page_count
@@ -850,7 +885,7 @@ def _run_pdf_sharded(
     )
 
     # Resume from checkpoint if available (crash recovery)
-    checkpoint     = _load_checkpoint(document_id)
+    checkpoint     = _load_checkpoint(document_id, attempt_id)
     start_page     = (checkpoint["last_completed_page"] + 1) if checkpoint else 0
     chunk_offset   = checkpoint["chunk_count_so_far"] if checkpoint else 0
     total_chunks   = chunk_offset
@@ -867,9 +902,23 @@ def _run_pdf_sharded(
         chunker = HybridChunker()
     except ImportError:
         logger.warning("HybridChunker not available — falling back to text path for PDF")
-        return _run_text([path], document_id, tenant_id, filename, domain_hint, extra_meta, cfg, acl)
+        return _run_text([path], document_id, tenant_id, filename, domain_hint, extra_meta, cfg, acl, attempt_id)
 
-    first_shard = True
+    rows_sent = False
+
+    def append_rows(chunk_payloads: list) -> None:
+        """
+        One shard's rows. document-service removes the rows of other runs on every write and
+        refuses the call (SupersededRunError) once the document no longer waits for this run.
+        """
+        nonlocal rows_sent
+        try:
+            doc_client.append_chunks(document_id, tenant_id, attempt_id, chunk_payloads)
+        except SupersededRunError:
+            _delete_checkpoint(document_id, attempt_id)  # this run is never continued
+            raise
+        rows_sent = True
+
     use_page_routing = cfg.ingestion_use_page_routing
 
     if use_page_routing:
@@ -1053,14 +1102,17 @@ def _run_pdf_sharded(
         # warning for every shard of a long PDF says nothing new.
         if meta_override is None or meta_override["domain"] != domain:
             meta_override = chunk_meta(
-                tenant_id=tenant_id, document_id=document_id, filename=filename,
+                tenant_id=tenant_id, document_id=document_id, attempt_id=attempt_id, filename=filename,
                 domain=domain, acl=effective_acl, extra_meta=extra_meta,
             )
 
         if shard_docs:
             # Embed + write to Qdrant via the shard ingestion pipeline
             ing_result = ing_pipeline.run(
-                {"enricher": {"documents": shard_docs, "meta_override": meta_override}},
+                {
+                    "enricher": {"documents": shard_docs, "meta_override": meta_override},
+                    "identity": {"document_id": document_id, "attempt_id": attempt_id, "offset": chunk_offset},
+                },
                 include_outputs_from={"embedder"},
             )
             embedded_docs: list[Document] = ing_result.get("embedder", {}).get("documents", [])
@@ -1071,7 +1123,7 @@ def _run_pdf_sharded(
                 global_idx = chunk_offset + i
                 content    = doc.content or ""
                 chunk_payloads.append(ChunkPayload(
-                    chunk_id    = _chunk_id_from_index(document_id, global_idx),
+                    chunk_id    = doc.id,
                     chunk_index = global_idx,
                     content     = content,
                     start_char  = 0,
@@ -1080,13 +1132,7 @@ def _run_pdf_sharded(
                     metadata    = doc.meta,
                 ))
 
-            # Append to PG (clear_existing only on the first shard of a fresh run)
-            doc_client.append_chunks(
-                document_id,
-                tenant_id,
-                chunk_payloads,
-                clear_existing=(first_shard and not checkpoint),
-            )
+            append_rows(chunk_payloads)
 
             chunk_offset += len(chunk_payloads)
             total_chunks  = chunk_offset
@@ -1094,11 +1140,15 @@ def _run_pdf_sharded(
             del embedded_docs, shard_docs, chunk_payloads
             gc.collect()
 
-        _save_checkpoint(document_id, tenant_id, end_page, chunk_offset, total_pages)
-        first_shard = False
+        _save_checkpoint(document_id, attempt_id, end_page, chunk_offset, total_pages)
         start_page  = end_page + 1
 
-    _delete_checkpoint(document_id)
+    if not rows_sent:
+        # Nothing was written in this delivery (no page produced a chunk, or it only finished
+        # a resumed run's empty tail): the rows other runs left still have to go.
+        append_rows([])
+
+    _delete_checkpoint(document_id, attempt_id)
 
     logger.info(
         "PDF sharded ingestion complete: document_id=%s total_chunks=%d domain=%s",
@@ -1110,7 +1160,7 @@ def _run_pdf_sharded(
         "chunk_count":    total_chunks,
         "domain":         domain,
         "collection":     f"documents_{tenant_id}",
-        "chunks":         [],  # chunks already persisted shard-by-shard
+        "chunks":         None,  # rows already written shard by shard
     }
 
 

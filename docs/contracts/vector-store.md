@@ -26,12 +26,42 @@ from three sources, the later winning (`chunk_meta` in `services/ingestion-servi
 | Source | Keys |
 |---|---|
 | upload metadata (`metadata` of the upload or of `files.available`) | any key not listed below |
-| the document | `tenant_id`, `document_id`, `filename`, `domain`, `document_type` |
+| the document and its run | `tenant_id`, `document_id`, `attempt_id`, `filename`, `domain`, `document_type` |
 | the document's ACL | `classification`, `allowed_roles`, `allowed_users`, `department`, `region`, `expires_at` |
 
 Per chunk, conversion sets `file_path`, `page_number`, `dl_meta` (which of them depends on the
 converter), splitting and extraction set `split_id`, `split_idx_start`, `split_idx_end`,
-`bert_token_count`, `page`, `extraction_path`; rag-service reads `chunk_index`.
+`bert_token_count`, `page`, `extraction_path`, and `chunk_index`, the chunk's position in
+the document (from 0), which rag-service reads for the citation label.
+
+## Runs
+
+A document is ingested in runs: one per start (upload, reprocess), named by the `attemptId`
+of [`documents.ready`](events.md). What a run writes is its own.
+
+| Item | Value |
+|---|---|
+| Chunk id | UUID from the first 16 bytes of `sha256("{document_id}:{attempt_id}:{chunk_index}")`; the id of the chunk row in document-service and of the Haystack document, from which `qdrant-haystack` derives the point id |
+| `meta.attempt_id` | the run that wrote the point; absent on points written before runs were recorded |
+
+| Rule | Why | Proved by |
+|---|---|---|
+| The same run delivered again overwrites its own points (as far as extraction gives the same chunks again); two runs of a document, and two documents with the same text, never write the same point. | Before, ids were content hashes: a re-ingest with another domain left the earlier points beside the new ones, and on the sharded PDF path two documents with an identical page shared one point, which the later ingest took over and whose deletion removed it from the other. | ingestion-service `tests/test_run_points.py` "test_a_run_delivered_twice_overwrites_its_own_points", "test_two_runs_of_a_document_and_two_documents_with_the_same_text_never_share_a_point"; `tests/test_pipeline_runs.py` |
+| A run starts and continues only while document-service says the document waits for it ([chunk writes](document-lifecycle.md#chunk-writes-belong-to-a-run)): asked before the file is fetched, at every chunk write, and after the last write. A run that is refused removes the points with its `attempt_id`, acknowledges its entry and reports nothing. An entry given up on after its last delivery does the same check and removal first. | A reprocess, a new upload or a delete leaves the earlier run's entry in the stream, or the run in progress. Deleting by its own `attempt_id` is safe at any time: no other run writes points with it. | `tests/test_stream_worker.py` "test_a_run_the_document_no_longer_waits_for_is_not_started", "test_a_run_refused_at_a_chunk_write_removes_its_points_and_reports_nothing", "test_a_run_superseded_after_its_last_write_deletes_only_its_own_points", "test_a_superseded_run_removes_its_points_even_when_another_instance_took_its_entry", "test_an_entry_given_up_on_removes_the_points_of_its_run_only_if_the_run_was_superseded"; `tests/test_run_points.py` "test_a_superseded_run_removes_its_own_points_and_no_others" |
+| A run that finishes removes the document's points it did not write: those of other runs and those without a run. It lists their ids, then asks whether it is still the document's run, then deletes the listed ids. | Every listed point existed before a moment at which this run was the current one, so none belongs to a newer run. Deleting by filter ("not this run") after the answer would also remove the points a newer run wrote in between. | `tests/test_stream_worker.py` "test_a_finished_run_lists_the_other_points_then_confirms_it_is_current_then_deletes_them"; `tests/test_run_points.py` "test_the_points_a_run_did_not_write_are_those_of_other_runs_of_its_document_and_of_before_runs", "test_ids_listed_before_a_newer_run_wrote_do_not_touch_that_runs_points" |
+| If that removal fails the document is still `COMPLETED`; the points stay until the document is ingested again or deleted. | The run's own chunks and points are complete; failing it would re-ingest the whole document for a clean-up. | `tests/test_stream_worker.py` "test_a_failure_while_removing_earlier_points_does_not_fail_the_finished_document" |
+
+Not covered:
+
+- While a completed document is re-ingested, the points of the earlier run and those the new
+  run has written so far are both retrievable.
+- A run killed between a refused write and its clean-up leaves its points until its entry is
+  delivered again (after 120 s) or given up on; if that last check fails too, they stay.
+- Two deliveries of one run at work at the same time (the stale-document sweep queued a run
+  that was silent in a long shard) write the same ids. Where extraction is not repeatable
+  (VLM pages) the chunks and points of a position can come from different deliveries, and the
+  delivery with more chunks leaves the extra ones. Nothing of the run is removed for that:
+  removing a run's own points by count could remove what the other delivery still relies on.
 
 ## Who does what
 

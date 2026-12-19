@@ -2,7 +2,6 @@
 Ingestion Service — FastAPI application.
 
 Endpoints:
-  POST /ingest                — trigger async ingestion of a document from the object store
   DELETE /vectors/{tid}/{did} — delete document vectors from Qdrant
   DELETE /vectors/{tid}       — delete all tenant vectors from Qdrant
   GET /health
@@ -13,21 +12,18 @@ this service or another backend's X-Internal-Service-Token
 (docintel_common.internal_auth). The tenant, role and clearance come only from the
 verified caller, never from the request body or an X-* header.
 
-Dataset loading (previously /ingest/dataset/*) has been moved to the data-loader
-service which uses content-addressed dedup and proper data source lifecycle tracking.
+Documents are ingested from the documents.ready stream only (stream_worker): every run is
+named by document-service, and a request could not name one.
 """
 
 import asyncio
 import logging
-import shutil
 import uuid
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import Annotated, Optional
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from fastapi import Depends, FastAPI, HTTPException, Request
+from pydantic import BaseModel
 
 from ..job_registry import JobRegistry
 
@@ -39,16 +35,13 @@ from docintel_common.internal_auth import (
     load_service_private_key,
     load_service_public_keys,
 )
-from docintel_common.messaging import RedisStreamBus, TOPIC_INGESTION_COMPLETE
-from docintel_common.security import CLASSIFICATION_ORDER, Classification, DocumentACL
 from docintel_common.tracing import TraceContext, configure_trace_logging
 from docintel_common.errors import ApiError, install_error_handlers
 
-from ..adapters import ObjectStoreAdapter, default_object_store
+from ..adapters import default_object_store
 from ..config import get_settings
 from ..stream_worker import run_stream_worker
-from ..document_client import ChunkPayload, DocumentServiceClient
-from ..pipeline import invalidate_pipeline_cache, run_ingestion
+from ..pipeline import invalidate_pipeline_cache
 from ..stores import delete_document_from_store, delete_tenant_from_store, invalidate_cache_for_tenant
 
 logger = logging.getLogger(__name__)
@@ -201,19 +194,8 @@ def get_tenant_id(caller: Annotated[VerifiedCaller, Depends(require_internal_tok
     return caller.tenant_id
 
 
-def get_user_clearance(
-    caller: Annotated[VerifiedCaller, Depends(require_internal_token)],
-) -> Classification:
-    """The signed clearance; `internal` for a caller without one (every service caller)."""
-    try:
-        return Classification((caller.clearance or "internal").lower())
-    except ValueError:
-        return Classification.INTERNAL
-
-
 GatewayUserDep = Annotated[VerifiedCaller, Depends(require_internal_token)]
 TenantDep = Annotated[str, Depends(get_tenant_id)]
-UserClearanceDep = Annotated[Classification, Depends(get_user_clearance)]
 
 
 def authorise_vector_delete(path_tenant: str, caller: VerifiedCaller, caller_tenant: str) -> None:
@@ -240,24 +222,6 @@ def authorise_vector_delete(path_tenant: str, caller: VerifiedCaller, caller_ten
 # =============================================================================
 
 
-class IngestRequest(BaseModel):
-    document_id: str
-    # Ignored: the tenant is the verified X-Tenant-Id. Kept so clients that still send
-    # it are not refused.
-    tenant_id: str = ""
-    bucket: str
-    object_path: str
-    filename: str = Field(default="document")
-    domain_hint: str = Field(default="auto")
-    metadata: dict = Field(default_factory=dict)
-    acl: DocumentACL = Field(default_factory=DocumentACL)
-
-
-class IngestResponse(BaseModel):
-    status: str
-    document_id: str
-
-
 class VectorDeleteResponse(BaseModel):
     deleted: bool
     document_id: Optional[str] = None
@@ -270,122 +234,6 @@ class HealthResponse(BaseModel):
 
 
 # =============================================================================
-# Background ingestion task
-# =============================================================================
-
-
-async def _ingest_document_background(
-    request: IngestRequest,
-    effective_tenant_id: str,
-    acl: DocumentACL | None = None,
-) -> None:
-    """
-    Full ingestion pipeline executed in a background task:
-      1. Download from the object store
-      2. DoclingConverter → BM25 + Ollama embed → Qdrant write
-      3. Persist chunks to PG
-      4. Update document status in PG
-    """
-    adapter = ObjectStoreAdapter(default_object_store())
-    tmp_paths: list[Path] = []
-
-    try:
-        tmp_paths = await adapter.fetch(
-            {
-                "bucket": request.bucket,
-                "object_path": request.object_path,
-                "filename": request.filename,
-            }
-        )
-
-        loop = asyncio.get_running_loop()
-        result = await loop.run_in_executor(
-            None,
-            run_ingestion,
-            tmp_paths,
-            request.document_id,
-            effective_tenant_id,
-            request.filename,
-            request.domain_hint,
-            request.metadata,
-            None,
-            acl or request.acl,
-        )
-
-        chunk_payloads = [
-            ChunkPayload(
-                chunk_id=c["chunk_id"],
-                chunk_index=c["chunk_index"],
-                content=c["content"],
-                start_char=c["start_char"],
-                end_char=c["end_char"],
-                token_count=c["token_count"],
-                metadata=c["metadata"],
-            )
-            for c in result["chunks"]
-        ]
-
-        doc_client = DocumentServiceClient()
-        loop = asyncio.get_running_loop()
-        await loop.run_in_executor(
-            None,
-            doc_client.persist_chunks,
-            request.document_id,
-            effective_tenant_id,
-            chunk_payloads,
-        )
-
-        # Publish COMPLETED so IngestionCompleteConsumer (not bulkPersistChunks) drives status.
-        cfg = get_settings()
-        bus = RedisStreamBus(host=cfg.redis_host, port=cfg.redis_port, password=cfg.redis_password)
-        await bus.publish(TOPIC_INGESTION_COMPLETE, {
-            "documentId": request.document_id,
-            "tenantId":   effective_tenant_id,
-            "chunkCount": result["chunk_count"],
-            "domain":     result["domain"],
-            "status":     "COMPLETED",
-        })
-        await bus.close()
-
-        logger.info(
-            "Ingestion complete: document_id=%s chunks=%d domain=%s",
-            request.document_id,
-            result["chunk_count"],
-            result["domain"],
-        )
-
-    except Exception as e:
-        logger.exception("Ingestion failed for document %s", request.document_id)
-        try:
-            cfg = get_settings()
-            bus = RedisStreamBus(
-                host=cfg.redis_host,
-                port=cfg.redis_port,
-                password=cfg.redis_password,
-            )
-            await bus.publish(TOPIC_INGESTION_COMPLETE, {
-                "documentId":   request.document_id,
-                "tenantId":     effective_tenant_id,
-                "chunkCount":   0,
-                "domain":       "general",
-                "status":       "FAILED",
-                "errorMessage": str(e),
-            })
-            await bus.close()
-        except Exception as publish_err:
-            logger.error(
-                "Failed to publish ingestion.complete FAILED for document %s: %s",
-                request.document_id, publish_err,
-            )
-    finally:
-        for p in tmp_paths:
-            try:
-                shutil.rmtree(p.parent, ignore_errors=True)
-            except Exception:
-                pass
-
-
-# =============================================================================
 # Endpoints
 # =============================================================================
 
@@ -393,44 +241,6 @@ async def _ingest_document_background(
 @app.get("/health", response_model=HealthResponse)
 async def health():
     return HealthResponse(status="ok")
-
-
-@app.post("/ingest", response_model=IngestResponse, status_code=202)
-async def ingest_document(
-    request: IngestRequest,
-    background_tasks: BackgroundTasks,
-    _user_id: GatewayUserDep,
-    tenant_id: TenantDep,
-    user_clearance: UserClearanceDep,
-):
-    """
-    Accept a document ingestion job via REST (test/debug path only).
-
-    Production traffic flows exclusively through the [documents.ready] Redis stream.
-    Disabled by default (INGESTION_REST_ENABLED=false). Enable only for integration tests.
-    """
-    cfg = get_settings()
-    if not cfg.ingestion_rest_enabled:
-        raise HTTPException(
-            status_code=404,
-            detail="REST /ingest is disabled. Production ingestion runs through the documents.ready stream.",
-        )
-
-    if CLASSIFICATION_ORDER[request.acl.classification] > CLASSIFICATION_ORDER[user_clearance]:
-        raise HTTPException(
-            status_code=403,
-            detail=(
-                f"Cannot classify document as '{request.acl.classification.value}': "
-                f"your clearance is '{user_clearance.value}'."
-            ),
-        )
-
-    logger.info(
-        "Ingestion job accepted via REST (test path): document_id=%s tenant=%s file=%s",
-        request.document_id, tenant_id, request.filename,
-    )
-    background_tasks.add_task(_ingest_document_background, request, tenant_id, request.acl)
-    return IngestResponse(status="accepted", document_id=request.document_id)
 
 
 @app.delete("/vectors/{tenant_id}/{document_id}", response_model=VectorDeleteResponse)

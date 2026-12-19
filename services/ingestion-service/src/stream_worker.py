@@ -26,6 +26,11 @@ Concurrency model:
   - What is published because of an entry carries that entry's trace and, in
     ingestion.complete, its attemptId; document-service applies a result only to the run
     it is waiting for.
+  - A run owns its writes. An entry names its run (attemptId); chunk ids and vector points
+    are that run's. A run the document no longer waits for (reprocessed, uploaded again,
+    being deleted) is not started, or stops at its next chunk write: its points are removed,
+    the entry acknowledged, nothing reported. A run that finishes removes the points earlier
+    runs left.
 """
 
 import asyncio
@@ -52,8 +57,9 @@ from docintel_common.security import DocumentACL
 
 from .adapters import ObjectStoreAdapter, default_object_store
 from .config import Settings
-from .document_client import ChunkPayload, DocumentServiceClient
+from .document_client import ChunkPayload, DocumentServiceClient, SupersededRunError
 from .pipeline import run_ingestion
+from .stores import delete_points, delete_run_points, points_not_of_run
 
 logger = logging.getLogger(__name__)
 
@@ -288,6 +294,12 @@ async def _handle_message(
         # processed under a substitute tenant; kept for inspection, not redelivered.
         await bus.dead_letter(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, msg_id, payload, "no tenant", deliveries)
         return
+    attempt_id = payload.get("attemptId")
+    if not attempt_id:
+        # Without a run there is nothing to write as: chunk writes are accepted per run. The
+        # document stays as it is and the stale-document sweep queues it again, with one.
+        await bus.dead_letter(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, msg_id, payload, "no attemptId", deliveries)
+        return
     bucket      = payload.get("bucket", f"docintel-{tenant_id}")
     object_path = payload.get("objectPath") or payload.get("object_path", "")
     filename    = payload.get("filename", "document")
@@ -303,6 +315,9 @@ async def _handle_message(
         # Every allowed delivery ended without an outcome, not even a caught failure: the
         # worker was stopped or killed each time. Not tried again.
         reason = f"not processed after {max_deliveries} deliveries"
+        # One of those deliveries may have been refused as superseded and stopped before its
+        # points were removed; nothing would remove them after this entry is gone.
+        await _remove_points_if_superseded(document_id, tenant_id, attempt_id)
         await _publish_complete(
             bus, document_id, tenant_id, 0, "general", "FAILED", f"Ingestion {reason}.", cause=(msg_id, payload),
         )
@@ -314,16 +329,22 @@ async def _handle_message(
     failure: Exception | None = None
     missing = False
     refused: VectorSchemaMismatchError | None = None
+    superseded = False
     result: dict = {}
+    doc_client = DocumentServiceClient()
+    loop = asyncio.get_running_loop()
 
     try:
+        # Asked before the work: a reprocess leaves the earlier run's entry in the stream.
+        if not await loop.run_in_executor(None, doc_client.run_is_current, document_id, tenant_id, attempt_id):
+            raise SupersededRunError(document_id, attempt_id)
+
         tmp_paths = await adapter.fetch({
             "bucket":      bucket,
             "object_path": object_path,
             "filename":    filename,
         })
 
-        loop   = asyncio.get_running_loop()
         result = await loop.run_in_executor(
             process_pool,
             _ingestion_worker,
@@ -333,12 +354,13 @@ async def _handle_message(
             filename,
             domain_hint,
             metadata,
+            attempt_id,
         )
 
-        # For text/single-shard path: persist chunks via bulk endpoint
-        # For PDF sharded path: chunks already persisted shard-by-shard (result["chunks"] == [])
-        raw_chunks = result.get("chunks", [])
-        if raw_chunks:
+        # Text path: the rows are written here, replacing the document's. Sharded PDF path:
+        # written shard by shard already (result["chunks"] is None).
+        raw_chunks = result.get("chunks")
+        if raw_chunks is not None:
             chunk_payloads = [
                 ChunkPayload(
                     chunk_id    = c["chunk_id"],
@@ -351,11 +373,14 @@ async def _handle_message(
                 )
                 for c in raw_chunks
             ]
-            doc_client = DocumentServiceClient()
             await loop.run_in_executor(
-                None, doc_client.persist_chunks, document_id, tenant_id, chunk_payloads
+                None, doc_client.persist_chunks, document_id, tenant_id, attempt_id, chunk_payloads
             )
 
+        await _remove_points_of_earlier_runs(loop, doc_client, document_id, tenant_id, attempt_id)
+
+    except SupersededRunError:
+        superseded = True
     except ObjectNotFoundError:
         missing = True
     except VectorSchemaMismatchError as e:
@@ -369,6 +394,17 @@ async def _handle_message(
             except Exception:
                 pass
 
+    if superseded:
+        # Not a failure and not a result: the document belongs to a newer run, or to nobody.
+        # What this run wrote goes, whoever holds the entry by now: only this run wrote points
+        # with its id. If that fails the entry stays pending and the next delivery, refused at
+        # its first question, tries again.
+        logger.info(
+            "Ingestion run %s of document %s is no longer the one the document waits for; "
+            "its points are removed and nothing is reported (entry %s)", attempt_id, document_id, msg_id,
+        )
+        await loop.run_in_executor(None, delete_run_points, tenant_id, document_id, attempt_id)
+
     # The outcome is reported outside the block above: a Redis error while reporting is not an
     # ingestion failure and must not turn a finished document into a retry-then-FAILED.
     if not owned():
@@ -376,8 +412,13 @@ async def _handle_message(
         # the deadline). It reports the outcome; two reports could contradict each other.
         logger.warning(
             "Result for document %s discarded: entry %s is no longer held by this instance (%s)",
-            document_id, msg_id, "failed" if failure or missing or refused else "succeeded",
+            document_id, msg_id,
+            "superseded" if superseded else "failed" if failure or missing or refused else "succeeded",
         )
+        return
+
+    if superseded:
+        await _with_retries(lambda: bus.ack(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, msg_id))
         return
 
     if missing:
@@ -440,6 +481,9 @@ async def _handle_message(
     logger.error(
         "Ingestion of document %s failed on its last delivery (%d)", document_id, deliveries, exc_info=failure
     )
+    # The document may have been reprocessed while this delivery was at work and failed for
+    # another reason: no later delivery will ask, so the question is put here.
+    await _remove_points_if_superseded(document_id, tenant_id, attempt_id)
     await _publish_complete(
         bus, document_id, tenant_id, 0, "general", "FAILED", str(failure), cause=(msg_id, payload),
     )
@@ -447,6 +491,60 @@ async def _handle_message(
         TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, msg_id, payload,
         f"failed on delivery {deliveries} of {max_deliveries}: {str(failure)[:300]}", deliveries,
     ))
+
+
+async def _remove_points_if_superseded(document_id: str, tenant_id: str, attempt_id: str) -> None:
+    """
+    For an entry that is given up: if the document no longer waits for its run, remove the
+    run's points. Best effort; the entry is dead-lettered either way.
+    """
+    loop = asyncio.get_running_loop()
+    try:
+        client = DocumentServiceClient()
+        if not await loop.run_in_executor(None, client.run_is_current, document_id, tenant_id, attempt_id):
+            await loop.run_in_executor(None, delete_run_points, tenant_id, document_id, attempt_id)
+            logger.info("Removed the points of superseded run %s of document %s", attempt_id, document_id)
+    except Exception as e:
+        logger.warning(
+            "Could not check or remove the points of run %s of document %s (%s); if the run "
+            "was superseded they stay until the document is ingested again", attempt_id, document_id, e,
+        )
+
+
+async def _remove_points_of_earlier_runs(
+    loop: asyncio.AbstractEventLoop,
+    doc_client: DocumentServiceClient,
+    document_id: str,
+    tenant_id: str,
+    attempt_id: str,
+) -> None:
+    """
+    After a finished run: remove the document's points that are not this run's (an earlier
+    run with another domain or chunking, a run from before runs were recorded).
+
+    The order is the safeguard. The points are listed first, then document-service is asked
+    whether this run is still the document's, then the listed ids are deleted. Every listed
+    point existed before an instant at which this run was the current one, so none belongs to
+    a newer run: a newer run would have made the answer no. Deleting by "not this run" after
+    the answer could remove a newer run's points written in between.
+
+    Raises SupersededRunError when the answer is no. Any other failure is logged and leaves
+    duplicates behind, not a failed document: the run's own chunks and points are complete.
+    """
+    try:
+        stale = await loop.run_in_executor(None, points_not_of_run, tenant_id, document_id, attempt_id)
+        if not await loop.run_in_executor(None, doc_client.run_is_current, document_id, tenant_id, attempt_id):
+            raise SupersededRunError(document_id, attempt_id)
+        if stale:
+            await loop.run_in_executor(None, delete_points, tenant_id, stale)
+            logger.info("Removed %d point(s) of earlier runs of document %s", len(stale), document_id)
+    except SupersededRunError:
+        raise
+    except Exception as e:
+        logger.warning(
+            "Points of earlier runs of document %s were not removed (%s); retrieval may return "
+            "duplicates until it is ingested again", document_id, e,
+        )
 
 
 async def _pause(seconds: float) -> None:
@@ -503,6 +601,7 @@ def _ingestion_worker(
     filename: str,
     domain_hint: str,
     metadata: dict,
+    attempt_id: str,
 ) -> dict:
     """Runs run_ingestion in a thread pool worker."""
     return run_ingestion(
@@ -514,6 +613,7 @@ def _ingestion_worker(
         extra_meta  = metadata or None,
         settings    = None,
         acl         = DocumentACL(),
+        attempt_id  = attempt_id,
     )
 
 

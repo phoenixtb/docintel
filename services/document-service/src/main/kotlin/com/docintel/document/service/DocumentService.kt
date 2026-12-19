@@ -1,5 +1,6 @@
 package com.docintel.document.service
 
+import com.docintel.document.domain.ChunkWrite
 import com.docintel.document.domain.DocumentLifecycle
 import com.docintel.document.dto.*
 import com.docintel.document.entity.Chunk
@@ -601,67 +602,72 @@ class DocumentService(
     // ==========================================================================
 
     /**
-     * Persist a batch of chunks produced by ingestion-service (replaces the full chunk set).
-     *
-     * Clears any existing chunks for this document, saves the new set, and returns the count.
-     * Does NOT flip the document status — [IngestionCompleteConsumer] is the sole authority
-     * for terminal status transitions (COMPLETED / FAILED), preventing the double-COMPLETED bug.
+     * Whether [attemptId] is the ingestion run the document waits for (or was finished by).
+     * Unlocked: an answer that was true when it was read.
+     */
+    @Transactional(readOnly = true)
+    fun isCurrentIngestRun(documentId: UUID, tenantId: String, attemptId: UUID): Boolean =
+        documentRepository.findByIdAndTenantId(documentId, tenantId)
+            .let { DocumentLifecycle.ownsWrites(it?.status, it?.ingestAttemptId, attemptId) }
+
+    /**
+     * Replace the document's chunks by those of run [attemptId] (text path: the whole set in
+     * one call, so a second delivery of the run replaces it whole as well). See [writeChunks]
+     * for when the run is refused. The status is not touched: [IngestionCompleteConsumer]
+     * alone finishes a document.
      */
     @Transactional
-    fun bulkPersistChunks(documentId: UUID, tenantId: String, requests: List<ChunkPersistRequest>): Int {
-        documentRepository.findByIdAndTenantId(documentId, tenantId)
-            ?: throw IllegalArgumentException("Document not found or tenant mismatch: $documentId")
-
+    fun bulkPersistChunks(
+        documentId: UUID,
+        tenantId: String,
+        attemptId: UUID,
+        requests: List<ChunkPersistRequest>,
+    ): ChunkWrite = writeChunks(documentId, tenantId, attemptId, requests) {
         chunkRepository.deleteByDocumentId(documentId)
-
-        val now = clock.instant()
-        val entities = requests.map { req ->
-            Chunk(
-                id          = req.chunkId,
-                documentId  = documentId,
-                tenantId    = tenantId,
-                content     = req.content,
-                chunkIndex  = req.chunkIndex,
-                startChar   = req.startChar,
-                endChar     = req.endChar,
-                tokenCount  = req.tokenCount,
-                metadata    = req.metadata,
-                createdAt   = now,
-            )
-        }
-        chunkRepository.saveAll(entities)
-
-        logger.info("Bulk persisted {} chunks for document {} (tenant={})", requests.size, documentId, tenantId)
-        return requests.size
     }
 
     /**
-     * Append a batch of chunks for a document shard (used by the page-sharded PDF pipeline).
-     *
-     * Unlike [bulkPersistChunks], this does NOT clear existing chunks — it additively upserts.
-     * Used during multi-shard ingestion where each shard appends its chunks independently.
-     * Pass [clearExisting]=true only on the first shard of a fresh ingestion run to remove
-     * any stale chunks from a prior failed attempt.
-     *
-     * Status transition is NOT performed here; the caller publishes [ingestion.complete] after
-     * the final shard and [IngestionCompleteConsumer] drives the terminal status update.
+     * Add one shard's chunks of run [attemptId] (sharded PDF path). Every call first removes
+     * the chunks other runs left, and only those: a second delivery of the same run, on
+     * another instance or after a restart, must not remove the shards the first one wrote.
+     * An empty shard is a valid call: it removes the other runs' chunks and adds none.
      */
     @Transactional
     fun appendChunks(
         documentId: UUID,
         tenantId: String,
+        attemptId: UUID,
         requests: List<ChunkPersistRequest>,
-        clearExisting: Boolean = false,
-    ): Int {
-        documentRepository.findByIdAndTenantId(documentId, tenantId)
-            ?: throw IllegalArgumentException("Document not found or tenant mismatch: $documentId")
+    ): ChunkWrite = writeChunks(documentId, tenantId, attemptId, requests) {
+        chunkRepository.deleteOfOtherRuns(documentId, attemptId.toString())
+    }
 
-        if (clearExisting) {
-            chunkRepository.deleteByDocumentId(documentId)
+    /**
+     * Chunks are written only by the run the document waits for. The row lock is the one a
+     * reprocess, an upload and a delete take: a write that passed the check commits before any
+     * of them moves the document on, and the next run's first write then removes it. Without
+     * the lock a superseded run's chunks could land after that removal and stay.
+     */
+    private fun writeChunks(
+        documentId: UUID,
+        tenantId: String,
+        attemptId: UUID,
+        requests: List<ChunkPersistRequest>,
+        removeFirst: () -> Unit,
+    ): ChunkWrite {
+        val doc = documentRepository.findForUpdate(documentId, tenantId)
+        if (!DocumentLifecycle.ownsWrites(doc?.status, doc?.ingestAttemptId, attemptId)) {
+            logger.info(
+                "Chunks of run {} refused for document {} (tenant={}): status={}, waits for {}",
+                attemptId, documentId, tenantId, doc?.status, doc?.ingestAttemptId,
+            )
+            return ChunkWrite.Superseded
         }
 
+        removeFirst()
+
         val now = clock.instant()
-        val entities = requests.map { req ->
+        chunkRepository.saveAll(requests.map { req ->
             Chunk(
                 id          = req.chunkId,
                 documentId  = documentId,
@@ -674,12 +680,11 @@ class DocumentService(
                 metadata    = req.metadata,
                 createdAt   = now,
             )
-        }
-        chunkRepository.saveAll(entities)
+        })
 
-        logger.debug("Appended {} chunks (clearExisting={}) for document {} (tenant={})",
-            requests.size, clearExisting, documentId, tenantId)
-        return requests.size
+        logger.debug("Saved {} chunks of run {} for document {} (tenant={})",
+            requests.size, attemptId, documentId, tenantId)
+        return ChunkWrite.Saved(requests.size)
     }
 
     // ==========================================================================

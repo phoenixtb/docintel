@@ -47,7 +47,8 @@ A pipeline stream entry was one field, `payload`. After
    `documents.ready.attemptId` and echoed in `ingestion.complete.attemptId`. A result that
    names an attempt is applied only if the document still waits for that run (the condition is
    in the `WHERE` clause of the status update); a result without one is judged by status
-   alone, as before.
+   alone, as before. `documents.ready` always carries the id; ingestion-service dead-letters
+   an entry without one.
 6. **`documents.ready` is a work queue.** It has one consumer group; ingestion-service deletes
    an entry in the transaction that acknowledges it (`WORK_QUEUES` in
    `docintel_common.messaging`). The stream holds what waits or is being ingested, and its
@@ -79,9 +80,10 @@ A pipeline stream entry was one field, `payload`. After
   drops the attempt id under the row lock and the queueing assigns a new one; the hint asked
   for is stored in the document's metadata, which is what the sweeper queues the run again
   with. The earlier run is not stopped: it ingests to the end and its result does not change
-  the status. Its chunk and vector writes are not refused, and they use the same ids
-  (ingestion-service keys them and its checkpoint by document, not by attempt), so if it
-  writes last the content is the earlier run's. Keying those by attempt is future work.
+  the status. (Amended again: chunk ids, vector points and the shard checkpoint are keyed by
+  run; document-service refuses the chunk writes of a run the document no longer waits for,
+  and ingestion-service then stops that run and removes its points. A finished run removes
+  the points of earlier ones. See `docs/contracts/vector-store.md`, Runs.)
 - Within a run nothing changes: a document the sweeper queued again is finished by whichever
   entry reports first, and one failed by the sweeper's limit is still completed by a late
   success of that run.

@@ -78,9 +78,6 @@ class Settings(BaseSettings):
     # Minimum content length (chars) for a chunk to be indexed
     min_chunk_chars: int = Field(default=20, alias="MIN_CHUNK_CHARS")
 
-    # Enable REST /ingest endpoint (test/debug only; disabled in production)
-    ingestion_rest_enabled: bool = Field(default=False, alias="INGESTION_REST_ENABLED")
-
     # --- Redis Streams ---
     redis_host: str = Field(default="redis", alias="REDIS_HOST")
     redis_port: int = Field(default=6379, alias="REDIS_PORT")

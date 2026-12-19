@@ -82,14 +82,16 @@ Proved by:
 | `filename` | string | yes | original name; its suffix selects the parser |
 | `domainHint` | string | no (`auto`) | routing hint |
 | `metadata` | object | no (`{}`) | copied from the document |
-| `attemptId` | UUID string | no | the ingestion run this event belongs to: new when the document is started (upload, upload over a failed or deleting document, reprocess), the same when the stale-document sweep queues an unfinished document again. The consumer returns it in `ingestion.complete` |
+| `attemptId` | UUID string | yes | the ingestion run this event belongs to: new when the document is started (upload, upload over a failed or deleting document, reprocess), the same when the stale-document sweep queues an unfinished document again. The consumer writes chunks and vectors as this run ([vector-store.md](vector-store.md#runs)) and returns it in `ingestion.complete` |
 
 Delivery: at least once. The event is stored with the status change and published by a relay
 ([ADR-0005](../adr/0005-document-outbox-polling-relay.md)); the same event can arrive twice, and
 a stale document is announced again with a new entry. The consumer must reach the same result
-for a repeat: ingestion overwrites the document's chunks and vectors, whose ids derive from the
-document id and chunk index. An event may arrive for a document deleted meanwhile; its
-`ingestion.complete` is then ignored. Proved by `OutboxIntegrationTest` (producer side).
+for a repeat: ingestion overwrites the run's chunks and vectors, whose ids derive from the
+document id, the run and the chunk index. An event may arrive for a run the document no longer
+waits for (reprocessed, uploaded again, being deleted, gone): the consumer writes nothing for
+it, removes what it wrote, acknowledges the entry and reports nothing
+([vector-store.md](vector-store.md#runs)). Proved by `OutboxIntegrationTest` (producer side).
 
 The stream is a work queue with one consumer group, `ingestion-service`: the consumer deletes
 an entry when it acknowledges or dead-letters it, so the stream holds what waits or is being
@@ -107,6 +109,8 @@ At the consumer (ingestion-service, [ADR-0006](../adr/0006-stream-redelivery-and
 | any other failure on delivery 3 | copied to `documents.ready.dlq`, acknowledged | `FAILED` |
 | delivered more than 3 times without an outcome (the worker died each time) | copied to `documents.ready.dlq`, acknowledged | `FAILED` |
 | no tenant in the payload, or the payload is not a JSON object | copied to `documents.ready.dlq`, acknowledged | none: there is no tenant to report under |
+| no `attemptId` in the payload | copied to `documents.ready.dlq`, acknowledged | none: the document stays as it is and the stale-document sweep queues it again |
+| the document no longer waits for the entry's run | acknowledged (after the run's vectors are removed; pending and retried while that fails) | none |
 
 `FAILED` is therefore final for that entry. `documents.ready.dlq` has the dead-letter fields
 below. Proved by:
@@ -127,7 +131,7 @@ below. Proved by:
 | `domain` | string | yes | classified domain |
 | `status` | `COMPLETED` \| `FAILED` | yes | outcome |
 | `errorMessage` | string | no | failure reason |
-| `attemptId` | UUID string | no | `attemptId` of the `documents.ready` event this answers; left out if that event had none |
+| `attemptId` | UUID string | no | `attemptId` of the `documents.ready` event this answers; always sent by ingestion-service |
 
 document-service applies a result that names an attempt only while the document waits for that
 run: once a document is reprocessed, or a finished one uploaded again, the earlier run's result changes nothing, whatever its

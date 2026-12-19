@@ -1,5 +1,6 @@
 package com.docintel.document.controller
 
+import com.docintel.document.domain.ChunkWrite
 import com.docintel.document.dto.*
 import com.docintel.document.entity.ProcessingStatus
 import com.docintel.document.error.errorEnvelope
@@ -20,6 +21,9 @@ import org.springframework.web.bind.annotation.*
 import org.springframework.web.multipart.MultipartFile
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
 import java.util.UUID
+
+/** Error code of a chunk write or run check for a run the document no longer waits for. */
+const val INGEST_RUN_SUPERSEDED = "INGEST_RUN_SUPERSEDED"
 
 @RestController
 @RequestMapping("/internal/documents")
@@ -156,47 +160,49 @@ class DocumentController(
         }
     }
 
-    /**
-     * Bulk chunk persist — replaces the full chunk set (used by single-shard/text path).
-     *
-     * Clears existing chunks, saves the new set, and returns the count.
-     * Does NOT flip document status — [IngestionCompleteConsumer] handles that.
-     */
+    // ---- Ingestion runs (called by ingestion-service only) ------------------------------------
+    //
+    // A run is named by the attemptId of its documents.ready event. Only the run the document
+    // waits for writes chunks; any other gets 409 INGEST_RUN_SUPERSEDED and stops.
+
+    /** 204 while [attemptId] is the document's run, 409 once it is not (or the document is gone). */
+    @GetMapping("/{id}/ingest-runs/{attemptId}")
+    fun checkIngestRun(
+        @PathVariable id: UUID,
+        @PathVariable attemptId: UUID,
+        @RequestHeader("X-Tenant-Id") tenantId: String,
+    ): ResponseEntity<Any> =
+        if (documentService.isCurrentIngestRun(id, tenantId, attemptId)) ResponseEntity.noContent().build()
+        else superseded()
+
+    /** Replaces the document's chunks (text path). The status is left to [IngestionCompleteConsumer]. */
     @PostMapping("/{id}/chunks/bulk")
     fun bulkPersistChunks(
         @PathVariable id: UUID,
         @RequestHeader("X-Tenant-Id") tenantId: String,
+        @RequestParam("attemptId") attemptId: UUID,
         @RequestBody chunks: List<ChunkPersistRequest>
-    ): ResponseEntity<Map<String, Any>> {
-        return try {
-            val saved = documentService.bulkPersistChunks(id, tenantId, chunks)
-            ResponseEntity.ok(mapOf("saved" to saved, "documentId" to id.toString()))
-        } catch (e: IllegalArgumentException) {
-            ResponseEntity.notFound().build()
-        }
-    }
+    ): ResponseEntity<Any> = chunkWriteResponse(id, documentService.bulkPersistChunks(id, tenantId, attemptId, chunks))
 
-    /**
-     * Append chunks for one shard of a multi-shard PDF ingestion.
-     *
-     * Unlike [bulkPersistChunks], does NOT clear existing chunks — additively upserts.
-     * Pass [clearExisting]=true on the first shard to purge stale chunks from a prior run.
-     * Status transition is handled by [IngestionCompleteConsumer] after the final shard.
-     */
+    /** Adds one shard's chunks (sharded PDF path), after removing the chunks other runs left. */
     @PostMapping("/{id}/chunks/append")
     fun appendChunks(
         @PathVariable id: UUID,
         @RequestHeader("X-Tenant-Id") tenantId: String,
-        @RequestParam("clearExisting", defaultValue = "false") clearExisting: Boolean,
+        @RequestParam("attemptId") attemptId: UUID,
         @RequestBody chunks: List<ChunkPersistRequest>
-    ): ResponseEntity<Map<String, Any>> {
-        return try {
-            val saved = documentService.appendChunks(id, tenantId, chunks, clearExisting)
-            ResponseEntity.ok(mapOf("saved" to saved, "documentId" to id.toString()))
-        } catch (e: IllegalArgumentException) {
-            ResponseEntity.notFound().build()
-        }
+    ): ResponseEntity<Any> =
+        chunkWriteResponse(id, documentService.appendChunks(id, tenantId, attemptId, chunks))
+
+    private fun chunkWriteResponse(id: UUID, result: ChunkWrite): ResponseEntity<Any> = when (result) {
+        is ChunkWrite.Saved -> ResponseEntity.ok(mapOf("saved" to result.count, "documentId" to id.toString()))
+        ChunkWrite.Superseded -> superseded()
     }
+
+    private fun superseded(): ResponseEntity<Any> =
+        ResponseEntity.status(HttpStatus.CONFLICT).body(
+            errorEnvelope(INGEST_RUN_SUPERSEDED, "The document no longer waits for this ingestion run.")
+        )
 
     @DeleteMapping("/all")
     fun deleteAllDocuments(

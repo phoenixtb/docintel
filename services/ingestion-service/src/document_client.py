@@ -44,6 +44,39 @@ class ChunkPayload:
         }
 
 
+# document-service's error code for a chunk write or run check of a run the document no
+# longer waits for.
+_SUPERSEDED_CODE = "INGEST_RUN_SUPERSEDED"
+
+
+class SupersededRunError(Exception):
+    """
+    The document no longer waits for this ingestion run: it was reprocessed, uploaded again,
+    is being deleted or is gone. Not a failure. The run stops, removes its own vector points
+    and reports nothing; a newer run, if there is one, owns the document.
+    """
+
+    def __init__(self, document_id: str, attempt_id: str) -> None:
+        super().__init__(f"document {document_id} no longer waits for ingestion run {attempt_id}")
+        self.document_id = document_id
+        self.attempt_id = attempt_id
+
+    def __reduce__(self):
+        return (SupersededRunError, (self.document_id, self.attempt_id))
+
+
+def _is_superseded(resp: httpx.Response) -> bool:
+    """A 409 with document-service's code; any other 409 is an error like every other status."""
+    if resp.status_code != 409:
+        return False
+    try:
+        body = resp.json()
+    except ValueError:
+        return False
+    error = body.get("error") if isinstance(body, dict) else None
+    return isinstance(error, dict) and error.get("code") == _SUPERSEDED_CODE
+
+
 # The names the service token carries: who signs it and the one service it is for.
 SERVICE_NAME = "ingestion-service"
 DOCUMENT_SERVICE = "document-service"
@@ -74,87 +107,69 @@ class DocumentServiceClient:
             headers["X-Request-Id"] = request_id
         return headers
 
+    def run_is_current(self, document_id: str, tenant_id: str, attempt_id: str) -> bool:
+        """
+        Whether the document still waits for run [attempt_id] (or was finished by it). False
+        once it was reprocessed, uploaded again, is being deleted or is gone.
+        """
+        resp = httpx.get(
+            f"{self._base}/internal/documents/{document_id}/ingest-runs/{attempt_id}",
+            headers=self._headers(tenant_id),
+            timeout=_TIMEOUT,
+        )
+        if _is_superseded(resp):
+            return False
+        resp.raise_for_status()
+        return True
+
     def persist_chunks(
         self,
         document_id: str,
         tenant_id: str,
+        attempt_id: str,
         chunks: list[ChunkPayload],
     ) -> None:
-        """POST /internal/documents/{id}/chunks/bulk — clears + replaces the full chunk set."""
-        if not chunks:
-            return
-
-        url = f"{self._base}/internal/documents/{document_id}/chunks/bulk"
-        payload = [c.to_dict() for c in chunks]
-
-        try:
-            resp = httpx.post(
-                url,
-                json=payload,
-                headers=self._headers(tenant_id),
-                timeout=_TIMEOUT,
-            )
-            resp.raise_for_status()
-            result = resp.json()
-            logger.info(
-                "Persisted %d chunks for document %s via document-service (saved=%s)",
-                len(chunks), document_id, result.get("saved"),
-            )
-        except httpx.HTTPStatusError as e:
-            logger.error(
-                "document-service bulk chunk persist failed: status=%s body=%s",
-                e.response.status_code, e.response.text,
-            )
-            raise
-        except Exception as e:
-            logger.error("document-service bulk chunk persist error: %s", e)
-            raise
+        """
+        POST /internal/documents/{id}/chunks/bulk: replaces the document's chunks by this
+        run's, an empty list included. Raises SupersededRunError when the run is refused.
+        """
+        self._write_chunks(document_id, tenant_id, "bulk", {"attemptId": attempt_id}, chunks)
 
     def append_chunks(
         self,
         document_id: str,
         tenant_id: str,
+        attempt_id: str,
         chunks: list[ChunkPayload],
-        clear_existing: bool = False,
-    ) -> int:
+    ) -> None:
         """
-        POST /internal/documents/{id}/chunks/append — additive upsert (no clear).
-
-        Used by the sharded PDF pipeline: each shard appends its chunks without
-        clearing the chunks from previous shards.  Pass clear_existing=True on the
-        first shard to purge stale chunks from a prior failed attempt.
-
-        Returns the number of chunks saved in this call.
+        POST /internal/documents/{id}/chunks/append: adds one shard's chunks (sharded PDF
+        path). document-service first removes the rows other runs left, on every call, so an
+        empty list is worth sending once. Raises SupersededRunError when the run is refused.
         """
-        if not chunks:
-            return 0
+        self._write_chunks(document_id, tenant_id, "append", {"attemptId": attempt_id}, chunks)
 
-        url = f"{self._base}/internal/documents/{document_id}/chunks/append"
-        payload = [c.to_dict() for c in chunks]
-        params = {"clearExisting": "true" if clear_existing else "false"}
-
-        try:
-            resp = httpx.post(
-                url,
-                json=payload,
-                params=params,
-                headers=self._headers(tenant_id),
-                timeout=_TIMEOUT,
-            )
-            resp.raise_for_status()
-            result = resp.json()
-            saved: int = result.get("saved", len(chunks))
-            logger.debug(
-                "Appended %d chunks (clearExisting=%s) for document %s (saved=%d)",
-                len(chunks), clear_existing, document_id, saved,
-            )
-            return saved
-        except httpx.HTTPStatusError as e:
+    def _write_chunks(
+        self,
+        document_id: str,
+        tenant_id: str,
+        endpoint: str,
+        params: dict[str, str],
+        chunks: list[ChunkPayload],
+    ) -> None:
+        resp = httpx.post(
+            f"{self._base}/internal/documents/{document_id}/chunks/{endpoint}",
+            json=[c.to_dict() for c in chunks],
+            params=params,
+            headers=self._headers(tenant_id),
+            timeout=_TIMEOUT,
+        )
+        if _is_superseded(resp):
+            raise SupersededRunError(document_id, params["attemptId"])
+        if resp.is_error:
             logger.error(
-                "document-service append chunks failed: status=%s body=%s",
-                e.response.status_code, e.response.text,
+                "document-service refused %d chunks (%s) of document %s: status=%s body=%s",
+                len(chunks), endpoint, document_id, resp.status_code, resp.text[:500],
             )
-            raise
-        except Exception as e:
-            logger.error("document-service append chunks error: %s", e)
-            raise
+        resp.raise_for_status()
+        logger.debug("Saved %d chunks (%s) of document %s run %s", len(chunks), endpoint, document_id, params["attemptId"])
