@@ -46,7 +46,7 @@ Gradle 8.11.1 does not start on JDK 25 or newer: run `./gradlew` with a JDK 21 `
 | `postgres` | 18.1-trixie (compose), 15-alpine (Kotlin tests) | |
 | `redis` | 7.4.0-alpine | compose, document-service tests |
 | `qdrant/qdrant` | v1.16.3 | compose and rag-service Qdrant tests, kept equal by `scripts/check-image-pins.sh` |
-| `clickhouse/clickhouse-server` | 25.1.3.23 | compose |
+| `clickhouse/clickhouse-server` | 25.1.3.23 | compose and analytics-service-py tenant-data tests, kept equal by `scripts/check-image-pins.sh` |
 | `ghcr.io/zitadel/zitadel`, `zitadel-login` | v4.12.1 | compose |
 | `langfuse/langfuse` / `langfuse-worker` | 3 / pinned digest | compose |
 | `openpolicyagent/opa` | 0.70.0-static | compose |

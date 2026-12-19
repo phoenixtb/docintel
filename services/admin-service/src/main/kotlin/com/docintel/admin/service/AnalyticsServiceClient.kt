@@ -17,6 +17,9 @@ import org.springframework.web.client.RestTemplate
  *
  * Returns safe zeroes when analytics-service is unavailable so admin dashboards
  * do not fail due to an analytics outage.
+ *
+ * The tenant of a call travels in the service token only: analytics-service acts on the
+ * tenant the token was signed for, so the paths name none.
  */
 @Service
 class AnalyticsServiceClient(
@@ -43,16 +46,16 @@ class AnalyticsServiceClient(
     fun getTenantStats(tenantId: String): TenantQueryStats {
         return try {
             val response = rest.exchange(
-                "$analyticsUrl/internal/analytics/tenant/$tenantId/stats",
+                "$analyticsUrl/internal/analytics/tenant/stats",
                 HttpMethod.GET,
                 HttpEntity<Void>(headers(tenantId)),
                 Map::class.java,
             )
             val body = response.body ?: emptyMap<Any, Any>()
             TenantQueryStats(
-                totalQueries   = (body["queryCount"]      as? Number)?.toLong()   ?: 0L,
-                queriesLast24h = (body["queryCountToday"] as? Number)?.toLong()   ?: 0L,
-                cacheHitRate   = (body["cacheHitRate"]    as? Number)?.toDouble() ?: 0.0,
+                totalQueries   = (body["totalQueries"]   as? Number)?.toLong()   ?: 0L,
+                queriesLast24h = (body["queriesLast24h"] as? Number)?.toLong()   ?: 0L,
+                cacheHitRate   = (body["cacheHitRate"]   as? Number)?.toDouble() ?: 0.0,
             )
         } catch (e: Exception) {
             log.debug("Analytics service unavailable for tenant {}: {} — returning zeroes", tenantId, e.message)
@@ -63,7 +66,7 @@ class AnalyticsServiceClient(
     fun deleteTenantData(tenantId: String) {
         try {
             rest.exchange(
-                "$analyticsUrl/internal/analytics/tenant/$tenantId",
+                "$analyticsUrl/internal/analytics/tenant",
                 HttpMethod.DELETE,
                 HttpEntity<Void>(headers(tenantId)),
                 Void::class.java,

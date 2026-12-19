@@ -542,3 +542,13 @@ Open decisions:
     `targetTenantId` (400 `TENANT_ID_INVALID`).
   - admin-service answers a body that breaks a `@Valid` constraint with 400
     `VALIDATION_FAILED` (was 500).
+- **PR #35 — analytics answers for one tenant (2026-12-19):**
+  - analytics-service-py gains `GET /internal/analytics/tenant/stats` and
+    `DELETE /internal/analytics/tenant`, for admin-service only. admin-service already called
+    two routes of that purpose that did not exist: tenant usage showed zero queries and a
+    deleted tenant's questions, answers and comments stayed in ClickHouse.
+  - The removal queues `ALTER TABLE … DELETE` for every tenant table, then waits up to 8
+    seconds for the mutations: 200 means no query reads the rows any more, 503
+    `TENANT_REMOVAL_PENDING` means repeat.
+  - analytics tests start a ClickHouse container; its tag is one of the pins
+    `check-image-pins.sh` compares.
