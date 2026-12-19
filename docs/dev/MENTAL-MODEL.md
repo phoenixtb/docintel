@@ -138,8 +138,9 @@ Open decisions:
 - **Known vulnerable dependencies.** `.trivyignore.yaml` lists the HIGH and CRITICAL findings
   the vulnerability gate still lets through: Spring Boot 3.4.1 and what it manages (Spring
   Security, WebFlux, Tomcat, Netty); in the Python locks Pillow (held below its fixed major by
-  other packages), docling, litellm, soupsieve and mail-parser; the web UI's `devalue` and its
-  build chain (Vite, SvelteKit); the Alpine packages of the base images. Every entry expires on
+  other packages), docling, litellm, soupsieve and mail-parser; in the web UI Vite 5 (fixed
+  from Vite 6) and one SvelteKit finding fixed only in SvelteKit 3, which concerns the
+  SvelteKit server the static build does not run; the Alpine packages of the base images. Every entry expires on
   2027-01-31. Whether the JVM services move to Spring Boot 3.5 or to 4 is undecided; some
   findings are fixed only in Spring Framework 7.
 - **Where the gateway's private key lives outside development.** It is a line in `.env` and an
@@ -676,3 +677,6 @@ Open decisions:
 - **PR #50 — Python lock refresh (2026-12-19):** anyio 4.16.0, certifi 2026.11.20, urllib3
   2.8.1, aiohttp 3.14.5 (with multidict 7.3.0, yarl 1.25.1), filelock 4.7.0 and fsspec 2026.9.0
   in the locks that hold them; 18 entries leave `.trivyignore.yaml`.
+- **PR #51 — web UI dependency refresh (2026-12-19):** within the declared ranges: SvelteKit
+  2.70.4, Svelte 5.61.1, devalue 5.9.4, PostCSS 8.5.35, Rollup 4.71.1 and four smaller build
+  packages; 14 entries leave `.trivyignore.yaml`.
