@@ -293,13 +293,17 @@ suites:
   # (relevant_text). These are what hit@k, MRR and context recall are computed on,
   # and what baseline.json records per question. Seeding is by row order of the
   # public datasets (seed_samples above), so the file names are stable.
-  # retrieval_only: the suites run with --retrieval-only and are skipped otherwise.
+  # metrics_only: the suites run with --retrieval-only or --metrics; a plain run
+  # computes no retrieval metric and skips them.
+  # relevant_text phrases come from the answering passage and are not words of the
+  # question: a passage that merely repeats the question must not count. Sources
+  # carry the first 600 characters of a passage, so a phrase has to lie within them.
   # A question is written from what a user would ask, not tuned until it is
   # retrieved: one the pipeline misses stays in the set and shows in the baseline.
   # ---------------------------------------------------------------------------
   - name: "Golden: technical"
     document_type: "technical"
-    retrieval_only: true
+    metrics_only: true
     queries:
       - question: "How do I add an SSH key to my Hugging Face account so that I can push to a repository over SSH?"
         expect_abstention: false
@@ -432,7 +436,7 @@ suites:
 
   - name: "Golden: contracts"
     document_type: "contracts"
-    retrieval_only: true
+    metrics_only: true
     queries:
       - question: "What territory does the distributor agreement between Electric City Corp. and Electric City of Illinois cover?"
         expect_abstention: false
@@ -529,47 +533,47 @@ suites:
 
   - name: "Golden: HR"
     document_type: "hr_policy"
-    retrieval_only: true
+    metrics_only: true
     queries:
-      - question: "Can I claim overtime without getting approval first?"
+      - question: "Can I claim overtime without getting it agreed first?"
         expect_abstention: false
-        relevant_text: ["overtime"]
+        relevant_text: ["planned and justified", "requires prior approval", "subject to prior approval"]
 
-      - question: "How do I get an exception to the gift policy?"
+      - question: "Who can let me accept a gift that the gift policy would not allow?"
         expect_abstention: false
-        relevant_text: ["gift"]
+        relevant_text: ["Compliance Officer"]
 
-      - question: "What are the steps of a whistleblower investigation at Kreeda Labs?"
+      - question: "What happens after I report a violation under the whistleblower policy?"
         expect_abstention: false
-        relevant_text: ["whistleblow"]
+        relevant_text: ["confidential investigation", "Review Panel", "Acknowledgment"]
 
-      - question: "Am I protected from retaliation if I report a concern in good faith?"
+      - question: "Could I be punished for reporting a concern in good faith?"
         expect_abstention: false
-        relevant_text: ["retaliat"]
+        relevant_text: ["strictly prohib"]
 
       - question: "Why must business partners be told about the anti-bribery and anti-corruption policy?"
         expect_abstention: false
-        relevant_text: ["bribery"]
+        relevant_text: ["standards and expectations", "expected to comply"]
 
       - question: "What should I do if I see a colleague being bullied?"
         expect_abstention: false
-        relevant_text: ["bullying", "bullied"]
+        relevant_text: ["supervisor or human resources"]
 
-      - question: "What happens if my performance drops while I work remotely?"
+      - question: "What happens if my output drops while I work from home?"
         expect_abstention: false
-        relevant_text: ["remote", "work from home", "work-from-home"]
+        relevant_text: ["revocation", "disciplinary action", "check-ins"]
 
-      - question: "What does the Prevention and Complaints Committee do with a sexual harassment complaint?"
+      - question: "What does the committee that handles sexual harassment complaints do?"
         expect_abstention: false
-        relevant_text: ["PCC", "Prevention and Complaints", "POSH"]
+        relevant_text: ["Presiding Complaints Committee", "conducting inquiries"]
 
-      - question: "How often is the company policy reviewed?"
+      - question: "How often is the company policy looked at again?"
         expect_abstention: false
-        relevant_text: ["reviewed"]
+        relevant_text: ["annually"]
 
-      - question: "Can the company take legal action against someone who breaks company policy?"
+      - question: "Can the company sue someone who breaks company policy?"
         expect_abstention: false
-        relevant_text: ["legal action"]
+        relevant_text: ["criminal prosecution", "civil lawsuits", "reserves the right"]
 
       - question: "What is the dress code for client meetings?"
         expect_abstention: true

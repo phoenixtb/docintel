@@ -1021,7 +1021,7 @@ def _current_commit() -> str:
         return subprocess.run(["git", *args], cwd=SCRIPT_DIR, capture_output=True, text=True).stdout.strip()
 
     commit = git("rev-parse", "--short", "HEAD") or "unknown"
-    return f"{commit}+changes" if git("status", "--porcelain", "--", ":!tests/integration/baseline.json") else commit
+    return f"{commit}+changes" if git("status", "--porcelain", "--", ":(top,exclude)tests/integration/baseline.json") else commit
 
 
 def check_gate(report: dict, gate_cfg: dict, retrieval_only: bool = False) -> list[str]:
@@ -1306,10 +1306,11 @@ def main() -> int:
                 print(f"   ⏭  Suite '{suite_name}' skipped (--retrieval-only: generation-dependent suite)")
                 continue
 
-            # The golden suites measure retrieval; generating an answer for each of them
-            # would triple a full run and add nothing the baseline compares.
-            if suite_def.get("retrieval_only") and not args.retrieval_only:
-                print(f"   ⏭  Suite '{suite_name}' skipped (retrieval suite: run with --retrieval-only)")
+            # The golden suites are what the retrieval metrics are computed on. A plain run
+            # (no --metrics, no --retrieval-only) computes none, and generating an answer
+            # for each of them would triple it for nothing.
+            if suite_def.get("metrics_only") and not args.run_metrics:
+                print(f"   ⏭  Suite '{suite_name}' skipped (metrics suite: run with --metrics or --retrieval-only)")
                 continue
 
             print(f"▶  Suite: {suite_name}  ({doc_type})")
@@ -1535,8 +1536,10 @@ def main() -> int:
     if args.compare_baseline or args.update_baseline:
         import baseline as _baseline
 
-        measured = _baseline.snapshot(report, _current_commit())
+        optional = {s["name"] for s in suites if s.get("skip_if_env_missing")}
+        measured = _baseline.snapshot(report, _current_commit(), optional)
         baseline_path = Path(args.baseline)
+        failed_requests = _baseline.errors(measured)
         if args.compare_baseline:
             if not baseline_path.exists():
                 print(f"✗ BASELINE — {baseline_path} does not exist; measure it with --update-baseline")
@@ -1553,6 +1556,13 @@ def main() -> int:
                     print(f"  - {regression}")
             else:
                 print("\n✓ BASELINE HELD" + (" (better than recorded: consider --update-baseline)" if notes else ""))
+        if args.update_baseline and (failed_requests or gate_breaches):
+            # A failed request has no sources, which reads as an abstention: writing it down
+            # would record a guess. A breached gate is not a state to accept as the baseline.
+            print(f"✗ BASELINE NOT WRITTEN — {len(failed_requests)} request(s) failed, {len(gate_breaches)} gate breach(es)")
+            for key in failed_requests:
+                print(f"  - the request failed: {key}")
+            return 1
         if args.update_baseline:
             baseline_path.write_text(json.dumps(measured, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
             print(f"Baseline written → {baseline_path} ({measured['aggregates']})")

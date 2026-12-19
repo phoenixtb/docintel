@@ -71,8 +71,11 @@ the change is meant to move the numbers, run it with `--update-baseline` and com
 **Add a question to the golden set:** add it to a `Golden:` suite of
 `tests/integration/queries.yaml` with `relevant_docs` (filename substrings of the documents that
 answer it) or `relevant_text` (a phrase the retrieved passage must hold); never the domain name.
-Write it as a user would ask and keep it if the pipeline misses it. Then `--update-baseline`: a
-changed question set fails `--compare-baseline` until the baseline is measured again.
+A `relevant_text` phrase comes from the answering passage, is not a word of the question (a
+passage that repeats the question would count), and lies in the passage's first 600 characters
+(all a source carries). Write the question as a user would ask and keep it if the pipeline misses
+it. Then `--update-baseline`: a changed question set fails `--compare-baseline` until the baseline
+is measured again; it is not written while a request fails or the gate is breached.
 
 **Add a check to CI:** `.github/workflows/ci.yml` is the only workflow that runs on pull
 requests; a module gets one job there, never a workflow of its own (two path-filtered copies

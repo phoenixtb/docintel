@@ -6,7 +6,7 @@
     "mrr": 0.992,
     "questions": 97
   },
-  "commit": "f3fdf27+changes",
+  "commit": "e22c1fa+changes",
   "k": 5,
   "questions": {
     "Contracts :: Are there any cryptocurrency or blockchain payment provisions in these contracts?": {
@@ -69,25 +69,19 @@
       "recall": null,
       "reciprocal_rank": null
     },
-    "Golden: HR :: Am I protected from retaliation if I report a concern in good faith?": {
+    "Golden: HR :: Can I claim overtime without getting it agreed first?": {
       "abstention_correct": true,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
-    "Golden: HR :: Can I claim overtime without getting approval first?": {
+    "Golden: HR :: Can the company sue someone who breaks company policy?": {
       "abstention_correct": true,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
-    "Golden: HR :: Can the company take legal action against someone who breaks company policy?": {
-      "abstention_correct": true,
-      "hit": true,
-      "recall": 1.0,
-      "reciprocal_rank": 1.0
-    },
-    "Golden: HR :: How do I get an exception to the gift policy?": {
+    "Golden: HR :: Could I be punished for reporting a concern in good faith?": {
       "abstention_correct": true,
       "hit": true,
       "recall": 1.0,
@@ -105,25 +99,25 @@
       "recall": null,
       "reciprocal_rank": null
     },
-    "Golden: HR :: How often is the company policy reviewed?": {
+    "Golden: HR :: How often is the company policy looked at again?": {
       "abstention_correct": true,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
-    "Golden: HR :: What are the steps of a whistleblower investigation at Kreeda Labs?": {
+    "Golden: HR :: What does the committee that handles sexual harassment complaints do?": {
       "abstention_correct": true,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
-    "Golden: HR :: What does the Prevention and Complaints Committee do with a sexual harassment complaint?": {
+    "Golden: HR :: What happens after I report a violation under the whistleblower policy?": {
       "abstention_correct": true,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
-    "Golden: HR :: What happens if my performance drops while I work remotely?": {
+    "Golden: HR :: What happens if my output drops while I work from home?": {
       "abstention_correct": true,
       "hit": true,
       "recall": 1.0,
@@ -136,6 +130,12 @@
       "reciprocal_rank": null
     },
     "Golden: HR :: What should I do if I see a colleague being bullied?": {
+      "abstention_correct": true,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Golden: HR :: Who can let me accept a gift that the gift policy would not allow?": {
       "abstention_correct": true,
       "hit": true,
       "recall": 1.0,

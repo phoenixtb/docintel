@@ -99,23 +99,84 @@ def test_a_question_that_stopped_being_measured_is_a_regression():
     assert regressions == ["measured differently than in the baseline (hit): Golden :: found?"]
 
 
-@pytest.mark.parametrize(
-    "rr,regressed,noted",
-    [(1.0, False, False), (0.98, False, False), (0.9, True, False)],
-)
-def test_reciprocal_rank_is_compared_as_an_average_with_a_tolerance(rr, regressed, noted):
-    before = snap(FOUND)
-    after = snap(query("found?", hit=True, rr=rr, recall=1.0, abstention=True))
-    regressions, notes = baseline.compare(before, after)
-    assert bool(regressions) is regressed and bool(notes) is noted
-    if regressed:
-        assert regressions == [f"mrr fell from 1.000 to {rr:.3f} (tolerance {baseline.MRR_TOLERANCE})"]
+def test_a_document_that_slips_one_place_is_a_note_and_further_is_a_regression():
+    def at(rank):
+        return snap(FOUND, query("ranked?", hit=True, rr=round(1 / rank, 3), recall=1.0, abstention=True),
+                    *[query(f"filler {n}?", hit=True, rr=1.0, recall=1.0, abstention=True) for n in range(30)])
+
+    assert baseline.compare(at(1), at(2)) == ([], ["the relevant document slipped from rank 1 to 2: Golden :: ranked?"])
+    assert baseline.compare(at(1), at(3)) == (["the relevant document fell from rank 1 to 3: Golden :: ranked?"], [])
+    assert baseline.compare(at(2), at(5)) == (["the relevant document fell from rank 2 to 5: Golden :: ranked?"], [])
+    assert baseline.compare(at(3), at(1)) == ([], ["the relevant document rose from rank 3 to 1: Golden :: ranked?"])
+
+
+def test_a_question_that_finds_fewer_of_its_documents_is_a_regression_though_it_still_hits():
+    def with_recall(recall):
+        return snap(query("both?", hit=True, rr=1.0, recall=recall, abstention=True),
+                    *[query(f"filler {n}?", hit=True, rr=1.0, recall=1.0, abstention=True) for n in range(30)])
+
+    regressions, _ = baseline.compare(with_recall(1.0), with_recall(0.5))
+    assert regressions == ["fewer of the relevant documents are among the top k (1.0 to 0.5): Golden :: both?"]
+    assert baseline.compare(with_recall(0.5), with_recall(0.5)) == ([], [])
+
+
+def test_an_average_that_fell_beyond_its_tolerance_is_a_regression():
+    def many(rank_two):
+        return snap(*[query(f"q{n}?", hit=True, rr=0.5 if n < rank_two else 1.0, recall=1.0, abstention=True) for n in range(20)])
+
+    # One-place slips are notes one by one; enough of them together are a regression.
+    regressions, notes = baseline.compare(many(0), many(4))
+    assert regressions == [f"mrr fell from 1.000 to 0.900 (tolerance {baseline.MRR_TOLERANCE})"]
+    assert len(notes) == 4
+    assert baseline.compare(many(0), many(1))[0] == []
+
+
+def test_a_failed_request_is_a_regression_and_never_a_right_abstention():
+    failed = {**query("absent?", abstention=True), "result": {"error": "timed out", "sources": []}}
+    taken = baseline.snapshot(report(failed), "abc1234")
+    assert baseline.errors(taken) == ["Golden :: absent?"]
+
+    regressions, notes = baseline.compare(snap(query("absent?", abstention=False)), taken)
+
+    assert regressions == ["the request failed: Golden :: absent?"]
+    assert notes == []
+
+
+def test_a_request_without_an_error_is_not_listed_as_failed():
+    fine = {**FOUND, "result": {"error": None, "sources": [{}]}}
+    assert baseline.errors(baseline.snapshot(report(fine), "abc1234")) == []
+
+
+def test_optional_suites_are_not_part_of_the_snapshot():
+    both = {"suites": [{"name": "Golden", "queries": [FOUND]}, {"name": "Min Score Strict", "queries": [ABSENT]}]}
+    taken = baseline.snapshot(both, "abc1234", {"Min Score Strict"})
+    assert set(taken["questions"]) == {"Golden :: found?"}
+    assert baseline.compare(snap(FOUND), taken) == ([], [])
+
+
+def test_a_question_asked_twice_in_one_suite_is_refused():
+    with pytest.raises(ValueError, match="asked twice"):
+        snap(FOUND, FOUND)
+
+
+def test_the_same_question_in_two_suites_is_two_entries():
+    two = {"suites": [{"name": "A", "queries": [FOUND]}, {"name": "B", "queries": [FOUND]}]}
+    assert set(baseline.snapshot(two, "abc1234")["questions"]) == {"A :: found?", "B :: found?"}
+
+
+def test_a_question_that_started_being_measured_is_a_regression_until_the_baseline_is_measured_again():
+    regressions, _ = baseline.compare(snap(query("found?", abstention=True)), snap(FOUND))
+    assert regressions == ["measured differently than in the baseline (hit): Golden :: found?"]
 
 
 def test_an_average_that_rose_is_a_note():
     regressions, notes = baseline.compare(snap(SECOND), snap(query("second?", hit=True, rr=1.0, recall=1.0, abstention=True)))
     assert regressions == []
-    assert notes == ["mrr rose from 0.500 to 1.000", "context_recall rose from 0.500 to 1.000"]
+    assert notes == [
+        "the relevant document rose from rank 2 to 1: Golden :: second?",
+        "mrr rose from 0.500 to 1.000",
+        "context_recall rose from 0.500 to 1.000",
+    ]
 
 
 def test_compare_does_not_change_its_arguments():

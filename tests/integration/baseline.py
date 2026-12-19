@@ -9,9 +9,13 @@ question that was answered from the right document and no longer is, is a regres
 whatever the average does.
 
 Retrieval-only runs: embedding and reranking with no generation, so a run repeats
-closely enough to compare question by question. Reciprocal rank can move by a place
-between runs of the same code, which is why it is compared as an average with a
-tolerance and not per question.
+closely enough to compare question by question (three runs of the same code gave the
+same result for every question). The one allowance is rank: two passages the reranker
+scores alike can swap, so a document that slips one place is a note, and one that
+slips further is a regression.
+
+Suites that run only when an environment variable asks for them are not part of the
+baseline: it describes the set every run asks.
 
 Pure functions over the report run_tests.py builds; no network, no clock.
 """
@@ -26,10 +30,12 @@ def question_key(suite: str, question: str) -> str:
     return f"{suite} :: {question}"
 
 
-def snapshot(report: dict, commit: str) -> dict:
+def snapshot(report: dict, commit: str, optional_suites: frozenset[str] | set[str] = frozenset()) -> dict:
     """What a retrieval-only report says, reduced to what is compared."""
     questions: dict[str, dict] = {}
     for suite in report.get("suites", []):
+        if suite["name"] in optional_suites:
+            continue
         for query in suite["queries"]:
             quality = query.get("quality_metrics") or {}
             retrieval = quality.get("retrieval") or {}
@@ -40,9 +46,20 @@ def snapshot(report: dict, commit: str) -> dict:
                 "recall": retrieval.get("context_recall"),
                 "abstention_correct": generation.get("abstention_correct"),
             }
-            if any(value is not None for value in entry.values()):
-                questions[question_key(suite["name"], query["question"])] = entry
+            failed = bool((query.get("result") or {}).get("error"))
+            if failed:
+                entry["error"] = True
+            if failed or any(value is not None for value in entry.values()):
+                key = question_key(suite["name"], query["question"])
+                if key in questions:
+                    raise ValueError(f"asked twice in one suite, so its result cannot be told apart: {key}")
+                questions[key] = entry
     return {"commit": commit, "k": 5, "aggregates": aggregates(questions), "questions": questions}
+
+
+def errors(taken: dict) -> list[str]:
+    """The questions of a snapshot whose request failed: nothing was measured for them."""
+    return sorted(key for key, entry in taken["questions"].items() if entry.get("error"))
 
 
 def aggregates(questions: dict[str, dict]) -> dict:
@@ -59,29 +76,39 @@ def aggregates(questions: dict[str, dict]) -> dict:
     }
 
 
+def _rank(reciprocal_rank: float | None) -> int | None:
+    return round(1 / reciprocal_rank) if reciprocal_rank else None
+
+
 def compare(baseline: dict, current: dict) -> tuple[list[str], list[str]]:
     """
     Regressions (the run fails) and notes (it does not) of a run against the baseline.
 
-    Regressions: a question the baseline has and the run does not, or the reverse (the
-    baseline no longer describes the set: measure it again); a question whose document
-    was among the top k and no longer is; an abstention decision that was right and no
-    longer is; an average of reciprocal rank or recall that fell by more than its
-    tolerance.
+    Regressions: a question whose request failed (an empty result would otherwise read
+    as an abstention); a question the baseline has and the run does not, or the
+    reverse (the baseline no longer describes the set: measure it again); a question
+    whose document was among the top k and no longer is, or slipped more than one
+    place, or of whose documents fewer are found; an abstention decision that was right
+    and no longer is; an average of reciprocal rank or recall that fell by more than
+    its tolerance.
 
-    Notes: questions that got better, and averages that rose: reasons to update the
-    baseline so that the gain is held.
+    Notes: a document that slipped one place; questions that got better and averages
+    that rose, which are reasons to update the baseline so that the gain is held.
     """
     regressions: list[str] = []
     notes: list[str] = []
     before, after = baseline["questions"], current["questions"]
 
+    for key in errors(current):
+        regressions.append(f"the request failed: {key}")
     for key in sorted(set(before) - set(after)):
         regressions.append(f"not in this run: {key}")
     for key in sorted(set(after) - set(before)):
         regressions.append(f"not in the baseline: {key}")
 
     for key in sorted(set(before) & set(after)):
+        if after[key].get("error"):
+            continue
         for field, lost, gained in (
             ("hit", "the relevant document is no longer among the top k", "the relevant document is now among the top k"),
             ("abstention_correct", "the abstention decision is no longer right", "the abstention decision is now right"),
@@ -93,6 +120,19 @@ def compare(baseline: dict, current: dict) -> tuple[list[str], list[str]]:
                 notes.append(f"{gained}: {key}")
             elif (was is None) != (now is None):
                 regressions.append(f"measured differently than in the baseline ({field}): {key}")
+
+        was_rank, now_rank = _rank(before[key].get("reciprocal_rank")), _rank(after[key].get("reciprocal_rank"))
+        if was_rank and now_rank:
+            if now_rank > was_rank + 1:
+                regressions.append(f"the relevant document fell from rank {was_rank} to {now_rank}: {key}")
+            elif now_rank == was_rank + 1:
+                notes.append(f"the relevant document slipped from rank {was_rank} to {now_rank}: {key}")
+            elif now_rank < was_rank:
+                notes.append(f"the relevant document rose from rank {was_rank} to {now_rank}: {key}")
+
+        was_recall, now_recall = before[key].get("recall"), after[key].get("recall")
+        if after[key].get("hit") and was_recall is not None and now_recall is not None and now_recall < was_recall:
+            regressions.append(f"fewer of the relevant documents are among the top k ({was_recall} to {now_recall}): {key}")
 
     for field, tolerance in (("mrr", MRR_TOLERANCE), ("context_recall", RECALL_TOLERANCE)):
         was, now = baseline["aggregates"].get(field), current["aggregates"].get(field)
