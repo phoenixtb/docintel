@@ -14,9 +14,9 @@ Three parts:
      the reader and the admin:
        401          no identity
        403          the policy refused
-       allowed      the request reached a backend: anything but 401, 403, the gateway's
-                    own 502/503/504, and 404. What the backend makes of an empty body
-                    is not this suite's business. 404 counts as allowed only on a row
+       allowed      the request reached a backend, which answered for itself: anything
+                    below 500 but 401, 403 and 404. What the backend makes of an empty
+                    body is not this suite's business. 404 counts as allowed only on a row
                     marked as naming a resource that does not exist, because 404 is
                     also what the gateway answers when it has no route, and a mistyped
                     path must not pass as "allowed".
@@ -159,7 +159,7 @@ def matrix(tenant: str) -> list[Row]:
 def verdict(expected: str, status: int, missing: bool = False) -> bool:
     """Whether a response status is what a matrix cell expects."""
     if expected == ALLOWED:
-        return status not in (401, 403, 502, 503, 504) and (missing or status != 404)
+        return status < 500 and status not in (401, 403) and (missing or status != 404)
     if expected == UNREACHABLE:
         return status in (403, 404)
     return status == int(expected)

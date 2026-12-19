@@ -144,7 +144,7 @@ def test_truncated_signature_is_shorter_and_does_not_verify(token, provider_key)
         (UNREACHABLE, 200, False, False),
         (UNREACHABLE, 401, False, False),
         (UNREACHABLE, 500, False, False),
-        (ALLOWED, 500, False, True),
+        (ALLOWED, 500, False, False),
         (ALLOWED, 502, False, False),
         (ALLOWED, 503, False, False),
         (ALLOWED, 504, True, False),

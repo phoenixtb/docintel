@@ -713,3 +713,8 @@ Open decisions:
   the project audience are refused. Grants only the platform admin holds are not shown (no such
   test account). `forged_tokens.py` builds the forgeries; `test_authz_suite.py` tests them and
   the verdict rule. No service code changes.
+- **PR #59 — document-service: malformed requests are 4xx (2026-12-19):** an id that is not a
+  UUID, an unknown status, an unreadable or missing body, a missing parameter or `file` part
+  answer 400 `MALFORMED_REQUEST`, a wrong content type 415, an unsupported method 405; all were
+  500 `INTERNAL_ERROR` with a logged stack trace. The authorisation suite's "allowed" no longer
+  accepts a 5xx.

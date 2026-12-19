@@ -70,6 +70,74 @@ class DocumentControllerTest : BaseIntegrationTest() {
         coEvery { vectorStoreClient.deleteTenantVectors(any()) } returns true
     }
 
+    // ─── Malformed requests ──────────────────────────────────────────────────
+
+    private fun org.springframework.test.web.servlet.ResultActions.andExpectError(status: Int, code: String) =
+        andExpect(status().`is`(status)).andExpect(jsonPath("$.error.code").value(code))
+
+    @Test
+    fun `an id that is not a UUID is a malformed request and the value is not repeated`() {
+        for (request in listOf(get("/internal/documents/not-a-uuid"), delete("/internal/documents/not-a-uuid"),
+            delete("/internal/documents/cleanup/jobs/not-a-uuid"))) {
+            mockMvc.perform(request.header("X-Tenant-Id", testTenantId))
+                .andExpectError(400, "MALFORMED_REQUEST")
+                .andExpect(jsonPath("$.error.message").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("not-a-uuid"))))
+        }
+    }
+
+    @Test
+    fun `an unknown status filter is a malformed request that names the parameter`() {
+        mockMvc.perform(get("/internal/documents").param("status", "NOPE").header("X-Tenant-Id", testTenantId))
+            .andExpectError(400, "MALFORMED_REQUEST")
+            .andExpect(jsonPath("$.error.message").value("Parameter 'status' has a value of the wrong form."))
+    }
+
+    @Test
+    fun `an upload without a file part is a malformed request that names the part`() {
+        mockMvc.perform(multipart("/internal/documents").param("domain", "auto").header("X-Tenant-Id", testTenantId))
+            .andExpectError(400, "MALFORMED_REQUEST")
+            .andExpect(jsonPath("$.error.message").value("Required part 'file' is missing."))
+    }
+
+    @Test
+    fun `an upload that is not multipart is an unsupported media type`() {
+        mockMvc.perform(post("/internal/documents").contentType(MediaType.APPLICATION_JSON).content("{}")
+            .header("X-Tenant-Id", testTenantId))
+            .andExpectError(415, "UNSUPPORTED_MEDIA_TYPE")
+    }
+
+    @Test
+    fun `a cleanup body that is missing, not JSON or names an unknown status is a malformed request`() {
+        for (body in listOf(null, "not json", """{"statuses":["NOPE"]}""")) {
+            val request = post("/internal/documents/cleanup/preview").contentType(MediaType.APPLICATION_JSON)
+                .header("X-Tenant-Id", testTenantId).header("X-User-Roles", "documents:r")
+            mockMvc.perform(if (body == null) request else request.content(body))
+                .andExpectError(400, "MALFORMED_REQUEST")
+                .andExpect(jsonPath("$.error.message").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("NOPE"))))
+        }
+    }
+
+    @Test
+    fun `a cleanup body of another content type is an unsupported media type`() {
+        mockMvc.perform(post("/internal/documents/cleanup/preview").contentType(MediaType.TEXT_PLAIN).content("x")
+            .header("X-Tenant-Id", testTenantId))
+            .andExpectError(415, "UNSUPPORTED_MEDIA_TYPE")
+    }
+
+    @Test
+    fun `a method the path does not support is refused as such`() {
+        mockMvc.perform(put("/internal/documents/stats").header("X-Tenant-Id", testTenantId))
+            .andExpectError(405, "METHOD_NOT_ALLOWED")
+    }
+
+    @Test
+    fun `chunks sent without the attempt they belong to are a malformed request that names the parameter`() {
+        mockMvc.perform(post("/internal/documents/${UUID.randomUUID()}/chunks/bulk")
+            .contentType(MediaType.APPLICATION_JSON).content("[]").header("X-Tenant-Id", testTenantId))
+            .andExpectError(400, "MALFORMED_REQUEST")
+            .andExpect(jsonPath("$.error.message").value("Required parameter 'attemptId' is missing."))
+    }
+
     // ─── Upload ───────────────────────────────────────────────────────────────
 
     @Test
