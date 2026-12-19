@@ -570,3 +570,8 @@ Open decisions:
     `message` was the exception text and its `code` always `INTERNAL_ERROR`.
   - A cache hit or a failed stream no longer adds the previous query's tokens and cost to the
     Prometheus counters and the analytics event.
+- **PR #38 — a failing LMForge costs a query a bounded wait (2026-12-19):**
+  - Rerank: one 15 s deadline per call (was a 30 s timeout per phase), one jittered retry when
+    the connection failed or LMForge answered 429/5xx, and a circuit breaker; new degraded
+    reasons `circuit_open` and `invalid_response`.
+  - Query embedding: 10 s per attempt and 1 retry instead of the library's 30 s and 5.

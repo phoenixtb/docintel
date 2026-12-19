@@ -167,6 +167,9 @@ services:
       # 0.6b:8bit = fast on-device default; qwen3-reranker:4b:8bit for higher quality.
       - RERANKER_MODEL=${LLM_RERANK_MODEL:-qwen3-reranker:0.6b:8bit}
       - RERANKER_URL=${LLM_RERANK_URL:-http://host.docker.internal:11430/v1}
+      # Seconds one rerank may take in total / one query-embedding attempt; raise on a slower host
+      - RERANKER_TIMEOUT_S=${RERANKER_TIMEOUT_S:-15}
+      - LLM_EMBED_TIMEOUT_S=${LLM_EMBED_TIMEOUT_S:-10}
       - USE_RERANKING=${USE_RERANKING:-true}
       # RAG Pipeline Configuration
       - RAG_RETRIEVER_TOP_K=50
