@@ -1286,3 +1286,41 @@ async def test_query_raises_the_pipeline_error_code_not_the_cause():
 
     assert raised.value.code is ErrorCode.RETRIEVAL_FAILED
     assert "s3cr3t" not in str(raised.value)
+
+
+# ---------------------------------------------------------------------------
+# Outbound bounds — the embedder and reranker are built with the configured limits
+# ---------------------------------------------------------------------------
+
+def test_warm_up_gives_the_embedder_and_reranker_their_timeouts_and_retry_limits():
+    settings = _make_settings(
+        LLM_EMBED_TIMEOUT_S="4", LLM_EMBED_MAX_RETRIES="1",
+        RERANKER_TIMEOUT_S="9", RERANKER_CONNECT_TIMEOUT_S="1", RERANKER_MAX_RETRIES="0",
+        RERANKER_BREAKER_FAILURES="2", RERANKER_BREAKER_OPEN_S="7",
+        USE_CACHE="false", RAG_USE_DOMAIN_ROUTING="false",
+    )
+    svc = RAGService(settings)
+    with (
+        patch("src.pipelines.query.BM25SparseTextEmbedder"),
+        patch("src.pipelines.query.SecureRetriever"),
+        patch("src.pipelines.query.OpaChunkValidator"),
+    ):
+        svc.warm_up()
+
+    assert svc._dense_embedder.client.timeout == 4.0
+    assert svc._dense_embedder.client.max_retries == 1
+    assert (svc._reranker.timeout, svc._reranker.connect_timeout) == (9.0, 1.0)
+    assert svc._reranker.max_retries == 0
+    assert svc._reranker._breaker._failure_threshold == 2
+    assert svc._reranker._breaker._open_seconds == 7.0
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [{"RERANKER_TIMEOUT_S": "0"}, {"RERANKER_BREAKER_FAILURES": "0"}, {"LLM_EMBED_MAX_RETRIES": "9"}],
+)
+def test_outbound_limits_that_cannot_work_stop_the_service_at_startup(bad):
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        _make_settings(**bad)

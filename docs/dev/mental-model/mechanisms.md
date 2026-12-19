@@ -571,6 +571,15 @@ reported the cost of the query before it.
 | `services/rag-service/src/pipelines/query.py` | `stream` fills the outcome and yields `ErrorEvent(code)`; `query` drains it and raises `PipelineError` |
 | `services/rag-service/src/api/main.py` | one `QueryOutcome` per request; `_serialize_sse` writes `error` + `code`; `/query` raises `ApiError(500, code, fixed sentence)` |
 
+**Outbound calls of a query.** What a dead or hanging dependency costs one query:
+
+| Call | Bound | On failure |
+|---|---|---|
+| query embedding (LMForge, OpenAI client) | `LLM_EMBED_TIMEOUT_S` 10 s per attempt, `LLM_EMBED_MAX_RETRIES` 1; the client retries timeouts, connection errors, 408, 409, 429 and 5xx with jittered backoff, so about 21 s at worst, longer if the server sends `Retry-After`; twice that when query expansion embeds a second query (library default was 30 s × 6 attempts) | `EMBEDDING_FAILED` |
+| rerank (LMForge) | 15 s for the whole call including its one retry; nothing while the circuit breaker (`src/components/circuit_breaker.py`) is open | degraded: retrieval order, no relevance gate ([contract](../../contracts/reranker.md#bounds-on-a-failing-lmforge)) |
+| per-chunk access check (OPA) | 1 s per chunk, chunks checked one after another: a hanging OPA costs up to a second per retrieved chunk (no breaker yet) | the chunk is denied (fail closed) |
+| query expansion | `rag_query_expansion_timeout_s` 2 s | original query only |
+
 ### Gateway edge: timeouts, breakers, actuator
 
 The idea to own: **a slow or dead backend costs the caller a bounded wait and a stable error

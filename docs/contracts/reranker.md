@@ -30,33 +30,35 @@ server and model.
 | 422 `reranker_unusable` | the installed reranker file is broken | degraded, reason `reranker_unusable` |
 | other non-200 | anything else | degraded, reason `http_<status>` |
 | transport error / timeout | LMForge down or slow | degraded, reason `unavailable` |
+| 200 with a body outside this contract | e.g. an `index` the request did not send | degraded, reason `invalid_response` |
+| (no call made) | the circuit breaker is open | degraded, reason `circuit_open` |
 
-## Relevance gate (healthy reranker)
+## Bounds on a failing LMForge
 
-Two thresholds, because answerability and context are different questions:
+A rerank that cannot succeed must cost a query little and LMForge nothing. Settings are in
+`src/config.py`; `RERANKER_TIMEOUT_S` is also a compose variable.
 
-| Setting | Default | Applied to | Effect |
-|---|---|---|---|
-| `rag_min_relevance_score` (tau) | 0.70 | the **top** chunk only | below tau → no context, abstain |
-| `rag_min_context_score` (floor) | 0.20 | every chunk, once the top chunk passes | supporting chunks at or above `min(floor, tau)` are kept |
+| Bound | Setting (default) | Rule |
+|---|---|---|
+| deadline of one rerank | `RERANKER_TIMEOUT_S` (15) | covers every attempt and the wait between them; each attempt gets what is left. It must stay above a healthy call on the slowest host: 30 chunks of 1,600 characters took 2.4 s on the reference Mac, and up to 2 × `rag_retriever_top_k` (100, with query expansion) are sent |
+| connect timeout | `RERANKER_CONNECT_TIMEOUT_S` (2) | within the deadline |
+| retry | `RERANKER_MAX_RETRIES` (1) | only when the connection was not established, or LMForge answered 429 or 5xx, and only while the deadline allows; after a random wait of up to 0.2 s × 2ⁿ. Not retried: a read or write timeout, a connection lost after the request was sent (LMForge may have done the work), any 4xx |
+| circuit breaker | `RERANKER_BREAKER_FAILURES` (5), `RERANKER_BREAKER_OPEN_S` (30) | that many consecutive failed calls open it; while open no call is made; then one probe at a time, whose success closes it and whose failure opens it for another period |
 
-A per-chunk tau at 0.70 left one chunk for multi-clause answers, and the small generation model
-then abstained despite holding the answer. If filtering empties the list,
-`rag_min_score_fallback_topk` (0 = off) keeps that many chunks.
+What counts as a failed call for the breaker: every degraded reason except those about one
+request to a server that answered (`query_too_long`, `input_too_long`, `http_400`, `http_413`,
+`http_422`). So a broken reranker file, an old LMForge without probability scores or a wrong URL
+(`http_404`) also open it; the cause is then logged once per open period, by the probe, and the
+queries in between log `circuit_open`.
 
-## Degraded behaviour
+Limits: the breaker is per rag-service process and counts finished calls, so queries that arrive
+while the first failing calls are still waiting each wait up to the deadline. Transitions are
+logged at WARNING (`Circuit breaker reranker opened …`).
 
-- **Order.** Documents keep their retrieval (RRF-fused) order and scores.
-- **No relevance gate.** `rag_min_relevance_score` is **not** applied. It is calibrated on
-  reranker probabilities, and fused scores cannot separate answerable from absent (G5 calibration
-  in `src/config.py`).
-- **Answering.** Generation's grounding rule handles information the documents do not contain.
-- **Signals.** `reranker_degraded = true` is emitted in the stream metadata, and the web UI shows
-  "Relevance scores unranked (reranker unavailable)".
-- **Never** silent abstention.
+## Conformance
 
-The same "no tau on fused scores" rule applies when a request sets `use_reranking: false` and when
-the reranker round-trip is skipped (G5).
+`services/rag-service/tests/test_reranker.py` (one test per row of the tables above) and
+`test_rag_service_stream.py` `test_warm_up_gives_the_embedder_and_reranker_their_timeouts_and_retry_limits`.
 
 ## Calibration
 

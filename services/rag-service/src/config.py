@@ -23,6 +23,7 @@ Model tiers:
 
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -104,6 +105,21 @@ class Settings(BaseSettings):
     reranker_model: str = "qwen3-reranker:0.6b:8bit"
     reranker_url: str = "http://host.docker.internal:11430/v1"
     use_reranking: bool = True
+    # Bounds on a bad reranker (docs/contracts/reranker.md). reranker_timeout_s
+    # is the deadline of one rerank, retries included; it must stay above a
+    # healthy call on the slowest supported host: 30 long chunks took 2.4 s on
+    # the reference Mac and up to 2 x rag_retriever_top_k chunks are sent.
+    reranker_timeout_s: float = Field(default=15.0, gt=0)
+    reranker_connect_timeout_s: float = Field(default=2.0, gt=0)
+    reranker_max_retries: int = Field(default=1, ge=0, le=3)
+    reranker_breaker_failures: int = Field(default=5, ge=1)
+    reranker_breaker_open_s: float = Field(default=30.0, gt=0)
+
+    # Dense query embedding: per-attempt timeout and retries of the OpenAI
+    # client, which retries timeouts, connection errors, 408, 409, 429 and 5xx
+    # with jittered backoff. Worst case about (retries + 1) x timeout.
+    llm_embed_timeout_s: float = Field(default=10.0, gt=0)
+    llm_embed_max_retries: int = Field(default=1, ge=0, le=5)
 
     # ── RAG parameters ────────────────────────────────────────────────────────
     rag_retriever_top_k: int = 50

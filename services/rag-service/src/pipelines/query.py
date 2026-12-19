@@ -227,6 +227,8 @@ class RAGService:
                 model=cfg.llm_embed_model,
                 api_base_url=cfg.llm_embed_url,
                 api_key=Secret.from_token(cfg.llm_api_key),
+                timeout=cfg.llm_embed_timeout_s,
+                max_retries=cfg.llm_embed_max_retries,
             )
 
             self._sparse_embedder = BM25SparseTextEmbedder()
@@ -262,6 +264,11 @@ class RAGService:
                 url=cfg.reranker_url,
                 model=cfg.reranker_model,
                 top_k=cfg.rag_reranker_top_k,
+                timeout=cfg.reranker_timeout_s,
+                connect_timeout=cfg.reranker_connect_timeout_s,
+                max_retries=cfg.reranker_max_retries,
+                breaker_failures=cfg.reranker_breaker_failures,
+                breaker_open_s=cfg.reranker_breaker_open_s,
             )
             self._prompt_builder = PromptBuilder()
 
