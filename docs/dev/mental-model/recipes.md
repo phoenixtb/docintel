@@ -162,6 +162,11 @@ the URI. Add a row for the path to `matrix()` in
 tenant admin, using a request that changes nothing when it is allowed (a read, an empty body, an
 id that does not exist); leave a cell `None` where no such request exists.
 
+**Add an outbound HTTP client to the gateway:** build its `HttpClient` through
+`BackendAddresses.bounded(...)` (as `GatewayConfig.opaWebClient` does) and give it a connect and
+a response timeout; a client built with `HttpClient.create()` alone keeps a resolved address for
+as long as the DNS record allows.
+
 **Add a dependency a request path needs (a store, a service):** add a case to `CASES` in
 `tests/integration/run_failure_suite.py` that stops its container with `stopped(...)`, states
 what a caller sees meanwhile, and ends with `works_again(...)`.

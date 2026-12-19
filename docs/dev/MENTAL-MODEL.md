@@ -769,3 +769,10 @@ Open decisions:
   log-fields contract covers all seven services. The previous entry's open decision said the
   Python services logged text without ids; three of them already carried the ids in a text
   pattern.
+- **PR #68 — the gateway follows a backend to a new address (2026-12-20):** after a backend's
+  container was recreated with another address the gateway answered 503 for its routes (or
+  left requests unanswered) until the gateway was restarted, for up to the 600 s Docker's DNS
+  allows. Every outbound client of the gateway now looks a name up again after 5 s
+  (`BackendAddresses`), and the route client closes connections idle for 30 s. The failure
+  suite has a case that moves data-loader to another address.
+

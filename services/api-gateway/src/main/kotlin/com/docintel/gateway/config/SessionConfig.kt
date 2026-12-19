@@ -90,8 +90,9 @@ class SessionConfig {
     fun idTokenDecoderFactory(
         session: SessionProperties,
         clock: Clock,
+        addresses: BackendAddresses,
     ): ReactiveJwtDecoderFactory<ClientRegistration> {
-        val keySetClient = tokenEndpointClient(session)
+        val keySetClient = tokenEndpointClient(session, addresses)
         val decoders = ConcurrentHashMap<String, ReactiveJwtDecoder>()
         return ReactiveJwtDecoderFactory { registration ->
             decoders.computeIfAbsent(registration.registrationId) {
@@ -114,22 +115,23 @@ class SessionConfig {
     }
 
     /** Calls to the IdP are outbound calls like any other: bounded. */
-    private fun tokenEndpointClient(session: SessionProperties): WebClient = WebClient.builder()
-        .clientConnector(
+    private fun tokenEndpointClient(session: SessionProperties, addresses: BackendAddresses): WebClient =
+        WebClient.builder().clientConnector(
             ReactorClientHttpConnector(
-                HttpClient.create()
+                addresses.bounded(HttpClient.create())
                     .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, CONNECT_TIMEOUT.toMillis().toInt())
                     .responseTimeout(session.tokenEndpointTimeout)
             )
-        )
-        .build()
+        ).build()
 
     /** Exchanges the authorization code at sign-in; picked up by `oauth2Login`. */
     @Bean
     fun authorizationCodeTokenResponseClient(
         session: SessionProperties,
+        addresses: BackendAddresses,
     ): ReactiveOAuth2AccessTokenResponseClient<OAuth2AuthorizationCodeGrantRequest> =
-        WebClientReactiveAuthorizationCodeTokenResponseClient().apply { setWebClient(tokenEndpointClient(session)) }
+        WebClientReactiveAuthorizationCodeTokenResponseClient()
+            .apply { setWebClient(tokenEndpointClient(session, addresses)) }
 
     /**
      * Returns a session's tokens, renewing the access token with the refresh token once it is
@@ -142,9 +144,10 @@ class SessionConfig {
         authorizedClients: ServerOAuth2AuthorizedClientRepository,
         session: SessionProperties,
         clock: Clock,
+        addresses: BackendAddresses,
     ): ReactiveOAuth2AuthorizedClientManager {
         val refreshClient = WebClientReactiveRefreshTokenTokenResponseClient().apply {
-            setWebClient(tokenEndpointClient(session))
+            setWebClient(tokenEndpointClient(session, addresses))
         }
         val provider = ReactiveOAuth2AuthorizedClientProviderBuilder.builder()
             .refreshToken { it.accessTokenResponseClient(refreshClient).clock(clock).clockSkew(REFRESH_AHEAD) }
