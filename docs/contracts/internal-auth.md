@@ -222,9 +222,11 @@ records which request the token was issued for and is not compared with the head
   backend decides on a role, a permission, a clearance or a user, it gets the lowest answer. In
   ingestion-service it cannot name another tenant in a path. It is not refused on tenant routes for its own tenant,
   whatever the operation: backends leave the question of which role may perform an operation to
-  OPA at the gateway, which a service call does not pass (see Limitations). One route is written
-  for one service: rag-service `DELETE /internal/conversations/tenant` accepts only a SERVICE
-  caller whose issuer is `admin-service` (403 `SERVICE_CALLER_REQUIRED`), and rag-service's
+  OPA at the gateway, which a service call does not pass (see Limitations). Some routes are written
+  for one service: rag-service `DELETE /internal/conversations/tenant` and analytics-service-py
+  `GET /internal/analytics/tenant/stats` and `DELETE /internal/analytics/tenant` accept only a
+  SERVICE caller whose issuer is `admin-service` (403 `SERVICE_CALLER_REQUIRED`); they act on
+  the tenant the token was signed for and take none from the path. rag-service's
   path-tenant and platform checks let a SERVICE caller through because the calling backend has
   already authorised the operation.
 - **admin-service accepts no service caller.** Its list is empty, so a service token is refused
@@ -240,7 +242,15 @@ records which request the token was issued for and is not compared with the head
 - **analytics-service-py** aggregate reads (`/analytics/*`) are unfiltered only for a signed
   `platform_admin` role; every other caller is scoped to its verified tenant. The `tenant_id`
   query parameter is never used for scoping. Events are recorded under the verified tenant and
-  user.
+  user. `GET /internal/analytics/tenant/stats` answers
+  `{"totalQueries", "queriesLast24h", "cacheHitRate"}` for the token's tenant.
+  `DELETE /internal/analytics/tenant` removes that tenant's rows from every table that has a
+  `tenant_id` and answers `{"tenant_id", "removed": {table: rows}}` once no query reads them
+  (ClickHouse drops the rewritten parts from disk some minutes later). It waits 8 seconds:
+  a removal still running is 503 `TENANT_REMOVAL_PENDING`, a store failure 503
+  `ANALYTICS_STORE_UNAVAILABLE`; either way the call can be repeated.
+  Events of the tenant that arrive afterwards (still in the `analytics.query` stream, or sent
+  with a token not yet expired) are stored again.
 - **Logs carry tenant and user only once verified.** Until authentication succeeds the log
   context holds `-` for both, so a refused request never logs a claimed identity as fact.
 

@@ -207,7 +207,9 @@ Envelope: `{"error": {"code", "message", "request_id"}}`.
 | 403 | `PLATFORM_ADMIN_REQUIRED` | admin-service, rag-service | a platform route called by anyone but a platform admin |
 | 403 | `TENANT_IDENTITY_MISSING` | every backend but data-loader | the verified caller has no tenant |
 | 403 | `USER_IDENTITY_MISSING` | rag-service, analytics-service-py, admin-service | a route that acts for a user (conversations, a query naming a conversation, user settings cache, feedback, `/users/me/preferences`) reached by a caller without a user: a SERVICE caller, or a token without `sub` |
-| 403 | `SERVICE_CALLER_REQUIRED` | rag-service | `DELETE /internal/conversations/tenant` called by a GATEWAY caller |
+| 403 | `SERVICE_CALLER_REQUIRED` | rag-service, analytics-service-py | a route written for admin-service (`DELETE /internal/conversations/tenant`; `/internal/analytics/tenant*`) called by a GATEWAY caller or another backend |
+| 503 | `ANALYTICS_STORE_UNAVAILABLE` | analytics-service-py | ClickHouse did not answer a `/internal/analytics/tenant*` call; nothing is reported removed |
+| 503 | `TENANT_REMOVAL_PENDING` | analytics-service-py | `DELETE /internal/analytics/tenant`: the removal is queued in ClickHouse and had not finished after 8 seconds; repeat the call |
 | 403 | `ROLE_ASSIGNMENT_FORBIDDEN` | admin-service | role assignment refused by the table above |
 | 400 | `UNKNOWN_ROLE` | admin-service | `role` is not one of the three coarse roles (exact, lowercase) |
 | 400 | `MALFORMED_REQUEST` | admin-service | body missing, not JSON, or without a required field such as `role` (any admin-service endpoint) |

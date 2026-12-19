@@ -8,7 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # Images that tests (or CI jobs) start themselves. docs/part2*.md are historic specs, not pins.
-images=("versity/versitygw" "qdrant/qdrant" "openpolicyagent/opa")
+images=("versity/versitygw" "qdrant/qdrant" "openpolicyagent/opa" "clickhouse/clickhouse-server")
 
 status=0
 for image in "${images[@]}"; do

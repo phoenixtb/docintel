@@ -20,7 +20,7 @@ The idea to own: **the S3 API is the contract; the server is configuration**
 | `services/data-loader/src/storage.py` | hash, key and upload for sample datasets |
 | `services/ingestion-service/src/adapters/object_store_adapter.py` | download one object to a temp file; cleans up on failure |
 | `docker-compose.yml` (`object-store`, `object-store-init`) | server, healthcheck, Langfuse bucket bootstrap |
-| `scripts/check-image-pins.sh` | keeps each image tag (VersityGW, Qdrant) identical in compose and the tests that start their own container |
+| `scripts/check-image-pins.sh` | keeps each image tag (VersityGW, Qdrant, OPA, ClickHouse) identical in compose and the tests that start their own container |
 
 Errors are typed at the edge:
 - Python callers see `ObjectNotFoundError` (missing bucket or key: terminal) or `ObjectStoreError`
@@ -527,6 +527,7 @@ collection.
 | `services/{document,admin}-service/.../tenant/TenantContextFilter.kt` | the verified tenant, role and user → RLS session variables |
 | `services/data-loader/src/api/main.py`, `services/analytics-service-py/src/main.py`, `services/ingestion-service/src/api/main.py`, `services/rag-service/src/api/dependencies.py` | `require_internal_token`, a thin dependency over `authenticate_request`; the audience constant |
 | `services/analytics-service-py/src/main.py` `_resolve_tenant` | tenant scope of aggregate reads |
+| `services/analytics-service-py/src/tenant_data.py` + `require_admin_service` in `src/main.py` | one tenant's query totals and the removal of its rows (`ALTER TABLE … DELETE`, queued for every table, then waited for), for admin-service only |
 | `services/api-gateway/.../filter/OpaAuthorizationFilter.kt` | OPA call behind a circuit breaker; decision cache and its key |
 | `config/opa/policies/docintel.rego` | route → permission rules, internal-only backstop, `tenant_scope_satisfied` |
 | `config/opa/tests/*.rego` | `opa test` suites; CI job `opa-policies` runs them with the compose OPA image |

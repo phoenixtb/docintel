@@ -10,6 +10,8 @@ Endpoints:
   POST /events/query     — rag-service fires this after every query
   POST /events/feedback  — frontend fires this on like/dislike
   GET  /analytics/feedback/summary  — aggregate feedback stats per tenant
+  GET    /internal/analytics/tenant/stats — admin-service: query totals of one tenant
+  DELETE /internal/analytics/tenant       — admin-service: remove a deleted tenant's rows
   GET  /health
 
 Auth: every route on `api` (all but /health and /metrics) requires the gateway's
@@ -31,6 +33,7 @@ from prometheus_fastapi_instrumentator import Instrumentator
 
 from docintel_common.errors import ApiError, install_error_handlers
 from docintel_common.internal_auth import (
+    CallerKind,
     CallerRefused,
     VerifiedCaller,
     authenticate_request,
@@ -41,6 +44,7 @@ from docintel_common.internal_auth import (
 from .config import Settings, get_settings
 from .db import ensure_schema, get_client
 from .models import FeedbackEvent, QueryEvent
+from .tenant_data import RemovalPending, delete_tenant_rows, tenant_stats
 from .stream_consumer import AnalyticsStreamConsumer
 
 logging.basicConfig(level=logging.INFO)
@@ -753,6 +757,66 @@ async def analytics_feedback_list(
     except Exception as e:
         logger.error("Analytics feedback list query failed: %s", e)
         raise HTTPException(status_code=500, detail="Analytics query failed")
+
+
+# =============================================================================
+# One tenant's data, for admin-service
+# =============================================================================
+
+SERVICE_CALLER_REQUIRED = "SERVICE_CALLER_REQUIRED"
+ANALYTICS_STORE_UNAVAILABLE = "ANALYTICS_STORE_UNAVAILABLE"
+TENANT_REMOVAL_PENDING = "TENANT_REMOVAL_PENDING"
+ADMIN_SERVICE = "admin-service"
+
+
+def require_admin_service(caller: CallerDep) -> VerifiedCaller:
+    """
+    Authorise a route written for admin-service: never a gateway-forwarded user, whatever
+    the role, and no other backend even if this service is later given its key.
+    """
+    if caller.kind is not CallerKind.SERVICE or caller.service != ADMIN_SERVICE:
+        raise ApiError(403, SERVICE_CALLER_REQUIRED, "Only admin-service may call this route.")
+    return caller
+
+
+AdminServiceDep = Annotated[VerifiedCaller, Depends(require_admin_service)]
+
+
+@api.get("/internal/analytics/tenant/stats")
+async def internal_tenant_stats(caller: AdminServiceDep):
+    """Query totals of the tenant the service token was signed for."""
+    settings = _settings()
+    try:
+        return await asyncio.to_thread(
+            lambda: tenant_stats(get_client(settings), settings.clickhouse_database, caller.tenant_id)
+        )
+    except Exception as e:
+        logger.error("Tenant stats query failed (tenant=%s): %s", caller.tenant_id, e)
+        raise ApiError(503, ANALYTICS_STORE_UNAVAILABLE, "The analytics store did not answer.") from e
+
+
+@api.delete("/internal/analytics/tenant")
+async def internal_delete_tenant(caller: AdminServiceDep):
+    """
+    Remove every row of the tenant the service token was signed for. The tenant comes from
+    the token, not from the path: a caller cannot name a tenant it holds no token for.
+    Answers 200 only when no query reads the rows any more. 503 TENANT_REMOVAL_PENDING: the
+    removal is queued and still running; 503 ANALYTICS_STORE_UNAVAILABLE: anything else.
+    Both are safe to repeat.
+    """
+    settings = _settings()
+    try:
+        removed = await asyncio.to_thread(
+            lambda: delete_tenant_rows(get_client(settings), settings.clickhouse_database, caller.tenant_id)
+        )
+    except RemovalPending as pending:
+        logger.warning("Tenant data removal still running (tenant=%s): %s", caller.tenant_id, pending)
+        raise ApiError(503, TENANT_REMOVAL_PENDING, "The removal is queued and still running.") from pending
+    except Exception as e:
+        logger.error("Tenant data removal failed (tenant=%s): %s", caller.tenant_id, e)
+        raise ApiError(503, ANALYTICS_STORE_UNAVAILABLE, "The analytics store did not answer.") from e
+    logger.info("Removed analytics rows of tenant %s: %s", caller.tenant_id, removed)
+    return {"tenant_id": caller.tenant_id, "removed": removed}
 
 
 app.include_router(api)
