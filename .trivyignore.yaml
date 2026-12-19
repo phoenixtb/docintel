@@ -655,82 +655,11 @@ vulnerabilities:
     expired_at: 2027-01-31
     statement: "HIGH; fixed in 3.54.1-r1. Pending: base image rebuild (Alpine packages)."
   # ── web-ui dependency upgrade ─────────────────────────────────────────────
-  - id: CVE-2026-92708
-    purls:
-      - "pkg:npm/devalue@5.6.2"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 5.9.3. Pending: web-ui dependency upgrade."
-  - id: GHSA-mcm9-63f2-9j32
-    purls:
-      - "pkg:npm/devalue@5.6.2"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 5.9.3. Pending: web-ui dependency upgrade."
-  - id: GHSA-r9w8-h9r3-54w4
-    purls:
-      - "pkg:npm/devalue@5.6.2"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 5.9.3. Pending: web-ui dependency upgrade."
   - id: CVE-2026-128120
     purls:
-      - "pkg:npm/%40sveltejs/kit@2.50.1"
+      - "pkg:npm/%40sveltejs/kit@2.70.4"
     expired_at: 2027-01-31
-    statement: "HIGH; fixed in 3.1.1. Pending: web-ui dependency upgrade."
-  - id: CVE-2026-40073
-    purls:
-      - "pkg:npm/%40sveltejs/kit@2.50.1"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 2.57.1. Pending: web-ui dependency upgrade."
-  - id: CVE-2026-73088
-    purls:
-      - "pkg:npm/browserslist@4.28.1"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 4.28.7. Pending: web-ui dependency upgrade."
-  - id: CVE-2026-73089
-    purls:
-      - "pkg:npm/browserslist@4.28.1"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 4.28.7. Pending: web-ui dependency upgrade."
-  - id: CVE-2026-67213
-    purls:
-      - "pkg:npm/nanoid@3.3.11"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 3.3.18, 5.1.6. Pending: web-ui dependency upgrade."
-  - id: CVE-2026-67214
-    purls:
-      - "pkg:npm/nanoid@3.3.11"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 3.3.16, 5.1.16. Pending: web-ui dependency upgrade."
-  - id: CVE-2026-73086
-    purls:
-      - "pkg:npm/nanoid@3.3.11"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 3.3.12, 5.1.11. Pending: web-ui dependency upgrade."
-  - id: CVE-2026-33671
-    purls:
-      - "pkg:npm/picomatch@2.3.1"
-      - "pkg:npm/picomatch@4.0.3"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 4.0.4, 3.0.2, 2.3.2. Pending: web-ui dependency upgrade."
-  - id: CVE-2026-45623
-    purls:
-      - "pkg:npm/postcss@8.5.6"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 8.5.12. Pending: web-ui dependency upgrade."
-  - id: CVE-2026-73646
-    purls:
-      - "pkg:npm/postcss@8.5.6"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 8.5.18. Pending: web-ui dependency upgrade."
-  - id: CVE-2026-27606
-    purls:
-      - "pkg:npm/rollup@4.57.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 2.80.0, 3.30.0, 4.59.0. Pending: web-ui dependency upgrade."
-  - id: CVE-2026-93749
-    purls:
-      - "pkg:npm/source-map-js@1.2.1"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 1.2.2. Pending: web-ui dependency upgrade."
+    statement: "HIGH; fixed in 3.1.1 only (a major). Denial of service while the SvelteKit server parses form data; the web UI is built with adapter-static and runs no SvelteKit server. Pending: SvelteKit 3."
   - id: CVE-2026-112942
     purls:
       - "pkg:npm/vite@5.4.21"
