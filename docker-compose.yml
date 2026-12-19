@@ -22,10 +22,13 @@ services:
       # API only. Actuator (health for the image healthcheck, /actuator/prometheus for
       # Prometheus) is on the management port 9080, deliberately not published.
       - "8080:8080"
-    # ZITADEL_PROJECT_ID (required token audience). generated.env holds no secrets;
-    # the PATs and signing key are in actions.env / admin-service.env, not loaded here.
+    # ZITADEL_PROJECT_ID (required token audience) from generated.env, which holds no
+    # secrets; gateway.env holds the client of the browser session (id and secret), which
+    # only the gateway loads. The PATs and signing key are in actions.env /
+    # admin-service.env, not loaded here.
     env_file:
       - ./config/zitadel/generated.env
+      - ./config/zitadel/gateway.env
     environment:
       - SPRING_PROFILES_ACTIVE=docker
       # Heap from the container limit (the JVM default is 25% of it).
@@ -39,6 +42,16 @@ services:
       - ZITADEL_ISSUER_URI=http://localhost:9095
       - ZITADEL_JWK_SET_URI=http://zitadel-oidc/oauth/v2/keys
       - ZITADEL_DOMAIN=localhost
+      # Browser session (ADR-0011). The token endpoint over the internal network, like the
+      # keys; the gateway and the UI as the browser reaches them. The cookie is not marked
+      # Secure here only because this stack is served over plain http.
+      - SESSION_TOKEN_URI=http://zitadel-oidc/oauth/v2/token
+      - GATEWAY_PUBLIC_URL=${GATEWAY_PUBLIC_URL:-http://localhost:8080}
+      - WEB_UI_ORIGIN=${WEB_UI_ORIGIN:-http://localhost:3001}
+      - SESSION_COOKIE_SECURE=${SESSION_COOKIE_SECURE:-false}
+      # The sessions' own Redis; no other container has this password or reaches that host.
+      - SESSION_REDIS_HOST=gateway-redis
+      - SESSION_REDIS_PASSWORD=${SESSION_REDIS_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - OPA_URL=http://opa:8181
       - SPRING_DATA_REDIS_PASSWORD=${REDIS_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-http://localhost:3001}
@@ -46,6 +59,8 @@ services:
       - INTERNAL_IDENTITY_PRIVATE_KEY=${INTERNAL_IDENTITY_PRIVATE_KEY:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
     depends_on:
       redis:
+        condition: service_healthy
+      gateway-redis:
         condition: service_healthy
       document-service:
         condition: service_started
@@ -71,6 +86,7 @@ services:
     networks:
       - edge
       - backend
+      - gateway-session
 
   document-service:
     build: ./services/document-service
@@ -597,6 +613,35 @@ services:
         limits:
           memory: 256M
 
+  # Browser sessions (ADR-0011) live in a Redis only the gateway reaches: a session holds a
+  # user's refresh token, and the gateway deserialises what it reads from here, so no backend
+  # may read or write it. Its own network and its own password; the shared Redis above is
+  # known to every DocIntel service.
+  # Nothing is written to disk: a restart of this container signs everyone out, and no token
+  # outlives it in a volume. Every key has a TTL; when memory is full the keys nearest their
+  # end go first, which are sign-ins that were started and never finished.
+  gateway-redis:
+    image: redis:7.4.0-alpine
+    command: >
+      --requirepass ${SESSION_REDIS_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
+      --save ""
+      --appendonly no
+      --maxmemory 48mb
+      --maxmemory-policy volatile-ttl
+    environment:
+      - REDISCLI_AUTH=${SESSION_REDIS_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 3s
+      timeout: 10s
+      retries: 10
+    networks:
+      - gateway-session
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+
   # Langfuse's queues (BullMQ) live in a Redis of their own: Langfuse holds no credential
   # for the Redis that carries DocIntel's streams and caches, and neither side's memory
   # limit or key space affects the other.
@@ -840,7 +885,8 @@ services:
   #   zitadel-api    — Go binary: OIDC/OAuth2 server + management REST API
   #   zitadel-login  — Next.js login UI (Login v2)
 
-  # Lightweight nginx that rewrites Host: localhost before forwarding to zitadel-api:8080.
+  # Lightweight nginx that presents Zitadel's public host (localhost:9095) to zitadel-api:8080;
+  # Zitadel finds its instance by that header and writes it into the issuer of tokens.
   # Needed because Zitadel validates the Host header against its external domain (localhost),
   # but Reactor Netty cannot override the Host header from inside Spring WebClient.
   zitadel-oidc:
@@ -1159,6 +1205,9 @@ networks:
     driver: bridge
   # Grafana and its two data sources.
   monitoring:
+    driver: bridge
+  # The gateway and the Redis that holds browser sessions; nothing else.
+  gateway-session:
     driver: bridge
 
 secrets:

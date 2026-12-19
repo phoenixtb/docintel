@@ -28,6 +28,7 @@ MEMBERS = {
     "identity": {"zitadel-proxy", "zitadel-api", "zitadel-login", "zitadel-oidc", "docintel-actions", "postgres"},
     "langfuse": {"langfuse-web", "langfuse-worker", "langfuse-redis", "postgres", "clickhouse", "object-store", "rag-service"},
     "monitoring": {"prometheus", "grafana", "clickhouse"},
+    "gateway-session": {"api-gateway", "gateway-redis"},
 }
 
 
@@ -109,6 +110,18 @@ def test_the_nginx_in_front_of_zitadel_shares_a_network_with_its_upstream():
         assert _reachable(caller, "zitadel-oidc") and not _reachable(caller, "zitadel-api"), caller
 
 
+def test_the_nginx_in_front_of_zitadel_presents_the_public_host_port_included():
+    # Zitadel writes the Host it is called with into `iss`. The gateway exchanges sign-in
+    # codes through this proxy and refuses a token whose issuer is not the public one.
+    conf = (REPO_ROOT / "config/nginx/zitadel-oidc.conf").read_text()
+    env = COMPOSE["services"]["zitadel-api"]["environment"]
+    public_host = f'{env["ZITADEL_EXTERNALDOMAIN"]}:{env["ZITADEL_EXTERNALPORT"]}'
+    assert re.findall(r"^\s*proxy_set_header\s+Host\s+(\S+);", conf, re.M) == [public_host]
+    gateway_env = COMPOSE["services"]["api-gateway"]["environment"]
+    issuer = next(e.split("=", 1)[1] for e in gateway_env if e.startswith("ZITADEL_ISSUER_URI="))
+    assert issuer == f"http://{public_host}"
+
+
 def test_zitadel_shares_a_network_with_the_claims_webhook_it_is_told_to_call():
     start = (REPO_ROOT / "scripts/start.sh").read_text()
     endpoints = set(re.findall(r'"endpoint":\s*"http://([a-z0-9-]+):\d+/claims"', start))
@@ -149,8 +162,26 @@ def test_the_proxied_zitadel_containers_sit_on_one_network_the_proxy_shares():
     assert "docker.network" not in (REPO_ROOT / "docker-compose.yml").read_text()
 
 
-def test_both_redis_healthchecks_authenticate_and_look_for_the_reply():
-    for service, variable in (("redis", "REDIS_PASSWORD"), ("langfuse-redis", "LANGFUSE_REDIS_PASSWORD")):
+def test_browser_sessions_are_kept_where_only_the_gateway_reaches_and_never_on_disk():
+    assert {s for s in SERVICES if s != "gateway-redis" and _reachable(s, "gateway-redis")} == {"api-gateway"}
+    assert {s for s in SERVICES if s != "gateway-redis" and _reachable("gateway-redis", s)} == {"api-gateway"}
+    holders = {
+        name for name, body in SERVICES.items()
+        if "SESSION_REDIS_PASSWORD" in yaml.safe_dump(body)
+    }
+    assert holders == {"api-gateway", "gateway-redis"}
+    gateway = SERVICES["api-gateway"]["environment"]
+    assert "SESSION_REDIS_HOST=gateway-redis" in gateway
+    store = SERVICES["gateway-redis"]
+    assert "volumes" not in store
+    command = " ".join(store["command"].split())
+    assert '--save ""' in command and "--appendonly no" in command and "--maxmemory-policy volatile-ttl" in command
+
+
+def test_every_redis_healthcheck_authenticates_and_looks_for_the_reply():
+    for service, variable in (
+        ("redis", "REDIS_PASSWORD"), ("langfuse-redis", "LANGFUSE_REDIS_PASSWORD"), ("gateway-redis", "SESSION_REDIS_PASSWORD"),
+    ):
         body = SERVICES[service]
         assert f"REDISCLI_AUTH=${{{variable}:?" in " ".join(body["environment"]), service
         assert body["healthcheck"]["test"] == ["CMD-SHELL", "redis-cli ping | grep -q PONG"], service

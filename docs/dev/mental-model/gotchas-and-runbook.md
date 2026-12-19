@@ -197,6 +197,11 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
     filtered by the token's role audience, which a client can widen with project scopes, so it
     is not limited to the DocIntel project; each grant names `project_id` and `roles`, which the
     Management API calls `projectId` and `roleKeys`.
+- **Zitadel takes `iss` from the Host header of the request that issues the token.** The
+  internal proxy (`config/nginx/zitadel-oidc.conf`) therefore sends the public host with its
+  port. Without the port every key fetch still worked, and only a token issued through the
+  proxy (the gateway's sign-in) failed, as `invalid_id_token ... {iss=http://localhost}` in the
+  gateway log. `test_the_nginx_in_front_of_zitadel_presents_the_public_host_port_included`.
 - **A changed env file reaches a container only when compose recreates it.** `docker compose
   restart` keeps the environment the container was created with; `up -d` recreates a service
   whose env-file contents changed. A missing `env_file` stops every compose command, `config` and

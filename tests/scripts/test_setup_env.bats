@@ -213,6 +213,14 @@ public_of() {
     [ "$password" != "$(env_value REDIS_PASSWORD)" ]
 }
 
+@test "a fresh setup gives the gateway's session Redis a password of its own" {
+    setup_common_env > /dev/null
+    local password; password=$(env_value SESSION_REDIS_PASSWORD)
+    [[ "$password" =~ ^[0-9a-f]{64}$ ]]
+    [ "$password" != "$(env_value REDIS_PASSWORD)" ]
+    [ "$password" != "$(env_value LANGFUSE_REDIS_PASSWORD)" ]
+}
+
 @test "an .env from before a key existed is backfilled and keeps its own values" {
     printf 'POSTGRES_PASSWORD=mine\nZITADEL_MASTERKEY=0123456789abcdef0123456789abcdef\n' > "$PROJECT_DIR/.env"
 

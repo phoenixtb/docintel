@@ -202,7 +202,7 @@ Settings come from the environment. `.env.example` holds labelled dev defaults, 
 No secret has a default in the compose files: each is `${NAME:?…}`, so `docker compose` stops at
 interpolation when `.env` lacks one. The dev values live in `.env.example` only; setup generates
 the internal gateway secret, the identity key pair (private half to the gateway only), the Qdrant
-API key, the Langfuse Redis password and the Zitadel master key and copies the rest, so
+API key, the Langfuse Redis password, the session Redis password and the Zitadel master key and copies the rest, so
 a fresh install still runs on passwords that are in the repository until `.env` is edited (open
 decision, §8).
 `cleanup.sh` checks that compose can load the project before it removes anything, and setup keeps
@@ -223,6 +223,7 @@ the network of each group it works with; a store used by several groups joins se
 | `backend` | api-gateway, the six backend services, opa, postgres, redis, qdrant, object-store (+init), clickhouse, zitadel-oidc, both exporters, prometheus | none: these work with each other |
 | `identity` | zitadel-proxy, zitadel-api, zitadel-login, zitadel-oidc, docintel-actions, postgres | Zitadel, its login UI and the claims webhook → a DocIntel service, Redis, Qdrant, the object store |
 | `langfuse` | langfuse-web, langfuse-worker, langfuse-redis, postgres, clickhouse, object-store, rag-service | Langfuse → DocIntel's Redis, Qdrant, or any service but the one that sends it traces |
+| `gateway-session` | api-gateway, gateway-redis | any backend → the browser sessions (users' refresh tokens) |
 | `monitoring` | grafana, prometheus, clickhouse | Grafana → anything but its two data sources |
 
 `zitadel-oidc` (nginx in front of zitadel-api) carries the two calls from `backend` into
@@ -274,6 +275,7 @@ into one file per secret holder, because a container that loads a file gets ever
 | `generated.env` | `ZITADEL_CLIENT_ID`, `ZITADEL_PROJECT_ID`, e2e settings; no secret | api-gateway, web-ui, admin-service; read by `tests/integration/run_tests.py` |
 | `actions.env` | `ZITADEL_SERVICE_ACCOUNT_PAT` of `docintel-admin-sa` (`IAM_OWNER_VIEWER`), `ZITADEL_ACTIONS_SIGNING_KEY`, `ZITADEL_PROJECT_ID` | docintel-actions |
 | `admin-service.env` | `ZITADEL_SERVICE_ACCOUNT_PAT` of `docintel-admin-writer` (`IAM_ORG_MANAGER`) | admin-service |
+| `gateway.env` | `SESSION_CLIENT_ID`, `SESSION_CLIENT_SECRET` of the browser-session client | api-gateway |
 
 - All three are gitignored and written by `write_private_file` (`scripts/lib/zitadel_env.sh`):
   a temp file, mode 600, then `mv`, the temp file removed if either step fails. Mode 600 keeps
@@ -325,7 +327,9 @@ Gateway filter chain for a routed request (order values in brackets):
    first so that every error, a 401 from security included, carries the same id: it is stored in
    the exchange attribute `REQUEST_ID_ATTRIBUTE`, which `writeErrorEnvelope` reads, and set as the
    response header at commit.
-2. Spring Security verifies the bearer JWT: signature against the IdP's JWKS
+2. Spring Security takes the access token from the `Authorization` header or, without one,
+   from the browser session the cookie names (`SessionAccessTokens`; "Browser session at the
+   gateway" below) and verifies it: signature against the IdP's JWKS
    (`ZITADEL_JWK_SET_URI`, the in-network address), `exp` (required)/`nbf`, `iss` equal to
    `ZITADEL_ISSUER_URI` (the public URL, `http://localhost:9095` in compose) and
    `ZITADEL_PROJECT_ID` among the `aud` values. None or invalid → 401 `UNAUTHORIZED`; JWKS
@@ -335,7 +339,7 @@ Gateway filter chain for a routed request (order values in brackets):
    and served from the cache only while its `exp` is after the injected `Clock`. There is one
    security chain for every profile.
 3. `TenantFilter` [-100] removes every inbound header named `X-User-*`, `X-Tenant-*`, `X-Org-*`
-   or `X-Internal-*` (any case), then sets `X-Tenant-Id`, `X-User-Id/-Email/-Name`,
+   or `X-Internal-*` (any case) and the `Cookie` header, then sets `X-Tenant-Id`, `X-User-Id/-Email/-Name`,
    `X-User-Role`, `X-User-Roles` and `X-User-Clearance` from the claims. Prefix stripping, not a
    list, so no client-chosen name in those families survives; the headers it sets feed step 4
    and OPA, and are forwarded for traces only. `X-User-Role` is the action's `role` claim when it is
@@ -640,6 +644,41 @@ The public health check is `GET /health` on 8080 (OPA and Redis status, no token
 | `services/api-gateway/.../error/UpstreamFailure.kt` | which error is a timeout, an unreachable backend, a lost connection or an open breaker; which counts against the breaker, by method; `UpstreamCallException` |
 | `services/api-gateway/.../error/UpstreamErrorHandler.kt` | 504/503 envelopes for `UpstreamCallException` only |
 | `services/api-gateway/Dockerfile`, `config/prometheus/prometheus.yml` | healthcheck and scrape on 9080 |
+
+### Browser session at the gateway
+
+The idea to own: **the gateway signs the browser's user in and keeps the tokens; the browser
+holds a cookie that names the session, and a request with only that cookie is authenticated by
+the session's access token exactly as one with a bearer token**
+([ADR-0011](../../adr/0011-browser-session-at-the-gateway.md),
+[contract](../../contracts/browser-session.md)). The web UI does not use it yet: it still signs
+in on its own (§8 open decisions).
+
+Life of a request with the cookie and no `Authorization` header:
+1. CSRF: an unsafe method needs the session's token in `X-CSRF-Token`, or 403
+   `CSRF_TOKEN_INVALID`. The token is made at sign-in, because storing one gives the session a
+   new id.
+2. `SessionAccessTokens` loads the session (Spring Session; `gateway-redis`, key prefix
+   `docintel:gateway:session`) and asks the authorized-client manager for its access token; one
+   within 30 s of expiry is renewed with the refresh token first. Requests of the same session
+   that arrive together wait for one renewal, and the renewed tokens are saved to the store
+   before it is released: the request that renewed may be answered seconds later, and until
+   then the store would hold a refresh token the IdP no longer accepts.
+3. The token goes to the resource server as if it had come in the header. From here the chain
+   above applies unchanged.
+
+| File | Role |
+|---|---|
+| `services/api-gateway/.../config/SessionProperties.kt` | `docintel.session.*`, checked at startup; the secret is not in `toString` |
+| `services/api-gateway/.../config/SessionConfig.kt` | client registration built without discovery (the public issuer is not reachable from the gateway), IdP client with timeouts, id-token check on the injected clock, renewal, the cookie, the CSRF token store |
+| `services/api-gateway/.../config/SessionStoreConfig.kt` | the session store: a connection to `gateway-redis` that is deliberately not the application's Redis connection, the session repository and manager |
+| `services/api-gateway/.../session/SessionTokenStore.kt` | what a session keeps of its tokens: values and times, never the client registration (which carries the client secret); "signed in" means this attribute exists |
+| `services/api-gateway/.../session/SessionAccessTokens.kt` | header or session → bearer token; one renewal per session at a time, stored before release; refused renewal → signed out, unreachable IdP → 503 |
+| `services/api-gateway/.../session/SignIn.kt` | PKCE and the return path at the start (`SignInRequests`, `ReturnPath`); at the end the new session id first, then CSRF token and redirect, the session ended if any of it fails (`SignedIn`); failure redirect that leaves a signed-in session alone (`SignInFailed`) |
+| `services/api-gateway/.../controller/SessionController.kt` | `GET /auth/session`, `POST /auth/logout` |
+| `services/api-gateway/.../config/SecurityConfig.kt` | the one chain: no security context kept between requests, CSRF rule (signed-in sessions only), Spring's `/logout` off, `oauth2Login`, resource server with `SessionAccessTokens` |
+| `terraform/modules/zitadel/project/main.tf` (`web_session`), `scripts/lib/zitadel_env.sh` | the confidential client; its id and secret into `config/zitadel/gateway.env` |
+| `docker-compose.yml` (`gateway-redis`) | the session store: network `gateway-session`, `SESSION_REDIS_PASSWORD`, no volume, `volatile-ttl` eviction |
 
 ### Browser: untrusted answers and the page's policy
 

@@ -72,8 +72,23 @@ object GatewayTestInfra {
     private const val JWKS_PATH = "/oauth/v2/keys"
     const val OPA_ALLOW_PATH = "/v1/data/docintel/authz/allow"
 
+    /** The browser-session client of the test profile and the IdP's token endpoint on WireMock. */
+    const val SESSION_CLIENT_ID = "session-client-test"
+    const val TOKEN_PATH = "/oauth/v2/token"
+
     // Same image as the redis service in docker-compose.yml and document-service's tests.
     val redis: GenericContainer<*> = GenericContainer(DockerImageName.parse("redis:7.4.0-alpine"))
+        .withExposedPorts(6379)
+        .waitingFor(Wait.forListeningPort())
+        .apply { start() }
+
+    /**
+     * The session store: a second Redis with a password of its own, as in the stack, so a
+     * session written to the shared Redis by mistake would be found there by a test.
+     */
+    const val SESSION_STORE_PASSWORD = "session-store-test"
+    val sessionStore: GenericContainer<*> = GenericContainer(DockerImageName.parse("redis:7.4.0-alpine"))
+        .withCommand("redis-server", "--requirepass", SESSION_STORE_PASSWORD)
         .withExposedPorts(6379)
         .waitingFor(Wait.forListeningPort())
         .apply { start() }
@@ -106,6 +121,10 @@ object GatewayTestInfra {
         registry.add("spring.data.redis.port") { redis.getMappedPort(6379) }
         registry.add("docintel.security.jwt.jwk-set-uri") { "$wireMockUrl$JWKS_PATH" }
         registry.add("docintel.opa.url") { wireMockUrl }
+        registry.add("docintel.session.token-uri") { "$wireMockUrl$TOKEN_PATH" }
+        registry.add("docintel.session.store.host") { sessionStore.host }
+        registry.add("docintel.session.store.port") { sessionStore.getMappedPort(6379) }
+        registry.add("docintel.session.store.password") { SESSION_STORE_PASSWORD }
         registry.add("docintel.security.internal-identity.private-key") { identityPrivateKeyProperty }
         registry.add("DOCUMENT_SERVICE_URL") { wireMockUrl }
         registry.add("RAG_SERVICE_URL") { wireMockUrl }
@@ -201,5 +220,19 @@ object GatewayTestInfra {
             .type(JOSEObjectType.JWT)
             .build()
         return SignedJWT(header, claims).apply { sign(RSASSASigner(signedBy)) }.serialize()
+    }
+
+    /** The id token the IdP returns with the code exchange: for the session client, echoing [nonce]. */
+    fun idToken(nonce: String, subject: String = "user-1", issuedAt: Instant = Instant.now()): String {
+        val claims = JWTClaimsSet.Builder()
+            .subject(subject)
+            .issuer(ISSUER)
+            .audience(SESSION_CLIENT_ID)
+            .issueTime(Date.from(issuedAt))
+            .expirationTime(Date.from(issuedAt.plus(Duration.ofHours(12))))
+            .claim("nonce", nonce)
+            .build()
+        val header = JWSHeader.Builder(JWSAlgorithm.RS256).keyID(signingKey.keyID).type(JOSEObjectType.JWT).build()
+        return SignedJWT(header, claims).apply { sign(RSASSASigner(signingKey)) }.serialize()
     }
 }

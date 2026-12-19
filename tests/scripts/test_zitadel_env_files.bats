@@ -21,6 +21,8 @@ setup() {
     ACTIONS_VIEWER_PAT="viewer-pat-AAA"
     ADMIN_WRITER_PAT="writer-pat-BBB"
     ACTIONS_SIGNING_KEY="signingKeyCCC"
+    SESSION_CLIENT_ID="session-client-789"
+    SESSION_CLIENT_SECRET="sessionSecretDDD"
 }
 
 teardown() {
@@ -68,7 +70,7 @@ mode_of() {
 @test "every written file is mode 600 and no temp file is left behind" {
     write_zitadel_env_files
 
-    for f in generated.env actions.env admin-service.env; do
+    for f in generated.env actions.env admin-service.env gateway.env; do
         [ "$(mode_of "$ZDIR/$f")" = "600" ]
     done
     [ -z "$(find "$ZDIR" -name '*.tmp.*')" ]
@@ -125,14 +127,57 @@ mode_of() {
     grep -qx "ZITADEL_PROJECT_ID=project-456" "$ZDIR/generated.env"
 }
 
-@test "reset_zitadel_env_files empties all three files" {
+@test "reset_zitadel_env_files empties all four files" {
     write_zitadel_env_files
 
     reset_zitadel_env_files
 
-    refute_match "client-123|project-456|viewer-pat-AAA|writer-pat-BBB|signingKeyCCC" \
-        "$ZDIR/generated.env" "$ZDIR/actions.env" "$ZDIR/admin-service.env"
+    refute_match "client-123|project-456|viewer-pat-AAA|writer-pat-BBB|signingKeyCCC|session-client-789|sessionSecretDDD" \
+        "$ZDIR/generated.env" "$ZDIR/actions.env" "$ZDIR/admin-service.env" "$ZDIR/gateway.env"
     grep -qx "ZITADEL_SERVICE_ACCOUNT_PAT=" "$ZDIR/admin-service.env"
+    grep -qx "SESSION_CLIENT_SECRET=" "$ZDIR/gateway.env"
+}
+
+@test "the browser-session secret is in gateway.env and in no other file" {
+    write_zitadel_env_files
+
+    grep -qx "SESSION_CLIENT_ID=session-client-789" "$ZDIR/gateway.env"
+    grep -qx "SESSION_CLIENT_SECRET=sessionSecretDDD" "$ZDIR/gateway.env"
+    refute_match "sessionSecretDDD|session-client-789" \
+        "$ZDIR/generated.env" "$ZDIR/actions.env" "$ZDIR/admin-service.env"
+    refute_match "viewer-pat-AAA|writer-pat-BBB|signingKeyCCC" "$ZDIR/gateway.env"
+}
+
+@test "ensure_zitadel_env_files gives a checkout from before gateway.env an empty one" {
+    write_zitadel_env_files
+    rm "$ZDIR/gateway.env"
+
+    ensure_zitadel_env_files
+
+    grep -qx "SESSION_CLIENT_SECRET=" "$ZDIR/gateway.env"
+    [ "$(mode_of "$ZDIR/gateway.env")" = "600" ]
+    grep -qx "ZITADEL_SERVICE_ACCOUNT_PAT=writer-pat-BBB" "$ZDIR/admin-service.env"
+}
+
+@test "validate_identity_outputs fails when the browser-session client is missing" {
+    _zitadel_shaped_values
+    SESSION_CLIENT_SECRET="null"
+
+    run validate_identity_outputs
+
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"session_client_secret"* ]]
+}
+
+@test "validate_identity_outputs refuses a session secret docker compose would misread, without printing it" {
+    _zitadel_shaped_values
+    SESSION_CLIENT_SECRET='ab$cd ef'
+
+    run validate_identity_outputs
+
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"session_client_secret"* ]]
+    [[ "$output" != *'ab$cd ef'* ]]
 }
 
 @test "extract_identity_outputs reads both PATs from their own Terraform outputs" {
@@ -149,6 +194,7 @@ mode_of() {
 
 @test "validate_identity_outputs fails when the writer PAT output is missing" {
     CLIENT_ID="c"; PROJECT_ID="p"; ACTIONS_VIEWER_PAT="v"; ADMIN_WRITER_PAT="null"
+    SESSION_CLIENT_ID="s"; SESSION_CLIENT_SECRET="x"
 
     run validate_identity_outputs
 
@@ -158,6 +204,7 @@ mode_of() {
 
 @test "validate_identity_outputs fails when the viewer PAT output is missing" {
     CLIENT_ID="c"; PROJECT_ID="p"; ACTIONS_VIEWER_PAT=""; ADMIN_WRITER_PAT="w"
+    SESSION_CLIENT_ID="s"; SESSION_CLIENT_SECRET="x"
 
     run validate_identity_outputs
 
@@ -170,6 +217,7 @@ _zitadel_shaped_values() {
     CLIENT_ID="404111725308363017"; PROJECT_ID="404111725291585801"
     ACTIONS_VIEWER_PAT="aB3_x-Yz09"; ADMIN_WRITER_PAT="Qw-e_rT5"
     ACTIONS_SIGNING_KEY="Zx9Yw8Vu7Ts6"
+    SESSION_CLIENT_ID="404111725308363099"; SESSION_CLIENT_SECRET="Ab3dEf6hIj9kLmN0pQrStUvWxYz1"
 }
 
 @test "validate_identity_outputs accepts values shaped like Zitadel's" {
