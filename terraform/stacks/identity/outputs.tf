@@ -1,9 +1,3 @@
-output "client_id" {
-  description = "OIDC client ID for the DocIntel Web UI SPA"
-  value       = module.project.client_id
-  sensitive   = true
-}
-
 output "mobile_client_id" {
   description = "OIDC client ID for the DocIntel native (mobile) app — used by flutter_appauth"
   value       = module.project.mobile_client_id

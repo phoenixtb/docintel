@@ -272,7 +272,7 @@ into one file per secret holder, because a container that loads a file gets ever
 
 | File (`config/zitadel/`) | Holds | Loaded by (`env_file`) |
 |---|---|---|
-| `generated.env` | `ZITADEL_CLIENT_ID`, `ZITADEL_PROJECT_ID`, e2e settings; no secret | api-gateway, admin-service; read by `tests/integration/run_tests.py` |
+| `generated.env` | `ZITADEL_PROJECT_ID`, e2e settings; no secret | api-gateway, admin-service; read by `tests/integration/run_tests.py` |
 | `actions.env` | `ZITADEL_SERVICE_ACCOUNT_PAT` of `docintel-admin-sa` (`IAM_OWNER_VIEWER`), `ZITADEL_ACTIONS_SIGNING_KEY`, `ZITADEL_PROJECT_ID` | docintel-actions |
 | `admin-service.env` | `ZITADEL_SERVICE_ACCOUNT_PAT` of `docintel-admin-writer` (`IAM_ORG_MANAGER`) | admin-service |
 | `gateway.env` | `SESSION_CLIENT_ID`, `SESSION_CLIENT_SECRET` of the browser-session client | api-gateway |

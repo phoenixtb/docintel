@@ -16,7 +16,6 @@ setup() {
     # shellcheck source=../../scripts/lib/start_helpers.sh
     source "$REPO_ROOT/scripts/lib/start_helpers.sh"
 
-    CLIENT_ID="client-123"
     PROJECT_ID="project-456"
     ACTIONS_VIEWER_PAT="viewer-pat-AAA"
     ADMIN_WRITER_PAT="writer-pat-BBB"
@@ -60,7 +59,8 @@ mode_of() {
 @test "generated.env holds the ids and no PAT or signing key" {
     write_zitadel_env_files
 
-    grep -qx "ZITADEL_CLIENT_ID=client-123" "$ZDIR/generated.env"
+    # The web UI has no client of its own at the IdP, so no client id is handed out.
+    refute_match "CLIENT_ID" "$ZDIR/generated.env"
     grep -qx "ZITADEL_PROJECT_ID=project-456" "$ZDIR/generated.env"
     refute_match "ZITADEL_SERVICE_ACCOUNT_PAT" "$ZDIR/generated.env"
     refute_match "ZITADEL_ACTIONS_SIGNING_KEY" "$ZDIR/generated.env"
@@ -132,7 +132,7 @@ mode_of() {
 
     reset_zitadel_env_files
 
-    refute_match "client-123|project-456|viewer-pat-AAA|writer-pat-BBB|signingKeyCCC|session-client-789|sessionSecretDDD" \
+    refute_match "project-456|viewer-pat-AAA|writer-pat-BBB|signingKeyCCC|session-client-789|sessionSecretDDD" \
         "$ZDIR/generated.env" "$ZDIR/actions.env" "$ZDIR/admin-service.env" "$ZDIR/gateway.env"
     grep -qx "ZITADEL_SERVICE_ACCOUNT_PAT=" "$ZDIR/admin-service.env"
     grep -qx "SESSION_CLIENT_SECRET=" "$ZDIR/gateway.env"
@@ -181,7 +181,7 @@ mode_of() {
 }
 
 @test "extract_identity_outputs reads both PATs from their own Terraform outputs" {
-    TF_OUTPUTS='{"client_id":{"value":"c"},"project_id":{"value":"p"},
+    TF_OUTPUTS='{"project_id":{"value":"p"},
                  "actions_viewer_pat":{"value":"v"},"admin_writer_pat":{"value":"w"},
                  "e2e_sa_key_json":{"value":"{}"}}'
 
@@ -193,7 +193,7 @@ mode_of() {
 }
 
 @test "validate_identity_outputs fails when the writer PAT output is missing" {
-    CLIENT_ID="c"; PROJECT_ID="p"; ACTIONS_VIEWER_PAT="v"; ADMIN_WRITER_PAT="null"
+    PROJECT_ID="p"; ACTIONS_VIEWER_PAT="v"; ADMIN_WRITER_PAT="null"
     SESSION_CLIENT_ID="s"; SESSION_CLIENT_SECRET="x"
 
     run validate_identity_outputs
@@ -203,7 +203,7 @@ mode_of() {
 }
 
 @test "validate_identity_outputs fails when the viewer PAT output is missing" {
-    CLIENT_ID="c"; PROJECT_ID="p"; ACTIONS_VIEWER_PAT=""; ADMIN_WRITER_PAT="w"
+    PROJECT_ID="p"; ACTIONS_VIEWER_PAT=""; ADMIN_WRITER_PAT="w"
     SESSION_CLIENT_ID="s"; SESSION_CLIENT_SECRET="x"
 
     run validate_identity_outputs
@@ -214,7 +214,7 @@ mode_of() {
 
 # Shapes Zitadel v4 emits: numeric ids, base64url PATs, alphanumeric signing key.
 _zitadel_shaped_values() {
-    CLIENT_ID="404111725308363017"; PROJECT_ID="404111725291585801"
+    PROJECT_ID="404111725291585801"
     ACTIONS_VIEWER_PAT="aB3_x-Yz09"; ADMIN_WRITER_PAT="Qw-e_rT5"
     ACTIONS_SIGNING_KEY="Zx9Yw8Vu7Ts6"
     SESSION_CLIENT_ID="404111725308363099"; SESSION_CLIENT_SECRET="Ab3dEf6hIj9kLmN0pQrStUvWxYz1"

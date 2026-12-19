@@ -13,12 +13,6 @@ variable "zitadel_admin_token" {
   sensitive   = true
 }
 
-variable "redirect_uris" {
-  description = "OIDC redirect URIs for the web UI SPA"
-  type        = list(string)
-  default     = ["http://localhost:3001/auth/callback"]
-}
-
 variable "dev_mode" {
   description = "Enables OIDC dev mode (allows any redirect URI, no strict validation)"
   type        = bool
