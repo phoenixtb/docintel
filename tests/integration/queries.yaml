@@ -5,7 +5,13 @@
 # Fields per query:
 #   expect_keywords    — soft keyword check; keywords checked in answer + source text
 #   expect_abstention  — true when the corpus should NOT contain an answer (abstention-correct metric)
-#   relevant_docs      — list of filename substrings expected in retrieved sources (retrieval metrics)
+#   relevant_docs      — filename substrings of the documents that answer the question; a
+#                        retrieved source counts when its filename holds one (retrieval metrics)
+#   relevant_text      — literal phrases; a retrieved source counts when its text holds one. For
+#                        corpora where many documents say the same thing (the HR question/answer
+#                        pairs) and no single file is "the" answer
+#                        A question with neither field has no retrieval metric. Naming the whole
+#                        domain is not relevance: a query is already filtered to its domain.
 #   ground_truth       — reference answer text (used by LLM judge for faithfulness/relevancy)
 #
 # Retrieval and generation metrics require --metrics flag in run_tests.py.
@@ -71,6 +77,8 @@ config:
   # doesn't mention TensorRT-LLM" — verified manually, see G1 commit). That's
   # the RAG_PROMPT_TEMPLATE's groundedness instruction doing its job at the
   # generation layer, which --retrieval-only can't see.
+  # (These figures predate the document-level golden suites; the per-question
+  # record of the current set is baseline.json, compared with --compare-baseline.)
   # Measured on the current golden set at tau=0.55 (34 queries: 20 answerable
   # + 14 abstain): pooled abstention_correct_rate = 31/34 = 0.912 — clears
   # 0.9 today, but only 3 wrong answers of margin given 3 known-hard
@@ -107,29 +115,24 @@ suites:
       - question: "What is the work from home policy?"
         expect_keywords: ["work from home"]
         expect_abstention: false
-        relevant_docs: ["hr_policy"]
         ground_truth: "Kreeda Labs' WFH policy is built on trust, flexibility, and accountability — employees must maintain a secure home workspace, stay reachable during working hours, and follow escalating consequences for repeated policy violations."
 
       - question: "What are the consequences of not complying with the code of conduct?"
         expect_keywords: ["conduct", "disciplin"]
         expect_abstention: false
-        relevant_docs: ["hr_policy"]
 
       - question: "What should I do if I experience workplace harassment?"
         expect_keywords: ["harassment", "report"]
         expect_abstention: false
-        relevant_docs: ["hr_policy"]
 
       - question: "How do I submit a workplace complaint?"
         expect_keywords: ["complaint"]
         expect_abstention: false
-        relevant_docs: ["hr_policy"]
 
       # Work-life balance IS covered — should answer, not abstain.
       - question: "What is Kreeda Labs' work-life balance policy?"
         expect_keywords: ["work-life", "balance"]
         expect_abstention: false
-        relevant_docs: ["hr_policy"]
         ground_truth: "Kreeda Labs encourages employees to manage tasks within regular working hours to promote work-life balance and prevent burnout."
 
       # --- Near-miss abstention queries (G1) ---
@@ -185,32 +188,26 @@ suites:
       - question: "How do I load a dataset using the HuggingFace datasets library?"
         expect_keywords: ["load_dataset", "dataset", "split"]
         expect_abstention: false
-        relevant_docs: ["technical"]
 
       - question: "How do I fine-tune a pre-trained transformer model?"
         expect_keywords: ["fine-tune", "train", "model"]
         expect_abstention: false
-        relevant_docs: ["technical"]
 
       - question: "How do I create a Gradio demo for my machine learning model?"
         expect_keywords: ["gradio", "interface", "demo"]
         expect_abstention: false
-        relevant_docs: ["technical"]
 
       - question: "How do I push a model to the HuggingFace Hub?"
         expect_keywords: ["push", "hub", "repository"]
         expect_abstention: false
-        relevant_docs: ["technical"]
 
       - question: "What is the difference between AutoModel and pipeline in Transformers?"
         expect_keywords: ["pipeline", "AutoModel", "model"]
         expect_abstention: false
-        relevant_docs: ["technical"]
 
       - question: "How do I evaluate a model using the evaluate library?"
         expect_keywords: ["evaluate", "metric", "score"]
         expect_abstention: false
-        relevant_docs: ["technical"]
 
       # --- Near-miss abstention queries (G1) ---
       # Plausible-sounding HF-ecosystem questions with zero coverage in the
@@ -241,39 +238,32 @@ suites:
       - question: "What are the termination clauses in these contracts?"
         expect_keywords: ["terminat", "clause", "notice"]
         expect_abstention: false
-        relevant_docs: ["contracts"]
 
       - question: "Who owns intellectual property developed under this agreement?"
         expect_keywords: ["intellectual property", "owner", "agreement"]
         expect_abstention: false
-        relevant_docs: ["contracts"]
 
       - question: "What is the limitation of liability in this contract?"
         expect_keywords: ["liabilit", "limit", "damages"]
         expect_abstention: false
-        relevant_docs: ["contracts"]
 
       - question: "Does this agreement include a non-compete or non-solicitation clause?"
         # "non-comp" matches both "non-compete" and "non-competition" (models
         # follow the source's inflection); "solicit" covers solicitation/soliciting.
         expect_keywords: ["non-comp", "solicit"]
         expect_abstention: false
-        relevant_docs: ["contracts"]
 
       - question: "What are the indemnification obligations of each party?"
         expect_keywords: ["indemnif", "obligation", "party"]
         expect_abstention: false
-        relevant_docs: ["contracts"]
 
       - question: "What are the payment terms and conditions?"
         expect_keywords: ["payment", "terms", "due"]
         expect_abstention: false
-        relevant_docs: ["contracts"]
 
       - question: "Under what circumstances can the contract be renewed or extended?"
         expect_keywords: ["renew", "extend", "term"]
         expect_abstention: false
-        relevant_docs: ["contracts"]
 
       # --- Near-miss abstention queries (G1) ---
       # Plausible contract-review topics absent from the first 15 CUAD titles
@@ -295,6 +285,307 @@ suites:
         expect_abstention: true
         relevant_docs: []
         ground_truth: "There are no environmental compliance or carbon offset obligations in the available contracts."
+
+  # ---------------------------------------------------------------------------
+  # Golden set — document-level relevance
+  # Each question names the document(s) that answer it (relevant_docs) or, for the
+  # HR question/answer pairs, a phrase the retrieved passage must hold
+  # (relevant_text). These are what hit@k, MRR and context recall are computed on,
+  # and what baseline.json records per question. Seeding is by row order of the
+  # public datasets (seed_samples above), so the file names are stable.
+  # metrics_only: the suites run with --retrieval-only or --metrics; a plain run
+  # computes no retrieval metric and skips them.
+  # relevant_text phrases come from the answering passage and are not words of the
+  # question: a passage that merely repeats the question must not count. Sources
+  # carry the first 600 characters of a passage, so a phrase has to lie within them.
+  # A question is written from what a user would ask, not tuned until it is
+  # retrieved: one the pipeline misses stays in the set and shows in the baseline.
+  # ---------------------------------------------------------------------------
+  - name: "Golden: technical"
+    document_type: "technical"
+    metrics_only: true
+    queries:
+      - question: "How do I add an SSH key to my Hugging Face account so that I can push to a repository over SSH?"
+        expect_abstention: false
+        relevant_docs: ["technical_0005"]
+
+      - question: "What roles can a Hugging Face user access token have, and what does each allow?"
+        expect_abstention: false
+        relevant_docs: ["technical_0099"]
+
+      - question: "Where can I read the logs of my Inference Endpoint?"
+        expect_abstention: false
+        relevant_docs: ["technical_0020"]
+
+      - question: "What are the steps to create an Inference Endpoint after logging in for the first time?"
+        expect_abstention: false
+        relevant_docs: ["technical_0000"]
+
+      - question: "What is the difference between a Dataset and an IterableDataset, and when should I use each?"
+        expect_abstention: false
+        relevant_docs: ["technical_0016"]
+
+      - question: "How is the F1 score computed and what do its averaging options mean?"
+        expect_abstention: false
+        relevant_docs: ["technical_0045"]
+
+      - question: "What does the ROUGE metric measure and what inputs does it take?"
+        expect_abstention: false
+        relevant_docs: ["technical_0040"]
+
+      - question: "What is MAPE and what are its limitations as a forecasting metric?"
+        expect_abstention: false
+        relevant_docs: ["technical_0034"]
+
+      - question: "How does Q-learning update its Q-table?"
+        expect_abstention: false
+        relevant_docs: ["technical_0017", "technical_0083"]
+
+      - question: "What changes did RemBERT make to the embedding layers compared with BERT?"
+        expect_abstention: false
+        relevant_docs: ["technical_0048"]
+
+      - question: "How does BigBird's sparse attention let it handle long sequences?"
+        expect_abstention: false
+        relevant_docs: ["technical_0098", "technical_0064"]
+
+      - question: "How do I configure which data files the dataset viewer shows for my dataset?"
+        expect_abstention: false
+        relevant_docs: ["technical_0063"]
+
+      - question: "How do I add a Sign in with Hugging Face button to my Space?"
+        expect_abstention: false
+        relevant_docs: ["technical_0088"]
+
+      - question: "How can I query Hugging Face Hub datasets with DuckDB?"
+        expect_abstention: false
+        relevant_docs: ["technical_0052"]
+
+      - question: "What is dynamic padding and why does it speed up training?"
+        expect_abstention: false
+        relevant_docs: ["technical_0013"]
+
+      - question: "How do I keep state between events in a Gradio Blocks app?"
+        expect_abstention: false
+        relevant_docs: ["technical_0007"]
+
+      - question: "What is a squeeze-and-excitation block in SE-ResNet?"
+        expect_abstention: false
+        relevant_docs: ["technical_0009", "technical_0068"]
+
+      - question: "What are the advantages and disadvantages of policy-gradient methods compared with value-based methods?"
+        expect_abstention: false
+        relevant_docs: ["technical_0085"]
+
+      - question: "How do I extract intermediate feature maps from a timm model?"
+        expect_abstention: false
+        relevant_docs: ["technical_0096"]
+
+      - question: "What does the Trainer class provide, and which arguments customise training?"
+        expect_abstention: false
+        relevant_docs: ["technical_0071"]
+
+      - question: "How does Swin Transformer V2 scale to larger image resolutions?"
+        expect_abstention: false
+        relevant_docs: ["technical_0047"]
+
+      - question: "What is contrastive search and how does it improve generated text?"
+        expect_abstention: false
+        relevant_docs: ["technical_0091"]
+
+      # The same documents asked for without their own words.
+      - question: "My batches hold sequences of very different lengths. How do I avoid padding every one to the longest in the dataset?"
+        expect_abstention: false
+        relevant_docs: ["technical_0013"]
+
+      - question: "Which metric scores a summary by its n-gram overlap with a reference summary?"
+        expect_abstention: false
+        relevant_docs: ["technical_0040"]
+
+      - question: "How can I push to the Hub from git without typing my password each time?"
+        expect_abstention: false
+        relevant_docs: ["technical_0005"]
+
+      - question: "Which error metric expresses a forecast's error as a percentage of the actual value?"
+        expect_abstention: false
+        relevant_docs: ["technical_0034"]
+
+      - question: "How do I plot geographic data on a map in a Gradio app?"
+        expect_abstention: false
+        relevant_docs: ["technical_0008", "technical_0025"]
+
+      - question: "My dataset is too large to download. How can I iterate over it without loading it into memory?"
+        expect_abstention: false
+        relevant_docs: ["technical_0016"]
+
+      - question: "How do I restrict what a token is allowed to do on my Hugging Face account?"
+        expect_abstention: false
+        relevant_docs: ["technical_0099"]
+
+      - question: "Which convolutional network recalibrates channel responses with a small gating network?"
+        expect_abstention: false
+        relevant_docs: ["technical_0009", "technical_0068"]
+
+      - question: "How do I submit a training job to a Slurm cluster with the Hugging Face libraries?"
+        expect_abstention: true
+        relevant_docs: []
+
+      - question: "How do I serve a model with NVIDIA Triton Inference Server?"
+        expect_abstention: true
+        relevant_docs: []
+
+  - name: "Golden: contracts"
+    document_type: "contracts"
+    metrics_only: true
+    queries:
+      - question: "What territory does the distributor agreement between Electric City Corp. and Electric City of Illinois cover?"
+        expect_abstention: false
+        relevant_docs: ["LIMEENERGYCO"]
+
+      - question: "What does WhiteSmoke agree to do with Google's toolbar under the promotion and distribution agreement?"
+        expect_abstention: false
+        relevant_docs: ["WHITESMOKE"]
+
+      - question: "What are the delivery and quality terms of the supply contract with Shenzhen LOHAS Supply Chain Management?"
+        expect_abstention: false
+        relevant_docs: ["LohaCompany"]
+
+      - question: "What services does i-on provide to Centrack International under the web site hosting agreement, and what are the fees?"
+        expect_abstention: false
+        relevant_docs: ["CENTRACK"]
+
+      - question: "What do the undersigned agree to file jointly under the joint filing agreement for Schedule 13G or 13D?"
+        expect_abstention: false
+        relevant_docs: ["NELNET"]
+
+      - question: "What does Tom Watson's endorsement agreement with Adams Golf require of him?"
+        expect_abstention: false
+        relevant_docs: ["ADAMSGOLF"]
+
+      - question: "What are the terms of Gianluca Rotino's consulting agreement with Kiromic?"
+        expect_abstention: false
+        relevant_docs: ["KIROMIC"]
+
+      - question: "When did the amendment and termination of the Veoneer joint venture agreement with Nissin take effect?"
+        expect_abstention: false
+        relevant_docs: ["VEONEER"]
+
+      - question: "Which product do Dova Pharmaceuticals and Valeant co-promote, and how is Valeant compensated?"
+        expect_abstention: false
+        relevant_docs: ["DovaPharmaceuticals"]
+
+      - question: "What rights to DepoDur does Pacira grant to EKR Therapeutics?"
+        expect_abstention: false
+        relevant_docs: ["PACIRA"]
+
+      - question: "What is the role of the remarketing agent for MetLife's Series E senior component debentures?"
+        expect_abstention: false
+        relevant_docs: ["MetLife"]
+
+      - question: "What is the initial term of the strategic alliance between EDGE Communications Solutions and FTE Networks?"
+        expect_abstention: false
+        relevant_docs: ["FTENETWORKS"]
+
+      - question: "Which expenses does Domini Social Investments pay as sponsor of the Domini Advisor Trust?"
+        expect_abstention: false
+        relevant_docs: ["DOMINIADVISORTRUST"]
+
+      - question: "What must a franchisee's personnel agree to in the sample non-disclosure and non-competition agreement?"
+        expect_abstention: false
+        relevant_docs: ["PfHospitality"]
+
+      - question: "Which intellectual property does Nuance assign or license to Cerence?"
+        expect_abstention: false
+        relevant_docs: ["CerenceInc"]
+
+      # The same contracts asked for without the parties' names.
+      - question: "Which agreement has a professional golfer endorse a company's clubs?"
+        expect_abstention: false
+        relevant_docs: ["ADAMSGOLF"]
+
+      - question: "Which contract covers hosting a company's web site for a recurring fee?"
+        expect_abstention: false
+        relevant_docs: ["CENTRACK"]
+
+      - question: "Which agreement winds up a joint venture between two automotive suppliers?"
+        expect_abstention: false
+        relevant_docs: ["VEONEER"]
+
+      - question: "Which agreement governs two drug companies promoting a medicine together?"
+        expect_abstention: false
+        relevant_docs: ["DovaPharmaceuticals"]
+
+      - question: "Which agreement sets out what a mutual fund's sponsor pays for?"
+        expect_abstention: false
+        relevant_docs: ["DOMINIADVISORTRUST"]
+
+      - question: "Under which agreement does a bank resell a company's debentures to new investors?"
+        expect_abstention: false
+        relevant_docs: ["MetLife"]
+
+      - question: "What does the aircraft lease agreement say about engine maintenance reserves?"
+        expect_abstention: true
+        relevant_docs: []
+
+      - question: "What is the earn-out formula in the share purchase agreement?"
+        expect_abstention: true
+        relevant_docs: []
+
+  - name: "Golden: HR"
+    document_type: "hr_policy"
+    metrics_only: true
+    queries:
+      - question: "Can I claim overtime without getting it agreed first?"
+        expect_abstention: false
+        relevant_text: ["planned and justified", "requires prior approval", "subject to prior approval"]
+
+      - question: "Who can let me accept a gift that the gift policy would not allow?"
+        expect_abstention: false
+        relevant_text: ["Compliance Officer"]
+
+      - question: "What happens after I report a violation under the whistleblower policy?"
+        expect_abstention: false
+        relevant_text: ["confidential investigation", "Review Panel", "Acknowledgment"]
+
+      - question: "Could I be punished for reporting a concern in good faith?"
+        expect_abstention: false
+        relevant_text: ["strictly prohib"]
+
+      - question: "Why must business partners be told about the anti-bribery and anti-corruption policy?"
+        expect_abstention: false
+        relevant_text: ["standards and expectations", "expected to comply"]
+
+      - question: "What should I do if I see a colleague being bullied?"
+        expect_abstention: false
+        relevant_text: ["supervisor or human resources"]
+
+      - question: "What happens if my output drops while I work from home?"
+        expect_abstention: false
+        relevant_text: ["revocation", "disciplinary action", "check-ins"]
+
+      - question: "What does the committee that handles sexual harassment complaints do?"
+        expect_abstention: false
+        relevant_text: ["Presiding Complaints Committee", "conducting inquiries"]
+
+      - question: "How often is the company policy looked at again?"
+        expect_abstention: false
+        relevant_text: ["annually"]
+
+      - question: "Can the company sue someone who breaks company policy?"
+        expect_abstention: false
+        relevant_text: ["criminal prosecution", "civil lawsuits", "reserves the right"]
+
+      - question: "What is the dress code for client meetings?"
+        expect_abstention: true
+        relevant_docs: []
+
+      - question: "How long is the probation period for new employees?"
+        expect_abstention: true
+        relevant_docs: []
+
+      - question: "How much maternity leave am I entitled to?"
+        expect_abstention: true
+        relevant_docs: []
 
   # ---------------------------------------------------------------------------
   # Min Score Strict
@@ -329,13 +620,11 @@ suites:
         expect_keywords: ["conduct", "employee", "principle"]
         expect_thinking_length_min: 10
         expect_abstention: false
-        relevant_docs: ["hr_policy"]
 
       - question: "What termination conditions apply to standard vendor contracts?"
         expect_keywords: ["terminat", "contract", "vendor"]
         expect_thinking_length_min: 10
         expect_abstention: false
-        relevant_docs: ["contracts"]
 
   # ---------------------------------------------------------------------------
   # Cache Hit

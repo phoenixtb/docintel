@@ -729,3 +729,10 @@ Open decisions:
   ordered by a field outside `DocumentController.LIST_SORT_FIELDS` answers 400
   `MALFORMED_REQUEST` (it was a failed query and a 500); each refused request is logged at WARN
   with the names involved, never the value; 405 carries `Allow`.
+- **PR #62 — golden set and retrieval baseline (2026-12-19):** the harness's relevance marks
+  named the whole domain, which every retrieved source of a domain-filtered query matches, so
+  hit@k measured nothing. 61 questions now name the document (`relevant_docs`) or passage
+  (`relevant_text`) that answers them, plus 7 more abstention questions;
+  `tests/integration/baseline.json` records each question's result of a `--retrieval-only` run
+  and `--compare-baseline` fails on a per-question regression (`baseline.py`,
+  `test_baseline.py`). Measured: hit@5 1.0, MRR 0.992, abstention 0.969 over 97 questions.

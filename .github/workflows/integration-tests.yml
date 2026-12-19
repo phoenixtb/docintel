@@ -29,7 +29,7 @@ on:
 # cheap — run locally or as a nightly job on a machine with LMForge up:
 #
 #   cd tests/integration && uv sync
-#   uv run python run_tests.py --retrieval-only --gate
+#   uv run python run_tests.py --retrieval-only --gate --compare-baseline
 #
 # The full gate — adds ragas faithfulness/answer_relevancy via the LLM judge
 # (expensive: one full generation + two judge calls per query) — local/
@@ -57,7 +57,7 @@ jobs:
 
       - name: Run harness logic tests (gate thresholds, abstention scoring, retrieval metrics)
         working-directory: tests/integration
-        run: uv run pytest test_harness.py test_authz_suite.py test_ingestion_suite.py -v
+        run: uv run pytest test_harness.py test_authz_suite.py test_ingestion_suite.py test_baseline.py -v
 
   retrieval-gate:
     name: Retrieval + Abstention Gate
@@ -146,7 +146,7 @@ jobs:
           GATEWAY_URL: http://localhost:8080
           ZITADEL_URL: http://localhost:9090
         working-directory: tests/integration
-        run: uv run python run_tests.py --retrieval-only --gate --out reports/ci
+        run: uv run python run_tests.py --retrieval-only --gate --compare-baseline --out reports/ci
 
       - name: Upload report JSON
         if: steps.probe.outputs.available == 'true' && always()

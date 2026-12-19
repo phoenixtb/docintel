@@ -60,45 +60,53 @@ def retrieval_metrics(
     sources: list[dict],
     relevant_docs: list[str],
     k: int = 5,
+    relevant_text: list[str] | None = None,
 ) -> dict:
     """
     Compute hit@k, MRR, and context_recall from a sources list.
 
-    relevant_docs: list of filename substrings (e.g. ["hr_policy"]).
-      A source matches if any pattern is a case-insensitive substring of
-      source["filename"].
+    relevant_docs: filename substrings of the documents that answer the question. A
+      source matches if any is a case-insensitive substring of source["filename"].
+    relevant_text: literal phrases. A source matches if any is a case-insensitive
+      substring of source["content"]. For corpora where no single file is the answer.
+
+    A source's domain is not a match: a query is already filtered to its domain, so
+    "any document of the domain" is true of everything retrieved.
+
+    context_recall is the share of the patterns (documents, or phrases when no
+    documents are named) found among the top k.
 
     Returns dict with hit_at_k (bool|None), mrr (float|None),
     context_recall (float|None), k (int).
-    None values when relevant_docs is empty (nothing to evaluate against).
+    None values when neither list is given (nothing to evaluate against).
     """
-    if not relevant_docs:
+    relevant_text = relevant_text or []
+    if not relevant_docs and not relevant_text:
         return {"hit_at_k": None, "mrr": None, "context_recall": None, "k": k}
 
     top_k = sources[:k]
-    # Match against filename OR domain field (domain covers CUAD/contract titles
-    # where the filename is derived from the contract title, not a domain prefix)
-    source_targets = [
-        s.get("filename", "") + "|" + s.get("domain", "")
-        for s in top_k
-    ]
 
-    def matches(target: str) -> bool:
-        return any(pat.lower() in target.lower() for pat in relevant_docs)
+    def holds(source: dict, field: str, pattern: str) -> bool:
+        return pattern.lower() in (source.get(field) or "").lower()
 
-    hit = any(matches(t) for t in source_targets)
+    def matches(source: dict) -> bool:
+        return any(holds(source, "filename", pat) for pat in relevant_docs) or any(
+            holds(source, "content", pat) for pat in relevant_text
+        )
+
+    hit = any(matches(s) for s in top_k)
 
     mrr = 0.0
-    for rank, target in enumerate(source_targets, start=1):
-        if matches(target):
+    for rank, source in enumerate(top_k, start=1):
+        if matches(source):
             mrr = 1.0 / rank
             break
 
-    recall_hits = sum(
-        1 for pat in relevant_docs
-        if any(pat.lower() in t.lower() for t in source_targets)
-    )
-    context_recall = recall_hits / len(relevant_docs)
+    if relevant_docs:
+        found = sum(1 for pat in relevant_docs if any(holds(s, "filename", pat) for s in top_k))
+        context_recall = found / len(relevant_docs)
+    else:
+        context_recall = 1.0 if hit else 0.0
 
     return {
         "hit_at_k": hit,
