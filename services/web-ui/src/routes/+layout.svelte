@@ -16,12 +16,9 @@
   let authState = $state(getAuthState());
   authStore.subscribe(s => { authState = s; });
 
-  const publicPaths = ['/auth/callback', '/'];
-
+  /** The landing page is the only one a visitor sees without signing in. */
   function isPublicPath(path: string): boolean {
-    // '/' is exact-match only (landing page); everything else is prefix-match
-    if (path === '/') return true;
-    return publicPaths.filter(p => p !== '/').some(p => path.startsWith(p));
+    return path === '/';
   }
 
   function checkRoleGuard(path: string): boolean {
@@ -41,7 +38,7 @@
 
     if (!authState.isAuthenticated) {
       cancel();
-      login();
+      login(to.url.pathname + to.url.search);
       return;
     }
 

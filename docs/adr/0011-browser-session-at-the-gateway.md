@@ -1,7 +1,7 @@
 # ADR-0011 — The browser's session is held by the gateway; the browser holds a cookie
 
-- Status: accepted; gateway and IdP side in code, the web UI still signs in on its own (future:
-  it switches to the session and its public client is removed)
+- Status: accepted; in code at the gateway, the IdP and the web UI (future: the UI's former
+  public client is removed from the IdP)
 - Date: 2026-12-19
 
 ## Context

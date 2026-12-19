@@ -45,8 +45,9 @@ def test_api_gateway_loads_the_ids_and_its_own_session_client_only():
     assert BASE["api-gateway"] == {GENERATED, GATEWAY}
 
 
-def test_web_ui_loads_only_the_non_secret_ids():
-    assert BASE["web-ui"] == {GENERATED}
+def test_web_ui_loads_no_zitadel_file_at_all():
+    # The app signs in through the gateway and is told nothing about the IdP.
+    assert BASE["web-ui"] == set()
 
 
 def test_admin_service_loads_the_ids_and_its_own_writer_pat_only():

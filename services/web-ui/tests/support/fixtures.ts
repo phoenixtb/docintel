@@ -1,11 +1,11 @@
 /**
- * Test fixtures: every test gets a fake IdP and a fake gateway installed on its
- * page, and `signIn` drives the real login flow for a user with a given role.
+ * Test fixtures: every test gets a fake gateway (API and browser session) installed on its
+ * page, and `signIn` drives the app's real sign-in for a user with a given role.
  */
 import AxeBuilder from '@axe-core/playwright';
 import { test as base, expect, type Page } from '@playwright/test';
 import { FakeApi } from './fakeApi';
-import { APP_ORIGIN, DEFAULT_USER, FakeIdp, type FakeUser, type Role } from './fakeIdp';
+import { APP_ORIGIN, DEFAULT_USER, FakeSession, type FakeUser, type Role } from './fakeSession';
 
 /** What the page's Content-Security-Policy refused during a test. */
 export interface CspViolations {
@@ -18,7 +18,7 @@ export interface CspViolations {
 interface Fixtures {
   csp: CspViolations;
   api: FakeApi;
-  idp: FakeIdp;
+  session: FakeSession;
   user: FakeUser;
   signIn: (path?: string) => Promise<void>;
 }
@@ -55,24 +55,29 @@ export const test = base.extend<Fixtures>({
     { auto: true },
   ],
 
-  idp: async ({ page, user }, use) => {
-    const idp = new FakeIdp(user);
-    await idp.install(page);
-    await use(idp);
+  // Auto: the app asks the gateway who is signed in on every page, signed in or not.
+  api: [
+    async ({ page, user }, use) => {
+      await page.route(`${APP_ORIGIN}/env-config.js`, (route) =>
+        route.fulfill({
+          contentType: 'application/javascript',
+          body: `window.__DOCINTEL_ENV__ = ${JSON.stringify({ PUBLIC_API_URL: 'http://api.test' })};`,
+        }),
+      );
+      const api = new FakeApi(new FakeSession(user));
+      await api.install(page);
+      await use(api);
+    },
+    { auto: true },
+  ],
+
+  session: async ({ api }, use) => {
+    await use(api.session);
   },
 
-  api: async ({ page }, use) => {
-    const api = new FakeApi();
-    await api.install(page);
-    await use(api);
-  },
-
-  signIn: async ({ page, idp, api }, use) => {
-    // Depends on idp and api so both are routed before the first navigation.
-    void idp;
-    void api;
+  signIn: async ({ page }, use) => {
     await use(async (path = '/chat') => {
-      // A protected route sends an anonymous visitor through the IdP and back.
+      // A protected route sends an anonymous visitor to the gateway to sign in, and back.
       await page.goto(path);
       await page.waitForURL((url) => url.pathname === path.split('?')[0], { timeout: 15_000 });
       await expect(page.getByRole('banner')).toBeVisible();

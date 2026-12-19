@@ -29,7 +29,7 @@ export function inlineScriptHashes(html) {
 
 /**
  * @param {string} html the built page
- * @param {string[]} connectSources origins the app calls besides its own: the API and the IdP
+ * @param {string[]} connectSources origins the app calls besides its own: the gateway
  * @returns {string}
  */
 export function contentSecurityPolicy(html, connectSources) {

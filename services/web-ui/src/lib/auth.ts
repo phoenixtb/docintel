@@ -1,30 +1,15 @@
 /**
- * Authentication module using oidc-client-ts.
+ * Who is signed in, as the gateway's browser session says (docs/contracts/browser-session.md).
  *
- * Design:
- *  - Auth is always on. There is no PUBLIC_AUTH_ENABLED toggle.
- *  - UserManager is created eagerly at module load (browser-only) so events
- *    are always registered, including automaticSilentRenew timers.
- *  - Tokens are stored in localStorage so they survive tab close/reopen and
- *    are shared across all tabs.
- *  - offline_access scope gets us a refresh token; oidc-client-ts uses the
- *    refresh_token grant automatically when the access token expires.
- *  - getAccessToken() always returns a live token — it calls signinSilent()
- *    if the stored token is expired before returning.
- *  - onSessionExpired() lets hooks.client.ts register one central handler that
- *    fires for any unrecoverable auth failure (used by apiFetch).
- *  - Runtime env vars come from window.__DOCINTEL_ENV__ (injected by nginx
- *    entrypoint) via getEnv() — no Node server required.
- *  - Zitadel supports RP-Initiated Logout (post_logout_redirect_uri with id_token_hint)
- *    so signoutRedirect is used directly — no workaround needed.
+ * The app holds no token. The gateway signs the user in at the IdP, keeps the tokens in its
+ * session and gives the browser an HttpOnly cookie; this module asks the gateway who that
+ * session belongs to, sends the browser to the gateway to sign in, and ends the session.
+ * What it keeps is the user's profile and the session's CSRF token, both in memory only.
  */
 
 import { browser } from '$app/environment';
 import { get, writable } from 'svelte/store';
-import { UserManager, WebStorageStateStore, type User as OidcUser } from 'oidc-client-ts';
 import { getEnv } from '$lib/env';
-
-// ---- Types ----
 
 export interface User {
   id: string;
@@ -37,117 +22,16 @@ export interface User {
 export interface AuthState {
   isAuthenticated: boolean;
   user: User | null;
-  accessToken: string | null;
 }
 
-// ---- Default states ----
+export const UNAUTHED_STATE: AuthState = { isAuthenticated: false, user: null };
 
-export const UNAUTHED_STATE: AuthState = {
-  isAuthenticated: false,
-  user: null,
-  accessToken: null,
-};
-
-// ---- Reactive store (single source of truth) ----
-
+/** The single source of truth for pages and guards. */
 export const authStore = writable<AuthState>(UNAUTHED_STATE);
 
 export function setAuthState(state: AuthState) {
   authStore.set(state);
 }
-
-// ---- Session-expired callback (registered once by hooks.client.ts) ----
-
-let _sessionExpiredHandler: (() => void) | null = null;
-
-export function onSessionExpired(handler: () => void) {
-  _sessionExpiredHandler = handler;
-}
-
-export function triggerSessionExpired() {
-  if (_sessionExpiredHandler) {
-    _sessionExpiredHandler();
-  }
-}
-
-// ---- UserManager (eager singleton, browser-only) ----
-
-function createUserManager(): UserManager | null {
-  if (!browser) return null;
-  const { PUBLIC_ZITADEL_ISSUER, PUBLIC_ZITADEL_CLIENT_ID } = getEnv();
-  if (!PUBLIC_ZITADEL_CLIENT_ID) {
-    console.warn('PUBLIC_ZITADEL_CLIENT_ID not set — auth will not work until setup-zitadel.sh runs.');
-  }
-  return new UserManager({
-    authority: PUBLIC_ZITADEL_ISSUER,
-    client_id: PUBLIC_ZITADEL_CLIENT_ID,
-    redirect_uri: `${window.location.origin}/auth/callback`,
-    post_logout_redirect_uri: `${window.location.origin}/`,
-    response_type: 'code',
-    // offline_access → refresh token grant; oidc-client-ts uses it automatically
-    // Zitadel injects tenant_id and role via Action; no custom scopes needed
-    scope: 'openid profile email offline_access',
-    loadUserInfo: true,
-    automaticSilentRenew: true,
-    // localStorage: persists across tabs and browser restarts (tokens are bound
-    // to the PKCE code verifier so there is no client_secret exposure risk)
-    userStore: new WebStorageStateStore({ store: window.localStorage }),
-  });
-}
-
-export const userManager: UserManager | null = createUserManager();
-
-// Wire events immediately so automaticSilentRenew works from first load
-if (userManager) {
-  userManager.events.addUserLoaded((user) => {
-    setAuthState(oidcUserToState(user));
-  });
-  userManager.events.addUserUnloaded(() => {
-    setAuthState(UNAUTHED_STATE);
-  });
-  // addSilentRenewError and addAccessTokenExpired are registered in hooks.client.ts
-  // so the central session-expired handler is already set up before they fire.
-}
-
-// ---- Helpers ----
-
-export function oidcUserToState(user: OidcUser | null): AuthState {
-  if (!user || user.expired) return UNAUTHED_STATE;
-  const profile = user.profile as Record<string, unknown>;
-  const tenantId =
-    (profile.tenant_id as string) ||
-    ((profile.tenant as Record<string, string>)?.tenant_id) ||
-    (profile['urn:zitadel:iam:org:name'] as string) ||
-    'default';
-
-  // Primary: custom claim injected by Actions v2 webhook.
-  // Fallback: Zitadel native role assertion (accessTokenRoleAssertion=true)
-  // produces urn:zitadel:iam:org:project:roles = { "role_key": { ... } }.
-  const ROLE_RANK: Record<string, number> = { platform_admin: 2, tenant_admin: 1, tenant_user: 0 };
-  let role = (profile.role as string) || '';
-  if (!role || !(role in ROLE_RANK)) {
-    const projectRoles = profile['urn:zitadel:iam:org:project:roles'] as Record<string, unknown> | undefined;
-    if (projectRoles && typeof projectRoles === 'object') {
-      role = Object.keys(projectRoles).reduce((best, r) =>
-        (ROLE_RANK[r] ?? -1) > (ROLE_RANK[best] ?? -1) ? r : best, 'tenant_user');
-    } else {
-      role = 'tenant_user';
-    }
-  }
-  return {
-    isAuthenticated: true,
-    user: {
-      id: profile.sub as string,
-      email: (profile.email as string) || '',
-      name: (profile.name as string) || (profile.preferred_username as string) || 'User',
-      tenantId,
-      role,
-    },
-    accessToken: user.access_token,
-  };
-}
-
-// ---- Public API ----
 
 export function getAuthState(): AuthState {
   return get(authStore);
@@ -170,85 +54,183 @@ export function isTenantAdmin(): boolean {
   return role === 'tenant_admin' || role === 'platform_admin';
 }
 
+// ---- Session-expired callback (registered once by hooks.client.ts) ----
+
+let sessionExpiredHandler: (() => void) | null = null;
+
+export function onSessionExpired(handler: () => void) {
+  sessionExpiredHandler = handler;
+}
+
+export function triggerSessionExpired() {
+  sessionExpiredHandler?.();
+}
+
+// ---- The session ----
+
+/** Sent back in X-CSRF-Token on requests that change something; never stored outside memory. */
+let csrf: string | null = null;
+
+export function csrfToken(): string | null {
+  return csrf;
+}
+
+function gateway(): string {
+  return getEnv().PUBLIC_API_URL;
+}
+
+const ROLES = new Set(['tenant_user', 'tenant_admin', 'platform_admin']);
+
+/** The gateway's answer as this app's state; anything not shaped like a signed-in session is "nobody". */
+export function sessionToState(body: unknown): { state: AuthState; csrfToken: string | null } {
+  const session = body as { authenticated?: unknown; user?: Record<string, unknown>; csrfToken?: unknown } | null;
+  const user = session?.user;
+  if (session?.authenticated !== true || !user || typeof user.id !== 'string' || !user.id) {
+    return { state: UNAUTHED_STATE, csrfToken: null };
+  }
+  const text = (value: unknown) => (typeof value === 'string' ? value : '');
+  const role = text(user.role);
+  return {
+    state: {
+      isAuthenticated: true,
+      user: {
+        id: user.id,
+        email: text(user.email),
+        name: text(user.name) || 'User',
+        tenantId: text(user.tenantId) || 'default',
+        // An unknown role gets the least: the gateway decides what a request may do anyway.
+        role: ROLES.has(role) ? role : 'tenant_user',
+      },
+    },
+    csrfToken: text(session.csrfToken) || null,
+  };
+}
+
+let restoring: Promise<AuthState> | null = null;
+
 /**
- * Returns a live access token, using the refresh token grant if needed.
+ * Asks the gateway who is signed in and updates the store. Concurrent callers share one
+ * request. A gateway that cannot be reached counts as nobody signed in.
  */
-export async function getAccessToken(): Promise<string | null> {
-  if (!userManager) return null;
+export function restoreSession(): Promise<AuthState> {
+  if (!browser) return Promise.resolve(UNAUTHED_STATE);
+  restoring ??= fetch(`${gateway()}/auth/session`, {
+    credentials: 'include',
+    headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(10_000),
+  })
+    .then(async (response) => sessionToState(response.ok ? await response.json() : null))
+    .catch(() => sessionToState(null))
+    .then((session) => {
+      csrf = session.csrfToken;
+      setAuthState(session.state);
+      if (session.state.isAuthenticated) forgetSignInStarted();
+      return session.state;
+    })
+    .finally(() => {
+      restoring = null;
+    });
+  return restoring;
+}
+
+// ---- Sign-in that does not stick ----
+//
+// When the browser comes back from a sign-in and the gateway still says nobody is signed in
+// (the cookie was not kept or not sent: UI and gateway on different sites, a Secure cookie over
+// http, a CORS origin that does not match), sending it to sign in again would loop for ever,
+// each round a call to the IdP and a session in the gateway's store. The app remembers that
+// it started a sign-in (a time, in sessionStorage; nothing secret) and does not start another
+// by itself right after.
+
+const SIGN_IN_STARTED = 'docintel.signin.started';
+const SIGN_IN_SETTLES_MS = 60_000;
+
+function signInJustStarted(): boolean {
   try {
-    let user = await userManager.getUser();
-    if (!user || user.expired) {
-      user = await userManager.signinSilent();
-    }
-    return user?.access_token ?? null;
+    const at = Number(window.sessionStorage.getItem(SIGN_IN_STARTED));
+    return Number.isFinite(at) && at > 0 && Date.now() - at < SIGN_IN_SETTLES_MS;
   } catch {
-    return null;
+    return false;
+  }
+}
+
+function forgetSignInStarted(): void {
+  try {
+    window.sessionStorage.removeItem(SIGN_IN_STARTED);
+  } catch {
+    // Storage unavailable: nothing to forget.
   }
 }
 
 /**
- * Restore auth state on app load. If the stored token is expired, signinSilent()
- * uses the refresh token to get a new one silently.
+ * Sends the browser to the gateway to sign in; it comes back to [returnPath].
+ *
+ * @param byUser true when the user asked for it (the Sign In button). A sign-in the app starts
+ *   by itself is not repeated right after one that did not stick: the browser goes to the
+ *   landing page, which says so.
  */
-export async function restoreAuthState(): Promise<void> {
-  if (!browser || !userManager) return;
+export function login(returnPath?: string, byUser = false): void {
+  if (!browser) return;
+  if (!byUser && signInJustStarted()) {
+    forgetSignInStarted();
+    window.location.assign('/?signin=failed');
+    return;
+  }
   try {
-    let user = await userManager.getUser();
-    if (!user || user.expired) {
-      try {
-        user = await userManager.signinSilent();
-      } catch {
-        // Refresh token also expired — fall through to UNAUTHED_STATE
-      }
-    }
-    setAuthState(oidcUserToState(user));
+    window.sessionStorage.setItem(SIGN_IN_STARTED, String(Date.now()));
   } catch {
-    setAuthState(UNAUTHED_STATE);
+    // Storage unavailable: sign-in still works, without the guard.
   }
+  // From the landing page there is nowhere to come back to but the app itself.
+  const here = window.location.pathname === '/' ? '/chat' : window.location.pathname + window.location.search;
+  const path = returnPath ?? here;
+  window.location.assign(`${gateway()}/oauth2/authorization/zitadel?return=${encodeURIComponent(path)}`);
 }
 
-export function login(returnPath?: string): void {
-  if (!browser || !userManager) return;
-  // Pass the current path as OIDC state so the callback can redirect back to it.
-  userManager.signinRedirect({ state: returnPath ?? window.location.pathname });
-}
-
-export async function handleCallback(): Promise<{ auth: AuthState; returnPath: string } | null> {
-  if (!browser || !userManager) return null;
-  try {
-    const user = await userManager.signinRedirectCallback();
-    const auth = oidcUserToState(user);
-    setAuthState(auth);
-    const returnPath = (typeof user.state === 'string' && user.state.startsWith('/') && user.state !== '/' && !user.state.startsWith('/auth'))
-      ? user.state
-      : '/chat';
-    return { auth, returnPath };
-  } catch (err) {
-    console.error('OIDC callback error:', err);
-    return null;
-  }
-}
-
+/**
+ * Ends the session at the gateway, then sends the browser where the gateway says: the IdP's
+ * end-session page, which returns to the start page. If the gateway cannot be asked, the
+ * start page.
+ */
 export async function logout(): Promise<void> {
   if (!browser) return;
-  if (userManager) {
-    try {
-      const user = await userManager.getUser();
-      setAuthState(UNAUTHED_STATE);
-      if (user?.id_token) {
-        // Zitadel RP-Initiated Logout: clears the session and redirects back to our app.
-        // id_token_hint is required; post_logout_redirect_uri is respected by Zitadel.
-        await userManager.signoutRedirect({
-          id_token_hint: user.id_token,
-          post_logout_redirect_uri: `${window.location.origin}/`,
-        });
-        return;
-      }
-    } catch (err) {
-      console.error('Logout error:', err);
+  let next = '/';
+  const ask = () =>
+    fetch(`${gateway()}/auth/logout`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { Accept: 'application/json', ...(csrf ? { 'X-CSRF-Token': csrf } : {}) },
+      signal: AbortSignal.timeout(10_000),
+    });
+  try {
+    let response = await ask();
+    if (response.status === 403) {
+      // The CSRF token is of an earlier session (signed in again in another tab): get this one's.
+      await restoreSession();
+      response = await ask();
     }
-    await userManager.removeUser();
+    const body = response.ok ? ((await response.json()) as { logoutUrl?: unknown }) : null;
+    if (typeof body?.logoutUrl === 'string' && /^https?:\/\//.test(body.logoutUrl)) next = body.logoutUrl;
+  } catch {
+    // Unreachable gateway: the session ends when it expires; the app forgets it now.
   }
+  csrf = null;
   setAuthState(UNAUTHED_STATE);
-  window.location.replace('/');
+  window.location.assign(next);
+}
+
+/**
+ * Removes what earlier versions of the app kept in localStorage: the access, id and refresh
+ * tokens of the user (oidc-client-ts, keys `oidc.*`). A browser that used such a version
+ * still holds them, and the refresh token stays valid for weeks.
+ */
+export function forgetStoredTokens(): void {
+  if (!browser) return;
+  try {
+    for (const key of Object.keys(window.localStorage)) {
+      if (key.startsWith('oidc.')) window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Storage unavailable: nothing was kept there either.
+  }
 }

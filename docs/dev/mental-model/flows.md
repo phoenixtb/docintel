@@ -169,8 +169,9 @@ Trigger: `DELETE /internal/documents/{id}` (202), a clean-up job
 
 ### Browser sign-in (gateway session)
 
-Trigger: the browser opens `GET /oauth2/authorization/zitadel?return=/path` on the gateway.
-The web UI does not send users here yet.
+Trigger: a visitor opens a protected page or clicks Sign In; the web UI (`login` in
+`services/web-ui/src/lib/auth.ts`) sends the browser to
+`GET /oauth2/authorization/zitadel?return=/path` on the gateway.
 
 ```mermaid
 sequenceDiagram
@@ -217,8 +218,8 @@ sequenceDiagram
 | a request loaded the session just before another request's renewal was stored | it renews with the old refresh token, the IdP refuses, and the removal of its tokens is saved over the renewed ones: the session is signed out and the user signs in again |
 | `gateway-redis` does not answer | requests by cookie fail after the 2 s command timeout with Boot's 500 (not the gateway's envelope) |
 
-Demo: open `http://localhost:8080/oauth2/authorization/zitadel?return=/` in a browser, sign in,
-then `http://localhost:8080/auth/session`.
+Demo: open `http://localhost:3001/documents` signed out, sign in at Zitadel, and look at
+`http://localhost:8080/auth/session` and at the browser's storage (no token).
 
 ### Tenant deletion
 

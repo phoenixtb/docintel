@@ -483,15 +483,11 @@ services:
     build: ./services/web-ui
     ports:
       - "3001:3001"
-    # ZITADEL_CLIENT_ID; generated.env holds no secrets
-    env_file:
-      - ./config/zitadel/generated.env
+    # The app's one setting: where the gateway is. Sign-in is the gateway's (ADR-0011), so the
+    # app is given nothing about the IdP and holds no token.
     environment:
       - PUBLIC_API_URL=http://localhost:8080
-      - PUBLIC_ZITADEL_ISSUER=http://localhost:9095
     depends_on:
-      zitadel-proxy:
-        condition: service_healthy
       api-gateway:
         condition: service_started
     networks:

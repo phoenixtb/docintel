@@ -119,11 +119,10 @@ Open decisions:
   mappings are proven against a constructed exception, not the database.
 - **Shared Kotlin config.** `ObjectStoreProperties`/`ObjectStoreConfig` are duplicated in
   document-service and admin-service because there is no shared Kotlin module yet.
-- **Web UI tokens in `localStorage`.** `auth.ts` stores OIDC tokens in `localStorage`, which the
-  Svelte security checklist forbids. The gateway can hold the session
-  ([ADR-0011](../adr/0011-browser-session-at-the-gateway.md)); the UI has not been switched to it. Until then the page's policy and the answer sanitiser
-  ([mechanisms](mental-model/mechanisms.md)) are what stand between an injected script and the
-  refresh token.
+- **The UI's former public client is still registered at the IdP.** The UI signs in through the
+  gateway's session ([ADR-0011](../adr/0011-browser-session-at-the-gateway.md)) and no longer uses the
+  client "DocIntel Web" (`ZITADEL_CLIENT_ID` in `generated.env`); removing it from the identity
+  stack and the setup scripts is its own change.
 - **Colour contrast.** The glass theme's muted text fails WCAG AA contrast on every page; the
   e2e axe gate excludes only that rule until the palette is revisited.
 - **Shared stores and published ports cross the network groups.** Zitadel, Langfuse and the
@@ -639,3 +638,10 @@ Open decisions:
     it carry the public issuer.
   - New error code `CSRF_TOKEN_INVALID`; 503 `SERVICE_UNAVAILABLE` also for a renewal the IdP
     could not be reached for.
+- **PR #44 — the web UI signs in through the gateway's session (2026-12-19):**
+  - The app holds no token: `oidc-client-ts`, the `/auth/callback` route and the tokens in
+    `localStorage` are gone (leftover `oidc.*` entries are removed at start); API calls send the
+    session cookie and, on writes, `X-CSRF-Token`.
+  - The app's only setting is `PUBLIC_API_URL`; `connect-src` of its policy names the gateway only;
+    the web-ui container no longer loads `generated.env`.
+  - The landing page says when a sign-in did not complete (`/?signin=failed`).

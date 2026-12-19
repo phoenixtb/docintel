@@ -538,8 +538,8 @@
     progress?: { currentPage: number; totalPages: number; currentStage: string };
   }
 
-  // SSE uses fetch (not EventSource) so apiFetch can add Authorization: Bearer.
-  // EventSource doesn't support custom headers — cross-origin requests silently drop the token.
+  // SSE uses fetch (not EventSource) so it goes through apiFetch like every other call:
+  // same session handling, and an abort signal EventSource does not offer.
   let statusSseAbort: AbortController | null = null;
   let sseSettleTimer: ReturnType<typeof setTimeout> | null = null;
   let sseInFlight = $state(false);
