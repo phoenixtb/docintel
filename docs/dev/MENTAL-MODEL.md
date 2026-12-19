@@ -135,15 +135,17 @@ Open decisions:
   document-service's delete-all, which only admin-service uses. The per-operation role check is
   OPA's at the gateway, which a service call does not pass. Narrowing each caller to its routes
   is undecided ([ADR-0004](../adr/0004-per-service-keys.md), "Not decided here").
-- **Known vulnerable dependencies.** `.trivyignore.yaml` lists the HIGH and CRITICAL findings
-  the vulnerability gate still lets through: Spring Boot 3.4.1 and what it manages (Spring
-  Security, WebFlux, Tomcat, Netty); in the Python locks Pillow (held below its fixed major by
-  other packages), docling, litellm, soupsieve and mail-parser; in the web UI Vite 5 (fixed
-  from Vite 6) and one SvelteKit finding fixed only in SvelteKit 3, which concerns the
-  SvelteKit server the static build does not run; three Alpine findings (busybox, SQLite)
-  whose fixes the release's package index does not offer yet. Every entry expires on
-  2027-01-31. Whether the JVM services move to Spring Boot 3.5 or to 4 is undecided; some
-  findings are fixed only in Spring Framework 7.
+- **Known vulnerable dependencies and Spring Boot 4.** `.trivyignore.yaml` lists the HIGH and
+  CRITICAL findings the vulnerability gate still lets through, each expiring on 2027-01-31.
+  JVM services: Spring Boot 3.5.16 is the last release of its line, so what it manages no
+  longer follows upstream fixes — Tomcat, Netty, Jackson, the PostgreSQL driver, HttpCore and
+  Bouncy Castle have fixed patch releases it does not select, and four Spring WebFlux/MVC
+  findings are fixed only in Spring Framework 7. Moving to Spring Boot 4 is undecided.
+  Python locks: Pillow (held below its fixed major by other packages), docling, litellm,
+  soupsieve, mail-parser. Web UI: Vite 5 (fixed from Vite 6) and one SvelteKit finding fixed
+  only in SvelteKit 3, which concerns the SvelteKit server the static build does not run.
+  Images: three Alpine findings (busybox, SQLite) whose fixes the release's package index does
+  not offer yet.
 - **Where the gateway's private key lives outside development.** It is a line in `.env` and an
   environment variable of the gateway container. A mounted file or a secret manager is undecided.
 - **Conversation ownership is enforced in rag-service code only.** The row-level-security
@@ -685,3 +687,7 @@ Open decisions:
   admin-service, document-service, web UI and claims-webhook images run `apk upgrade` after
   `FROM`; the build argument `OS_PACKAGES_AS_OF` (CI passes the ISO week) re-runs the cached
   layer. OpenSSL and part of the busybox findings are gone; `.trivyignore.yaml` keeps three.
+- **PR #53 — Spring Boot 3.5.16 (2026-12-19):** the three Kotlin services move from Spring Boot
+  3.4.1 to 3.5.16 and the gateway from Spring Cloud 2024.0.0 to 2025.0.3 (Gateway 4.3.5,
+  Spring Security 6.5.11); no code change. JVM entries in `.trivyignore.yaml`: 78 to 25. The
+  gateway logs that `spring-cloud-starter-gateway` is deprecated (§9).
