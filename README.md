@@ -153,7 +153,7 @@ uv run --frozen python run_tests.py --retrieval-only --compare-baseline  # retri
 uv run --frozen python run_authz_suite.py  # who may call what, and that forged tokens are refused
 uv run --frozen python run_acl_suite.py    # document access lists, as two users of one tenant
 uv run --frozen python run_ingestion_suite.py  # each accepted file type, from upload to a cited answer
-uv run --frozen python run_failure_suite.py    # colliding requests, and one dependency stopped at a time (stops and starts containers)
+uv run --frozen python run_failure_suite.py    # colliding requests, one dependency stopped at a time, a backend moved to a new address (stops, starts and re-attaches containers)
 ```
 
 The harness seeds three public datasets (HR policies, Hugging Face documentation, CUAD commercial

@@ -27,6 +27,11 @@ spring:
       httpclient:
         connect-timeout: ${GATEWAY_CONNECT_TIMEOUT_MS:2000}
         response-timeout: ${GATEWAY_RESPONSE_TIMEOUT:60s}
+        # An idle connection is closed after this long. Without it a connection to a backend
+        # that went away without closing it stays in the pool, and the request that takes it
+        # waits out the response timeout.
+        pool:
+          max-idle-time: ${GATEWAY_POOL_MAX_IDLE:30s}
 
       # Global rate limiter: 100 req/s per tenant, burst 150
       default-filters:
@@ -399,6 +404,10 @@ spring:
 
 
 docintel:
+  gateway:
+    # How long a resolved backend, OPA or IdP address is used before the name is looked up
+    # again (config/BackendAddresses.kt). Docker's DNS would allow 600 s.
+    backend-dns-ttl: ${GATEWAY_BACKEND_DNS_TTL:5s}
   cors:
     allowed-origins: "${CORS_ALLOWED_ORIGINS:http://localhost:3001}"
   opa:

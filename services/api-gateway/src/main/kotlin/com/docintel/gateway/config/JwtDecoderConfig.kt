@@ -3,6 +3,7 @@ package com.docintel.gateway.config
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.http.client.reactive.ReactorClientHttpConnector
 import org.springframework.security.oauth2.core.OAuth2Error
 import org.springframework.security.oauth2.core.OAuth2ErrorCodes
 import org.springframework.security.oauth2.core.OAuth2TokenValidator
@@ -16,6 +17,8 @@ import org.springframework.security.oauth2.jwt.JwtTimestampValidator
 import org.springframework.security.oauth2.jwt.JwtValidators
 import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder
+import org.springframework.web.reactive.function.client.WebClient
+import reactor.netty.http.client.HttpClient
 import java.time.Clock
 import java.time.Instant
 
@@ -37,8 +40,12 @@ import java.time.Instant
 class JwtDecoderConfig {
 
     @Bean
-    fun jwtDecoder(properties: JwtProperties, clock: Clock): ReactiveJwtDecoder {
-        val nimbus = NimbusReactiveJwtDecoder.withJwkSetUri(properties.jwkSetUri).build()
+    fun jwtDecoder(properties: JwtProperties, clock: Clock, addresses: BackendAddresses): ReactiveJwtDecoder {
+        // The key set is fetched from the IdP by name; its address is not kept longer than any other.
+        val keySetClient = WebClient.builder()
+            .clientConnector(ReactorClientHttpConnector(addresses.bounded(HttpClient.create())))
+            .build()
+        val nimbus = NimbusReactiveJwtDecoder.withJwkSetUri(properties.jwkSetUri).webClient(keySetClient).build()
         nimbus.setJwtValidator(validator(properties, clock))
         val verifying = ReactiveJwtDecoder { token ->
             nimbus.decode(token).onErrorMap(IllegalStateException::class.java) { KeySetUnavailableException(it) }

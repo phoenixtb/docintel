@@ -6,6 +6,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder
+import java.time.Duration
 
 /**
  * A blank issuer or audience would turn its check off; the gateway must refuse to start
@@ -15,6 +16,7 @@ class JwtPropertiesStartupTest {
 
     private val runner = ApplicationContextRunner()
         .withUserConfiguration(ClockConfig::class.java, JwtDecoderConfig::class.java)
+        .withBean(BackendAddresses::class.java, { BackendAddresses(Duration.ofSeconds(5)) })
 
     private fun properties(issuer: String, audience: String, jwkSetUri: String) = arrayOf(
         "docintel.security.jwt.issuer=$issuer",

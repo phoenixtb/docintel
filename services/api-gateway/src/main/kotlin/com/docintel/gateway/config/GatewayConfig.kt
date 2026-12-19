@@ -20,8 +20,11 @@ import java.util.concurrent.TimeUnit
 class GatewayConfig {
 
     @Bean
-    fun opaWebClient(@Value("\${docintel.opa.url:http://opa:8181}") url: String): WebClient {
-        val httpClient = HttpClient.create()
+    fun opaWebClient(
+        @Value("\${docintel.opa.url:http://opa:8181}") url: String,
+        addresses: BackendAddresses,
+    ): WebClient {
+        val httpClient = addresses.bounded(HttpClient.create())
             .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 2_000)
             .responseTimeout(Duration.ofSeconds(3))
             .doOnConnected { conn ->
