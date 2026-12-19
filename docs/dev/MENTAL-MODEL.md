@@ -670,3 +670,5 @@ Open decisions:
     without a change here. Nothing but GitHub's own notification reports a failed weekly run.
   - `.trivyignore.yaml` holds the findings present today, each tied to a package version and
     expiring 2027-01-31 (§8, open decisions). The harness lock under `tests/` is not scanned.
+- **PR #49 — CI pulls anonymously again (2026-12-19):** the Docker Hub sign-in added in PR #46
+  is removed from every job; it exhausted one account's pull quota (§9).
