@@ -5,6 +5,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.cloud.gateway.filter.GatewayFilterChain
 import org.springframework.cloud.gateway.filter.GlobalFilter
 import org.springframework.core.Ordered
+import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.security.core.context.ReactiveSecurityContextHolder
 import org.springframework.security.oauth2.jwt.Jwt
@@ -159,7 +160,12 @@ class TenantFilter : GlobalFilter, Ordered {
         val rolesHeader = claims.userRoles.joinToString(",")
 
         val mutatedRequest = exchange.request.mutate()
-            .headers { headers -> headers.keys.filter { isReservedHeader(it) }.forEach { headers.remove(it) } }
+            .headers { headers ->
+                headers.keys.filter { isReservedHeader(it) }.forEach { headers.remove(it) }
+                // Cookies are between the browser and the gateway: the session cookie is a
+                // credential here and nothing a backend should hold.
+                headers.remove(HttpHeaders.COOKIE)
+            }
             .header(TENANT_HEADER, claims.tenantId)
             .header(USER_ROLE_HEADER, claims.userRole.headerValue)
             .header(USER_ROLES_HEADER, rolesHeader)

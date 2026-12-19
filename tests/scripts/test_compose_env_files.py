@@ -1,12 +1,13 @@
 """
 Static-parse tests: each container loads only the Zitadel env files it reads.
 
-start.sh writes three files (scripts/lib/zitadel_env.sh): generated.env (ids, no
-secrets), actions.env (read-only PAT, actions signing key, project id) and admin-service.env
-(the PAT of the account that can create orgs and change role grants). A container
-that loads a file gets every secret in it, so these assertions are the boundary
-that keeps the writer PAT inside admin-service and both secrets out of the
-gateway and the browser-facing web-ui.
+start.sh writes four files (scripts/lib/zitadel_env.sh): generated.env (ids, no
+secrets), actions.env (read-only PAT, actions signing key, project id), admin-service.env
+(the PAT of the account that can create orgs and change role grants) and gateway.env
+(the client secret of the browser session). A container that loads a file gets every
+secret in it, so these assertions are the boundary that keeps the writer PAT inside
+admin-service, the session secret inside the gateway, and every secret out of the
+browser-facing web-ui.
 """
 
 import pathlib
@@ -20,7 +21,8 @@ COMPOSE_FILES = sorted(REPO_ROOT.glob("docker-compose*.yml"))
 GENERATED = "config/zitadel/generated.env"
 ACTIONS = "config/zitadel/actions.env"
 ADMIN_SERVICE = "config/zitadel/admin-service.env"
-SECRET_FILES = {ACTIONS, ADMIN_SERVICE}
+GATEWAY = "config/zitadel/gateway.env"
+SECRET_FILES = {ACTIONS, ADMIN_SERVICE, GATEWAY}
 
 
 def _env_files(compose_file: pathlib.Path) -> dict[str, set[str]]:
@@ -39,8 +41,8 @@ def _env_files(compose_file: pathlib.Path) -> dict[str, set[str]]:
 BASE = _env_files(REPO_ROOT / "docker-compose.yml")
 
 
-def test_api_gateway_loads_only_the_non_secret_ids():
-    assert BASE["api-gateway"] == {GENERATED}
+def test_api_gateway_loads_the_ids_and_its_own_session_client_only():
+    assert BASE["api-gateway"] == {GENERATED, GATEWAY}
 
 
 def test_web_ui_loads_only_the_non_secret_ids():
@@ -56,7 +58,7 @@ def test_docintel_actions_loads_its_own_file_only():
 
 
 def test_no_compose_file_gives_a_secret_file_to_any_other_service():
-    owners = {ACTIONS: "docintel-actions", ADMIN_SERVICE: "admin-service"}
+    owners = {ACTIONS: "docintel-actions", ADMIN_SERVICE: "admin-service", GATEWAY: "api-gateway"}
     for compose_file in COMPOSE_FILES:
         for service, paths in _env_files(compose_file).items():
             for secret_file in paths & SECRET_FILES:
@@ -75,6 +77,7 @@ def test_every_zitadel_env_file_is_gitignored():
         GENERATED,
         ACTIONS,
         ADMIN_SERVICE,
+        GATEWAY,
         "config/zitadel/e2e-sa-key.json",
         "config/zitadel/e2e-reader-sa-key.json",
     ):

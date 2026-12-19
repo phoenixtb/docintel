@@ -167,6 +167,59 @@ Trigger: `DELETE /internal/documents/{id}` (202), a clean-up job
 | two replicas poll at once | each claims different tasks; neither waits |
 | the same content is uploaded during deletion | deletion cancelled, document re-ingested under the same id |
 
+### Browser sign-in (gateway session)
+
+Trigger: the browser opens `GET /oauth2/authorization/zitadel?return=/path` on the gateway.
+The web UI does not send users here yet.
+
+```mermaid
+sequenceDiagram
+  participant B as Browser
+  participant GW as api-gateway
+  participant R as gateway-redis
+  participant IDP as Zitadel
+  B->>GW: GET /oauth2/authorization/zitadel?return=/documents
+  GW->>R: session: request (state, nonce, PKCE verifier), return path, 10 min
+  GW-->>B: 302 IdP authorize + cookie
+  B->>IDP: sign in
+  IDP-->>B: 302 /login/oauth2/code/zitadel?code&state
+  B->>GW: callback + cookie
+  GW->>IDP: POST token (code, verifier, client secret)
+  IDP-->>GW: access, refresh, id token
+  GW->>R: session: new id, tokens, CSRF token, 8 h idle
+  GW-->>B: 302 UI /documents + new cookie
+  B->>GW: GET /api/v1/documents + cookie
+  GW->>R: load session
+  GW->>GW: validate the access token as any bearer token
+```
+
+1. `SignInRequests` builds the authorization request with PKCE and stores the return path
+   (`ReturnPath`: a path of the UI or `/`).
+2. On the callback Spring Security checks `state`, exchanges the code
+   (`authorizationCodeTokenResponseClient`, 2 s connect and 5 s response timeout) and verifies
+   the id token (`idTokenDecoderFactory`: signature, issuer, audience, times; then the nonce).
+   `SessionTokenStore` puts the tokens into the session.
+3. `SignedIn` changes the session id, sets the idle timeout, stores the CSRF token and
+   redirects to the UI; if any of that fails the session is ended.
+4. Later requests: §3 "Browser session at the gateway".
+5. Sign-out: `POST /auth/logout` drops the session, deletes the cookie and answers the IdP's
+   end-session address (client id and return address, no token); Zitadel asks the user to
+   confirm there.
+
+| When things go wrong | Effect |
+|---|---|
+| unknown `state`, refused code, id token that does not verify | 302 to `<ui>/?signin=failed`, the session dropped unless it was already signed in; the reason is in the gateway log (`Sign-in failed: <code> (<what was checked>)`) |
+| the user never returns from the IdP | the pre-sign-in session expires after 10 min |
+| the IdP refuses a renewal | 401; the session is no longer signed in |
+| the IdP is unreachable at a renewal | 503 `SERVICE_UNAVAILABLE`; the session is kept and the next request tries again |
+| `gateway-redis` is down | the session cannot be loaded: requests by cookie fail; bearer-token requests do not touch the session store |
+| `gateway-redis` restarted | it keeps nothing on disk: every user signs in again |
+| a request loaded the session just before another request's renewal was stored | it renews with the old refresh token, the IdP refuses, and the removal of its tokens is saved over the renewed ones: the session is signed out and the user signs in again |
+| `gateway-redis` does not answer | requests by cookie fail after the 2 s command timeout with Boot's 500 (not the gateway's envelope) |
+
+Demo: open `http://localhost:8080/oauth2/authorization/zitadel?return=/` in a browser, sign in,
+then `http://localhost:8080/auth/session`.
+
 ### Tenant deletion
 
 Trigger: `DELETE /internal/tenants/{id}` (platform admin) → 202. Why a task and not a

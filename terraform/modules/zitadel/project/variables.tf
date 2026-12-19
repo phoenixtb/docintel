@@ -36,3 +36,15 @@ variable "native_post_logout_redirect_uris" {
   type    = list(string)
   default = ["com.docintel.app:/logout"]
 }
+
+variable "session_redirect_uris" {
+  description = "Callback of the api-gateway's browser session: <gateway public URL>/login/oauth2/code/zitadel"
+  type        = list(string)
+  default     = ["http://localhost:8080/login/oauth2/code/zitadel"]
+}
+
+variable "session_post_logout_redirect_uris" {
+  description = "Where the IdP sends the browser after sign-out: the web UI's start page"
+  type        = list(string)
+  default     = ["http://localhost:3001/"]
+}

@@ -56,3 +56,15 @@ output "e2e_reader_sa_key_json" {
   value       = module.users.e2e_reader_sa_key_json
   sensitive   = true
 }
+
+output "session_client_id" {
+  description = "OIDC client id of the api-gateway's browser session (DocIntel Web Session)"
+  value       = module.project.session_client_id
+  sensitive   = true
+}
+
+output "session_client_secret" {
+  description = "Its client secret — written to config/zitadel/gateway.env for the api-gateway only"
+  value       = module.project.session_client_secret
+  sensitive   = true
+}

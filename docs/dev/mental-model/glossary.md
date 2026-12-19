@@ -39,6 +39,7 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 | Operator | a person or script outside the containers that calls data-loader's host port (`scripts/seed-data.sh`, `tests/integration`), signing with `SERVICE_KEY_OPERATOR` from `.env` |
 | Caller kind | GATEWAY (authenticated by the identity token: a user) or SERVICE (by the service token: another backend acting for a tenant: no user, no permissions, role `tenant_user`) |
 | Audience | the backend an identity or service token is for (`aud`); set per gateway route in `metadata.audience`, accepted only by that backend |
+| Browser session | the gateway's record of a signed-in browser user (tokens, CSRF token), stored in `gateway-redis` and named by the `DOCINTEL_SESSION` cookie ([contract](../../contracts/browser-session.md)) |
 | Clearance | the highest classification a caller may read (`public` < `internal` < `confidential` < `restricted`), derived from the coarse role by the Zitadel action; a caller without one reads no document |
 | Coarse role | `platform_admin`, `tenant_admin` or `tenant_user`; the access token's `role` claim, signed into the identity token, used by RLS and analytics scoping, and what a document's `allowedRoles` names |
 | Permission | fine-grained right such as `admin.tenants.settings:rw` that a coarse role expands to (`GROUP_ROLES`); the identity token's `roles` claim and OPA's `input.user.roles` |

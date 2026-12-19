@@ -209,9 +209,9 @@ ensure_service_key_pairs() {
 # 1. Creates .env from .env.example if missing; if .env already exists,
 #    backfills any KEY= present in .env.example but missing from .env
 #    (never overwrites existing values).
-# 2. Generates QDRANT_API_KEY, LANGFUSE_REDIS_PASSWORD, the service key pairs and the
+# 2. Generates QDRANT_API_KEY, LANGFUSE_REDIS_PASSWORD, SESSION_REDIS_PASSWORD, the service key pairs and the
 #    internal identity key pair if not set.
-# 3. Creates stub Zitadel env files (generated.env, actions.env, admin-service.env)
+# 3. Creates stub Zitadel env files (generated.env, actions.env, admin-service.env, gateway.env)
 #    so `docker compose` can load the full project config before start.sh writes
 #    the real Terraform values on first boot.
 
@@ -273,6 +273,7 @@ setup_common_env() {
 
     ensure_generated_secret "$env_file" QDRANT_API_KEY
     ensure_generated_secret "$env_file" LANGFUSE_REDIS_PASSWORD
+    ensure_generated_secret "$env_file" SESSION_REDIS_PASSWORD
     ensure_identity_key_pair "$env_file"
     ensure_service_key_pairs "$env_file"
 

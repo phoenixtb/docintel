@@ -226,6 +226,8 @@ extract_identity_outputs() {
     ADMIN_WRITER_PAT=$(echo "$TF_OUTPUTS" | jq -r '.admin_writer_pat.value')
     E2E_SA_KEY=$(echo "$TF_OUTPUTS" | jq -r '.e2e_sa_key_json.value')
     E2E_READER_SA_KEY=$(echo "$TF_OUTPUTS" | jq -r '.e2e_reader_sa_key_json.value')
+    SESSION_CLIENT_ID=$(echo "$TF_OUTPUTS" | jq -r '.session_client_id.value')
+    SESSION_CLIENT_SECRET=$(echo "$TF_OUTPUTS" | jq -r '.session_client_secret.value')
 }
 
 _tf_output_bad() {
@@ -248,6 +250,12 @@ validate_identity_outputs() {
     if _tf_output_bad "$ADMIN_WRITER_PAT"; then
         missing="${missing} admin_writer_pat"
     fi
+    if _tf_output_bad "${SESSION_CLIENT_ID:-}"; then
+        missing="${missing} session_client_id"
+    fi
+    if _tf_output_bad "${SESSION_CLIENT_SECRET:-}"; then
+        missing="${missing} session_client_secret"
+    fi
     if [ -n "$missing" ]; then
         fail "identity apply did not complete — missing Terraform output(s):${missing}. Re-run ./scripts/start.sh; inspect: tofu -chdir=terraform/stacks/identity output"
     fi
@@ -255,8 +263,9 @@ validate_identity_outputs() {
     # The values go into env files that docker compose parses and interpolates
     # (`$VAR`, quotes, `#`, whitespace), so each must stay within the characters
     # Zitadel v4 emits for it: ids are numeric (an older client id is id@project),
-    # PATs base64url (user_personal_access_token.go), the target signing key letters
-    # and digits (defaults.yaml SecretGenerators.SigningKey). Values are never printed.
+    # PATs base64url (user_personal_access_token.go), the target signing key and a
+    # client secret letters and digits (defaults.yaml SecretGenerators.SigningKey,
+    # .ClientSecret). Values are never printed.
     local id_re='^[A-Za-z0-9@._-]+$' pat_re='^[A-Za-z0-9_-]+$' key_re='^[A-Za-z0-9]+$'
     local unsafe=""
     [[ $CLIENT_ID =~ $id_re ]] || unsafe="${unsafe} client_id"
@@ -264,6 +273,8 @@ validate_identity_outputs() {
     [[ $ACTIONS_VIEWER_PAT =~ $pat_re ]] || unsafe="${unsafe} actions_viewer_pat"
     [[ $ADMIN_WRITER_PAT =~ $pat_re ]] || unsafe="${unsafe} admin_writer_pat"
     [[ ${ACTIONS_SIGNING_KEY:-} =~ $key_re ]] || unsafe="${unsafe} actions_signing_key"
+    [[ $SESSION_CLIENT_ID =~ $id_re ]] || unsafe="${unsafe} session_client_id"
+    [[ $SESSION_CLIENT_SECRET =~ $key_re ]] || unsafe="${unsafe} session_client_secret"
     if [ -n "$unsafe" ]; then
         fail "identity value(s) with unexpected characters:${unsafe}. docker compose would misread them in config/zitadel/*.env, so nothing was written. Inspect: tofu -chdir=terraform/stacks/identity output; config/zitadel/actions-signing-key"
     fi

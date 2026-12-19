@@ -30,6 +30,7 @@ Gradle 8.11.1 does not start on JDK 25 or newer: run `./gradlew` with a JDK 21 `
 | Testcontainers (Java) | 1.21.4 | document-service, admin-service tests (first line with Docker Engine 29 API support) |
 | MockK / springmockk | 1.13.13 / 4.0.2 | Kotlin tests |
 | Nimbus JOSE + JWT | 9.37.4 | document-service, admin-service (identity token verification); api-gateway gets the 9.37 line through `spring-security-oauth2-jose` |
+| Spring Security OAuth2 Client / Spring Session Data Redis | 6.4.2 / 3.4.1 (Boot BOM) | api-gateway — browser sign-in and the session store ([ADR-0011](adr/0011-browser-session-at-the-gateway.md)) |
 | boto3 | ≥ 1.43.108 (lock: 1.43.108) | `docintel-common[s3]` |
 | PyJWT (with `cryptography`) | ≥ 2.15.1 (lock: 2.15.1) | `docintel-common` (identity token verification) |
 | testcontainers (Python) | ≥ 4.15.0 | `docintel-common[dev]`, `rag-service[dev]` |

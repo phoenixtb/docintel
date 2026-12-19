@@ -9,6 +9,16 @@ docintel:
       issuer: http://idp.test
       audience: docintel-project-test
       jwk-set-uri: http://localhost:9999/oauth/v2/keys
+  # The browser session; token-uri is pointed at WireMock per run (GatewayTestInfra).
+  session:
+    client-id: session-client-test
+    client-secret: session-secret-test
+    public-url: http://gateway.test
+    authorization-uri: http://idp.test/oauth/v2/authorize
+    end-session-uri: http://idp.test/oidc/v1/end_session
+    token-uri: http://localhost:9999/oauth/v2/token
+    ui-origin: http://ui.test
+    cookie-secure: false
 
 spring:
   cloud:

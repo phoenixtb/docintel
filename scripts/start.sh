@@ -92,7 +92,7 @@ if [ -z "${OBJECT_STORE_ACCESS_KEY:-}" ] || [ -z "${OBJECT_STORE_SECRET_KEY:-}" 
 fi
 
 # Secrets setup.sh generates into .env; an .env from before one existed lacks it.
-for _generated in QDRANT_API_KEY LANGFUSE_REDIS_PASSWORD INTERNAL_IDENTITY_PRIVATE_KEY INTERNAL_IDENTITY_PUBLIC_KEYS \
+for _generated in QDRANT_API_KEY LANGFUSE_REDIS_PASSWORD SESSION_REDIS_PASSWORD INTERNAL_IDENTITY_PRIVATE_KEY INTERNAL_IDENTITY_PUBLIC_KEYS \
     SERVICE_KEY_ADMIN SERVICE_PUBKEYS_ADMIN SERVICE_KEY_DOCUMENT SERVICE_PUBKEYS_DOCUMENT \
     SERVICE_KEY_INGESTION SERVICE_PUBKEYS_INGESTION SERVICE_KEY_DATA_LOADER SERVICE_PUBKEYS_DATA_LOADER \
     SERVICE_KEY_OPERATOR SERVICE_PUBKEYS_OPERATOR; do
@@ -478,13 +478,13 @@ done
 # Phase 5: Write the Zitadel env files from Terraform outputs + actions signing key
 # =============================================================================
 
-phase "5/6" "Writing config/zitadel/{generated,actions,admin-service}.env..."
+phase "5/6" "Writing config/zitadel/{generated,actions,admin-service,gateway}.env..."
 
 TF_OUTPUTS=$(tofu -chdir=terraform/stacks/identity output -json)
 extract_identity_outputs
 validate_identity_outputs
 write_zitadel_env_files
-ok "generated.env (ids), actions.env (viewer PAT, signing key, project id), admin-service.env (writer PAT) written (mode 600)."
+ok "generated.env (ids), actions.env (viewer PAT, signing key, project id), admin-service.env (writer PAT), gateway.env (browser-session client) written (mode 600)."
 
 # Write E2E service account key (JSON) — used by run_tests.py for JWT Bearer auth
 printf '%s\n' "$E2E_SA_KEY" | write_private_file config/zitadel/e2e-sa-key.json

@@ -21,3 +21,12 @@ output "beta_grant_id" {
 output "e2e_grant_id" {
   value = zitadel_project_grant.e2e.id
 }
+
+output "session_client_id" {
+  value = zitadel_application_oidc.web_session.client_id
+}
+
+output "session_client_secret" {
+  value     = zitadel_application_oidc.web_session.client_secret
+  sensitive = true
+}
