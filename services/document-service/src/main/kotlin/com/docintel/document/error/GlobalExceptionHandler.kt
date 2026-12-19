@@ -1,5 +1,6 @@
 package com.docintel.document.error
 
+import com.fasterxml.jackson.databind.JsonMappingException
 import org.hibernate.exception.ConstraintViolationException
 import org.slf4j.LoggerFactory
 import org.springframework.dao.DataIntegrityViolationException
@@ -56,33 +57,61 @@ class GlobalExceptionHandler {
 
     // A request the framework could not bind to a handler's parameters is the caller's error.
     // Each cause has its own handler; the messages name the parameter and never repeat the value
-    // sent or the framework's text.
+    // sent or the framework's text. Each refusal is logged at WARN with the cause's class and the
+    // names involved, never the value: the caller may be another service whose request shape
+    // drifted, and that must not pass unseen.
 
     @ExceptionHandler(MethodArgumentTypeMismatchException::class)
-    fun handleBadParameter(e: MethodArgumentTypeMismatchException): ResponseEntity<ErrorEnvelope> =
-        malformed("Parameter '${e.name}' has a value of the wrong form.")
+    fun handleBadParameter(e: MethodArgumentTypeMismatchException): ResponseEntity<ErrorEnvelope> {
+        log.warn("Refused 400 MALFORMED_REQUEST: parameter '{}' is not a {}", e.name, e.requiredType?.simpleName)
+        return malformed("Parameter '${e.name}' has a value of the wrong form.")
+    }
 
     @ExceptionHandler(MissingServletRequestParameterException::class)
-    fun handleMissingParameter(e: MissingServletRequestParameterException): ResponseEntity<ErrorEnvelope> =
-        malformed("Required parameter '${e.parameterName}' is missing.")
+    fun handleMissingParameter(e: MissingServletRequestParameterException): ResponseEntity<ErrorEnvelope> {
+        log.warn("Refused 400 MALFORMED_REQUEST: parameter '{}' is missing", e.parameterName)
+        return malformed("Required parameter '${e.parameterName}' is missing.")
+    }
 
     @ExceptionHandler(MissingServletRequestPartException::class)
-    fun handleMissingPart(e: MissingServletRequestPartException): ResponseEntity<ErrorEnvelope> =
-        malformed("Required part '${e.requestPartName}' is missing.")
+    fun handleMissingPart(e: MissingServletRequestPartException): ResponseEntity<ErrorEnvelope> {
+        log.warn("Refused 400 MALFORMED_REQUEST: part '{}' is missing", e.requestPartName)
+        return malformed("Required part '${e.requestPartName}' is missing.")
+    }
 
+    /**
+     * The log names the cause's class and, for a body Jackson could not map, the path of the
+     * field it stopped at: field names of this service's DTOs, not what the caller sent.
+     */
     @ExceptionHandler(HttpMessageNotReadableException::class)
-    fun handleUnreadableBody(e: HttpMessageNotReadableException): ResponseEntity<ErrorEnvelope> =
-        malformed("Request body is missing, not JSON, or has a field of the wrong form.")
+    fun handleUnreadableBody(e: HttpMessageNotReadableException): ResponseEntity<ErrorEnvelope> {
+        val cause = e.cause
+        val field = (cause as? JsonMappingException)?.path
+            ?.joinToString(".") { it.fieldName ?: "[${it.index}]" }?.ifEmpty { null }
+        log.warn("Refused 400 MALFORMED_REQUEST: body not readable ({}), field {}", (cause ?: e).javaClass.simpleName, field ?: "-")
+        return malformed("Request body is missing, not JSON, or has a field of the wrong form.")
+    }
+
+    @ExceptionHandler(UnsupportedSortException::class)
+    fun handleUnsupportedSort(e: UnsupportedSortException): ResponseEntity<ErrorEnvelope> {
+        log.warn("Refused 400 MALFORMED_REQUEST: sort by a field that is not sortable")
+        return malformed("Sorting is supported by: ${e.supported.sorted().joinToString(", ")}.")
+    }
 
     @ExceptionHandler(HttpMediaTypeNotSupportedException::class)
-    fun handleUnsupportedMediaType(e: HttpMediaTypeNotSupportedException): ResponseEntity<ErrorEnvelope> =
-        ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
+    fun handleUnsupportedMediaType(e: HttpMediaTypeNotSupportedException): ResponseEntity<ErrorEnvelope> {
+        log.warn("Refused 415 UNSUPPORTED_MEDIA_TYPE")
+        return ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
             .body(errorEnvelope("UNSUPPORTED_MEDIA_TYPE", "The Content-Type of the request is not one this operation accepts."))
+    }
 
     @ExceptionHandler(HttpRequestMethodNotSupportedException::class)
-    fun handleMethodNotAllowed(e: HttpRequestMethodNotSupportedException): ResponseEntity<ErrorEnvelope> =
-        ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED)
-            .body(errorEnvelope("METHOD_NOT_ALLOWED", "The method is not supported for this path."))
+    fun handleMethodNotAllowed(e: HttpRequestMethodNotSupportedException): ResponseEntity<ErrorEnvelope> {
+        log.warn("Refused 405 METHOD_NOT_ALLOWED")
+        val response = ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED)
+        e.supportedHttpMethods?.let { response.allow(*it.toTypedArray()) }
+        return response.body(errorEnvelope("METHOD_NOT_ALLOWED", "The method is not supported for this path."))
+    }
 
     private fun malformed(message: String): ResponseEntity<ErrorEnvelope> =
         ResponseEntity.status(HttpStatus.BAD_REQUEST).body(errorEnvelope("MALFORMED_REQUEST", message))
@@ -118,3 +147,6 @@ class GlobalExceptionHandler {
             .body(errorEnvelope("INTERNAL_ERROR", "Internal server error."))
     }
 }
+
+/** A list was asked for in the order of a field it is not offered in. */
+class UnsupportedSortException(val supported: Set<String>) : RuntimeException("unsupported sort field")

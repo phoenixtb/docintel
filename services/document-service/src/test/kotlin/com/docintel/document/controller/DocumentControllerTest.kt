@@ -125,9 +125,29 @@ class DocumentControllerTest : BaseIntegrationTest() {
     }
 
     @Test
-    fun `a method the path does not support is refused as such`() {
-        mockMvc.perform(put("/internal/documents/stats").header("X-Tenant-Id", testTenantId))
+    fun `a method the path does not support is refused as such and the answer names the methods it does`() {
+        mockMvc.perform(get("/internal/documents/cleanup/preview").header("X-Tenant-Id", testTenantId))
             .andExpectError(405, "METHOD_NOT_ALLOWED")
+            .andExpect(header().string("Allow", "POST"))
+    }
+
+    @Test
+    fun `a list ordered by a field that is not offered is a malformed request that names the fields that are`() {
+        for (field in listOf("nope", "allowedUsers", "filePath", "errorMessage")) {
+            mockMvc.perform(get("/internal/documents").param("sort", "$field,desc").header("X-Tenant-Id", testTenantId))
+                .andExpectError(400, "MALFORMED_REQUEST")
+                .andExpect(jsonPath("$.error.message")
+                    .value("Sorting is supported by: chunkCount, classification, contentType, createdAt, fileSize, filename, status, updatedAt."))
+        }
+    }
+
+    @Test
+    fun `a list can be ordered by every field offered`() {
+        for (field in listOf("chunkCount", "classification", "contentType", "createdAt", "fileSize", "filename", "status", "updatedAt")) {
+            mockMvc.perform(get("/internal/documents").param("sort", "$field,asc").param("sort", "createdAt,desc")
+                .header("X-Tenant-Id", testTenantId).header("X-User-Role", "tenant_admin").header("X-User-Clearance", "confidential"))
+                .andExpect(status().isOk)
+        }
     }
 
     @Test

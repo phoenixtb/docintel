@@ -76,9 +76,9 @@ Consequences a caller can rely on:
 | 409 | `CONFLICT` | a cleanup job is already running for the tenant |
 | 403 | `FORBIDDEN` | the caller may not perform the operation (see [internal-auth.md](internal-auth.md)) |
 | 413 | `PAYLOAD_TOO_LARGE` | the upload exceeds the size limit |
-| 400 | `MALFORMED_REQUEST` | an id that is not a UUID, a parameter or body field of the wrong form (an unknown status), a missing required parameter or `file` part, a body that is missing or not JSON; the message names the parameter, never the value sent |
+| 400 | `MALFORMED_REQUEST` | an id that is not a UUID, a parameter or body field of the wrong form (an unknown status), a missing required parameter or `file` part, a body that is missing or not JSON, a list ordered by a field other than `chunkCount`, `classification`, `contentType`, `createdAt`, `fileSize`, `filename`, `status`, `updatedAt`; the message names the parameter, never the value sent |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | an upload that is not `multipart/form-data`; a JSON operation sent another content type |
-| 405 | `METHOD_NOT_ALLOWED` | the path exists and does not support the method |
+| 405 | `METHOD_NOT_ALLOWED` | the path exists and does not support the method; the `Allow` header names those it does |
 | 500 | `INTERNAL_ERROR` | anything else; details are in the log under `requestId` |
 
 The three `*_NOT_FOUND` codes and `DOCUMENT_CONFLICT` for a creation are mapped from the name of
