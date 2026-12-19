@@ -10,6 +10,14 @@ on:
   pull_request:
     branches: [main]
 
+# Only the user name, and only to let a step ask "are the secrets there?" —
+# `secrets` cannot be read in a step's `if`. The token is passed to the login step alone.
+# After that step the token is in the job's Docker config, readable by the steps that follow
+# (test code of the branch included), so it must be a read-only token. The login action is
+# pinned to a commit because it is handed the secret.
+env:
+  DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+
 jobs:
   # ===========================================================================
   # RAG Service (Python)
@@ -42,6 +50,14 @@ jobs:
         run: |
           uv run mypy src/ --ignore-missing-imports
 
+      # The tests start Qdrant, Postgres and OPA (Testcontainers).
+      - name: Log in to Docker Hub
+        if: env.DOCKERHUB_USERNAME != ''
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
       - name: Run tests
         run: |
           uv run pytest tests/ -v
@@ -68,6 +84,52 @@ jobs:
       - name: Install dependencies
         run: uv sync --extra dev
 
+      # The tests start ClickHouse (Testcontainers).
+      - name: Log in to Docker Hub
+        if: env.DOCKERHUB_USERNAME != ''
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Run tests
+        run: uv run pytest tests/ -v
+
+  # ===========================================================================
+  # Ingestion Service and Data Loader (Python) — tests only. Neither passes
+  # ruff yet, so no lint step: a lint step that fails on day one gets ignored.
+  # ===========================================================================
+  python-service-tests:
+    name: ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [ingestion-service, data-loader]
+    defaults:
+      run:
+        working-directory: services/${{ matrix.service }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: uv sync --locked --extra dev
+
+      # ingestion-service starts a Qdrant container (Testcontainers); data-loader pulls nothing.
+      - name: Log in to Docker Hub
+        if: env.DOCKERHUB_USERNAME != '' && matrix.service == 'ingestion-service'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
       - name: Run tests
         run: uv run pytest tests/ -v
 
@@ -93,6 +155,16 @@ jobs:
 
       - name: Install dependencies
         run: uv sync --extra s3 --extra dev
+
+      # Signed-in pulls have their own Docker Hub limit instead of the one shared
+      # by every job on the runner's address. Pull requests from forks get no
+      # secrets, so the step is skipped there and the pulls stay anonymous.
+      - name: Log in to Docker Hub
+        if: env.DOCKERHUB_USERNAME != ''
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Lint object-store adapter
         run: |
@@ -127,8 +199,9 @@ jobs:
           done
 
   # ===========================================================================
-  # Operational scripts — menus driven in a real pty on bash 5 (where the
-  # `set -e` + `((x++))` crash showed), plus the start-helper bats tests
+  # Operational scripts — everything under tests/scripts: menus driven in a
+  # real pty on bash 5 (where the `set -e` + `((x++))` crash showed), compose
+  # and Dockerfile wiring checks, and the bats tests of the shell helpers
   # ===========================================================================
   scripts:
     name: Scripts
@@ -142,35 +215,15 @@ jobs:
         with:
           version: "0.12.22"
 
-      - name: Menu tests (pty)
-        run: uv run --no-project --with pytest pytest -v tests/scripts/test_menus.py
+      # The whole directory, not a list of files: a test added to tests/scripts
+      # runs here without anyone remembering to name it.
+      - name: Script and compose tests (pytest)
+        run: >-
+          uv run --no-project --with pytest --with pyyaml --with 'pyjwt[crypto]'
+          pytest -v tests/scripts
 
-      - name: Compose memory limits
-        run: uv run --no-project --with pytest --with pyyaml pytest -v tests/scripts/test_compose_memory_limits.py
-
-      - name: Compose env files (which container gets which Zitadel secret)
-        run: uv run --no-project --with pytest --with pyyaml pytest -v tests/scripts/test_compose_env_files.py
-
-      - name: Compose exposure tests (published ports, required secrets)
-        run: uv run --no-project --with pytest --with pyyaml pytest -v tests/scripts/test_compose_exposure.py
-
-      - name: Internal identity wiring (who holds which key, route audiences)
-        run: uv run --no-project --with pytest --with pyyaml pytest -v tests/scripts/test_internal_identity_wiring.py
-
-      - name: Operator service token (seed script, integration harness)
-        run: uv run --no-project --with pytest --with 'pyjwt[crypto]' pytest -v tests/scripts/test_service_token.py
-
-      - name: Compose network membership
-        run: uv run --no-project --with pytest --with pyyaml pytest -v tests/scripts/test_compose_networks.py
-
-      - name: Qdrant API key wiring (compose, Prometheus, tofu, scripts)
-        run: uv run --no-project --with pytest --with pyyaml pytest -v tests/scripts/test_qdrant_api_key.py
-
-      - name: Claims webhook role cache and project filter
-        run: uv run --no-project --with pytest pytest -v tests/scripts/test_actions_grant_cache.py tests/scripts/test_actions_project_filter.py
-
-      - name: Start-helper tests (bats)
-        run: npx --yes bats@1.12.0 tests/scripts/test_zitadel_env_files.bats tests/scripts/test_secret_file_modes.bats tests/scripts/test_setup_env.bats tests/scripts/test_qdrant_lib.bats
+      - name: Script tests (bats)
+        run: npx --yes bats@1.12.0 tests/scripts
 
   # ===========================================================================
   # Image pins — compose and every test container use one tag per image
@@ -212,6 +265,17 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+
+      # Signed-in pulls have their own Docker Hub limit instead of the one shared
+      # by every job on the runner's address. Pull requests from forks get no
+      # secrets, so the step is skipped there and the pulls stay anonymous.
+      - name: Log in to Docker Hub
+        if: env.DOCKERHUB_USERNAME != ''
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
       - name: opa test
         run: >-
           docker run --rm -v "$PWD/config/opa:/work:ro"
@@ -236,6 +300,16 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      # Signed-in pulls have their own Docker Hub limit instead of the one shared
+      # by every job on the runner's address. Pull requests from forks get no
+      # secrets, so the step is skipped there and the pulls stay anonymous.
+      - name: Log in to Docker Hub
+        if: env.DOCKERHUB_USERNAME != ''
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -301,6 +375,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Type errors fail; the accessibility warnings it also prints do not.
+      - name: Type check (svelte-check)
+        run: npm run check
+
       - name: Build
         run: npm run build
 
@@ -330,13 +408,13 @@ jobs:
     name: Docker Build
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: [rag-service, analytics-service, kotlin-services, web-ui]
+    needs: [rag-service, analytics-service, python-service-tests, kotlin-services, web-ui]
     strategy:
       matrix:
         include:
-          # rag-service and analytics-service-py depend on the local
-          # docintel-common path package (lib/docintel-common) — their
-          # Dockerfiles COPY it in, so the build context must be repo root.
+          # The Python services depend on the local docintel-common path
+          # package (lib/docintel-common) — their Dockerfiles COPY it in, so
+          # the build context must be repo root.
           - service: rag-service
             context: .
             file: services/rag-service/Dockerfile
@@ -345,6 +423,16 @@ jobs:
             context: .
             file: services/analytics-service-py/Dockerfile
             tag: docintel/analytics-service:ci
+          - service: ingestion-service
+            context: .
+            file: services/ingestion-service/Dockerfile
+            tag: docintel/ingestion-service:ci
+            cache-mode: min
+          - service: data-loader
+            context: .
+            file: services/data-loader/Dockerfile
+            tag: docintel/data-loader:ci
+            cache-mode: min
           - service: api-gateway
             context: services/api-gateway
             file: services/api-gateway/Dockerfile
@@ -365,6 +453,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Signed-in pulls have their own Docker Hub limit instead of the one shared
+      # by every job on the runner's address. Pull requests from forks get no
+      # secrets, so the step is skipped there and the pulls stay anonymous.
+      - name: Log in to Docker Hub
+        if: env.DOCKERHUB_USERNAME != ''
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -376,4 +474,6 @@ jobs:
           push: false
           tags: ${{ matrix.tag }}
           cache-from: type=gha,scope=${{ matrix.service }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+          # `min` (final layers only) for the two largest images: the repository's Actions
+          # cache is 10 GB and also holds the Gradle dependencies the Kotlin jobs rely on.
+          cache-to: type=gha,mode=${{ matrix.cache-mode || 'max' }},scope=${{ matrix.service }}

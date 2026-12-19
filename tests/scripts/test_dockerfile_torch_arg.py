@@ -59,11 +59,11 @@ class TestDockerfileTorchArg:
             )
 
     def test_torch_preinstall_before_project_deps(self):
-        """The torch pre-install RUN must appear BEFORE 'uv pip install --no-sources .'"""
+        """The torch pre-install RUN must appear BEFORE the locked project deps are installed."""
         for df in ML_DOCKERFILES:
             lines = _read(df).splitlines()
             torch_line = _line_index(lines, r'--index-url.*\$\{?TORCH_INDEX\}?')
-            project_line = _line_index(lines, r'uv pip install.*--no-sources')
+            project_line = _line_index(lines, r'^\s*install-locked-deps\s')
             assert torch_line != -1, f"torch pre-install not found in {df}"
             assert project_line != -1, f"project deps install not found in {df}"
             assert torch_line < project_line, (

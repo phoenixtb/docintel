@@ -150,8 +150,8 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   ubuntu26.04" although no code had changed. `@playwright/test` is pinned to an exact version
   (`docs/versions.md`); a new runner image needs a Playwright release that lists it.
 - **A red first step hides the steps after it.** RAG CI stopped at lint for months, so its mypy
-  step (188 errors), its tests and `rag-service.yml`'s Docker build (wrong build context) were
-  broken without anyone seeing it. After fixing a gate, check that every later step really ran.
+  step (188 errors), its tests and the Docker build of a second, path-filtered workflow (wrong
+  build context) were broken without anyone seeing it. After fixing a gate, check that every later step really ran.
 - **A skipping fixture hid broken tests.** rag-service's old `qdrant_url` fixture skipped when
   Qdrant was unreachable, which was always the case in CI. The tests had been sending 768-dim
   vectors to 1024-dim collections. Integration fixtures now start their dependency or fail.

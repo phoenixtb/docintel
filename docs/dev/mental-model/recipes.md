@@ -62,6 +62,14 @@ takes the fields from `envelope_fields` (`services/data-loader/src/stream_publis
 
 A stale lock fails the image build (`uv export --locked`) and the CI job `python-locks`.
 
+**Add a check to CI:** `.github/workflows/ci.yml` is the only workflow that runs on pull
+requests; a module gets one job there, never a workflow of its own (two path-filtered copies
+drifted from it and were removed). A test file added under `tests/scripts/` (`.py` or `.bats`)
+needs no workflow change: the `scripts` job runs the directory. A new Python service joins the
+`python-service-tests` matrix and the `docker-build` matrix; a job that pulls from Docker Hub
+(Testcontainers, `docker run`, an image build) copies the "Log in to Docker Hub" step, which is
+skipped where the secrets are absent (pull requests from forks).
+
 **Add an interactive menu to a script:** source `scripts/lib/menu.sh` and call
 `menu_select <var> <title> KEYS LABELS [preselect] [--cancel]` or
 `menu_multiselect <array> <title> KEYS LABELS`. Do not hand-roll key loops. Add a pty case to

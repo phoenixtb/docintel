@@ -676,7 +676,7 @@
         }
       }
     } finally {
-      clearTimeout(staleGuard);
+      if (staleGuard !== null) clearTimeout(staleGuard);
       sseInFlight = false;
     }
   }

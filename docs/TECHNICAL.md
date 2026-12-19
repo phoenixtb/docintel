@@ -362,9 +362,8 @@ docintel/
 ├── README.md                       # Quick start guide
 │
 ├── .github/workflows/              # CI/CD pipelines
-│   ├── ci.yml                      # Main CI workflow
-│   ├── document-service.yml        # Document service checks
-│   └── rag-service.yml             # RAG service checks
+│   ├── ci.yml                      # Every per-module check, on each PR and push to main
+│   └── integration-tests.yml       # Full-stack retrieval gate, on push to main
 │
 ├── config/                         # Infrastructure configs
 │   ├── langfuse/init.sh            # Langfuse initialization
