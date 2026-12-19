@@ -21,6 +21,12 @@ Failures (one dependency stopped, then started again):
   - ingestion-service: an upload is accepted and is ingested once the service is back;
   - Redis (streams, quotas, rate limits, cache): a read answers and an upload is accepted,
     each after a bounded wait, and the upload is ingested once Redis is back.
+A backend that moves (nothing is stopped):
+  - data-loader is given another address on the network, as recreating its container can:
+    the gateway reaches it again within seconds, without a restart. For that the suite takes
+    the container off the network and puts it back, with short-lived placeholder containers
+    holding its old address in between. A run killed in the middle can leave data-loader off
+    the network: `docker compose up -d --force-recreate data-loader` puts it back.
 Every service of the project has to be up before a case starts, and a service that does
 not come back ends the run. After each, the stack has to work again without anything else being restarted: a
 document is uploaded, ingested, answered from and deleted.
@@ -54,6 +60,9 @@ REPO = SCRIPT_DIR.parent.parent
 START_TIMEOUT_S = 180
 # The gateway asks Redis twice a request, a second each at most (ADR-0012); the rest is the request.
 REDIS_WAIT_S = 6.0
+# How long the gateway may keep sending requests to an address a backend no longer has: its
+# DNS cache bound (GATEWAY_BACKEND_DNS_TTL, 5 s) and a margin.
+MOVED_BACKEND_WAIT_S = 15.0
 
 
 # ── the stack ────────────────────────────────────────────────────────────────
@@ -143,6 +152,72 @@ def stopped(service: str):
             wait_started(service)
         except (RuntimeError, subprocess.SubprocessError) as failure:
             raise StackNotRestored(f"{service} was stopped by this suite and is not back: {failure}") from failure
+
+
+def container_of(service: str) -> str:
+    container = compose("ps", "-q", service)
+    if not container:
+        raise RuntimeError(f"{service} has no container")
+    return container
+
+
+def addresses(container: str) -> dict[str, str]:
+    """network name → the container's address on it."""
+    out = subprocess.run(
+        ["docker", "inspect", "--format", "{{range $name, $net := .NetworkSettings.Networks}}{{$name}}={{$net.IPAddress}} {{end}}", container],
+        capture_output=True, text=True, timeout=60, check=True,
+    ).stdout
+    return dict(pair.split("=", 1) for pair in out.split())
+
+
+def docker(*args: str) -> None:
+    done = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=60)
+    if done.returncode != 0:
+        raise RuntimeError(f"docker {' '.join(args)}: {done.stderr.strip()[:300]}")
+
+
+ADDRESS_HOLDER = "docintel-failure-suite-address-holder"
+ADDRESS_HOLDERS_MAX = 8
+
+
+def move_to_new_address(service: str, seen_from: str) -> tuple[str, str]:
+    """
+    Gives `service` another address on the network it shares with `seen_from`, as recreating
+    its container can. The service leaves the network, placeholder containers are started on
+    it until one has taken the service's old address, and the service joins again and gets
+    another. Returns (address before, address after). The service's process keeps running
+    throughout; the placeholders are removed whatever happens.
+    """
+    container = container_of(service)
+    shared = sorted(addresses(container).keys() & addresses(container_of(seen_from)).keys())
+    if len(shared) != 1:
+        raise RuntimeError(f"{service} and {seen_from} share {len(shared)} networks, expected one: {shared}")
+    network = shared[0]
+    before = addresses(container)[network]
+    image, name = subprocess.run(
+        ["docker", "inspect", "--format", "{{.Image}} {{.Name}}", container], capture_output=True, text=True, timeout=60, check=True
+    ).stdout.split()
+    # The two names compose gave the container on this network.
+    aliases = ["--alias", service, "--alias", name.lstrip("/")]
+    holders = [f"{ADDRESS_HOLDER}-{n}" for n in range(ADDRESS_HOLDERS_MAX)]
+    docker("network", "disconnect", network, container)
+    try:
+        try:
+            for holder in holders:
+                # The service's own image: already on this machine, and it has `sleep`.
+                docker("run", "-d", "--rm", "--name", holder, "--network", network, "--entrypoint", "sleep", image, "120")
+                if addresses(holder)[network] == before:
+                    break
+        finally:
+            try:
+                docker("network", "connect", *aliases, network, container)
+            except RuntimeError as failure:
+                raise StackNotRestored(
+                    f"{service} was taken off {network} by this suite and is not back on it: {failure}"
+                ) from failure
+    finally:
+        subprocess.run(["docker", "rm", "-f", *holders], capture_output=True, text=True, timeout=120)
+    return before, addresses(container)[network]
 
 
 # ── requests ─────────────────────────────────────────────────────────────────
@@ -417,7 +492,43 @@ def redis_down(gateway: Gateway, report: Report) -> None:
     works_again(gateway, report, "Redis")
 
 
+def backend_moved(gateway: Gateway, report: Report) -> None:
+    """
+    A backend whose address changes, as it does when its container is recreated, is reached
+    again within seconds. Docker's DNS lets a client keep an address for 600 s; a gateway that
+    does would answer 503 for that route until it is restarted.
+    """
+    print("\nA backend gets a new address")
+    url = f"{gateway.base}/api/v1/datasets"
+    warm = httpx.get(url, headers=gateway.headers, timeout=30)
+    report.check(warm.status_code == 200, f"the dataset list answers before the move: {warm.status_code}")
+
+    before, after = move_to_new_address("data-loader", seen_from="api-gateway")
+    print(f"  … data-loader moved from {before} to {after}")
+    if not report.check(after != before, "data-loader has a new address (otherwise this case shows nothing)"):
+        return
+
+    started = time.monotonic()
+    status = None
+    while time.monotonic() - started < MOVED_BACKEND_WAIT_S:
+        try:
+            # Short: a request sent down a connection to the old address gets no answer at all.
+            status = httpx.get(url, headers=gateway.headers, timeout=4).status_code
+        except httpx.TimeoutException:
+            status = "no answer"
+        if status == 200:
+            break
+        time.sleep(1)
+    took = time.monotonic() - started
+    report.check(
+        status == 200,
+        f"the dataset list answers again within {MOVED_BACKEND_WAIT_S:.0f} s of the move: {status} after {took:.1f} s",
+    )
+    works_again(gateway, report, "the move")
+
+
 CASES = {
+    "moved-backend": backend_moved,
     "races": races,
     "opa": opa_down,
     "document-service": document_service_down,

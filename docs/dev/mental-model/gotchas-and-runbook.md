@@ -10,6 +10,12 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
     so lines of the security chain (before it) have a request id and no tenant.
   - A Gradle `test` run is not repeated when only an environment variable changed: checking a
     test against a switched-off setting needs `./gradlew test --rerun`.
+- **Docker's DNS answers with a 600 s lifetime, and Reactor Netty honours it.** A client that
+  resolves a compose service by name keeps the address that long unless told otherwise
+  (`BackendAddresses`). A container stopped and started again has so far come back with its
+  address, so only a recreated one shows the difference; the failure suite's `moved-backend`
+  case forces it. That case takes data-loader off its network for a moment: after a run killed
+  midway, `docker compose up -d --force-recreate data-loader` puts it back.
 - **A custom `logback-spring.xml` switches structured logging off** unless it wires Boot's
   structured encoder itself. The services have none; format and pattern are properties.
 - **Reranker scores are probabilities, and only they meet the relevance gate.**

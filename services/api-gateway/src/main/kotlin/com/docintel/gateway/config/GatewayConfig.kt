@@ -12,7 +12,6 @@ import org.springframework.context.annotation.Primary
 import org.springframework.http.client.reactive.ReactorClientHttpConnector
 import org.springframework.web.reactive.function.client.WebClient
 import reactor.core.publisher.Mono
-import reactor.netty.http.client.HttpClient
 import java.time.Duration
 import java.util.concurrent.TimeUnit
 
@@ -20,8 +19,11 @@ import java.util.concurrent.TimeUnit
 class GatewayConfig {
 
     @Bean
-    fun opaWebClient(@Value("\${docintel.opa.url:http://opa:8181}") url: String): WebClient {
-        val httpClient = HttpClient.create()
+    fun opaWebClient(
+        @Value("\${docintel.opa.url:http://opa:8181}") url: String,
+        addresses: BackendAddresses,
+    ): WebClient {
+        val httpClient = addresses.client()
             .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 2_000)
             .responseTimeout(Duration.ofSeconds(3))
             .doOnConnected { conn ->

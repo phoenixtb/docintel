@@ -158,3 +158,74 @@ def test_a_service_that_ran_when_the_suite_began_may_not_have_ended_even_cleanly
     assert expected == {"redis"}
     assert suite.not_ready(began, expected) == []
     assert suite.not_ready(later, expected) == ["redis (exited)"]
+
+
+# ── a backend moved to another address ───────────────────────────────────────
+
+
+class FakeNetwork:
+    """One network: who is on it with which address, and what docker was asked to do."""
+
+    def __init__(self, fail: tuple[str, ...] = ()):
+        self.on = {"loader-1": "10.0.0.5", "gateway-1": "10.0.0.6"}
+        self.free = ["10.0.0.9", "10.0.0.5", "10.0.0.7"]
+        self.calls: list[tuple[str, ...]] = []
+        self.fail = fail
+
+    def docker(self, *args: str) -> None:
+        self.calls.append(args)
+        if args[:2] in {tuple(f.split()) for f in self.fail}:
+            raise RuntimeError(f"docker {' '.join(args[:2])} failed")
+        if args[:2] == ("network", "disconnect"):
+            self.on.pop(args[3])
+        elif args[0] == "run":
+            self.on[args[args.index("--name") + 1]] = self.free.pop(0)
+        elif args[:2] == ("network", "connect"):
+            self.on[args[-1]] = self.free.pop(0)
+
+    def addresses(self, container: str) -> dict[str, str]:
+        return {"backend": self.on[container]} if container in self.on else {}
+
+
+@pytest.fixture
+def network(monkeypatch):
+    def install(fail: tuple[str, ...] = ()) -> FakeNetwork:
+        fake = FakeNetwork(fail)
+        monkeypatch.setattr(suite, "docker", fake.docker)
+        monkeypatch.setattr(suite, "addresses", fake.addresses)
+        monkeypatch.setattr(suite, "container_of", lambda service: {"data-loader": "loader-1", "api-gateway": "gateway-1"}[service])
+        monkeypatch.setattr(suite.subprocess, "run", lambda *a, **k: fake.calls.append(("cleanup", *a[0])) or type("Done", (), {"stdout": "image-1 /docintel-data-loader-1\n", "returncode": 0})())
+        return fake
+
+    return install
+
+
+def test_a_moved_service_gets_another_address_once_a_placeholder_holds_its_old_one(network):
+    fake = network()
+
+    before, after = suite.move_to_new_address("data-loader", seen_from="api-gateway")
+
+    assert (before, after) == ("10.0.0.5", "10.0.0.7")
+    started = [call for call in fake.calls if call[0] == "run"]
+    assert len(started) == 2, "placeholders are started until one has the old address, and no more"
+    rejoined = ("network", "connect", "--alias", "data-loader", "--alias", "docintel-data-loader-1", "backend", "loader-1")
+    assert rejoined in fake.calls, "it rejoins under both names compose gave it"
+
+
+def test_the_placeholders_are_removed_and_the_service_is_back_when_a_placeholder_cannot_start(network):
+    fake = network(fail=("run -d",))
+
+    with pytest.raises(RuntimeError, match="docker run"):
+        suite.move_to_new_address("data-loader", seen_from="api-gateway")
+
+    assert "loader-1" in fake.on, "the service is put back on the network"
+    assert fake.calls[-1][:4] == ("cleanup", "docker", "rm", "-f")
+
+
+def test_a_service_that_cannot_be_put_back_on_the_network_ends_the_run(network):
+    fake = network(fail=("network connect",))
+
+    with pytest.raises(suite.StackNotRestored, match="data-loader was taken off backend"):
+        suite.move_to_new_address("data-loader", seen_from="api-gateway")
+
+    assert fake.calls[-1][:4] == ("cleanup", "docker", "rm", "-f")

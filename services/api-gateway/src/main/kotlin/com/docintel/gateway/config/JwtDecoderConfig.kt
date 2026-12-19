@@ -1,8 +1,10 @@
 package com.docintel.gateway.config
 
+import io.netty.channel.ChannelOption
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.http.client.reactive.ReactorClientHttpConnector
 import org.springframework.security.oauth2.core.OAuth2Error
 import org.springframework.security.oauth2.core.OAuth2ErrorCodes
 import org.springframework.security.oauth2.core.OAuth2TokenValidator
@@ -16,7 +18,9 @@ import org.springframework.security.oauth2.jwt.JwtTimestampValidator
 import org.springframework.security.oauth2.jwt.JwtValidators
 import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder
+import org.springframework.web.reactive.function.client.WebClient
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 
 /**
@@ -37,13 +41,28 @@ import java.time.Instant
 class JwtDecoderConfig {
 
     @Bean
-    fun jwtDecoder(properties: JwtProperties, clock: Clock): ReactiveJwtDecoder {
-        val nimbus = NimbusReactiveJwtDecoder.withJwkSetUri(properties.jwkSetUri).build()
+    fun jwtDecoder(properties: JwtProperties, clock: Clock, addresses: BackendAddresses): ReactiveJwtDecoder {
+        // The key set is fetched from the IdP by name, with a bounded wait like every outbound call.
+        val keySetClient = WebClient.builder()
+            .clientConnector(
+                ReactorClientHttpConnector(
+                    addresses.client()
+                        .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, KEY_SET_CONNECT_TIMEOUT.toMillis().toInt())
+                        .responseTimeout(KEY_SET_RESPONSE_TIMEOUT)
+                )
+            )
+            .build()
+        val nimbus = NimbusReactiveJwtDecoder.withJwkSetUri(properties.jwkSetUri).webClient(keySetClient).build()
         nimbus.setJwtValidator(validator(properties, clock))
         val verifying = ReactiveJwtDecoder { token ->
             nimbus.decode(token).onErrorMap(IllegalStateException::class.java) { KeySetUnavailableException(it) }
         }
         return CachingReactiveJwtDecoder(verifying, clock)
+    }
+
+    private companion object {
+        val KEY_SET_CONNECT_TIMEOUT: Duration = Duration.ofSeconds(2)
+        val KEY_SET_RESPONSE_TIMEOUT: Duration = Duration.ofSeconds(5)
     }
 
     private fun validator(properties: JwtProperties, clock: Clock): OAuth2TokenValidator<Jwt> =
