@@ -33,7 +33,6 @@ module "project" {
   alpha_org_id    = module.orgs.alpha_org_id
   beta_org_id     = module.orgs.beta_org_id
   e2e_org_id      = module.orgs.e2e_org_id
-  redirect_uris   = var.redirect_uris
   dev_mode        = var.dev_mode
   native_redirect_uris             = var.native_redirect_uris
   native_post_logout_redirect_uris = var.native_post_logout_redirect_uris

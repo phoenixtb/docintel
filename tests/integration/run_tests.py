@@ -20,7 +20,6 @@ Usage:
     python run_tests.py --no-auth
 
 Env vars:
-    ZITADEL_CLIENT_ID    Zitadel app client_id (from config/zitadel/generated.env)
     DOCINTEL_TEST_USER   override username without exposing in shell history
     DOCINTEL_TEST_PASS   override password
 """
@@ -111,8 +110,8 @@ def token_scopes(configured: str, project_id: str) -> str:
     """
     The scopes to request: the configured ones plus Zitadel's project-audience scope.
 
-    The gateway accepts only tokens whose `aud` contains the project id. A web-client token gets
-    it from its client's project; a service-account token from the JWT bearer grant has no
+    The gateway accepts only tokens whose `aud` contains the project id. A token issued to an
+    OIDC application gets it from the application's project; a service-account token from the JWT bearer grant has no
     client, so it carries the project in `aud` only when this scope asks for it.
     """
     audience_scope = f"urn:zitadel:iam:org:project:id:{project_id}:aud"

@@ -177,8 +177,7 @@ someone deciding whether to reuse this code:
 - **A script running in the page can act as the user while the page is open.** It cannot take a
   credential away: the gateway holds the tokens and the browser an HttpOnly cookie
   ([ADR-0011](docs/adr/0011-browser-session-at-the-gateway.md)). The Content-Security-Policy and
-  the answer sanitiser are what keep such a script from running. The earlier public sign-in
-  client of the UI is still registered at the IdP.
+  the answer sanitiser are what keep such a script from running.
 - **Pipeline delivery is at least once, not exactly-once.** An event or stream entry can be
   delivered twice. document-service applies an event once and ignores the result of an
   ingestion from before a document was reprocessed or a finished one uploaded again, but a document queued twice is ingested twice.

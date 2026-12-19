@@ -119,10 +119,6 @@ Open decisions:
   mappings are proven against a constructed exception, not the database.
 - **Shared Kotlin config.** `ObjectStoreProperties`/`ObjectStoreConfig` are duplicated in
   document-service and admin-service because there is no shared Kotlin module yet.
-- **The UI's former public client is still registered at the IdP.** The UI signs in through the
-  gateway's session ([ADR-0011](../adr/0011-browser-session-at-the-gateway.md)) and no longer uses the
-  client "DocIntel Web" (`ZITADEL_CLIENT_ID` in `generated.env`); removing it from the identity
-  stack and the setup scripts is its own change.
 - **Colour contrast.** The glass theme's muted text fails WCAG AA contrast on every page; the
   e2e axe gate excludes only that rule until the palette is revisited.
 - **Shared stores and published ports cross the network groups.** Zitadel, Langfuse and the
@@ -645,3 +641,7 @@ Open decisions:
   - The app's only setting is `PUBLIC_API_URL`; `connect-src` of its policy names the gateway only;
     the web-ui container no longer loads `generated.env`.
   - The landing page says when a sign-in did not complete (`/?signin=failed`).
+- **PR #45 — the web UI's public client is gone from the IdP (2026-12-19):**
+  - The identity stack no longer creates "DocIntel Web UI"; the next `./scripts/start.sh`
+    deletes it from an existing Zitadel. `ZITADEL_CLIENT_ID` is no longer written to
+    `generated.env`. Clients left: "DocIntel Web Session" (the gateway) and "DocIntel Mobile".

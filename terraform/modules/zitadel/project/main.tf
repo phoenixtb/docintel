@@ -37,31 +37,10 @@ resource "zitadel_project_role" "tenant_user" {
   group        = "docintel"
 }
 
-# SPA — PKCE, no client secret, JWT access tokens
-resource "zitadel_application_oidc" "web_ui" {
-  org_id     = var.platform_org_id
-  project_id = zitadel_project.docintel.id
-  name       = "DocIntel Web UI"
-
-  redirect_uris  = var.redirect_uris
-  response_types = ["OIDC_RESPONSE_TYPE_CODE"]
-  grant_types    = ["OIDC_GRANT_TYPE_AUTHORIZATION_CODE", "OIDC_GRANT_TYPE_REFRESH_TOKEN"]
-  post_logout_redirect_uris = ["http://localhost:3001/"]
-
-  app_type         = "OIDC_APP_TYPE_USER_AGENT"
-  auth_method_type = "OIDC_AUTH_METHOD_TYPE_NONE"
-  version          = "OIDC_VERSION_1_0"
-  dev_mode         = var.dev_mode
-
-  access_token_type           = "OIDC_TOKEN_TYPE_JWT"
-  id_token_role_assertion     = true
-  access_token_role_assertion = true
-  id_token_userinfo_assertion = false
-}
-
 # Browser session held by the api-gateway (docs/adr/0011-browser-session-at-the-gateway.md):
 # a confidential client. The gateway signs the user in, keeps the tokens in its session store
 # and hands the browser a cookie, so this client's secret and tokens never reach a browser.
+# It is the web UI's only client: the UI itself is not registered at the IdP.
 # The redirect is the gateway's callback; sign-out returns to the web UI.
 resource "zitadel_application_oidc" "web_session" {
   org_id     = var.platform_org_id

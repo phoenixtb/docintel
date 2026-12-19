@@ -2,10 +2,6 @@ output "project_id" {
   value = zitadel_project.docintel.id
 }
 
-output "client_id" {
-  value = zitadel_application_oidc.web_ui.client_id
-}
-
 output "mobile_client_id" {
   value = zitadel_application_oidc.mobile.client_id
 }

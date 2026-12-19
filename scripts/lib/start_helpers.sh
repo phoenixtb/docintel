@@ -220,7 +220,6 @@ run_tofu() {
 # ── Phase 5 identity outputs ──────────────────────────────────────────────────
 
 extract_identity_outputs() {
-    CLIENT_ID=$(echo "$TF_OUTPUTS" | jq -r '.client_id.value')
     PROJECT_ID=$(echo "$TF_OUTPUTS" | jq -r '.project_id.value')
     ACTIONS_VIEWER_PAT=$(echo "$TF_OUTPUTS" | jq -r '.actions_viewer_pat.value')
     ADMIN_WRITER_PAT=$(echo "$TF_OUTPUTS" | jq -r '.admin_writer_pat.value')
@@ -238,9 +237,6 @@ _tf_output_bad() {
 # the Terraform outputs (extract_identity_outputs) and ACTIONS_SIGNING_KEY (Phase 4).
 validate_identity_outputs() {
     local missing=""
-    if _tf_output_bad "$CLIENT_ID"; then
-        missing="${missing} client_id"
-    fi
     if _tf_output_bad "$PROJECT_ID"; then
         missing="${missing} project_id"
     fi
@@ -268,7 +264,6 @@ validate_identity_outputs() {
     # .ClientSecret). Values are never printed.
     local id_re='^[A-Za-z0-9@._-]+$' pat_re='^[A-Za-z0-9_-]+$' key_re='^[A-Za-z0-9]+$'
     local unsafe=""
-    [[ $CLIENT_ID =~ $id_re ]] || unsafe="${unsafe} client_id"
     [[ $PROJECT_ID =~ $id_re ]] || unsafe="${unsafe} project_id"
     [[ $ACTIONS_VIEWER_PAT =~ $pat_re ]] || unsafe="${unsafe} actions_viewer_pat"
     [[ $ADMIN_WRITER_PAT =~ $pat_re ]] || unsafe="${unsafe} admin_writer_pat"
