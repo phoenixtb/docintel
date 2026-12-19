@@ -10,6 +10,8 @@ import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import reactor.netty.http.client.HttpClient
+import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Duration
 import kotlin.test.assertEquals
 
@@ -50,11 +52,25 @@ class BackendAddressesTest {
     }
 
     @Test
-    fun `a client built for the policy engine or the IdP gets the same bound`() {
-        val resolver = addresses.bounded(HttpClient.create()).configuration().nameResolverProvider!!
+    fun `a client made for the gateway's own calls gets the same bound`() {
+        val resolver = addresses.client().configuration().nameResolverProvider!!
 
         assertEquals(Duration.ofSeconds(7), resolver.cacheMaxTimeToLive())
-        assertEquals(Duration.ZERO, resolver.cacheNegativeTimeToLive())
+    }
+
+    @Test
+    fun `no other class makes an HttpClient of its own`() {
+        // OPA, the IdP's key set and its token endpoint get their clients from BackendAddresses.
+        // One made with HttpClient.create() elsewhere would keep an address for as long as DNS allows.
+        val sources = Path.of("src/main/kotlin")
+        val makers = Files.walk(sources).use { files ->
+            files.filter { it.toString().endsWith(".kt") }
+                .filter { Regex("""HttpClient\s*\.\s*(create|newConnection)\s*\(""").containsMatchIn(Files.readString(it)) }
+                .map { it.fileName.toString() }
+                .toList()
+        }
+
+        assertEquals(listOf("BackendAddresses.kt"), makers)
     }
 
     @Test
@@ -63,7 +79,8 @@ class BackendAddressesTest {
     }
 
     @Test
-    fun `a bound of zero is refused at start`() {
+    fun `a bound under a second, which Netty would count as no cache at all, is refused at start`() {
         assertThrows<IllegalArgumentException> { BackendAddresses(Duration.ZERO) }
+        assertThrows<IllegalArgumentException> { BackendAddresses(Duration.ofMillis(500)) }
     }
 }

@@ -194,7 +194,7 @@ def network(monkeypatch):
         monkeypatch.setattr(suite, "docker", fake.docker)
         monkeypatch.setattr(suite, "addresses", fake.addresses)
         monkeypatch.setattr(suite, "container_of", lambda service: {"data-loader": "loader-1", "api-gateway": "gateway-1"}[service])
-        monkeypatch.setattr(suite.subprocess, "run", lambda *a, **k: fake.calls.append(("cleanup", *a[0])) or type("Done", (), {"stdout": "image-1\n", "returncode": 0})())
+        monkeypatch.setattr(suite.subprocess, "run", lambda *a, **k: fake.calls.append(("cleanup", *a[0])) or type("Done", (), {"stdout": "image-1 /docintel-data-loader-1\n", "returncode": 0})())
         return fake
 
     return install
@@ -208,7 +208,8 @@ def test_a_moved_service_gets_another_address_once_a_placeholder_holds_its_old_o
     assert (before, after) == ("10.0.0.5", "10.0.0.7")
     started = [call for call in fake.calls if call[0] == "run"]
     assert len(started) == 2, "placeholders are started until one has the old address, and no more"
-    assert ("network", "connect", "--alias", "data-loader", "backend", "loader-1") in fake.calls
+    rejoined = ("network", "connect", "--alias", "data-loader", "--alias", "docintel-data-loader-1", "backend", "loader-1")
+    assert rejoined in fake.calls, "it rejoins under both names compose gave it"
 
 
 def test_the_placeholders_are_removed_and_the_service_is_back_when_a_placeholder_cannot_start(network):
@@ -228,4 +229,3 @@ def test_a_service_that_cannot_be_put_back_on_the_network_ends_the_run(network):
         suite.move_to_new_address("data-loader", seen_from="api-gateway")
 
     assert fake.calls[-1][:4] == ("cleanup", "docker", "rm", "-f")
-

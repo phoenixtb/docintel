@@ -773,6 +773,6 @@ Open decisions:
   container was recreated with another address the gateway answered 503 for its routes (or
   left requests unanswered) until the gateway was restarted, for up to the 600 s Docker's DNS
   allows. Every outbound client of the gateway now looks a name up again after 5 s
-  (`BackendAddresses`), and the route client closes connections idle for 30 s. The failure
-  suite has a case that moves data-loader to another address.
-
+  (`BackendAddresses`), and the route client closes connections idle for 30 s. The client
+  that fetches the IdP's key set has a connect and a response timeout. The failure suite has a
+  case that moves data-loader to another address.

@@ -25,7 +25,8 @@ A backend that moves (nothing is stopped):
   - data-loader is given another address on the network, as recreating its container can:
     the gateway reaches it again within seconds, without a restart. For that the suite takes
     the container off the network and puts it back, with short-lived placeholder containers
-    holding its old address in between.
+    holding its old address in between. A run killed in the middle can leave data-loader off
+    the network: `docker compose up -d --force-recreate data-loader` puts it back.
 Every service of the project has to be up before a case starts, and a service that does
 not come back ends the run. After each, the stack has to work again without anything else being restarted: a
 document is uploaded, ingested, answered from and deleted.
@@ -193,9 +194,11 @@ def move_to_new_address(service: str, seen_from: str) -> tuple[str, str]:
         raise RuntimeError(f"{service} and {seen_from} share {len(shared)} networks, expected one: {shared}")
     network = shared[0]
     before = addresses(container)[network]
-    image = subprocess.run(
-        ["docker", "inspect", "--format", "{{.Image}}", container], capture_output=True, text=True, timeout=60, check=True
-    ).stdout.strip()
+    image, name = subprocess.run(
+        ["docker", "inspect", "--format", "{{.Image}} {{.Name}}", container], capture_output=True, text=True, timeout=60, check=True
+    ).stdout.split()
+    # The two names compose gave the container on this network.
+    aliases = ["--alias", service, "--alias", name.lstrip("/")]
     holders = [f"{ADDRESS_HOLDER}-{n}" for n in range(ADDRESS_HOLDERS_MAX)]
     docker("network", "disconnect", network, container)
     try:
@@ -207,7 +210,7 @@ def move_to_new_address(service: str, seen_from: str) -> tuple[str, str]:
                     break
         finally:
             try:
-                docker("network", "connect", "--alias", service, network, container)
+                docker("network", "connect", *aliases, network, container)
             except RuntimeError as failure:
                 raise StackNotRestored(
                     f"{service} was taken off {network} by this suite and is not back on it: {failure}"
@@ -521,6 +524,7 @@ def backend_moved(gateway: Gateway, report: Report) -> None:
         status == 200,
         f"the dataset list answers again within {MOVED_BACKEND_WAIT_S:.0f} s of the move: {status} after {took:.1f} s",
     )
+    works_again(gateway, report, "the move")
 
 
 CASES = {

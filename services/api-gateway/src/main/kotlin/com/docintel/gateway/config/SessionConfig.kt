@@ -33,7 +33,6 @@ import org.springframework.security.web.server.csrf.WebSessionServerCsrfTokenRep
 import org.springframework.web.reactive.function.client.WebClient
 import org.springframework.web.server.session.CookieWebSessionIdResolver
 import org.springframework.web.server.session.WebSessionIdResolver
-import reactor.netty.http.client.HttpClient
 import java.time.Clock
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
@@ -118,7 +117,7 @@ class SessionConfig {
     private fun tokenEndpointClient(session: SessionProperties, addresses: BackendAddresses): WebClient =
         WebClient.builder().clientConnector(
             ReactorClientHttpConnector(
-                addresses.bounded(HttpClient.create())
+                addresses.client()
                     .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, CONNECT_TIMEOUT.toMillis().toInt())
                     .responseTimeout(session.tokenEndpointTimeout)
             )

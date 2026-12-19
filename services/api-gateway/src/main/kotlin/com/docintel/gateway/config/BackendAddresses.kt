@@ -13,19 +13,26 @@ import java.time.Duration
  * Reactor Netty keeps a resolved address for as long as the DNS record allows, and Docker's
  * DNS allows 600 s. A backend, the policy engine or the IdP whose container is recreated can
  * come back with another address; until the cached one expired every request to it failed,
- * and only a gateway restart helped. Every outbound client of the gateway is built through
- * [bounded], so none keeps an address longer than [ttl].
+ * and only a gateway restart helped. Every outbound client of the gateway is made by [client]
+ * (the route client, which Spring Cloud Gateway makes, by [bounded]), so none looks a name up
+ * less often than every [ttl]. `BackendAddressesTest` fails when another class makes its own.
  *
- * A failed lookup is not cached at all: a backend that is starting is found as soon as its
- * name resolves.
+ * The price: Netty does not go on using an expired address while DNS is unreachable. A new
+ * connection made more than [ttl] after the last lookup needs DNS to answer; connections
+ * already open are not affected. A failed lookup is not cached (Netty's default, stated here
+ * so that it stays so): a backend that is starting is found as soon as its name resolves.
  */
 @Configuration(proxyBeanMethods = false)
 class BackendAddresses(
     @Value("\${docintel.gateway.backend-dns-ttl:5s}") val ttl: Duration,
 ) {
     init {
-        require(!ttl.isNegative && !ttl.isZero) { "docintel.gateway.backend-dns-ttl must be positive, got $ttl" }
+        // Netty counts the bound in whole seconds; less than one would switch the cache off.
+        require(ttl >= Duration.ofSeconds(1)) { "docintel.gateway.backend-dns-ttl must be at least 1s, got $ttl" }
     }
+
+    /** A new client for an outbound call of the gateway's own. The caller adds its timeouts. */
+    fun client(): HttpClient = bounded(HttpClient.create())
 
     fun bounded(client: HttpClient): HttpClient =
         client.resolver { spec -> spec.cacheMaxTimeToLive(ttl).cacheNegativeTimeToLive(Duration.ZERO) }

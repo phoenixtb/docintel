@@ -659,12 +659,18 @@ A proxied call, after the filters above:
    rate limiter and the quota filter wait at most 1 s for it and then let the request through
    uncounted ([ADR-0012](../../adr/0012-redis-outage-at-the-gateway.md)).
 
-A backend's address is not kept: the gateway resolves a backend, OPA and the IdP by name, and
-Docker's DNS lets a client keep the answer for 600 s. A recreated container can come back with
-another address, so every outbound client is built through `BackendAddresses.bounded`, which
-looks a name up again after `GATEWAY_BACKEND_DNS_TTL` (5 s) and never caches a failed lookup.
-The route client's pool closes a connection idle for `GATEWAY_POOL_MAX_IDLE` (30 s), so one to a
-backend that went away without closing it is not handed to a request.
+A resolved address is used for new connections for 5 s only: the gateway resolves a backend,
+OPA and the IdP by name, and Docker's DNS lets a client keep the answer for 600 s. A recreated
+container can come back with another address, so every outbound client comes from
+`BackendAddresses` (`client()`; the route client through `bounded`), which looks a name up again
+after `GATEWAY_BACKEND_DNS_TTL`. The route client's pool closes a connection idle for
+`GATEWAY_POOL_MAX_IDLE` (30 s), so one to a backend that went away without closing it is not
+handed to a request; a connection in use keeps its address until it closes.
+
+The price: an expired address is not used while DNS is unreachable. A new connection made more
+than 5 s after the last lookup needs DNS to answer, and waits up to 5 s for it before failing
+(the 2 s connect timeout starts after the lookup). Before, a DNS outage shorter than 600 s went
+unnoticed.
 
 Accepted trade-off: the breaker is per backend, not per tenant. One tenant's bodiless requests
 that stall a backend open its breaker for every tenant for 15 s; slow uploads cannot.
@@ -683,7 +689,7 @@ The public health check is `GET /health` on 8080 (OPA and Redis status, no token
 | `services/api-gateway/.../filter/UpstreamCallFilter.kt` | marks errors of the proxied call; per-backend breaker around it (SSE routes excluded); breaker name |
 | `services/api-gateway/.../error/UpstreamFailure.kt` | which error is a timeout, an unreachable backend, a lost connection or an open breaker; which counts against the breaker, by method; `UpstreamCallException` |
 | `services/api-gateway/.../error/UpstreamErrorHandler.kt` | 504/503 envelopes for `UpstreamCallException` only |
-| `services/api-gateway/.../config/BackendAddresses.kt` | the bound on a resolved address, applied to the route client (`HttpClientCustomizer`), the OPA client (`GatewayConfig`), the key-set client (`JwtDecoderConfig`) and the token-endpoint client (`SessionConfig`) |
+| `services/api-gateway/.../config/BackendAddresses.kt` | the bound on a resolved address, on the route client (`HttpClientCustomizer`); `client()` makes the OPA client (`GatewayConfig`), the key-set client (`JwtDecoderConfig`, connect 2 s, response 5 s) and the token-endpoint client (`SessionConfig`) |
 | `services/api-gateway/Dockerfile`, `config/prometheus/prometheus.yml` | healthcheck and scrape on 9080 |
 
 ### Browser session at the gateway
