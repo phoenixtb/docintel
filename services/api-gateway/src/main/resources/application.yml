@@ -469,8 +469,8 @@ management:
     health:
       show-details: when_authorized
   # Traces (docs/adr/0013-traces-to-tempo.md). Off unless TRACING_ENABLED=true, which
-  # docker-compose.yml sets together with the endpoint: tests and a service run from a shell
-  # make no spans and export nothing.
+  # docker-compose.yml sets together with the endpoint. Off means nothing is exported and no
+  # trace header is sent; Boot still keeps a tracer, so log lines carry ids no store holds.
   tracing:
     enabled: ${TRACING_ENABLED:false}
     sampling:

@@ -2,6 +2,7 @@ package com.docintel.gateway.config
 
 import io.micrometer.tracing.otel.bridge.CompositeSpanExporter
 import io.opentelemetry.api.common.AttributeKey
+import io.opentelemetry.api.trace.StatusCode
 import io.opentelemetry.sdk.common.CompletableResultCode
 import io.opentelemetry.sdk.trace.SdkTracerProvider
 import io.opentelemetry.sdk.trace.data.SpanData
@@ -12,8 +13,9 @@ import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * What reaches the trace store, through the exporter chain Spring Boot builds from the beans of
- * [TracingConfig]: real OpenTelemetry spans go in, and the test reads what would be sent.
+ * What reaches the trace store: real OpenTelemetry spans go through the predicate and the
+ * scrubber of [TracingConfig], chained as Spring Boot chains them, and the test reads what
+ * would be sent.
  */
 class TracingConfigTest {
 
@@ -26,11 +28,12 @@ class TracingConfigTest {
         override fun flush(): CompletableResultCode = CompletableResultCode.ofSuccess()
         override fun shutdown(): CompletableResultCode = CompletableResultCode.ofSuccess()
     }
-    private val config = TracingConfig()
     private val tracer = SdkTracerProvider.builder()
         .addSpanProcessor(
             SimpleSpanProcessor.create(
-                CompositeSpanExporter(listOf(store), listOf(config.noActuatorSpans()), emptyList(), listOf(config.noQueryStrings()))
+                CompositeSpanExporter(
+                    listOf(ScrubbedSpanExporter(store)), listOf(TracingConfig().noActuatorSpans()), emptyList(), emptyList(),
+                )
             )
         )
         .build()
@@ -42,8 +45,10 @@ class TracingConfigTest {
         builder.startSpan().end()
     }
 
-    private fun sentTags(): List<Map<String, String>> =
-        sent.map { span -> span.attributes.asMap().map { (key, value) -> key.key to value.toString() }.toMap() }
+    private fun tagsOf(attributes: io.opentelemetry.api.common.Attributes): Map<String, String> =
+        attributes.asMap().map { (key, value) -> key.key to value.toString() }.toMap()
+
+    private fun sentTags(): List<Map<String, String>> = sent.map { tagsOf(it.attributes) }
 
     @Test
     fun `a span is sent with the path of its request and without the query`() {
@@ -64,6 +69,28 @@ class TracingConfigTest {
         span("http.url" to "/internal/documents", "exception" to "what?")
 
         assertEquals("what?", sent.single().attributes.get(AttributeKey.stringKey("exception")))
+    }
+
+    @Test
+    fun `a failed span is sent with the exception's type and without its message or stack trace`() {
+        // As the tracing bridge records a failed observation: the exception, then the status with its message.
+        val failure = IllegalArgumentException("Failed to convert 'size' with value: 'salary-of-jane'")
+        val span = tracer.spanBuilder("http get").startSpan()
+        span.recordException(failure)
+        span.setStatus(StatusCode.ERROR, failure.message!!)
+        span.addEvent("retry")
+        span.end()
+
+        val data = sent.single()
+        assertEquals(StatusCode.ERROR, data.status.statusCode)
+        assertEquals("", data.status.description)
+        assertEquals(
+            listOf(
+                "exception" to mapOf("exception.type" to "java.lang.IllegalArgumentException"),
+                "retry" to emptyMap(),
+            ),
+            data.events.map { it.name to tagsOf(it.attributes) },
+        )
     }
 
     @Test

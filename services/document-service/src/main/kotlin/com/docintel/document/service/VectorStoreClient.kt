@@ -61,7 +61,8 @@ class VectorStoreClient(
     suspend fun deleteDocumentVectors(tenantId: String, documentId: UUID): Boolean {
         return try {
             webClient.delete()
-                .uri("/vectors/$tenantId/$documentId")
+                // A template, not a built string: the template is the `uri` label of the client timer.
+                .uri("/vectors/{tenantId}/{documentId}", tenantId, documentId)
                 .headers { applyInternalAuth(it, tenantId) }
                 .retrieve()
                 .awaitBody<VectorDeleteResponse>()
@@ -74,7 +75,7 @@ class VectorStoreClient(
     suspend fun deleteTenantVectors(tenantId: String): Boolean {
         return try {
             webClient.delete()
-                .uri("/vectors/$tenantId")
+                .uri("/vectors/{tenantId}", tenantId)
                 .headers { applyInternalAuth(it, tenantId) }
                 .retrieve()
                 .awaitBody<VectorDeleteResponse>()

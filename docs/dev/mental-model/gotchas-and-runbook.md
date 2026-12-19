@@ -16,6 +16,15 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 - **The gateway's server span is named `http get` with `uri` = `UNKNOWN`.** WebFlux has no
   handler pattern for a proxied request; the path is in `http.url` and the route id on the
   client span beside it.
+- **A Micrometer `SpanFilter` cannot remove an exception's message.** It can change tags and
+  events, not the span's status, which holds the message too; hence the wrapper around the
+  exporters (`ScrubbedSpanExporter`), which works on the OpenTelemetry span.
+- **`management.tracing.enabled=false` does not remove the tracer.** Only the exporter and the
+  header propagation are conditional; spans are still made and `traceId` still reaches the MDC.
+- **Two writers of the MDC key `traceId` in document-service.** The tracer removes the key when
+  an observation's scope closes, and `EventTrace.under` removes it when it ends. They do not
+  meet today: stream consumers make no observed call. A consumer that calls an observed HTTP
+  client would lose the event's id for the rest of its handling.
 - **Tracing handlers are first-match.** `PropagatingSenderTracingObservationHandler` must come
   before `DefaultTracingObservationHandler` in one `FirstMatchingCompositeObservationHandler`
   (`TestTracing`); registered separately, both open a span for the same call.

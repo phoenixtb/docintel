@@ -787,4 +787,5 @@ Open decisions:
   admin-service export spans over OTLP to a Tempo container that Grafana reads (ADR-0013); a
   request through the gateway is one trace down to a backend's own calls, and its log lines
   carry `traceId` and `spanId`. Off unless `TRACING_ENABLED` is set; compose sets it. The
-  backends' hand-built HTTP clients take the observation registry. Spans hold no query string.
+  backends' hand-built HTTP clients take the observation registry. Spans hold no query string
+  and no exception message; a caller's trace headers are dropped at the gateway.

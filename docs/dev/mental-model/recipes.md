@@ -170,8 +170,10 @@ the DNS record allows; `BackendAddressesTest` fails on it.
 **Add an outbound HTTP client to a Kotlin backend:** give it the `ObservationRegistry` as a
 constructor parameter defaulting to `ObservationRegistry.NOOP` and hand it to the client
 (`RestTemplate.observationRegistry`, `WebClient.Builder.observationRegistry`), as
-`DocumentServiceClient` and `VectorStoreClient` do; without it the call is in no trace. Add the
-client to that service's `OutboundTraceTest`.
+`DocumentServiceClient` and `VectorStoreClient` do; without it the call is in no trace. Pass ids
+as URI template variables (`.uri("/vectors/{tenantId}", tenantId)`): the template is the `uri`
+label of the client timer, and a built string makes one series per id. Add the client to that
+service's `OutboundTraceTest`.
 
 **Find a request's trace:** take `traceId` from any of its log lines, then Grafana
 (<http://localhost:3002>) → Explore → data source `Tempo` → paste the id. From a shell, Tempo is

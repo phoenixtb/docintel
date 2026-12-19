@@ -30,10 +30,17 @@ each, or move its dashboards, alert rules and scrape configuration into the bund
    wires it, not the OpenTelemetry Java agent: the observations that feed the request timers
    become the spans, and no agent is added to the images.
 5. **Tracing is off unless switched on** (`TRACING_ENABLED`), so tests and a service run by hand
-   export nothing. Compose switches it on and samples every request; the default when only the
+   export nothing and send no trace header. Spring Boot keeps a tracer either way, so log lines
+   then carry ids that are local to the service. Compose switches it on and samples every request; the default when only the
    switch is set is one request in ten (`TRACING_SAMPLING_PROBABILITY`).
-6. **A span holds a path, never a query string**, and no request or response body. Spans of
-   actuator requests, scheduled tasks and security filters are not produced or not sent.
+6. **A span holds a path, never a query string**, and nothing of a request or response body.
+   An exception is sent as its type: its message and stack trace stay in the log, because the
+   message of a binding or parsing failure quotes what the caller sent. Every exporter is
+   wrapped to enforce this (`ScrubbedSpanExporter`). Spans of actuator requests, scheduled
+   tasks and security filters are not produced or not sent.
+7. **A trace starts at the gateway.** Trace and baggage headers of a caller are dropped at the
+   edge: honoured, they would let anyone pick the trace id a request is stored under and set
+   the sampled flag, which overrides the sampling rate.
 
 ## Consequences
 
@@ -43,8 +50,12 @@ each, or move its dashboards, alert rules and scrape configuration into the bund
 - A trace ends where a request writes to the outbox: stream events carry a `traceparent` of
   their own (ADR-0007) that the tracer does not feed yet. The Python services receive the header
   and ignore it.
-- Each service holds finished spans in memory until they are sent. With Tempo down the spans of
-  that time are dropped and requests are unaffected.
+- Each service holds up to 2048 finished spans in memory until they are sent. With Tempo down
+  the spans of that time are dropped, the exporter logs its failures, and requests are
+  unaffected; services do not wait for Tempo at start-up.
+- Tempo has no authentication and sits on the `backend` network, as Prometheus does: any
+  backend container can read every trace or write spans.
+- A proxy in front of the gateway that starts traces itself would need decision 7 revisited.
 - Sampling every request is a development setting. A deployment with real traffic sets the
   probability, and decides who may read Tempo: span attributes include tenant ids and document
   ids in paths.

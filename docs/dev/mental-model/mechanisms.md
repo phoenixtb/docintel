@@ -366,9 +366,10 @@ sequenceDiagram
 
 | Step | Where |
 |---|---|
-| Switch, sampling and endpoint, all from the environment; off by default | `management.tracing.*`, `management.otlp.tracing.endpoint` in each Kotlin `application.yml`; `TRACING_ENABLED`, `TRACING_SAMPLING_PROBABILITY`, `OTLP_TRACES_ENDPOINT` in `docker-compose.yml` |
+| Switch, sampling and endpoint, all from the environment; off by default (no export, no header; log lines then carry local ids) | `management.tracing.*`, `management.otlp.tracing.endpoint` in each Kotlin `application.yml`; `TRACING_ENABLED`, `TRACING_SAMPLING_PROBABILITY`, `OTLP_TRACES_ENDPOINT` in `docker-compose.yml` |
 | Observations that would only add noise are not made: scheduled tasks, Spring Security's filter chain | `management.observations.enable.*` in each `application.yml` |
-| Actuator spans are dropped at export; URL tags lose their query string | `config/TracingConfig.kt` in each Kotlin service |
+| A caller's `traceparent`, `tracestate` and `baggage` are dropped before the server span is made: a trace starts at the gateway | `config/EdgeTraceHeaders.kt` (api-gateway) |
+| Actuator spans are dropped at export; every exporter is wrapped so that a URL loses its query string and an exception its message and stack trace | `config/TracingConfig.kt` (`ScrubbedSpanExporter`) in each Kotlin service |
 | The gateway's proxied call is a client span with the route id | Spring Cloud Gateway, no code here |
 | A backend's own call is a client span because its client holds the registry | `DocumentServiceClient`, `RagServiceClient`, `AnalyticsServiceClient` (admin-service); `VectorStoreClient` (document-service) |
 | `traceId` and `spanId` reach the MDC, and so every log line of the request | Micrometer Tracing; in the gateway through the same Reactor context propagation as §Logging |
