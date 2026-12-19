@@ -2,6 +2,7 @@ package com.docintel.gateway.filter
 
 import com.docintel.identity.TenantId
 import com.docintel.gateway.error.writeErrorEnvelope
+import com.docintel.gateway.logging.LogContext
 import org.slf4j.LoggerFactory
 import org.springframework.cloud.gateway.filter.GatewayFilterChain
 import org.springframework.cloud.gateway.filter.GlobalFilter
@@ -178,7 +179,14 @@ class TenantFilter : GlobalFilter, Ordered {
             }
             .build()
 
+        // Attributes for lines written outside this filter's subscription, context for those inside.
+        exchange.attributes[LogContext.TENANT_ID_ATTRIBUTE] = claims.tenantId
+        if (claims.userId.isNotBlank()) exchange.attributes[LogContext.USER_ID_ATTRIBUTE] = claims.userId
         return chain.filter(exchange.mutate().request(mutatedRequest).build())
+            .contextWrite { context ->
+                val withTenant = context.put(LogContext.TENANT_ID, claims.tenantId)
+                if (claims.userId.isNotBlank()) withTenant.put(LogContext.USER_ID, claims.userId) else withTenant
+            }
     }
 
     override fun getOrder(): Int = -100

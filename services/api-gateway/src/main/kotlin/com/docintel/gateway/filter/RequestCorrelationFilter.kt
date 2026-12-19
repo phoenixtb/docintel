@@ -1,5 +1,6 @@
 package com.docintel.gateway.filter
 
+import com.docintel.gateway.logging.LogContext
 import org.springframework.core.Ordered
 import org.springframework.core.annotation.Order
 import org.springframework.stereotype.Component
@@ -12,7 +13,8 @@ import java.util.UUID
 /**
  * Gives every inbound request one X-Request-Id: the id forwarded to backends, carried in the
  * identity token ([InternalIdentityFilter], claim `rid`), echoed in the response header and
- * written into every error envelope.
+ * written into every error envelope, and put in the Reactor context so log lines carry it
+ * ([LogContext]).
  *
  * A WebFilter ahead of everything else, including the security chain (order -100), so a 401
  * written by security, a 403 or 429 written by a gateway filter and a 503/504 written by
@@ -54,6 +56,8 @@ class RequestCorrelationFilter : WebFilter {
             Mono.empty()
         }
 
+        // Subscribed inside this filter: security, every gateway filter and the proxied call.
         return chain.filter(mutatedExchange)
+            .contextWrite { it.put(LogContext.REQUEST_ID, requestId) }
     }
 }

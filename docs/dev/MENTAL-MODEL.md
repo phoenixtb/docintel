@@ -13,7 +13,7 @@ Sections 1, 2, 8 and 11 are in this file. The others each have their own file, n
 |---|---|---|---|
 | 1 | Start here | this file | |
 | 2 | System map | this file | |
-| 3 | Cross-cutting mechanisms | [mental-model/mechanisms.md](mental-model/mechanisms.md) | object storage, messaging, config and secrets, tenancy and internal auth, the gateway edge |
+| 3 | Cross-cutting mechanisms | [mental-model/mechanisms.md](mental-model/mechanisms.md) | object storage, messaging, config and secrets, logging, tenancy and internal auth, the gateway edge |
 | 4 | Flows | [mental-model/flows.md](mental-model/flows.md) | one per capability: upload and ingestion, document status, document deletion, tenant bucket lifecycle |
 | 5 | Data and contracts | [mental-model/data-and-contracts.md](mental-model/data-and-contracts.md) | tables, streams and schemas in brief, linking to the contracts |
 | 6 | Recipes | [mental-model/recipes.md](mental-model/recipes.md) | checklists for adding an endpoint, a consumer, a migration, a test, a config knob |
@@ -177,6 +177,13 @@ Open decisions:
   rather than Terraform, and the role must stay in step with Zitadel upgrades.
 - **Service-account PAT lifetime.** Both Zitadel PATs expire in 2099 and nothing rotates them;
   rotation is by hand (`.env.example`, Secrets Rotation Runbook).
+- **A 500 on the sign-in callback logs the authorization code.** Boot's default error handler
+  logs the URI with its query string (`docs/contracts/log-fields.md`). Closing it needs the
+  gateway's own handler for unexpected errors, which would also give them the error envelope.
+- **Logs of the Python services, traces, log storage.** rag-service, ingestion-service,
+  data-loader and analytics-service-py log unformatted text without the fields of
+  `docs/contracts/log-fields.md`. No service exports traces, and compose keeps logs only in
+  Docker's per-container buffers.
 
 ## 11. Changelog
 
@@ -750,3 +757,10 @@ Open decisions:
   and admin-service (and `TenantId` into the gateway), live in `lib/docintel-identity-kotlin` and are built into
   each service as a Gradle included build. The three Kotlin images build from the repository
   root (`Dockerfile.dockerignore` beside each Dockerfile). No behaviour changed.
+- **PR #66 — JSON logs in the Kotlin services (2026-12-20):** in compose api-gateway,
+  document-service and admin-service write one JSON object per line with ECS field names
+  (`docs/contracts/log-fields.md`); outside compose the text pattern stays. The gateway's lines
+  now carry the request, tenant and user ids (Reactor context copied into the MDC), and it writes
+  one access line per answered request. `logback-spring.xml` is gone from both backends; the
+  gateway's `com.docintel` level is INFO (`LOG_LEVEL`), and its DEBUG levels for Spring Cloud
+  Gateway and the Netty client in the docker profile are removed.

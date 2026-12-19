@@ -33,6 +33,8 @@ services:
       - ./config/zitadel/gateway.env
     environment:
       - SPRING_PROFILES_ACTIVE=docker
+      # One JSON object per log line, ECS field names (docs/contracts/log-fields.md).
+      - LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs
       # Heap from the container limit (the JVM default is 25% of it).
       - JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=70
       - DOCUMENT_SERVICE_URL=http://document-service:8081
@@ -96,6 +98,8 @@ services:
       dockerfile: services/document-service/Dockerfile
     environment:
       - SPRING_PROFILES_ACTIVE=docker
+      # One JSON object per log line, ECS field names (docs/contracts/log-fields.md).
+      - LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs
       # Heap from the container limit (the JVM default is 25% of it).
       - JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=70
       - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/docintel?user=docintel_documents&password=${DOCINTEL_DOCUMENTS_DB_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
@@ -432,6 +436,8 @@ services:
       # removes data; must exceed the access-token lifetime (docs/adr/0009).
       - TENANT_DELETION_QUIET_PERIOD=${TENANT_DELETION_QUIET_PERIOD:-PT16M}
       - SPRING_PROFILES_ACTIVE=docker
+      # One JSON object per log line, ECS field names (docs/contracts/log-fields.md).
+      - LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs
       # Heap from the container limit (the JVM default is 25% of it).
       - JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=70
       - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/docintel?user=docintel_admin&password=${DOCINTEL_ADMIN_DB_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
