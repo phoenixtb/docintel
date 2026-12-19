@@ -4,6 +4,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.http.converter.HttpMessageNotReadableException
+import org.springframework.web.bind.MethodArgumentNotValidException
 import org.springframework.web.bind.MissingRequestHeaderException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
@@ -48,6 +49,19 @@ class GlobalExceptionHandler {
     fun handleUnknownRole(e: UnknownRoleException): ResponseEntity<ErrorEnvelope> =
         ResponseEntity.status(HttpStatus.BAD_REQUEST)
             .body(errorEnvelope("UNKNOWN_ROLE", e.message!!))
+
+    /**
+     * A request body that failed its `@Valid` constraints. The message lists the fields and
+     * the constraint messages, which are written in the DTOs and say nothing about the server.
+     */
+    @ExceptionHandler(MethodArgumentNotValidException::class)
+    fun handleInvalidBody(e: MethodArgumentNotValidException): ResponseEntity<ErrorEnvelope> {
+        val problems = (
+            e.bindingResult.fieldErrors.map { "${it.field}: ${it.defaultMessage}" } +
+                e.bindingResult.globalErrors.map { "${it.objectName}: ${it.defaultMessage}" }
+            ).sorted().joinToString("; ")
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(errorEnvelope("VALIDATION_FAILED", problems))
+    }
 
     @ExceptionHandler(HttpMessageNotReadableException::class)
     fun handleUnreadableBody(e: HttpMessageNotReadableException): ResponseEntity<ErrorEnvelope> =

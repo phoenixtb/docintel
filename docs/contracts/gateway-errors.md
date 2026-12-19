@@ -28,6 +28,7 @@ Every error the gateway emits on purpose has this body, `Content-Type: applicati
 | 403 | `FORBIDDEN` | `config/SecurityConfig.kt` (access-denied handler) | a valid token on the management port for anything but `/actuator/**` |
 | 403 | `FORBIDDEN` | `filter/OpaAuthorizationFilter.kt` | OPA denied the method and path for the caller's permissions or tenant, OPA failed or its breaker is open (fail closed), or the request carries no tenant |
 | 403 | `TENANT_CLAIM_MISSING` | `filter/TenantFilter.kt` | the validated JWT has no non-blank `tenant_id` claim |
+| 403 | `TENANT_CLAIM_INVALID` | `filter/TenantFilter.kt` | the validated JWT's `tenant_id` claim is not a tenant id ([tenant-id.md](tenant-id.md)) |
 | 429 | `TOO_MANY_REQUESTS` | `filter/QuotaEnforcementFilter.kt` | the tenant's document or daily query quota (Redis) is used up; also sets `X-Quota-Exceeded` |
 | 503 | `SERVICE_UNAVAILABLE` | `filter/InternalIdentityFilter.kt` | the matched route names no audience, so no identity token can be signed for it; startup refuses such a route table (`RouteAudienceCheck`), so this is a route added at runtime |
 | 503 | `SERVICE_UNAVAILABLE` | `config/SecurityConfig.kt` (token failure handler) | the token's signing key is not cached and the IdP's JWKS could not be fetched, so the token could not be checked; clears once the JWKS answers |

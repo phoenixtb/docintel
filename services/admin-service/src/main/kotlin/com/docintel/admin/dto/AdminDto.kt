@@ -1,5 +1,6 @@
 package com.docintel.admin.dto
 
+import com.docintel.admin.domain.TenantId
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.Size
@@ -75,8 +76,10 @@ data class TenantQueryStats(
 // ---- Tenant Management DTOs ----
 
 data class CreateTenantRequest(
-    @field:NotBlank @field:Size(min = 2, max = 64)
-    @field:Pattern(regexp = "^[a-z0-9][a-z0-9_-]*$", message = "id must be lowercase alphanumeric with _ or -")
+    @field:Pattern(
+        regexp = TenantId.PATTERN,
+        message = "id must be 2 to 53 characters: lowercase letters, digits and hyphens, starting and ending with a letter or digit",
+    )
     val id: String,
     @field:NotBlank @field:Size(min = 1, max = 200)
     val name: String,

@@ -184,6 +184,24 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
     }
 
     @Test
+    fun `a tenant id that cannot be a bucket name is 400 and nothing is created anywhere`() {
+        // An underscore, 54 characters, a trailing hyphen, an upper-case letter: each made a
+        // tenant with a row and an organisation whose bucket could never be created.
+        for (id in listOf("tenant_a", "a".repeat(54), "gamma-", "Gamma", "g")) {
+            mockMvc.perform(asPlatformAdmin(MockMvcRequestBuilders.post("/internal/tenants"))
+                .contentType("application/json")
+                .content("""{"id": "$id", "name": "Gamma"}"""))
+                .andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.error.message").value(org.hamcrest.Matchers.startsWith("id: id must be 2 to 53 characters")))
+
+            assertEquals(0, tenantRows(id), id)
+        }
+        assertEquals(0, zitadel.allServeEvents.size)
+        verify(exactly = 0) { provisioningService.createTenantBucket(any()) }
+    }
+
+    @Test
     fun `an active organisation of the tenant's name that admin-service did not create is 409 and is never granted the project`() {
         stubOrgSearch("""[{"id": "$FOREIGN_ORG", "name": "Gamma", "state": "$ACTIVE"}]""")
 

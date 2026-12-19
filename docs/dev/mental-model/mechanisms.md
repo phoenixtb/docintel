@@ -333,7 +333,9 @@ Gateway filter chain for a routed request (order values in brackets):
    and OPA, and are forwarded for traces only. `X-User-Role` is the action's `role` claim when it is
    `platform_admin`, `tenant_admin` or `tenant_user`, else `tenant_user` (`CoarseRole`). A JWT
    without a non-blank `tenant_id` gets 403 `TENANT_CLAIM_MISSING`: a fallback tenant would pool
-   every such caller into one tenant's data.
+   every such caller into one tenant's data. A `tenant_id` that is not a tenant id
+   (`TenantId`, [contract](../../contracts/tenant-id.md)) gets 403 `TENANT_CLAIM_INVALID`: the
+   id is put into bucket names, collection names and URLs by the backends.
 4. `InternalIdentityFilter` [-99] adds `X-Internal-Identity`: a JWS (ES256) over tenant, user,
    coarse role, permissions, clearance, email, name and request id, with `aud` = the backend the
    route names in `metadata.audience` and `exp` 60 s ahead. The private key
@@ -520,6 +522,7 @@ collection.
 | `lib/docintel-common/docintel_common/identity_testing.py` | `TestGateway` and `TestService`: the signers every Python service's tests use; not imported by service code |
 | `scripts/lib/service_token.py` | the operator's signer: standard library plus `openssl`, the key on an inherited pipe |
 | `scripts/lib/setup-common.sh` `ensure_service_key_pairs` | one key pair per name in `SERVICE_KEY_NAMES`, written to `.env` once |
+| `TenantId.kt` (api-gateway, admin-service, document-service) + `scripts/check-tenant-id-copies.sh` | the tenant-id rule where an id enters; CI diffs the three copies and their tests |
 | `docs/contracts/internal-auth.vectors.json` + `scripts/check-identity-vector-copies.sh` | tokens the Kotlin signer and all verifiers are tested against; CI diffs the per-module copies |
 | `services/{document,admin}-service/.../tenant/TenantContextFilter.kt` | the verified tenant, role and user → RLS session variables |
 | `services/data-loader/src/api/main.py`, `services/analytics-service-py/src/main.py`, `services/ingestion-service/src/api/main.py`, `services/rag-service/src/api/dependencies.py` | `require_internal_token`, a thin dependency over `authenticate_request`; the audience constant |

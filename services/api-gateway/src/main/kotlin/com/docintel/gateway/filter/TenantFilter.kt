@@ -32,6 +32,8 @@ import reactor.core.publisher.Mono
  * X-User-Department, X-Org-Id, or X-User-Email on a machine token) is absent downstream
  * rather than client-controlled.
  *
+ * A validated JWT whose "tenant_id" claim is not a tenant id ([TenantId]) is rejected with 403
+ * TENANT_CLAIM_INVALID: the id goes into bucket names, collection names and URLs downstream.
  * A validated JWT without a non-blank "tenant_id" claim is rejected with 403
  * TENANT_CLAIM_MISSING. Falling back to a shared tenant would put every such caller
  * (e.g. when the Zitadel claims action fails) into the same tenant's data.
@@ -58,6 +60,7 @@ class TenantFilter : GlobalFilter, Ordered {
         const val USER_CLEARANCE_HEADER = "X-User-Clearance"
         const val DEFAULT_CLEARANCE = "internal"
         const val TENANT_CLAIM_MISSING = "TENANT_CLAIM_MISSING"
+        const val TENANT_CLAIM_INVALID = "TENANT_CLAIM_INVALID"
         // Custom claim names injected by docintel-actions
         private const val JWT_TENANT_CLAIM    = "tenant_id"
         private const val JWT_ROLE_CLAIM      = "role"
@@ -97,6 +100,17 @@ class TenantFilter : GlobalFilter, Ordered {
                             "Missing or invalid access token.",
                         )
                     }
+                    InvalidTenant -> {
+                        // The value is not logged: it is whatever the claim held.
+                        log.warn(
+                            "JWT tenant_id claim is not a tenant id — rejecting (path={})",
+                            exchange.request.uri.path,
+                        )
+                        writeErrorEnvelope(
+                            exchange, HttpStatus.FORBIDDEN, TENANT_CLAIM_INVALID,
+                            "Access token names no valid tenant.",
+                        )
+                    }
                     MissingTenant -> {
                         log.warn(
                             "JWT has no tenant_id claim — rejecting (path={})",
@@ -114,6 +128,7 @@ class TenantFilter : GlobalFilter, Ordered {
     private fun extractFromJwt(jwt: Jwt): Identity {
         val tenantId = jwt.getClaimAsString(JWT_TENANT_CLAIM)?.takeIf { it.isNotBlank() }
             ?: return MissingTenant
+        if (!TenantId.isValid(tenantId)) return InvalidTenant
 
         @Suppress("UNCHECKED_CAST")
         val roles: List<String> = when (val raw = jwt.claims[JWT_ROLES_CLAIM]) {
@@ -166,6 +181,8 @@ class TenantFilter : GlobalFilter, Ordered {
     private data object NoJwt : Identity
 
     private data object MissingTenant : Identity
+
+    private data object InvalidTenant : Identity
 
     private data class JwtClaimData(
         val tenantId: String,

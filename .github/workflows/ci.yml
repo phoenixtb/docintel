@@ -198,6 +198,9 @@ jobs:
       # Same rule, another file: the internal-auth test vectors each signer/verifier tests against.
       - name: Diff internal-auth vector copies against docs/contracts
         run: scripts/check-identity-vector-copies.sh
+      # And the tenant-id rule each checking service keeps (docs/contracts/tenant-id.md).
+      - name: Diff TenantId copies between services
+        run: scripts/check-tenant-id-copies.sh
 
   # ===========================================================================
   # OPA policies — opa test with the OPA image compose runs (tag kept equal

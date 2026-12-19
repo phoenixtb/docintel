@@ -15,7 +15,8 @@ satisfies it ([ADR-0001](../adr/0001-object-storage-versitygw.md)).
 | Langfuse bucket | `langfuse` | created by compose service `object-store-init` |
 
 Tenant ids must therefore be valid S3 bucket-name fragments: lowercase letters, digits and hyphens,
-with `docintel-{tenantId}` at most 63 characters.
+with `docintel-{tenantId}` at most 63 characters. The rule and where it is enforced:
+[tenant-id.md](tenant-id.md).
 
 ## Semantics relied on
 

@@ -4,6 +4,8 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 
 - [contracts/object-storage.md](../../contracts/object-storage.md): buckets, keys, hash, client
   settings, relied-on S3 semantics.
+- [contracts/tenant-id.md](../../contracts/tenant-id.md): the shape of a tenant id and the
+  three places that check it.
 - [contracts/vector-store.md](../../contracts/vector-store.md): the tenant collection's schema,
   who may create, query and delete it, what happens to one that differs.
 - [contracts/reranker.md](../../contracts/reranker.md): what rag-service needs from LMForge

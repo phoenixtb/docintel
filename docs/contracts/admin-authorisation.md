@@ -211,6 +211,7 @@ Envelope: `{"error": {"code", "message", "request_id"}}`.
 | 403 | `ROLE_ASSIGNMENT_FORBIDDEN` | admin-service | role assignment refused by the table above |
 | 400 | `UNKNOWN_ROLE` | admin-service | `role` is not one of the three coarse roles (exact, lowercase) |
 | 400 | `MALFORMED_REQUEST` | admin-service | body missing, not JSON, or without a required field such as `role` (any admin-service endpoint) |
+| 400 | `VALIDATION_FAILED` | admin-service | a body field breaks its constraint, e.g. a tenant `id` that is not a tenant id ([tenant-id.md](tenant-id.md)); the message names the fields (any admin-service endpoint) |
 | 404 | `TENANT_ORG_NOT_FOUND` | admin-service | role assignment: no Zitadel organisation is named after the tenant |
 | 404 | `TENANT_USER_NOT_FOUND` | admin-service | role assignment: the user is not in the tenant's organisation (or does not exist) |
 | 404 | `TENANT_NOT_FOUND` | admin-service | tenant delete: no tenant with that id (before any remote call) |

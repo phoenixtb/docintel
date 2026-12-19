@@ -1,6 +1,7 @@
 package com.docintel.document.controller
 
 import com.docintel.document.domain.ChunkWrite
+import com.docintel.document.domain.TenantId
 import com.docintel.document.dto.*
 import com.docintel.document.entity.ProcessingStatus
 import com.docintel.document.error.errorEnvelope
@@ -284,6 +285,12 @@ class DocumentController(
                     tenantId,
                     ResponseEntity.status(HttpStatus.FORBIDDEN)
                         .body(errorEnvelope("FORBIDDEN", "Cross-tenant cleanup requires the documents:delete_all role")),
+                )
+            }
+            if (!TenantId.isValid(target)) {
+                return Pair(
+                    tenantId,
+                    ResponseEntity.badRequest().body(errorEnvelope("TENANT_ID_INVALID", "targetTenantId is not a tenant id.")),
                 )
             }
             return Pair(target, null)

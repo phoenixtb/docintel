@@ -61,6 +61,7 @@ Consequences a caller can rely on:
 
 | Status | Code | When |
 |---|---|---|
+| 400 | `TENANT_ID_INVALID` | a cleanup names a `targetTenantId` that is not a tenant id ([tenant-id.md](tenant-id.md)) |
 | 404 | `TENANT_NOT_FOUND` | the tenant of the request has no row in `tenants` |
 | 404 | `DATA_SOURCE_NOT_FOUND` | a document names a data source that does not exist |
 | 404 | `DOCUMENT_NOT_FOUND` | chunks were sent for a document that does not exist |
