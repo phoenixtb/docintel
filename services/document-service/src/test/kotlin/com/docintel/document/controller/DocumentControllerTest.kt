@@ -647,14 +647,17 @@ class DocumentControllerTest : BaseIntegrationTest() {
     fun `POST cleanup jobs returns 409 when another job is active`() {
         // Register the active job directly: a real job on an empty tenant can finish before
         // the second request arrives, which made this assertion racy.
-        val active = CleanupJob(jobId = UUID.randomUUID(), tenantId = testTenantId, filters = CleanupFiltersRequest(), startedAt = java.time.Instant.now(), reader = com.docintel.document.domain.AclSubject("tenant_admin", com.docintel.document.domain.Classification.CONFIDENTIAL, "u-admin"))
+        // On a tenant of its own: a job that an earlier test started through the endpoint may
+        // still be running on the shared tenant, and the registry allows one per tenant.
+        val tenant = "cleanup-" + UUID.randomUUID()
+        val active = CleanupJob(jobId = UUID.randomUUID(), tenantId = tenant, filters = CleanupFiltersRequest(), startedAt = java.time.Instant.now(), reader = com.docintel.document.domain.AclSubject("tenant_admin", com.docintel.document.domain.Classification.CONFIDENTIAL, "u-admin"))
         check(cleanupJobRegistry.tryRegister(active)) { "another cleanup job is already active" }
         try {
             mockMvc.perform(
                 post("/internal/documents/cleanup/jobs")
                     .contentType(MediaType.APPLICATION_JSON)
                     .content("{}")
-                    .header("X-Tenant-Id", testTenantId)
+                    .header("X-Tenant-Id", tenant)
                     .header("X-User-Role", "tenant_admin")
                     .header("X-User-Clearance", "confidential")
                     .header("X-User-Id", "u-admin")
@@ -693,12 +696,15 @@ class DocumentControllerTest : BaseIntegrationTest() {
     fun `DELETE cleanup job cancels active job`() {
         // Register the active job directly: a real job on an empty tenant can finish before
         // the cancel request arrives, which made this assertion racy (seen on CI).
-        val active = CleanupJob(jobId = UUID.randomUUID(), tenantId = testTenantId, filters = CleanupFiltersRequest(), startedAt = java.time.Instant.now(), reader = com.docintel.document.domain.AclSubject("tenant_admin", com.docintel.document.domain.Classification.CONFIDENTIAL, "u-admin"))
+        // On a tenant of its own: a job that an earlier test started through the endpoint may
+        // still be running on the shared tenant, and the registry allows one per tenant.
+        val tenant = "cleanup-" + UUID.randomUUID()
+        val active = CleanupJob(jobId = UUID.randomUUID(), tenantId = tenant, filters = CleanupFiltersRequest(), startedAt = java.time.Instant.now(), reader = com.docintel.document.domain.AclSubject("tenant_admin", com.docintel.document.domain.Classification.CONFIDENTIAL, "u-admin"))
         check(cleanupJobRegistry.tryRegister(active)) { "another cleanup job is already active" }
         try {
             mockMvc.perform(
                 delete("/internal/documents/cleanup/jobs/${active.jobId}")
-                    .header("X-Tenant-Id", testTenantId)
+                    .header("X-Tenant-Id", tenant)
                     .header("X-User-Role", "tenant_admin")
                     .header("X-User-Clearance", "confidential")
                     .header("X-User-Id", "u-admin")
