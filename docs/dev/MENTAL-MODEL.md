@@ -117,7 +117,10 @@ Open decisions:
 - **Shared Kotlin config.** `ObjectStoreProperties`/`ObjectStoreConfig` are duplicated in
   document-service and admin-service because there is no shared Kotlin module yet.
 - **Web UI tokens in `localStorage`.** `auth.ts` stores OIDC tokens in `localStorage`, which the
-  Svelte security checklist forbids. Moving to memory plus refresh (or a BFF) is undecided.
+  Svelte security checklist forbids. The owner's direction is a session cookie held by the
+  gateway; the ADR comes with the change that builds it. Until then the page's policy and the answer sanitiser
+  ([mechanisms](mental-model/mechanisms.md)) are what stand between an injected script and the
+  refresh token.
 - **Colour contrast.** The glass theme's muted text fails WCAG AA contrast on every page; the
   e2e axe gate excludes only that rule until the palette is revisited.
 - **Shared stores and published ports cross the network groups.** Zitadel, Langfuse and the
@@ -610,3 +613,13 @@ Open decisions:
     was open until the client left.
   - Web UI: classification and "Admins only" on upload, a label on documents that are not
     internal and open, the server's reason shown for a refused upload.
+- **PR #42 — the web UI treats answers as untrusted and is served with a Content-Security-Policy (2026-12-19):**
+  - Answers: DOMPurify 3.3.1 → 3.5.1; `class`, `id`, `target`, `rel`, `data-ref` and `span` are
+    no longer accepted from an answer; links are https or mailto only and show where they
+    lead; citation badges are built by the app (`src/lib/markdown.ts`).
+  - The app had no policy and nginx dropped its security headers on assets; now every response
+    carries them (`csp.mjs`). The inline theme script became `static/theme.js`.
+  - e2e tests run against `build/` with the production headers instead of `vite preview`.
+  - Landing page copy named Ollama, Authentik, a Redis cache and nomic-embed; corrected.
+  - README known limitations: the line saying the semantic cache is not user-scoped is gone
+    (untrue since PR #40).

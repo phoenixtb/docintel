@@ -5,9 +5,18 @@
 import AxeBuilder from '@axe-core/playwright';
 import { test as base, expect, type Page } from '@playwright/test';
 import { FakeApi } from './fakeApi';
-import { DEFAULT_USER, FakeIdp, type FakeUser, type Role } from './fakeIdp';
+import { APP_ORIGIN, DEFAULT_USER, FakeIdp, type FakeUser, type Role } from './fakeIdp';
+
+/** What the page's Content-Security-Policy refused during a test. */
+export interface CspViolations {
+  /** `directive: blocked URI` of every refusal so far. */
+  readonly seen: string[];
+  /** Call in a test that provokes refusals on purpose; otherwise any refusal fails the test. */
+  expectSome(): void;
+}
 
 interface Fixtures {
+  csp: CspViolations;
   api: FakeApi;
   idp: FakeIdp;
   user: FakeUser;
@@ -16,6 +25,35 @@ interface Fixtures {
 
 export const test = base.extend<Fixtures>({
   user: [DEFAULT_USER, { option: true }],
+
+  // Every test runs under the policy the app is served with (csp.mjs) and fails if the app
+  // itself trips it: a page that needs something the policy refuses is broken in production.
+  csp: [
+    async ({ page }, use) => {
+      const seen: string[] = [];
+      let expected = false;
+      await page.exposeFunction('__reportCspViolation', (violation: string) => {
+        seen.push(violation);
+      });
+      await page.addInitScript(() => {
+        document.addEventListener('securitypolicyviolation', (event) => {
+          const report = (window as unknown as { __reportCspViolation: (v: string) => void }).__reportCspViolation;
+          report(`${event.effectiveDirective}: ${event.blockedURI}`);
+        });
+      });
+      // The page must arrive with the policy, or "no violations" would mean nothing.
+      let policy: string | undefined;
+      page.on('response', (response) => {
+        if (response.request().isNavigationRequest() && new URL(response.url()).origin === APP_ORIGIN) {
+          policy = response.headers()['content-security-policy'] ?? policy;
+        }
+      });
+      await use({ seen, expectSome: () => { expected = true; } });
+      expect(policy, 'the app is served with a Content-Security-Policy').toContain("script-src 'self' 'sha256-");
+      if (!expected) expect(seen, 'Content-Security-Policy violations').toEqual([]);
+    },
+    { auto: true },
+  ],
 
   idp: async ({ page, user }, use) => {
     const idp = new FakeIdp(user);

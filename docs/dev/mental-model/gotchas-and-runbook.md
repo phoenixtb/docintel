@@ -133,8 +133,15 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   under `python_version = "3.11"`. ruff's `target-version = "py311"` still guards syntax until the
   image moves to 3.12.
 - **`env-config.js` is only filled in by the container.** `docker-entrypoint.sh` substitutes the
-  `__PUBLIC_*__` placeholders at nginx start. Under `vite preview` (and so in Playwright) the SPA
+  `__PUBLIC_*__` placeholders at nginx start. Outside the container (and so in Playwright) the SPA
   sees the literal placeholders and OIDC discovery 404s; the e2e fixture routes `/env-config.js`.
+- **`vite preview` does not serve `build/index.html`.** SvelteKit renders its own page there,
+  with a different inline start script, and ignores `preview.headers`. The
+  Content-Security-Policy admits the inline script of the built page by hash, so the e2e tests
+  serve `build/` themselves (`tests/support/serveBuild.mjs`); run `npm run build` before them.
+- **nginx drops inherited `add_header` in a location that has its own**, and picks the first
+  matching regex location. `nginx.conf` therefore includes the generated header file in every
+  location and uses exact matches for `env-config.js` and `theme.js`.
 - **Retries turned failures into a "hang".** 54 failing Playwright specs × 3 attempts × a 30 s
   timeout ran the Web UI job for 47 minutes. Playwright now runs with `retries: 0`, a 20 s test
   timeout, and the job with `timeout-minutes: 15`.

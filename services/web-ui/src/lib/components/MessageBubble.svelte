@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { marked } from 'marked';
-  import DOMPurify from 'dompurify';
+  import { renderMarkdown } from '$lib/markdown';
 
   interface Source {
     ref_id?: number;
@@ -42,23 +41,6 @@
 
   let copied = $state(false);
   let expandedSources = $state<Set<number>>(new Set());
-
-  marked.setOptions({ breaks: true, gfm: true });
-
-  function renderMarkdown(text: string): string {
-    const raw = marked.parse(text) as string;
-    // Replace [N] with clickable ref badges. Must happen before DOMPurify so
-    // data-ref is in ALLOWED_ATTR and survives sanitization.
-    const withBadges = raw.replace(/\[(\d+)\]/g, (_, n) =>
-      `<sup class="inline-ref" data-ref="${n}">${n}</sup>`
-    );
-    return DOMPurify.sanitize(withBadges, {
-      ALLOWED_TAGS: ['p','ul','ol','li','strong','em','code','pre','blockquote',
-                     'h1','h2','h3','h4','h5','h6','br','a','table','thead',
-                     'tbody','tr','th','td','hr','sup','span'],
-      ALLOWED_ATTR: ['href','title','class','id','target','rel','data-ref'],
-    });
-  }
 
   async function copyAnswer() {
     await navigator.clipboard.writeText(message.content);
