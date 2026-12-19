@@ -16,7 +16,7 @@ from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, cast
 
 import httpx
-from docintel_common.errors import install_error_handlers
+from docintel_common.errors import ApiError, install_error_handlers
 from docintel_common.internal_auth import load_identity_public_keys, load_service_public_keys
 from docintel_common.messaging import TOPIC_ANALYTICS_QUERY, RedisStreamBus
 from docintel_common.tracing import TraceContext, configure_trace_logging
@@ -28,9 +28,13 @@ from ..components.model_profile_resolver import ModelProfileResolver
 from ..components.model_resolver import TenantModelResolver
 from ..config import Settings
 from ..events import (
+    ERROR_MESSAGES,
+    ErrorCode,
     ErrorEvent,
     MetadataEvent,
+    PipelineError,
     PipelineEvent,
+    QueryOutcome,
     QueuedEvent,
     RoutingEvent,
     SourcesEvent,
@@ -831,8 +835,8 @@ def _serialize_sse(event: PipelineEvent, tenant_id: str = "") -> str:
             payload = {"token": t}
         case SourcesEvent(sources=s, done=d):
             payload = {"sources": list(s), "done": d}
-        case ErrorEvent(message=m):
-            payload = {"error": m}
+        case ErrorEvent(code=c, message=m):
+            payload = {"error": m, "code": c.value}
         case _:
             payload = {}
     return f"data: {json.dumps(payload)}\n\n"
@@ -951,8 +955,10 @@ async def query_documents(
             routed_domain=result.get("detected_domain"),
         )
     except Exception as e:
-        logger.exception("Query failed")
-        raise HTTPException(status_code=500, detail=str(e))
+        # The cause goes to the log; the client gets a code in the shared envelope.
+        logger.exception("Query failed: query_id=%s", request_id)
+        code = e.code if isinstance(e, PipelineError) else ErrorCode.INTERNAL_ERROR
+        raise ApiError(500, code.value, ERROR_MESSAGES[code]) from None
 
 
 @app.post("/query/stream")
@@ -989,6 +995,7 @@ async def query_documents_stream(
         reranker_degraded = False
         query_expanded = False
         rerank_skipped = False
+        outcome = QueryOutcome()
         try:
             async for event in _with_heartbeat(
                 rag_service.stream(
@@ -1014,6 +1021,7 @@ async def query_documents_stream(
                     summarizer=http_request.app.state.summarizer,
                     tracer=tracer,
                     retrieve_only=request.retrieve_only,
+                    outcome=outcome,
                 )
             ):
                 if event is _SSE_HEARTBEAT_SENTINEL:
@@ -1036,13 +1044,15 @@ async def query_documents_stream(
                 elif isinstance(event, SourcesEvent):
                     source_count = len(event.sources)
                 yield _serialize_sse(event, tenant_id=user_ctx.tenant_id)
-        except Exception as e:
-            logger.exception("Streaming query failed")
-            yield _serialize_sse(ErrorEvent(message=str(e)), tenant_id=user_ctx.tenant_id)
+        except Exception:
+            logger.exception("Streaming query failed: query_id=%s", request_id)
+            yield _serialize_sse(
+                ErrorEvent(code=ErrorCode.INTERNAL_ERROR), tenant_id=user_ctx.tenant_id
+            )
             return
 
-        tokens_used = getattr(rag_service, "_last_tokens_used", {}) or {}
-        cost_usd = getattr(rag_service, "_last_cost_usd", 0.0)
+        tokens_used = outcome.tokens_used
+        cost_usd = outcome.cost_usd
         if _METRICS_ENABLED:
             tenant_label = user_ctx.tenant_id or "unknown"
             if tokens_used.get("prompt"):
@@ -1066,7 +1076,7 @@ async def query_documents_stream(
                 model_used=effective_model,
                 cache_hit=cache_hit,
                 source_count=source_count,
-                thinking_truncated=getattr(rag_service, "_last_thinking_truncated", False),
+                thinking_truncated=outcome.thinking_truncated,
                 prompt_tokens=tokens_used.get("prompt", 0),
                 completion_tokens=tokens_used.get("completion", 0),
                 cost_usd=cost_usd,
@@ -1075,7 +1085,7 @@ async def query_documents_stream(
                 rerank_candidates_in=rerank_candidates_in,
                 rerank_candidates_out=rerank_candidates_out,
                 reranker_degraded=reranker_degraded,
-                trace_id=getattr(rag_service, "_last_trace_id", ""),
+                trace_id=outcome.trace_id,
                 query_expanded=query_expanded,
                 rerank_skipped=rerank_skipped,
             )

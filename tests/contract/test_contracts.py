@@ -127,8 +127,9 @@ class TestRagStreamContract:
 
     def test_error_event_schema(self):
         import json
-        event = json.loads('{"error": "something failed"}')
+        event = json.loads('{"error": "The request failed. Please try again.", "code": "INTERNAL_ERROR"}')
         assert "error" in event
+        assert "code" in event
 
 
 # =============================================================================
