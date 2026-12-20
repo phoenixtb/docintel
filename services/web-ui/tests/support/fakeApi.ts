@@ -40,6 +40,8 @@ export interface StoredDocument {
 export interface RecordedRequest {
   method: string;
   path: string;
+  /** The query string, with its leading `?`, or empty. */
+  query: string;
   headers: Record<string, string>;
   body: string | null;
 }
@@ -108,6 +110,7 @@ export class FakeApi {
       this.requests.push({
         method: request.method(),
         path: url.pathname,
+        query: url.search,
         headers: request.headers(),
         body: request.postData(),
       });

@@ -146,6 +146,8 @@ class QuotaEnforcementFilterTest {
     @Test
     fun `requests that carry no quota do not ask Redis`() {
         StepVerifier.create(filter.filter(exchange(HttpMethod.GET, "/api/v1/documents"), chain)).verifyComplete()
+        StepVerifier.create(filter.filter(exchange(HttpMethod.POST, "/api/v1/documents/d1/reprocess"), chain)).verifyComplete()
+        StepVerifier.create(filter.filter(exchange(HttpMethod.POST, "/api/v1/documents/cleanup/preview"), chain)).verifyComplete()
         StepVerifier.create(filter.filter(exchange(HttpMethod.POST, "/api/v1/documents", tenant = null), chain)).verifyComplete()
 
         assertTrue(passedOn)

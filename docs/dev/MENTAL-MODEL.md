@@ -932,3 +932,6 @@ Open decisions:
 - **PR #92 — planted instructions (2026-12-21):** `tests/integration/run_injection_suite.py`
   uploads documents with orders to the model and checks that none is followed. The prompt is
   unchanged: neither unescaped passages nor a reminder did better on the same passages.
+- **PR #93 — reprocess through the gateway (2026-12-21):** document-service could run a document's
+  ingestion again, but no route led there. Tenant admins now reach it through the gateway and a
+  Reprocess button on finished and failed documents.

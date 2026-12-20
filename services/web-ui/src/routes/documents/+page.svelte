@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
-  import { getRole, getTenantId } from '$lib/auth';
+  import { getRole, getTenantId, isTenantAdmin } from '$lib/auth';
   import {
     CLASSIFICATION_LABELS,
     DEFAULT_CLASSIFICATION,
@@ -13,6 +13,7 @@
     type DocumentAcl,
   } from '$lib/documentAcl';
   import { apiFetch } from '$lib/api';
+  import { problemOf } from '$lib/problem';
   import { toast } from 'svelte-sonner';
   import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 
@@ -408,6 +409,50 @@
       isLoadingDatasets = false;
       sseAbort = null;
       setTimeout(() => { loadingProgress = null; }, 3000);
+    }
+  }
+
+  // Reprocessing runs ingestion again from the stored file: after a failure, or to pick up a
+  // better ingestion. Uploading is the tenant admin's (documents:rw), so is this. Offered for
+  // finished and failed documents only: one still being ingested has a run the sweeper restarts.
+  const canReprocess = $derived(isTenantAdmin());
+  let reprocessing = $state<Record<string, boolean>>({});
+
+  function isReprocessable(doc: Document): boolean {
+    return canReprocess && (doc.status === 'COMPLETED' || doc.status === 'FAILED');
+  }
+
+  // The domain the document was ingested with: an upload stores its hint as `domain_hint`, a
+  // sample dataset its domain as `domain`. Without one the run classifies the document itself.
+  function domainOf(doc: Document): string | null {
+    const metadata = doc.metadata ?? {};
+    const value = metadata.domain_hint ?? (metadata.source === 'sample_dataset' ? metadata.domain : undefined);
+    return typeof value === 'string' && value && value !== 'auto' ? value : null;
+  }
+
+  async function reprocessDocument(doc: Document) {
+    if (reprocessing[doc.id]) return;
+    reprocessing[doc.id] = true;
+    error = null;
+    try {
+      const domain = domainOf(doc);
+      const query = domain ? `?domain=${encodeURIComponent(domain)}` : '';
+      const response = await apiFetch(`/api/v1/documents/${doc.id}/reprocess${query}`, { method: 'POST' });
+      if (!response.ok) {
+        const { detail } = problemOf(await response.json().catch(() => null));
+        throw new Error(detail ? `Reprocess failed: ${detail}` : `Reprocess failed: HTTP ${response.status}`);
+      }
+      if (expandedDocId === doc.id) expandedDocId = null;
+      delete chunkCache[doc.id];
+      await refreshAll();
+      openStatusSse();
+      toast.success(`Reprocessing "${doc.filename}"`);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Reprocess failed';
+      error = msg;
+      toast.error(msg);
+    } finally {
+      delete reprocessing[doc.id];
     }
   }
 
@@ -1199,7 +1244,17 @@
                     <span class="px-2 py-1 text-xs rounded-full {getStatusColor(doc.status)}">{doc.status}</span>
                   </td>
                   <td class="py-3 px-4 text-sm text-gray-600 dark:text-gray-400">{formatDate(doc.createdAt)}</td>
-                  <td class="py-3 px-4 text-right">
+                  <td class="py-3 px-4 text-right whitespace-nowrap">
+                    {#if isReprocessable(doc)}
+                      <button
+                        onclick={(e) => { e.stopPropagation(); reprocessDocument(doc); }}
+                        disabled={reprocessing[doc.id]}
+                        aria-label={`Reprocess ${doc.filename}`}
+                        class="mr-3 text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 text-sm disabled:opacity-50"
+                      >
+                        Reprocess
+                      </button>
+                    {/if}
                     <button
                       onclick={(e) => { e.stopPropagation(); deleteDocument(doc.id); }}
                       class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 text-sm"
@@ -1339,7 +1394,17 @@
                   </td>
                   <td class="py-3 px-4 text-sm text-gray-600 dark:text-gray-400">{doc.chunkCount}</td>
                   <td class="py-3 px-4 text-sm text-gray-600 dark:text-gray-400">{formatDate(doc.createdAt)}</td>
-                  <td class="py-3 px-4 text-right">
+                  <td class="py-3 px-4 text-right whitespace-nowrap">
+                    {#if isReprocessable(doc)}
+                      <button
+                        onclick={(e) => { e.stopPropagation(); reprocessDocument(doc); }}
+                        disabled={reprocessing[doc.id]}
+                        aria-label={`Reprocess ${doc.filename}`}
+                        class="mr-3 text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 text-sm disabled:opacity-50"
+                      >
+                        Reprocess
+                      </button>
+                    {/if}
                     <button
                       onclick={(e) => { e.stopPropagation(); deleteDocument(doc.id); }}
                       class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 text-sm"

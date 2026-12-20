@@ -95,6 +95,7 @@ def matrix(tenant: str) -> list[Row]:
         Row("GET", f"/api/v1/documents/{missing}", "401", ALLOWED, ALLOWED, why="documents:r", missing=True),
         Row("POST", "/api/v1/documents", "401", "403", ALLOWED, {}, "documents:rw"),
         Row("DELETE", f"/api/v1/documents/{missing}", "401", "403", ALLOWED, why="documents:delete", missing=True),
+        Row("POST", f"/api/v1/documents/{missing}/reprocess", "401", "403", ALLOWED, why="documents:rw", missing=True),
         Row("DELETE", "/api/v1/documents/all", "401", "403", "403", why="documents:delete_all is the platform admin's"),
         Row("POST", "/api/v1/documents/cleanup/preview", "401", ALLOWED, ALLOWED, nothing),
         Row("POST", "/api/v1/documents/cleanup/jobs", "401", "403", None, nothing, "documents:delete; an allowed call starts a job"),
