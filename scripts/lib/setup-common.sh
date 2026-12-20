@@ -207,8 +207,8 @@ ensure_service_key_pairs() {
 
 # ── ensure_langfuse_project_keys ──────────────────────────────────────────────
 # ensure_langfuse_project_keys <env-file>: the key pair rag-service sends traces with and
-# langfuse-web creates in its project at start. Langfuse 4 refuses to start with keys that do
-# not begin with pk-lf- and sk-lf-, which the ones .env.example used to hold do not. A pair of
+# langfuse-web creates in its project at start. Langfuse 4 answers every request with 500 unless
+# they begin with pk-lf- and sk-lf-, which the ones .env.example used to hold do not. A pair of
 # that form is kept (a Langfuse Cloud key has it too); anything else is replaced as a pair.
 
 ensure_langfuse_project_keys() {
@@ -224,6 +224,7 @@ ensure_langfuse_project_keys() {
     ok "Generated LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY → .env"
     if [ -n "$public" ]; then
         warn "Replaced the old Langfuse keys, which Langfuse 4 refuses. Give the new pair to anything else that uses them."
+        warn "If Langfuse 3 has data here, the next start upgrades it for good: first follow 'Upgrade Langfuse from server 3 to 4' in docs/dev/mental-model/gotchas-and-runbook.md."
     fi
 }
 

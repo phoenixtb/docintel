@@ -101,7 +101,7 @@ for _generated in QDRANT_API_KEY LANGFUSE_REDIS_PASSWORD SESSION_REDIS_PASSWORD 
     fi
 done
 
-# Langfuse 4 does not start with project keys of another form.
+# With project keys of another form Langfuse 4 converts its databases and then answers only 500.
 if [[ "${LANGFUSE_PUBLIC_KEY:-}" != pk-lf-* || "${LANGFUSE_SECRET_KEY:-}" != sk-lf-* ]]; then
     fail "LANGFUSE_PUBLIC_KEY must begin with pk-lf- and LANGFUSE_SECRET_KEY with sk-lf-. Run ./scripts/setup.sh (or setup-lmforge.sh) to generate a pair."
 fi
