@@ -44,10 +44,6 @@ class GlobalExceptionHandler {
         return response.body(problem(HttpStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "The method is not supported for this path."))
     }
 
-    @ExceptionHandler(NoSuchElementException::class)
-    fun handleNotFound(e: NoSuchElementException): ResponseEntity<ProblemDetail> =
-        problemResponse(HttpStatus.NOT_FOUND, "NOT_FOUND", e.message ?: "Resource not found.")
-
     @ExceptionHandler(PlatformAdminRequiredException::class)
     fun handlePlatformAdminRequired(e: PlatformAdminRequiredException): ResponseEntity<ProblemDetail> {
         log.warn("Platform operation refused: reason={}", e.reason)

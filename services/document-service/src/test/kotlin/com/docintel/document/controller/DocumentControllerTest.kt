@@ -88,6 +88,26 @@ class DocumentControllerTest : BaseIntegrationTest() {
     }
 
     @Test
+    fun `a data source that does not exist is 404 DATA_SOURCE_NOT_FOUND to read, complete and fail`() {
+        val source = UUID.randomUUID()
+        mockMvc.perform(get("/internal/documents/data-sources/$source").header("X-Tenant-Id", testTenantId))
+            .andExpectError(404, "DATA_SOURCE_NOT_FOUND")
+        mockMvc.perform(
+            post("/internal/documents/data-sources/$source/complete").param("documentCount", "1").header("X-Tenant-Id", testTenantId)
+        ).andExpectError(404, "DATA_SOURCE_NOT_FOUND")
+        mockMvc.perform(post("/internal/documents/data-sources/$source/fail").header("X-Tenant-Id", testTenantId))
+            .andExpectError(404, "DATA_SOURCE_NOT_FOUND")
+    }
+
+    @Test
+    fun `the event stream of a cleanup job that does not exist is 404 with a body`() {
+        mockMvc.perform(
+            get("/internal/documents/cleanup/jobs/${UUID.randomUUID()}/events")
+                .accept(MediaType.TEXT_EVENT_STREAM).header("X-Tenant-Id", testTenantId)
+        ).andExpectError(404, "CLEANUP_JOB_NOT_FOUND")
+    }
+
+    @Test
     fun `a cleanup job that does not exist is 404 CLEANUP_JOB_NOT_FOUND to read and to cancel`() {
         val job = UUID.randomUUID()
         mockMvc.perform(get("/internal/documents/cleanup/jobs/$job").header("X-Tenant-Id", testTenantId))

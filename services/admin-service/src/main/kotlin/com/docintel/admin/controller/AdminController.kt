@@ -144,7 +144,7 @@ class AdminController(
     @GetMapping("/tenants/{tenantId}/deletion")
     fun getTenantDeletion(@PathVariable tenantId: String): ResponseEntity<TenantDeletion> =
         tenantManagementService.deletionOf(tenantId)?.let { ResponseEntity.ok(it) }
-            ?: throw notFound("TENANT_DELETION_NOT_FOUND", "No deletion of tenant '$tenantId' was ever requested.")
+            ?: throw notFound("TENANT_DELETION_NOT_FOUND", "No deletion of this tenant was ever requested.")
 
     /**
      * List users for a tenant (sourced from Zitadel).

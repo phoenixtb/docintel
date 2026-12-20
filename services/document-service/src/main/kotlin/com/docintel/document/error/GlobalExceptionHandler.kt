@@ -22,10 +22,9 @@ import org.springframework.http.ProblemDetail
 
 /**
  * Turns every uncaught exception into a problem document ([problem]), replacing Spring
- * Boot's default /error body ({"timestamp","status","error","path"}). Controllers that already return a
- * deliberate error ResponseEntity (e.g. 404 on a caught IllegalArgumentException)
- * are unaffected — this only catches what would otherwise propagate to Boot's
- * default handler.
+ * Boot's default /error body ({"timestamp","status","error","path"}). A refusal a
+ * controller decides on arrives here as a [RefusedException], or is returned by the controller
+ * itself ([refused]).
  */
 @RestControllerAdvice
 class GlobalExceptionHandler {
@@ -125,10 +124,6 @@ class GlobalExceptionHandler {
     @ExceptionHandler(NoResourceFoundException::class)
     fun handleUnknownPath(e: NoResourceFoundException): ResponseEntity<ProblemDetail> =
         problemResponse(HttpStatus.NOT_FOUND, "NOT_FOUND", "Nothing is served at this path.")
-
-    @ExceptionHandler(NoSuchElementException::class)
-    fun handleNotFound(e: NoSuchElementException): ResponseEntity<ProblemDetail> =
-        problemResponse(HttpStatus.NOT_FOUND, "NOT_FOUND", e.message ?: "Resource not found.")
 
     /**
      * A constraint the database refused, mapped by the constraint's name: each names one cause

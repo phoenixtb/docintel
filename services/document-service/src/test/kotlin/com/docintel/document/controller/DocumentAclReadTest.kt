@@ -226,6 +226,32 @@ class DocumentAclReadTest : BaseIntegrationTest() {
         }
     }
 
+    /** The body of a refusal without its request id, which differs by request. */
+    private fun refusalOf(request: org.springframework.test.web.servlet.RequestBuilder): Map<String, Any?> {
+        val body = mockMvc.perform(request).andExpect(status().isNotFound).andReturn().response.contentAsString
+        @Suppress("UNCHECKED_CAST")
+        val members = com.fasterxml.jackson.databind.ObjectMapper().readValue(body, Map::class.java) as Map<String, Any?>
+        return members - "request_id"
+    }
+
+    @Test
+    fun `a document the caller may not read is answered word for word as one that does not exist`() {
+        val closed = stored.entries.first { !it.value.permits(user.subject) && it.value.permits(admin.subject) }.key
+        val missing = java.util.UUID.randomUUID()
+
+        assertEquals(refusalOf(get("/internal/documents/$missing").by(user)), refusalOf(get("/internal/documents/$closed").by(user)))
+        assertEquals(
+            refusalOf(get("/internal/documents/$missing/chunks").by(user)),
+            refusalOf(get("/internal/documents/$closed/chunks").by(user)),
+        )
+        assertEquals(refusalOf(delete("/internal/documents/$missing").by(user)), refusalOf(delete("/internal/documents/$closed").by(user)))
+        assertEquals(
+            refusalOf(post("/internal/documents/$missing/reprocess").by(user)),
+            refusalOf(post("/internal/documents/$closed/reprocess").by(user)),
+        )
+        assertEquals("DOCUMENT_NOT_FOUND", refusalOf(get("/internal/documents/$closed").by(user))["code"])
+    }
+
     @Test
     fun `a document the caller may not read is not deleted or reprocessed by them`() {
         val closed = stored.entries.first { !it.value.permits(user.subject) && it.value.permits(admin.subject) }.key

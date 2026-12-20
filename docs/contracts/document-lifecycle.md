@@ -71,7 +71,7 @@ Consequences a caller can rely on:
 | 404 | `TENANT_NOT_FOUND` | the tenant of the request has no row in `tenants` |
 | 404 | `DATA_SOURCE_NOT_FOUND` | the addressed data source does not exist in the caller's tenant; a document names a data source that does not exist |
 | 404 | `DOCUMENT_NOT_FOUND` | the addressed document (read, chunks, delete, reprocess) does not exist in the tenant or is not the caller's to read: one answer for both ([document-acl.md](document-acl.md)); chunks were sent for a document that does not exist |
-| 404 | `CLEANUP_JOB_NOT_FOUND` | the addressed cleanup job (status, cancel) does not exist in the caller's tenant |
+| 404 | `CLEANUP_JOB_NOT_FOUND` | the addressed cleanup job (status, cancel, event stream) does not exist in the caller's tenant |
 | 404 | `NOT_FOUND` | nothing is served at the path |
 | 409 | `DOCUMENT_CONFLICT` | two requests changed the same document at once (retry), or a document with this content already exists or is being created |
 | 409 | `CONFLICT` | a cleanup job is already running for the tenant |

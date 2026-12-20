@@ -23,7 +23,6 @@ import org.slf4j.LoggerFactory
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.Pageable
 import org.springframework.data.web.PageableDefault
-import jakarta.servlet.http.HttpServletResponse
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
@@ -446,13 +445,8 @@ class DocumentController(
     fun cleanupJobEvents(
         @PathVariable jobId: UUID,
         @RequestHeader("X-Tenant-Id") tenantId: String,
-        response: HttpServletResponse,
     ): SseEmitter {
-        val status = cleanupJobService.getJobStatus(jobId, tenantId)
-        if (status == null) {
-            response.sendError(HttpServletResponse.SC_NOT_FOUND)
-            return SseEmitter(0L)
-        }
+        val status = cleanupJobService.getJobStatus(jobId, tenantId) ?: throw noCleanupJob()
         val emitter = cleanupSseRegistry.register(jobId.toString())
         // Race-condition guard: if job already finished before client connected, replay final state.
         if (status.status.isTerminal()) {
@@ -488,12 +482,6 @@ class DocumentController(
     // Private helpers
     // ==========================================================================
 
-    /**
-     * Resolves effective tenant for read/stats endpoints.
-     * Returns tenantId unchanged when no override is requested.
-     * Returns tenantOverride if caller holds documents:delete_all.
-     * Returns null (403) if cross-tenant override is requested without the required role.
-     */
     // One sentence for a document that does not exist and one the caller may not read: the
     // answer must not tell them apart (docs/contracts/document-acl.md).
     private fun noDocument() = notFound("DOCUMENT_NOT_FOUND", "The document does not exist.")
@@ -505,6 +493,12 @@ class DocumentController(
     private fun crossTenantRefused() =
         RefusedException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Another tenant's documents require the documents:delete_all role.")
 
+    /**
+     * Resolves effective tenant for read/stats endpoints.
+     * Returns tenantId unchanged when no override is requested.
+     * Returns tenantOverride if caller holds documents:delete_all.
+     * Returns null (403) if cross-tenant override is requested without the required role.
+     */
     private fun resolveAdminTenantOverride(tenantId: String, tenantOverride: String?, rolesHeader: String): String? {
         if (tenantOverride == null || tenantOverride == tenantId) return tenantId
         val roles = rolesHeader.split(",").map { it.trim() }
