@@ -1,81 +1,17 @@
 """
 One tenant's totals and its removal, against a real ClickHouse (the image the compose
-stack runs) with the schema this service creates. Requires Docker; Testcontainers starts
-and removes the container.
+stack runs, see conftest.py) with the schema this service creates.
 """
 
 import uuid
-from collections.abc import Iterator
 from datetime import datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from testcontainers.core.container import DockerContainer
-from testcontainers.core.wait_strategies import HttpWaitStrategy
 
-from docintel_common.identity_testing import TestService
-from src.config import Settings, get_settings
-from src.db import ensure_schema, get_client
 from src.main import app
 from src.tenant_data import TENANT_TABLES, RemovalPending, delete_tenant_rows, tenant_stats
-from tests.auth_headers import ADMIN_SERVICE, AUDIENCE, GATEWAY, gateway_headers, service_headers
-
-# Keep in sync with the clickhouse service in docker-compose.yml (scripts/check-image-pins.sh).
-CLICKHOUSE_IMAGE = "clickhouse/clickhouse-server:25.1.3.23"
-USER = "analytics"
-PASSWORD = "analytics-test"
-
-OTHER_SERVICE = TestService("rag-service")
-
-
-@pytest.fixture(scope="module")
-def clickhouse() -> Iterator[dict[str, str]]:
-    container = (
-        DockerContainer(CLICKHOUSE_IMAGE)
-        .with_exposed_ports(8123)
-        .with_env("CLICKHOUSE_USER", USER)
-        .with_env("CLICKHOUSE_PASSWORD", PASSWORD)
-        .waiting_for(HttpWaitStrategy(8123, "/ping").for_status_code(200))
-    )
-    with container:
-        yield {
-            "CLICKHOUSE_HOST": container.get_container_host_ip(),
-            "CLICKHOUSE_PORT": str(container.get_exposed_port(8123)),
-            "CLICKHOUSE_USER": USER,
-            "CLICKHOUSE_PASSWORD": PASSWORD,
-        }
-
-
-@pytest.fixture
-def settings(clickhouse, monkeypatch) -> Iterator[Settings]:
-    """Settings as the service reads them, pointing at the container, schema created."""
-    for name, value in clickhouse.items():
-        monkeypatch.setenv(name, value)
-    monkeypatch.setenv(
-        "INTERNAL_SERVICE_PUBLIC_KEYS",
-        f"{ADMIN_SERVICE.public_keys_entry};{OTHER_SERVICE.public_keys_entry}",
-    )
-    monkeypatch.setenv("INTERNAL_IDENTITY_PUBLIC_KEYS", GATEWAY.public_keys_value)
-    get_settings.cache_clear()
-    current = get_settings()
-    ensure_schema(current)
-    yield current
-    get_settings.cache_clear()
-
-
-@pytest.fixture
-def db(settings) -> str:
-    return settings.clickhouse_database
-
-
-@pytest.fixture
-def ch(settings):
-    return get_client(settings)
-
-
-@pytest.fixture
-def tenant() -> str:
-    return f"t{uuid.uuid4().hex[:12]}"
+from tests.auth_headers import AUDIENCE, OTHER_SERVICE, gateway_headers, service_headers
 
 
 @pytest.fixture
