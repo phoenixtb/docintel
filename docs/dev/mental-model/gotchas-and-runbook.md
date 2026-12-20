@@ -170,6 +170,12 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 - **ClickHouse queues small inserts by default since 26.3.** The call still returns only after
   the rows are stored (`wait_for_async_insert`), and raises when they are refused; the stream
   consumer acknowledges on that. `tests/test_stream_storage.py` in analytics-service-py checks it.
+- **admin-service work outside a request sees no tenant.** `admin.tenants` has row-level
+  security for the runtime role (`docintel_admin`): a connection without
+  `app.user_role = platform_admin` or a matching `app.current_tenant` reads no rows, without an
+  error. Scheduled jobs set a platform context first (`TenantDeletionWorker.runDue`,
+  `QuotaLimitSweep.sweep`). Integration tests connect as the table owner, whom the policies do
+  not filter, so only `QuotaLimitSweepTest`-style checks catch a job that forgets.
 - **A ClickHouse TTL acts at a TTL merge, not when it passes**: at most every 4 hours per
   partition (`merge_with_ttl_timeout`), so expired analytics text can be read for a while after
   its day. `OPTIMIZE TABLE … FINAL` applies it at once, which is what `tests/test_retention.py`
@@ -541,6 +547,8 @@ Runbook:
 | Rotate object-store keys | change both keys in `.env`; `docker compose up -d` recreates the gateway and every client |
 | `stop.sh`, `logs.sh` or `docker compose` refuse with "required variable … is missing a value" after an upgrade | a new required secret is not in `.env` yet: run setup once (it generates or backfills it and changes nothing else), then repeat the command |
 | Tidy up after upgrading from the single-network layout | `docker network rm docintel_docintel-network` once `start.sh` has recreated the containers; Langfuse's old queue keys (`bull:*`) stay in the shared Redis until deleted or until `cleanup.sh --data` |
+| Change a tenant's quotas | `PUT /api/v1/admin/tenants/{id}` with `quotaDocuments` and/or `quotaQueriesPerDay` (platform admin); in Redis at once, or within 5 min if Redis was down (`redis-cli GET quota:<tenant>:limit:queries_per_day`) |
+| Quotas seem not enforced | `docintel_quota_checks_total` on the gateway's `/actuator/prometheus`: `no_limit` means admin-service has not published the tenant's limit (its log: `Quota limits … not published`), `unchecked` that Redis did not answer |
 | Change how long analytics are kept | set `ANALYTICS_TEXT_RETENTION_DAYS` and `ANALYTICS_ROW_RETENTION_MONTHS` in `.env`, then `docker compose up -d analytics-service`; its log says `Retention of <table> set`, and `SELECT command, is_done FROM system.mutations WHERE NOT is_done` in ClickHouse shows the rewrite until it ends (tenant removals wait for it). A shorter period deletes at the next merge and cannot be undone; a longer one does not bring blanked text back (ADR-0016) |
 | Tenant removal in analytics keeps failing with a mutation's failure reason | a mutation of `query_events` or `feedback_events` fails again and again (`SELECT mutation_id, command, latest_fail_reason FROM system.mutations WHERE NOT is_done`); a removal refuses while any does. Fix the cause (often the memory limit), or `KILL MUTATION WHERE mutation_id = '<id>'`: a killed `MATERIALIZE TTL` leaves old rows to the next TTL merge, a killed tenant `DELETE` is issued again by the next retry |
 | Alert `AnalyticsRetentionNotApplied` | analytics-service could not create its schema or set its TTLs and is retrying every minute: `docker compose logs analytics-service` shows `ClickHouse schema bootstrap failed` with the reason; usually ClickHouse is down or refuses the credentials. It clears on the next successful attempt |

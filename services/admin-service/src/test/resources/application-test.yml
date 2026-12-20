@@ -50,3 +50,6 @@ logging:
 docintel:
   tenant-deletion:
     enabled: false
+  # Tests publish quota limits themselves; a scheduled sweep would overwrite what they set up.
+  quotas:
+    sweep-enabled: false

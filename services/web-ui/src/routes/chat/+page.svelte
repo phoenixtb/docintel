@@ -4,10 +4,20 @@
   import { goto } from '$app/navigation';
   import { getTenantId, getAuthState } from '$lib/auth';
   import { apiFetch } from '$lib/api';
+  import { problemOf } from '$lib/problem';
   import { toast } from 'svelte-sonner';
   import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
   import MessageBubble from '$lib/components/MessageBubble.svelte';
   import ContextSummaryDivider from '$lib/components/ContextSummaryDivider.svelte';
+
+  /** A query the server answered with an error; [explained] when it said why. */
+  class RefusedQuery extends Error {
+    explained: boolean;
+    constructor(message: string, explained: boolean) {
+      super(message);
+      this.explained = explained;
+    }
+  }
 
   interface Source {
     ref_id?: number;
@@ -248,7 +258,11 @@
         })
       });
       
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      if (!response.ok) {
+        // The server's own sentence when it sent one: a used-up daily quota says when it renews.
+        const { detail } = problemOf(await response.json().catch(() => null));
+        throw new RefusedQuery(detail ?? `HTTP ${response.status}`, detail !== null);
+      }
       
       const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader();
       let serverError: string | null = null;
@@ -323,10 +337,11 @@
         // User navigated away or component unmounted — no error message needed
       } else {
         console.error('Stream error:', error);
+        const explained = error instanceof RefusedQuery && error.explained;
         messages = [...messages, { 
           id: generateId(), 
           role: 'assistant', 
-          content: 'Sorry, an error occurred. Please try again.' 
+          content: explained ? error.message : 'Sorry, an error occurred. Please try again.' 
         }];
       }
     } finally {

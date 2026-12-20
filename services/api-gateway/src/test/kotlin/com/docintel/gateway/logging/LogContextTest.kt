@@ -88,7 +88,7 @@ class LogContextTest {
             .expectStatus().isOk
 
         // Written by QuotaEnforcementFilter when Redis gives no answer, on a Lettuce or timer thread.
-        val line = lines.seen.firstOrNull { it.text.startsWith("Quota not checked") }
+        val line = lines.seen.firstOrNull { it.text.startsWith("Query quota not checked") }
         assertNotNull(line, "the quota filter's line was not written: ${lines.seen.map { it.text }}")
         assertEquals("log-context-1", line.mdc[LogContext.REQUEST_ID])
         assertEquals("acme", line.mdc[LogContext.TENANT_ID])
@@ -131,7 +131,7 @@ class LogContextTest {
                 .expectStatus().isOk
         }
 
-        val quotaLines = lines.seen.filter { it.text.startsWith("Quota not checked") }
+        val quotaLines = lines.seen.filter { it.text.startsWith("Query quota not checked") }
         assertEquals(
             setOf("log-context-a" to "acme", "log-context-b" to "globex"),
             quotaLines.map { it.mdc[LogContext.REQUEST_ID] to it.mdc[LogContext.TENANT_ID] }.toSet(),

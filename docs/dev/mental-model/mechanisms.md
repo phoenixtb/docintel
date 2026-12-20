@@ -491,8 +491,12 @@ Gateway filter chain for a routed request (order values in brackets):
    permissions and tenant. A denial or an OPA outage → 403 `FORBIDDEN`. OPA reads the raw path;
    it can, because Spring Security's firewall has already answered 400 to `//`, `/./`, `/../`,
    `;` and encoded `/` or `.`.
-6. `QuotaEnforcementFilter` [-97] checks Redis quotas on uploads and queries → 429; no answer from Redis within 1 s → the request passes, logged.
-7. Route filters (rate limiter), then `UpstreamCallFilter` [10001] and the proxied call
+6. Route filters: the rate limiter (429 `TOO_MANY_REQUESTS`).
+7. `QuotaEnforcementFilter` [1000], on routes with `metadata.quota: queries`, counts a query
+   against the tenant's daily quota → 429 `QUOTA_EXCEEDED` when used up; no limit published, or
+   no answer from Redis within 1 s → the query passes uncounted ([Quotas](#quotas)). It runs
+   after the rate limiter so that a query refused there takes no unit.
+8. `UpstreamCallFilter` [10001] and the proxied call
    ([Gateway edge](#gateway-edge-timeouts-breakers-actuator)).
 
 A backend authenticates every request outside its open paths (health, metrics, API docs, plus
@@ -794,6 +798,42 @@ flowchart LR
 The webhook body is Alertmanager's own JSON; a chat tool that wants another shape needs a
 relay or its own receiver type in `alertmanager.yml`. Alertmanager is on the `monitoring`
 network only and published on loopback, like Prometheus.
+
+### Quotas
+
+The idea: limits are admin data, but each is counted where the thing counted is known; Redis
+carries the limits between them, and a limit that is missing never refuses anything
+([ADR-0017](../../adr/0017-quotas.md), [contracts/quotas.md](../../contracts/quotas.md)).
+
+```mermaid
+sequenceDiagram
+  participant A as admin-service
+  participant R as Redis
+  participant G as gateway
+  participant Q as rag-service
+  A->>R: SET quota:{t}:limit:* EX 15 min (change, startup, every 5 min)
+  G->>R: script: GET limit, INCR day count, EXPIREAT 00:00 UTC
+  alt over the limit
+    G-->>G: 429 QUOTA_EXCEEDED, Retry-After
+  else counted
+    G->>Q: POST /query
+    Q-->>G: status
+    G->>R: DECR day count unless a 2xx was sent
+  end
+```
+
+| File | Role |
+|---|---|
+| `services/admin-service/.../service/QuotaLimitPublisher.kt` | writes ACTIVE tenants' limits with their TTL; Redis failure → logged, `false` |
+| `services/admin-service/.../scheduler/QuotaLimitSweep.kt` | startup and every `docintel.quotas.publish-interval`, as the platform (row-level security) |
+| `services/admin-service/.../config/QuotaProperties.kt` | interval and TTL, TTL ≥ 2 intervals |
+| `services/api-gateway/.../filter/QuotaEnforcementFilter.kt` | the counting script, refund, 429, metric `docintel_quota_checks_total` |
+| `services/api-gateway/src/main/resources/application.yml` | `quota: queries` in the metadata of the two query routes: the only requests counted |
+| `services/admin-service/.../db/migration/V10__tenant_quota_constraints.sql` | quota columns `NOT NULL` and `≥ 0` |
+
+A unit is given back unless rag-service's 2xx headers reached the gateway: the backend
+answered 4xx/5xx, the connection failed (502), or the client went away before the answer began.
+A stream that began with 200 stays counted, however it ends.
 
 ### Gateway edge: timeouts, breakers, actuator
 

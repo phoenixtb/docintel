@@ -13,11 +13,6 @@ flyway:
     username: ${FLYWAY_DDL_USERNAME:${spring.datasource.username}}
     password: ${FLYWAY_DDL_PASSWORD:${spring.datasource.password}}
 
-  data:
-    redis:
-      host: redis
-      port: 6379
-
 qdrant:
   url: ${QDRANT_URL:http://qdrant:6333}
 

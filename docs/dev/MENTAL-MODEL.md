@@ -13,7 +13,7 @@ Sections 1, 2, 8 and 11 are in this file. The others each have their own file, n
 |---|---|---|---|
 | 1 | Start here | this file | |
 | 2 | System map | this file | |
-| 3 | Cross-cutting mechanisms | [mental-model/mechanisms.md](mental-model/mechanisms.md) | object storage, messaging, config and secrets, logging, tracing, alerting, tenancy and internal auth, the gateway edge |
+| 3 | Cross-cutting mechanisms | [mental-model/mechanisms.md](mental-model/mechanisms.md) | object storage, messaging, config and secrets, logging, tracing, alerting, tenancy and internal auth, quotas, the gateway edge |
 | 4 | Flows | [mental-model/flows.md](mental-model/flows.md) | one per capability: upload and ingestion, document status, document deletion, tenant bucket lifecycle |
 | 5 | Data and contracts | [mental-model/data-and-contracts.md](mental-model/data-and-contracts.md) | tables, streams and schemas in brief, linking to the contracts |
 | 6 | Recipes | [mental-model/recipes.md](mental-model/recipes.md) | checklists for adding an endpoint, a consumer, a migration, a test, a config knob |
@@ -117,6 +117,7 @@ later stages react to.** Every hop into an object (upload, ingest, delete) carri
 | A tenant's Qdrant collection has one schema, is created by ingestion-service only, and is checked by every service that opens it; one that differs is refused, never repaired in place | [ADR-0008](../adr/0008-one-vector-schema-one-creator.md), [contracts/vector-store.md](../contracts/vector-store.md), §3 Vector store |
 | A deleted tenant's id is retired, never reused | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#tenant-lifecycle-and-user-list), `V8__retire_deleted_tenant_ids.sql`, §3 Tenancy and internal auth |
 | A Redis outage costs a request a bounded wait at the gateway: rate limits and quotas let it through uncounted; access rules (token, OPA) still fail closed | [ADR-0012](../adr/0012-redis-outage-at-the-gateway.md) |
+| Quota limits are published by admin-service to Redis (on change, every 5 min, 15 min TTL); a missing limit is no limit; queries are counted per UTC day by the gateway in one script and refunded unless answered; documents are counted by document-service | [ADR-0017](../adr/0017-quotas.md), [contracts/quotas.md](../contracts/quotas.md) |
 | Every error response is an RFC 9457 problem document with `code` and `request_id`; `type` is the code as a URN; one switch, no period with both shapes | [ADR-0014](../adr/0014-problem-details.md) |
 | Langfuse query traces use their own tracer provider and an explicit trace id derived from the request id; nothing of them reaches Tempo; SDK major follows the Langfuse server's | [ADR-0015](../adr/0015-langfuse-apart-from-request-traces.md) |
 | Analytics keep what users typed and were answered for 90 days and the rows for 13 months (ClickHouse TTLs set at startup without waiting for the rewrite, retried and alerted when they cannot be set, both in `.env`); Langfuse, the stream and the answer cache are not covered | [ADR-0016](../adr/0016-analytics-retention.md) |
@@ -944,3 +945,9 @@ Open decisions:
   sources and comment of analytics events after 90 days and deletes the events after 13 months
   (`ANALYTICS_TEXT_RETENTION_DAYS`, `ANALYTICS_ROW_RETENTION_MONTHS`); an alert fires when
   analytics-service cannot set them. Langfuse traces are not covered (ADR-0016).
+- **PR #95 — query quotas work (2026-12-21):** admin-service publishes each tenant's limits to
+  Redis; the gateway counts queries per UTC day atomically, gives back the unit of a query that
+  was not answered, and refuses with 429 `QUOTA_EXCEEDED` and `Retry-After`. The chat shows the
+  reason. The gateway's document check, which read a count nothing kept, is gone. Counted
+  routes are marked by metadata, the count runs after the rate limiter, a query whose client
+  received no 2xx gets its unit back, and quota columns are `NOT NULL`, `≥ 0` (admin V10).
