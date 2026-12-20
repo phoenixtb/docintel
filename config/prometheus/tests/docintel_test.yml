@@ -1,0 +1,143 @@
+# Unit tests of the alert rules: `promtool test rules` feeds each rule the series the services
+# export (names and labels as scraped) and checks when it fires. A rule that reads a metric no
+# service exports cannot pass here. Run by `scripts/check-alert-rules.sh`, locally and in CI.
+
+rule_files:
+  - ../rules/docintel.yml
+
+evaluation_interval: 1m
+
+tests:
+  # A stopped service: fires after one minute of failed scrapes, with the job in the text.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="rag-service"}'
+        values: '1 1 0 0 0'
+      - series: 'up{job="api-gateway"}'
+        values: '1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ServiceDown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: rag-service}
+            exp_annotations: {summary: "Service rag-service is down"}
+
+  # The gateway's counter is Micrometer's, one series per route, method and status: 10% of
+  # requests fail with 5xx across two routes.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{job="api-gateway",uri="UNKNOWN",method="GET",status="200",outcome="SUCCESS"}'
+        values: '0+90x10'
+      - series: 'http_server_requests_seconds_count{job="api-gateway",uri="UNKNOWN",method="GET",status="503",outcome="SERVER_ERROR"}'
+        values: '0+6x10'
+      - series: 'http_server_requests_seconds_count{job="api-gateway",uri="/auth/login",method="GET",status="500",outcome="SERVER_ERROR"}'
+        values: '0+4x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: GatewayHighErrorRate
+        exp_alerts:
+          - exp_labels: {severity: warning, job: api-gateway}
+            exp_annotations: {summary: "API Gateway error rate > 5%"}
+
+  # 1% of gateway requests fail, and client errors are not failures: no alert.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{job="api-gateway",status="200"}'
+        values: '0+99x10'
+      - series: 'http_server_requests_seconds_count{job="api-gateway",status="401"}'
+        values: '0+50x10'
+      - series: 'http_server_requests_seconds_count{job="api-gateway",status="503"}'
+        values: '0+1x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: GatewayHighErrorRate
+        exp_alerts: []
+
+  # rag-service's counter groups status codes ("2xx", "5xx") and has one series per route.
+  # One failure in a hundred: no alert. (Dividing the raw series, as the rule once did, gives
+  # 1 for the 5xx series and fires.)
+  - interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="rag-service",handler="/query/stream",method="POST",status="2xx"}'
+        values: '0+99x10'
+      - series: 'http_requests_total{job="rag-service",handler="/query/stream",method="POST",status="5xx"}'
+        values: '0+1x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: RagHighErrorRate
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="rag-service",handler="/query/stream",method="POST",status="2xx"}'
+        values: '0+80x10'
+      - series: 'http_requests_total{job="rag-service",handler="/query",method="POST",status="5xx"}'
+        values: '0+20x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: RagHighErrorRate
+        exp_alerts:
+          - exp_labels: {severity: warning, job: rag-service}
+            exp_annotations: {summary: "RAG service error rate > 5% for 2m"}
+
+  # Every request takes between 30 and 60 seconds: p99 is above 30 s.
+  - interval: 1m
+    input_series:
+      - series: 'http_request_duration_highr_seconds_bucket{job="rag-service",le="10.0"}'
+        values: '0+0x10'
+      - series: 'http_request_duration_highr_seconds_bucket{job="rag-service",le="30.0"}'
+        values: '0+0x10'
+      - series: 'http_request_duration_highr_seconds_bucket{job="rag-service",le="60.0"}'
+        values: '0+10x10'
+      - series: 'http_request_duration_highr_seconds_bucket{job="rag-service",le="+Inf"}'
+        values: '0+10x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: RagHighLatency
+        exp_alerts:
+          - exp_labels: {severity: warning, job: rag-service}
+            exp_annotations: {summary: "RAG p99 request latency > 30s"}
+
+  # Every request answers within ten seconds: no alert.
+  - interval: 1m
+    input_series:
+      - series: 'http_request_duration_highr_seconds_bucket{job="rag-service",le="10.0"}'
+        values: '0+10x10'
+      - series: 'http_request_duration_highr_seconds_bucket{job="rag-service",le="30.0"}'
+        values: '0+10x10'
+      - series: 'http_request_duration_highr_seconds_bucket{job="rag-service",le="60.0"}'
+        values: '0+10x10'
+      - series: 'http_request_duration_highr_seconds_bucket{job="rag-service",le="+Inf"}'
+        values: '0+10x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: RagHighLatency
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'rag_llm_queue_waiting{job="rag-service"}'
+        values: '6 6 6 6'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: RagLLMQueueFull
+        exp_alerts:
+          - exp_labels: {severity: warning, job: rag-service}
+            exp_annotations: {summary: "More than 5 LLM requests queued — consider increasing LLM_CONCURRENCY_LIMIT"}
+
+  # Redis at 80 % of maxmemory for more than five minutes.
+  - interval: 1m
+    input_series:
+      - series: 'redis_memory_used_bytes{job="redis"}'
+        values: '800 800 800 800 800 800 800 800'
+      - series: 'redis_memory_max_bytes{job="redis"}'
+        values: '1000 1000 1000 1000 1000 1000 1000 1000'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: RedisMemoryHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, job: redis}
+            exp_annotations: {summary: "Redis uses 80% of maxmemory; writes are rejected at 100 %"}

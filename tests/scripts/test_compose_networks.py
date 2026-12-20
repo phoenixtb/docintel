@@ -27,7 +27,7 @@ MEMBERS = {
     },
     "identity": {"zitadel-proxy", "zitadel-api", "zitadel-login", "zitadel-oidc", "docintel-actions", "postgres"},
     "langfuse": {"langfuse-web", "langfuse-worker", "langfuse-redis", "postgres", "clickhouse", "object-store", "rag-service"},
-    "monitoring": {"prometheus", "grafana", "clickhouse", "tempo"},
+    "monitoring": {"prometheus", "grafana", "clickhouse", "tempo", "alertmanager"},
     "gateway-session": {"api-gateway", "gateway-redis"},
 }
 

@@ -16,6 +16,15 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 - **The gateway's server span is named `http get` with `uri` = `UNKNOWN`.** WebFlux has no
   handler pattern for a proxied request; the path is in `http.url` and the route id on the
   client span beside it.
+- **Dividing two rates pairs series by all their labels.** `rate(x{status=~"5.."}) / rate(x)`
+  matches each 5xx series with itself and is always 1; sum both sides first
+  (`sum by (job) (...)`), as the error-rate rules do.
+- **The request counters have different names per stack.** Kotlin services export
+  `http_server_requests_seconds_count` with `status="503"`; Python services
+  `http_requests_total` with grouped `status="5xx"`. A rule written for one is silent on the other.
+- **A compose secret from an environment variable must be set.** `secrets: x: environment: VAR`
+  stops `docker compose up` when `VAR` is unset, so an optional value cannot be a compose
+  secret; Alertmanager's webhook URL is written to a file by the container's entrypoint.
 - **A Micrometer `SpanFilter` cannot remove an exception's message.** It can change tags and
   events, not the span's status, which holds the message too; hence the wrapper around the
   exporters (`ScrubbedSpanExporter`), which works on the OpenTelemetry span.

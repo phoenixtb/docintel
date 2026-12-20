@@ -182,6 +182,11 @@ on a worker thread, the service's lifespan must call `carry_trace_into_executor_
 (rag-service and ingestion-service do), and the work must go through `loop.run_in_executor(None, …)`; a thread or
 pool of its own starts outside the trace.
 
+**Add an alert:** add the rule to `config/prometheus/rules/docintel.yml` and, in the same
+change, a firing and a non-firing case to `config/prometheus/tests/docintel_test.yml` with
+series named and labelled as the service exports them (copy them from Prometheus, not from
+the code); run `scripts/check-alert-rules.sh`; add the row to §3 Alerting.
+
 **Find a request's trace:** take `traceId` from any of its log lines, then Grafana
 (<http://localhost:3002>) → Explore → data source `Tempo` → paste the id. From a shell, Tempo is
 not published: `docker compose exec grafana wget -qO- http://tempo:3200/api/traces/<id>`.
