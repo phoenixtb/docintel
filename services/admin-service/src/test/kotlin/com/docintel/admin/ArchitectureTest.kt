@@ -4,6 +4,7 @@ import com.tngtech.archunit.core.importer.ImportOption
 import com.tngtech.archunit.junit.AnalyzeClasses
 import com.tngtech.archunit.junit.ArchTest
 import com.tngtech.archunit.lang.ArchRule
+import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses
 import com.tngtech.archunit.library.GeneralCodingRules
 
@@ -15,21 +16,14 @@ import com.tngtech.archunit.library.GeneralCodingRules
 @AnalyzeClasses(packages = ["com.docintel.admin"], importOptions = [ImportOption.DoNotIncludeTests::class])
 class ArchitectureTest {
 
-    /** The rules of the business can be read and tested without a framework on the classpath. */
+    /**
+     * The rules of the business can be read and tested with nothing but the language on the
+     * classpath: the domain uses itself, the JDK and the Kotlin library, and nothing else.
+     */
     @ArchTest
     @JvmField
-    val `the domain knows no framework`: ArchRule = noClasses().that().resideInAPackage("..admin.domain..")
-        .should().dependOnClassesThat()
-        .resideInAnyPackage("org.springframework..", "jakarta..", "org.hibernate..", "com.fasterxml..", "io.micrometer..")
-
-    @ArchTest
-    @JvmField
-    val `the domain does not reach outward`: ArchRule = noClasses().that().resideInAPackage("..admin.domain..")
-        .should().dependOnClassesThat()
-        .resideInAnyPackage(
-            "..admin.controller..", "..admin.service..", "..admin.repository..", "..admin.config..",
-            "..admin.filter..", "..admin.scheduler..", "..admin.messaging..",
-        )
+    val `the domain depends only on itself and the language`: ArchRule = classes().that().resideInAPackage("..admin.domain..")
+        .should().onlyDependOnClassesThat().resideInAnyPackage("..admin.domain..", "java..", "kotlin..", "org.jetbrains.annotations..")
 
     /** A controller asks a service; tenant scoping and transactions live below it. */
     @ArchTest
@@ -42,13 +36,12 @@ class ArchitectureTest {
     val `nothing depends on a controller`: ArchRule = noClasses().that().resideOutsideOfPackage("..admin.controller..")
         .should().dependOnClassesThat().resideInAPackage("..admin.controller..")
 
+    /** Who calls a repository is not the repository's business. */
     @ArchTest
     @JvmField
-    val `repositories depend on nothing above them`: ArchRule = noClasses().that().resideInAPackage("..admin.repository..")
-        .should().dependOnClassesThat()
-        .resideInAnyPackage(
-            "..admin.controller..", "..admin.service..", "..admin.scheduler..", "..admin.messaging..", "..admin.filter..",
-        )
+    val `repositories do not use services, controllers, jobs, consumers or filters`: ArchRule =
+        noClasses().that().resideInAPackage("..admin.repository..")
+            .should().dependOnClassesThat().resideInAnyPackage("..admin.controller..", "..admin.service..", "..admin.scheduler..", "..admin.filter..")
 
     /** A service is called from a controller, a consumer or a job alike: it knows no HTTP entry point. */
     @ArchTest

@@ -4,6 +4,7 @@ import com.tngtech.archunit.core.importer.ImportOption
 import com.tngtech.archunit.junit.AnalyzeClasses
 import com.tngtech.archunit.junit.ArchTest
 import com.tngtech.archunit.lang.ArchRule
+import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses
 import com.tngtech.archunit.library.GeneralCodingRules
 
@@ -15,21 +16,16 @@ import com.tngtech.archunit.library.GeneralCodingRules
 @AnalyzeClasses(packages = ["com.docintel.document"], importOptions = [ImportOption.DoNotIncludeTests::class])
 class ArchitectureTest {
 
-    /** The rules of the business can be read and tested without a framework on the classpath. */
+    /**
+     * The rules of the business can be read and tested with nothing but the language on the
+     * classpath: the domain uses itself, the JDK and the Kotlin library, and nothing else.
+     * In this service it also names types of `entity` (the status enum lives there): an open
+     * decision in docs/dev/MENTAL-MODEL.md, allowed here by name so that nothing else creeps in.
+     */
     @ArchTest
     @JvmField
-    val `the domain knows no framework`: ArchRule = noClasses().that().resideInAPackage("..document.domain..")
-        .should().dependOnClassesThat()
-        .resideInAnyPackage("org.springframework..", "jakarta..", "org.hibernate..", "com.fasterxml..", "io.micrometer..")
-
-    @ArchTest
-    @JvmField
-    val `the domain does not reach outward`: ArchRule = noClasses().that().resideInAPackage("..document.domain..")
-        .should().dependOnClassesThat()
-        .resideInAnyPackage(
-            "..document.controller..", "..document.service..", "..document.repository..", "..document.config..",
-            "..document.filter..", "..document.scheduler..", "..document.messaging..",
-        )
+    val `the domain depends only on itself and the language`: ArchRule = classes().that().resideInAPackage("..document.domain..")
+        .should().onlyDependOnClassesThat().resideInAnyPackage("..document.domain..", "..document.entity..", "java..", "kotlin..", "org.jetbrains.annotations..")
 
     /** A controller asks a service; tenant scoping and transactions live below it. */
     @ArchTest
@@ -42,13 +38,12 @@ class ArchitectureTest {
     val `nothing depends on a controller`: ArchRule = noClasses().that().resideOutsideOfPackage("..document.controller..")
         .should().dependOnClassesThat().resideInAPackage("..document.controller..")
 
+    /** Who calls a repository is not the repository's business. */
     @ArchTest
     @JvmField
-    val `repositories depend on nothing above them`: ArchRule = noClasses().that().resideInAPackage("..document.repository..")
-        .should().dependOnClassesThat()
-        .resideInAnyPackage(
-            "..document.controller..", "..document.service..", "..document.scheduler..", "..document.messaging..", "..document.filter..",
-        )
+    val `repositories do not use services, controllers, jobs, consumers or filters`: ArchRule =
+        noClasses().that().resideInAPackage("..document.repository..")
+            .should().dependOnClassesThat().resideInAnyPackage("..document.controller..", "..document.service..", "..document.scheduler..", "..document.messaging..", "..document.filter..")
 
     /** A service is called from a controller, a consumer or a job alike: it knows no HTTP entry point. */
     @ArchTest

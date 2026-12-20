@@ -16,6 +16,10 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 - **The gateway's server span is named `http get` with `uri` = `UNKNOWN`.** WebFlux has no
   handler pattern for a proxied request; the path is in `http.url` and the route id on the
   client span beside it.
+- **ArchUnit does not see a `const val`.** Kotlin inlines the constant, so using one from
+  another package is no dependency in the bytecode. And with Kotlin 2.2's
+  `-Xannotation-default-target=param-property` a constructor `@Value` also lands on the field:
+  "nothing is injected into a field" would then fail without any code having changed.
 - **Dividing two rates pairs series by all their labels.** `rate(x{status=~"5.."}) / rate(x)`
   matches each 5xx series with itself and is always 1; sum both sides first
   (`sum by (job) (...)`), as the error-rate rules do.

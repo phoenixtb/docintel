@@ -184,9 +184,9 @@ pool of its own starts outside the trace.
 
 **Add or change a package rule in a Kotlin service:** `ArchitectureTest` in the service's test
 root, one `@ArchTest @JvmField val` per rule, named as the sentence it enforces. Add a rule
-only when the code holds it; prove it bites by breaking it once locally. A new top-level
-package needs a look at the lists in "the domain does not reach outward" and "repositories
-depend on nothing above them".
+only when the code holds it; prove it bites by breaking it once locally. The rules that
+name packages to keep out (repositories, services) know only the packages listed in them: a
+new top-level package is not covered until it is added.
 
 **Add an alert:** add the rule to `config/prometheus/rules/docintel.yml` and, in the same
 change, a firing and a non-firing case (and a low-traffic case for a ratio) to `config/prometheus/tests/docintel_test.yml` with

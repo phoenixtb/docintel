@@ -190,11 +190,19 @@ Open decisions:
 - **Log storage.** Compose keeps logs only in Docker's per-container buffers.
   analytics-service's lines carry no request id.
 - **Layering of the Kotlin backends.** The packages are `controller`, `service`, `repository`,
-  `entity`, `domain`, `messaging`, `scheduler`, not the `api → application → domain ←
-  infrastructure` of the conventions. `ArchitectureTest` asserts the directions the code holds.
-  Not held, and not asserted: in document-service `domain` and `entity` import each other, as
-  do `service` and `messaging`, and a controller sees an entity type. Moving to the
-  conventional layout is a refactoring of its own.
+  `entity`, `domain`, `dto`, `messaging`, `scheduler`, `sse`, `tenant`, `filter`, `error`,
+  `config`, not the `api → application → domain ← infrastructure` of the conventions.
+  `ArchitectureTest` asserts the directions the code holds and no more. Not held, and not
+  asserted:
+
+  | Where | What |
+  |---|---|
+  | document-service | cycles: `domain` ↔ `entity` (the status enum), `service` ↔ `messaging`, `service` ↔ `sse`, `config` ↔ `messaging` |
+  | document-service | `scheduler` and `messaging` use repositories and entities directly, past `service`; `dto` uses `entity`; a controller sees an entity type |
+  | admin-service | `repository` uses `dto` (HTTP request and response types); `scheduler` uses `repository`; `service` returns `dto` types |
+  | both | no rule that packages are free of cycles |
+
+  Moving to the conventional layout is a refactoring of its own.
 - **Where alerts are delivered.** The stack delivers to one generic webhook when
   `ALERT_WEBHOOK_URL` is set and to nobody otherwise. The channel (chat, pager, mail), who is
   on call, and a route by severity are undecided.
