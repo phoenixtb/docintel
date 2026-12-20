@@ -1,6 +1,6 @@
 # ADR-0013 — Traces go to Tempo over OTLP, straight from each service
 
-- Status: accepted; in code for all seven services over HTTP. The stream hops are future.
+- Status: accepted; in code for all seven services, over HTTP and across the event streams.
 - Date: 2026-12-20
 
 ## Context
@@ -51,15 +51,26 @@ each, or move its dashboards, alert rules and scrape configuration into the bund
   backend's server span and the backend's own HTTP calls: to other services and, from the
   Python services, to the vector store, the policy engine and the model runtime. Its log lines carry
   `traceId` and `spanId`.
-- A trace ends where a request writes to the outbox: stream events carry a `traceparent` of
-  their own (ADR-0007) that the tracer does not feed yet. Ingestion, which runs from the
-  stream, is therefore in no trace.
+- A trace crosses the event streams in the envelope's `traceparent` (ADR-0007): an event
+  queued while a request is served or an entry is handled names that span as its parent, and
+  the consumer's handling is a span under it. An upload is one trace from the gateway through
+  the outbox, ingestion and the result's consumer. The span covers the handling, not the wait
+  in the stream; the gap before it is the queueing time.
+- A retried entry is handled again under the same parent: one span per delivery. A handling
+  that fails is a span without an error status: the consumers catch the failure to decide
+  between retry and dead letter.
+- A chain that starts outside any span (a scheduled sweep that queues a document again, each
+  file of a data-loader load) carries a made-up `traceparent` marked sampled, so it is stored
+  whatever the sampling probability. The probability governs traces that start with a request.
+- Each file of a data-loader load is a trace of its own, not a child of the load request: one
+  request publishes up to a million files.
 - In a Python service a call made outside any request starts no trace (model downloads at
-  start-up, a client library's background flush, the stream worker's calls); it goes out marked
-  not sampled, so the callee stores nothing either. A Kotlin service's scheduled job does start
-  a trace with its first outbound call. The difference goes when stream hops are traced.
-- The default thread pool of rag-service and ingestion-service carries the trace context into
-  its worker threads, and only that context, when tracing is on.
+  start-up, a client library's background flush); it goes out marked not sampled, so the
+  callee stores nothing either. A Kotlin service's scheduled job does start a trace with its
+  first outbound call, and an event it queues starts a trace that begins at the consumer.
+- The default thread pool of rag-service and ingestion-service, and ingestion's processing
+  pool, carry the trace context into their worker threads, and only that context, when tracing
+  is on.
 - A Python span holds no user agent: the gateway forwards the browser's.
 - A Python service stopped while Tempo is down tries to send what it still holds, for up to
   5 s a batch; with more than one batch queued Docker's 10 s grace ends first and the

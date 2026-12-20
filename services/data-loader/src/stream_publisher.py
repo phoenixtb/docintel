@@ -12,7 +12,7 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 
 import redis.asyncio as aioredis
-from docintel_common.messaging import DEFAULT_MAXLEN, envelope_fields
+from docintel_common.messaging import DEFAULT_MAXLEN, envelope_fields, new_traceparent
 
 logger = logging.getLogger(__name__)
 
@@ -72,8 +72,10 @@ class StreamPublisher:
           objectPath, contentHash, tenantId, filename, contentType,
           fileSize, dataSourceId, domainHint, metadata
         """
-        # The pipeline starts here: a new event id and a new trace for every file.
-        fields = envelope_fields(self._clock())
+        # The pipeline starts here: a new event id and a new trace for every file, named
+        # explicitly. A load publishes up to a million files from one request; under the
+        # request's span they would all be one trace, larger than a trace store accepts.
+        fields = envelope_fields(self._clock(), traceparent=new_traceparent())
         fields["payload"] = json.dumps(payload)
         msg_id: str = await self._redis.xadd(
             TOPIC_FILES_AVAILABLE,

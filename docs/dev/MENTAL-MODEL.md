@@ -189,10 +189,9 @@ Open decisions:
   gateway's own handler for unexpected errors, which would also give them the error envelope.
 - **Log storage.** Compose keeps logs only in Docker's per-container buffers.
   analytics-service's lines carry no request id.
-- **Traces stop at the outbox** (ADR-0013 marks stream hops as future), so ingestion is in no
-  trace; analytics-service is traced but, with no request-id middleware, still logs no `requestId`. Who
-  may read the trace store outside development, and the sampling rate there, are undecided:
-  spans carry tenant and document ids in paths.
+- **Who may read the trace store outside development, and the sampling rate there.** Spans
+  carry tenant and document ids in paths. analytics-service is traced but, with no request-id
+  middleware, still logs no `requestId`.
 
 ## 11. Changelog
 
@@ -799,3 +798,8 @@ Open decisions:
   rag-service's vector-store, policy and model calls. Their JSON log lines carry `traceId` and
   `spanId`. Same switches and the same scrubbing as the Kotlin services. rag-service's default
   thread pool carries the trace context into worker threads.
+- **PR #71 — traces across the event streams (2026-12-20):** an event queued while a request
+  is served or an entry is handled carries that span in `traceparent`, and a consumer handles
+  the entry as a span under it (`EventSpans` in document-service, `handling_event` in
+  docintel-common). An upload is one trace from the gateway through the outbox, ingestion and
+  the result's consumer. ingestion-service's processing pool carries the trace into its threads.

@@ -22,7 +22,7 @@ import io.opentelemetry.sdk.trace.SdkTracerProvider
 class TestTracing {
     private val otel = SdkTracerProvider.builder().build().get("test")
     private val context = OtelCurrentTraceContext()
-    private val tracer = OtelTracer(otel, context, {}, OtelBaggageManager(context, emptyList(), emptyList()))
+    val tracer = OtelTracer(otel, context, {}, OtelBaggageManager(context, emptyList(), emptyList()))
 
     val registry: ObservationRegistry = ObservationRegistry.create().apply {
         observationConfig()

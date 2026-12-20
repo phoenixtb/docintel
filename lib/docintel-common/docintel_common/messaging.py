@@ -31,6 +31,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import AsyncIterator
 
+from docintel_common.telemetry import current_traceparent
+
 logger = logging.getLogger(__name__)
 
 # Redis Stream topics — centralised here so all services import from one place
@@ -68,11 +70,30 @@ _TRACEPARENT = re.compile(r"^00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$")
 
 def new_traceparent() -> str:
     """
-    A W3C trace context for an event nothing upstream supplied one for: a new trace id and a
-    span id for this publish, sampled. Services have no tracer yet; the value links the log
-    lines of every hop, and a tracer can adopt it later.
+    A W3C trace context for an event published outside any span and caused by no other event:
+    a new trace id and a span id for this publish, sampled. Nothing is stored for that span;
+    the trace begins, in the trace store, with the consumer's handling.
     """
     return f"00-{secrets.token_hex(16)}-{secrets.token_hex(8)}-01"
+
+
+def traceparent_for_new_event(caused_by: str | None = None) -> str:
+    """
+    The `traceparent` of an event published now.
+
+    - Under a span (a request being served, a stream entry being handled): that span's, so the
+      consumer's work becomes its child. If `caused_by` names another trace, `caused_by` wins:
+      the caller said which event this one answers.
+    - Else `caused_by`, the trace of the event that caused this one, when it is well formed.
+    - Else a new trace.
+    """
+    current = current_traceparent()
+    cause = trace_id_of(caused_by)
+    if current and (cause is None or cause == trace_id_of(current)):
+        return current
+    if cause:
+        return caused_by  # type: ignore[return-value]
+    return new_traceparent()
 
 
 def trace_id_of(traceparent: str | None) -> str | None:
@@ -134,7 +155,7 @@ def envelope_fields(now: datetime, *, event_id: str | None = None, traceparent: 
         "v": str(ENVELOPE_VERSION),
         "id": event_id or str(uuid.uuid4()),
         "occurredAt": now.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
-        "traceparent": traceparent if trace_id_of(traceparent) else new_traceparent(),
+        "traceparent": traceparent_for_new_event(traceparent),
     }
 
 

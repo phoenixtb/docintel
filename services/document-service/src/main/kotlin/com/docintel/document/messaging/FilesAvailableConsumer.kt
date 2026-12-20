@@ -31,6 +31,7 @@ class FilesAvailableConsumer(
     private val deadLetters: DeadLetters,
     private val inbox: StreamInbox,
     private val objectMapper: ObjectMapper,
+    private val eventSpans: EventSpans,
 ) : StreamListener<String, MapRecord<String, String, String>> {
 
     private val logger = LoggerFactory.getLogger(FilesAvailableConsumer::class.java)
@@ -41,8 +42,9 @@ class FilesAvailableConsumer(
 
     override fun onMessage(message: MapRecord<String, String, String>) {
         val envelope = EventEnvelope.of(message)
-        // Log lines and any event queued while handling this one carry the entry's trace.
-        EventTrace.under(envelope.traceparent) { handle(message, envelope) }
+        // Handling the entry is a span of the trace it carries: log lines, calls made and events
+        // queued meanwhile belong to that trace.
+        eventSpans.handling(StreamTopics.FILES_AVAILABLE, envelope.traceparent) { handle(message, envelope) }
     }
 
     private fun handle(message: MapRecord<String, String, String>, envelope: EventEnvelope) {

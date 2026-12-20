@@ -23,8 +23,12 @@ Rules for a consumer:
 - Read `payload` whether or not the other fields are there; ignore fields it does not know.
 - `v` other than `1` (a higher number, or not a number): do not read the payload; move the
   entry to `<stream>.dlq` with reason `unsupported version: <v>`.
-- A malformed `traceparent` is treated as absent. A consumer publishes what it publishes
-  because of an entry with that entry's `traceparent`; with none, it starts a trace.
+- A malformed `traceparent` is treated as absent. The trace id is that of what caused the
+  event: the request being served or the entry being handled when it was queued; with
+  neither, the publisher starts a trace. The span id names the span that queued the event when
+  the publisher is traced (ADR-0013), and is otherwise the one of the causing entry or a
+  random one: a consumer must not expect a stored span behind it. The flags' lowest bit says
+  whether the trace is sampled; a consumer that exports spans follows it.
 - An optional payload field can be added without a new version; a removed or re-typed field,
   or a changed meaning, is a new `v`.
 

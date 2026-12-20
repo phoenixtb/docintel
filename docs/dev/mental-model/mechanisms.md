@@ -105,9 +105,12 @@ An entry is `payload` plus an envelope of sibling fields
 dead-letters a version it does not know), `id` (the event, whichever entry carries it),
 `occurredAt`, `traceparent`. Who writes it: `DocumentStreamPublisher` from the outbox row
 (`EventEnvelope`), `RedisStreamBus.publish`, and `envelope_fields` for data-loader's own client.
-The trace is carried by hand: a consumer runs under the entry's `traceparent`
-(`EventTrace.under` in Kotlin, which also sets `traceId` in the log context), and what it
-publishes meanwhile continues it; with none, the publisher starts one.
+The trace crosses a stream in `traceparent`: a publisher writes the span it works under (a
+request, an entry being handled), else the trace of the causing entry, else a new one
+(`EventSpans.traceparentForNewEvent` in Kotlin, `traceparent_for_new_event` in Python); a
+consumer handles the entry as a span under it (`EventSpans.handling`, `handling_event`).
+Without a tracer the same field is carried by hand (`EventTrace`), as it was before traces
+were stored (§Tracing).
 
 Life of an entry in document-service:
 1. `StreamConsumerStarter` creates the group (at the end of the stream) and subscribes the
@@ -129,7 +132,8 @@ Life of an entry in document-service:
 | `config/RedisStreamConfig.kt` | listener container; `StreamConsumerStarter`: bindings, subscribe, re-subscribe dead subscriptions, schedule the reclaim |
 | `messaging/PendingEntryReclaimer.kt` | `StreamBinding`, group creation, the reclaim pass |
 | `messaging/DeadLetters.kt` | copy to `<stream>.dlq`, trim, acknowledge, count `docintel.stream.dead_lettered` |
-| `messaging/EventEnvelope.kt` | `EventEnvelope`: read and write the envelope fields; `EventTrace`: the trace the thread works under |
+| `messaging/EventEnvelope.kt` | `EventEnvelope`: read and write the envelope fields; `EventTrace`: the hand-carried trace the thread works under |
+| `messaging/EventSpans.kt` | joins `EventTrace` to the tracer: the `traceparent` of a new event, and the consumer span of an entry |
 | `messaging/DocumentStreamPublisher.kt` | the one `XADD` of an outbox event: envelope, payload, length bound |
 | `messaging/StreamInbox.kt`, `repository/StreamInboxRepository.kt`, `entity/StreamInboxEntry.kt`, `V10__stream_inbox.sql` | once-per-event: insert-or-skip in the effect's transaction; purge |
 | `config/StreamProperties.kt` | `messaging.streams.*`, validated at startup |
@@ -376,14 +380,16 @@ sequenceDiagram
 | Python: one call sets up the provider, the exporter behind the scrubber, and the FastAPI and httpx instrumentation; `/health` and `/metrics` are not traced | `configure_tracing(app, service=…)` in `docintel_common/telemetry.py`, called beside `configure_trace_logging` in each service's `main.py` |
 | Python: a call made outside any request starts no trace and is sent marked not sampled | `_requests_only` (the sampler) in `telemetry.py` |
 | Python: work handed to `run_in_executor(None, …)` stays in the request's trace | `carry_trace_into_executor_threads()`, called in the lifespan of rag-service and ingestion-service |
+| Python: a pool of the service's own carries the trace | `thread_pool(…)`: ingestion-service's processing pool (`stream_worker.py`) |
+| An event queued under a span carries that span as `traceparent`; handling an entry is a consumer span `<stream> process` under it | Kotlin: `messaging/EventSpans.kt`, used by `DocumentOutbox`, `FilesAvailableConsumer`, `IngestionCompleteConsumer`. Python: `traceparent_for_new_event` (`messaging.py`), `handling_event` (`telemetry.py`) around `_handle_message` in ingestion-service |
 | Python: `traceId` and `spanId` of the current span on each JSON line | `EcsJsonFormatter` via `current_trace_ids()` |
 | The store: one Tempo container, 72 h on a volume, read through Grafana's `Tempo` data source | `config/tempo/tempo.yaml`, `config/grafana/provisioning/datasources/tempo.yml` |
 
 What is not traced: from the Kotlin services, calls to Zitadel, OPA and Qdrant; from any
 service, Postgres, Redis, ClickHouse and the object store (a Python service's httpx calls to
-Qdrant, OPA and the model runtime are spans); and the stream hops: document-service's
-`EventTrace` gives an event a trace id of its own, unrelated to the request that queued it, so
-ingestion is in no trace.
+Qdrant, OPA and the model runtime are spans); and the consumers that only store what they
+read (analytics-service's query events, the progress stream): their events carry the trace id,
+no span is made for handling them.
 
 ### Tenancy and internal auth
 

@@ -22,11 +22,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
+from contextlib import contextmanager
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Iterator, Sequence
 
     from opentelemetry.sdk.trace import ReadableSpan
     from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
@@ -195,17 +197,16 @@ def _requests_only(probability: float) -> Any:
     return RequestsOnly()
 
 
-def carry_trace_into_executor_threads() -> bool:
+def thread_pool(**kwargs: Any) -> ThreadPoolExecutor:
     """
-    Make `loop.run_in_executor(None, ...)` run its function under the span that was current
-    where it was called. asyncio's default executor starts each function with an empty context,
-    so a call made from a worker thread would begin a trace of its own. Call from the running
-    loop at start-up (the lifespan). Does nothing, and returns False, with tracing off.
+    A `ThreadPoolExecutor` (same arguments) whose functions run under the span that was current
+    where they were submitted; with tracing off, a plain one. A pool starts each function with
+    an empty context, so a call made from a worker thread would otherwise be outside the trace.
 
-    Only the trace context travels: other context variables of the caller stay behind, as before.
+    Only the trace context travels: other context variables of the caller stay behind.
     """
     if not tracing_enabled():
-        return False
+        return ThreadPoolExecutor(**kwargs)
     from opentelemetry import context as trace_context
 
     class TraceCarryingExecutor(ThreadPoolExecutor):
@@ -221,9 +222,74 @@ def carry_trace_into_executor_threads() -> bool:
 
             return super().submit(under_the_callers_span)
 
+    return TraceCarryingExecutor(**kwargs)
+
+
+def carry_trace_into_executor_threads() -> bool:
+    """
+    Make `loop.run_in_executor(None, ...)` run its function under the span that was current
+    where it was called, by giving the running loop a `thread_pool()` as its default executor.
+    Call from the lifespan. Does nothing, and returns False, with tracing off.
+    """
+    if not tracing_enabled():
+        return False
     # Same size and thread names as the executor asyncio would have made.
-    asyncio.get_running_loop().set_default_executor(TraceCarryingExecutor(thread_name_prefix="asyncio"))
+    asyncio.get_running_loop().set_default_executor(thread_pool(thread_name_prefix="asyncio"))
     return True
+
+
+def current_traceparent() -> str | None:
+    """The W3C `traceparent` of the span the caller runs under; None outside a span."""
+    try:
+        from opentelemetry import trace
+    except ImportError:
+        return None
+    context = trace.get_current_span().get_span_context()
+    if not context.is_valid:
+        return None
+    return f"00-{context.trace_id:032x}-{context.span_id:016x}-{int(context.trace_flags) & 0xFF:02x}"
+
+
+_TRACEPARENT = re.compile(r"^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$")
+
+
+@contextmanager
+def handling_event(stream: str, traceparent: str | None, *, message_id: str | None = None) -> Iterator[None]:
+    """
+    Run the body as the handling of one entry of `stream` that arrived with `traceparent`: a
+    consumer span whose parent is the span that queued the event, so the calls made and the
+    events published meanwhile belong to that trace. An entry without a usable `traceparent`
+    starts a trace. With tracing off the body just runs.
+    """
+    if not tracing_enabled():
+        yield
+        return
+    from opentelemetry import trace
+    from opentelemetry.trace import NonRecordingSpan, SpanContext, SpanKind, TraceFlags
+
+    parent = None
+    match = _TRACEPARENT.match(traceparent or "")
+    if match and int(match.group(1), 16) and int(match.group(2), 16):
+        parent = trace.set_span_in_context(
+            NonRecordingSpan(
+                SpanContext(
+                    trace_id=int(match.group(1), 16),
+                    span_id=int(match.group(2), 16),
+                    is_remote=True,
+                    trace_flags=TraceFlags(int(match.group(3), 16)),
+                )
+            )
+        )
+    attributes = {"messaging.system": "redis", "messaging.destination.name": stream}
+    if message_id:
+        attributes["messaging.message.id"] = message_id
+    tracer = trace.get_tracer("docintel_common.telemetry")
+    # With no parent, an empty context: the entry must not join whatever span is current here.
+    with tracer.start_as_current_span(
+        f"{stream} process", context=parent or trace.set_span_in_context(trace.INVALID_SPAN), kind=SpanKind.CONSUMER,
+        attributes=attributes,
+    ):
+        yield
 
 
 def current_trace_ids() -> tuple[str, str] | None:
