@@ -217,7 +217,12 @@ The body is the problem document of [errors](errors.md).
 | 400 | `VALIDATION_FAILED` | admin-service | a body field breaks its constraint, e.g. a tenant `id` that is not a tenant id ([tenant-id.md](tenant-id.md)); the message names the fields (any admin-service endpoint) |
 | 404 | `TENANT_ORG_NOT_FOUND` | admin-service | role assignment: no Zitadel organisation is named after the tenant |
 | 404 | `TENANT_USER_NOT_FOUND` | admin-service | role assignment: the user is not in the tenant's organisation (or does not exist) |
-| 404 | `TENANT_NOT_FOUND` | admin-service | tenant delete: no tenant with that id (before any remote call) |
+| 404 | `TENANT_NOT_FOUND` | admin-service | tenant delete or update: no tenant with that id (before any remote call) |
+| 404 | `TENANT_DELETION_NOT_FOUND` | admin-service | `GET …/tenants/{t}/deletion`: no deletion of this tenant was ever requested |
+| 404 | `MODEL_PROFILE_NOT_FOUND` | admin-service | model profile update or delete: no profile with that id in the addressed scope (a tenant profile's id under the platform path, or the reverse, included) |
+| 404 | `NOT_FOUND` | admin-service | nothing is served at the path |
+| 405 | `METHOD_NOT_ALLOWED` | admin-service | the path exists and does not take the method; `Allow` names those it does |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` | admin-service | a body that is not JSON by its `Content-Type` |
 | 409 | `TENANT_ALREADY_EXISTS` | admin-service | tenant create: a tenant with that id exists (before any remote call) |
 | 409 | `TENANT_ID_RETIRED` | admin-service | tenant create: the id belonged to a deleted tenant (before any remote call) |
 | 409 | `ROLE_GRANT_INACTIVE` | admin-service | role assignment: the user's DocIntel grant is deactivated in Zitadel; reactivate it there first |

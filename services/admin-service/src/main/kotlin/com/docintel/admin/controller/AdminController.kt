@@ -3,7 +3,9 @@ package com.docintel.admin.controller
 import com.docintel.admin.domain.CacheStatsScope
 import com.docintel.admin.domain.CoarseRole
 import com.docintel.admin.dto.*
+import com.docintel.admin.error.TenantNotFoundException
 import com.docintel.admin.error.UnknownRoleException
+import com.docintel.admin.error.notFound
 import com.docintel.admin.service.ActiveModelsService
 import com.docintel.admin.service.CacheService
 import com.docintel.admin.service.HealthService
@@ -98,8 +100,7 @@ class AdminController(
      */
     @GetMapping("/tenants/{tenantId}/usage")
     fun getTenantUsage(@PathVariable tenantId: String): ResponseEntity<TenantUsage> {
-        val usage = statsService.getTenantUsage(tenantId)
-            ?: return ResponseEntity.notFound().build()
+        val usage = statsService.getTenantUsage(tenantId) ?: throw TenantNotFoundException(tenantId)
         return ResponseEntity.ok(usage)
     }
 
@@ -122,8 +123,7 @@ class AdminController(
         @PathVariable tenantId: String,
         @Valid @RequestBody req: UpdateTenantRequest
     ): ResponseEntity<TenantSummary> {
-        val tenant = tenantManagementService.updateTenant(tenantId, req)
-            ?: return ResponseEntity.notFound().build()
+        val tenant = tenantManagementService.updateTenant(tenantId, req) ?: throw TenantNotFoundException(tenantId)
         return ResponseEntity.ok(tenant)
     }
 
@@ -144,7 +144,7 @@ class AdminController(
     @GetMapping("/tenants/{tenantId}/deletion")
     fun getTenantDeletion(@PathVariable tenantId: String): ResponseEntity<TenantDeletion> =
         tenantManagementService.deletionOf(tenantId)?.let { ResponseEntity.ok(it) }
-            ?: ResponseEntity.notFound().build()
+            ?: throw notFound("TENANT_DELETION_NOT_FOUND", "No deletion of tenant '$tenantId' was ever requested.")
 
     /**
      * List users for a tenant (sourced from Zitadel).
@@ -263,8 +263,7 @@ class AdminController(
         @PathVariable id: String,
         @RequestBody req: UpsertModelProfileRequest,
     ): ResponseEntity<ModelProfile> {
-        val updated = modelProfileService.updatePlatformProfile(id, req)
-            ?: return ResponseEntity.notFound().build()
+        val updated = modelProfileService.updatePlatformProfile(id, req) ?: throw noModelProfile()
         return ResponseEntity.ok(updated)
     }
 
@@ -272,8 +271,8 @@ class AdminController(
     @PlatformOnly
     @DeleteMapping("/model-profiles/{id}")
     fun deleteProfile(@PathVariable id: String): ResponseEntity<Void> {
-        return if (modelProfileService.deletePlatformProfile(id)) ResponseEntity.noContent().build()
-        else ResponseEntity.notFound().build()
+        if (!modelProfileService.deletePlatformProfile(id)) throw noModelProfile()
+        return ResponseEntity.noContent().build()
     }
 
     @GetMapping("/tenants/{tenantId}/model-profiles")
@@ -297,8 +296,7 @@ class AdminController(
         @PathVariable id: String,
         @RequestBody req: UpsertModelProfileRequest,
     ): ResponseEntity<ModelProfile> {
-        val updated = modelProfileService.updateTenantProfile(tenantId, id, req)
-            ?: return ResponseEntity.notFound().build()
+        val updated = modelProfileService.updateTenantProfile(tenantId, id, req) ?: throw noModelProfile()
         return ResponseEntity.ok(updated)
     }
 
@@ -311,9 +309,8 @@ class AdminController(
         @PathVariable tenantId: String,
         @PathVariable id: String,
     ): ResponseEntity<Void> {
-        return if (modelProfileService.deleteTenantProfile(tenantId, id))
-            ResponseEntity.noContent().build()
-        else ResponseEntity.notFound().build()
+        if (!modelProfileService.deleteTenantProfile(tenantId, id)) throw noModelProfile()
+        return ResponseEntity.noContent().build()
     }
 
     /**
@@ -337,4 +334,7 @@ class AdminController(
         ResponseEntity.ok(activeModelsService.get(tenantId))
 
     private fun currentCacheScope(): CacheStatsScope = CacheStatsScope.of(TenantContextHolder.get().toCaller())
+
+    // A platform profile's id asked for as a tenant's, or the reverse, is the same answer.
+    private fun noModelProfile() = notFound("MODEL_PROFILE_NOT_FOUND", "The model profile does not exist.")
 }

@@ -232,8 +232,8 @@ class DocumentAclReadTest : BaseIntegrationTest() {
         val before = documentRepository.findByIdAndTenantId(closed, tenant)!!
         outboxRepository.deleteAllInBatch()
 
-        mockMvc.perform(delete("/internal/documents/$closed").by(user)).andExpect(status().isNotFound)
-        mockMvc.perform(post("/internal/documents/$closed/reprocess").by(user)).andExpect(status().isNotFound)
+        mockMvc.perform(delete("/internal/documents/$closed").by(user)).andExpect(status().isNotFound).andExpect(jsonPath("$.code").value("DOCUMENT_NOT_FOUND"))
+        mockMvc.perform(post("/internal/documents/$closed/reprocess").by(user)).andExpect(status().isNotFound).andExpect(jsonPath("$.code").value("DOCUMENT_NOT_FOUND"))
         val row = documentRepository.findByIdAndTenantId(closed, tenant)!!
         assertEquals(before.status, row.status)
         assertEquals(before.updatedAt, row.updatedAt)

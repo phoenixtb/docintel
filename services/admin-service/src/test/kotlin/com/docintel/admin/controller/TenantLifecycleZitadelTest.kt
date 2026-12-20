@@ -692,7 +692,7 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
 
         assertEquals(0, worker.runDue())
         mockMvc.perform(asPlatformAdmin(MockMvcRequestBuilders.get("/internal/tenants/gamma/deletion")))
-            .andExpect(status().isNotFound)
+            .andExpect(status().isNotFound).andExpect(jsonPath("$.code").value("TENANT_DELETION_NOT_FOUND"))
     }
 
     @Test

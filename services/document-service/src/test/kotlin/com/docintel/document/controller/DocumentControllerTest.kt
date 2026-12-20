@@ -82,6 +82,41 @@ class DocumentControllerTest : BaseIntegrationTest() {
             .andExpect(jsonPath("$.code").value(code))
 
     @Test
+    fun `a path nothing is served at is 404, not an internal error`() {
+        mockMvc.perform(get("/internal/documents/${UUID.randomUUID()}/no-such-thing").header("X-Tenant-Id", testTenantId))
+            .andExpectError(404, "NOT_FOUND")
+    }
+
+    @Test
+    fun `a cleanup job that does not exist is 404 CLEANUP_JOB_NOT_FOUND to read and to cancel`() {
+        val job = UUID.randomUUID()
+        mockMvc.perform(get("/internal/documents/cleanup/jobs/$job").header("X-Tenant-Id", testTenantId))
+            .andExpectError(404, "CLEANUP_JOB_NOT_FOUND")
+        mockMvc.perform(delete("/internal/documents/cleanup/jobs/$job").header("X-Tenant-Id", testTenantId))
+            .andExpectError(404, "CLEANUP_JOB_NOT_FOUND")
+    }
+
+    @Test
+    fun `another tenant's documents without the role are refused with a body`() {
+        mockMvc.perform(get("/internal/documents").param("tenant_id", "another-tenant").header("X-Tenant-Id", testTenantId))
+            .andExpectError(403, "FORBIDDEN")
+        mockMvc.perform(
+            get("/internal/documents/${UUID.randomUUID()}").param("tenant_id", "another-tenant").header("X-Tenant-Id", testTenantId)
+        ).andExpectError(403, "FORBIDDEN")
+    }
+
+    @Test
+    fun `a document that does not exist is 404 DOCUMENT_NOT_FOUND with the contract's members`() {
+        mockMvc.perform(
+            get("/internal/documents/${UUID.randomUUID()}")
+                .header("X-Tenant-Id", testTenantId)
+                .header("X-User-Role", "tenant_admin")
+                .header("X-User-Clearance", "confidential")
+                .header("X-User-Id", "u-admin")
+        ).andExpectError(404, "DOCUMENT_NOT_FOUND")
+    }
+
+    @Test
     fun `an id that is not a UUID is a malformed request and the value is not repeated`() {
         for (request in listOf(get("/internal/documents/not-a-uuid"), delete("/internal/documents/not-a-uuid"),
             delete("/internal/documents/cleanup/jobs/not-a-uuid"))) {
@@ -248,7 +283,7 @@ class DocumentControllerTest : BaseIntegrationTest() {
                 .header("X-User-Clearance", "confidential")
                 .header("X-User-Id", "u-admin")
         )
-            .andExpect(status().isNotFound)
+            .andExpect(status().isNotFound).andExpect(jsonPath("$.code").value("DOCUMENT_NOT_FOUND"))
     }
 
     @Test
@@ -262,7 +297,7 @@ class DocumentControllerTest : BaseIntegrationTest() {
                 .header("X-User-Clearance", "confidential")
                 .header("X-User-Id", "u-admin")
         )
-            .andExpect(status().isNotFound)
+            .andExpect(status().isNotFound).andExpect(jsonPath("$.code").value("DOCUMENT_NOT_FOUND"))
     }
 
     // ─── List ─────────────────────────────────────────────────────────────────
@@ -354,7 +389,7 @@ class DocumentControllerTest : BaseIntegrationTest() {
                 .header("X-User-Clearance", "confidential")
                 .header("X-User-Id", "u-admin")
         )
-            .andExpect(status().isNotFound)
+            .andExpect(status().isNotFound).andExpect(jsonPath("$.code").value("DOCUMENT_NOT_FOUND"))
     }
 
     @Test
@@ -576,7 +611,7 @@ class DocumentControllerTest : BaseIntegrationTest() {
                 .header("X-User-Clearance", "confidential")
                 .header("X-User-Id", "u-admin")
         )
-            .andExpect(status().isNotFound)
+            .andExpect(status().isNotFound).andExpect(jsonPath("$.code").value("DATA_SOURCE_NOT_FOUND"))
     }
 
     @Test
@@ -700,7 +735,7 @@ class DocumentControllerTest : BaseIntegrationTest() {
                 .header("X-User-Id", "u-admin")
                 .header("X-User-Roles", "documents:r,documents:delete")
         )
-            .andExpect(status().isForbidden)
+            .andExpect(status().isForbidden).andExpect(jsonPath("$.code").value("FORBIDDEN"))
     }
 
     @Test

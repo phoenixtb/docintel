@@ -191,7 +191,8 @@ new top-level package is not covered until it is added.
 **Refuse a request with a new error code:** pick an upper-snake-case code that names the cause
 the caller can act on. Kotlin handler: an exception class and an `@ExceptionHandler` returning
 `problemResponse(status, code, sentence)` (`GlobalExceptionHandler.handleTenantNotFound`);
-controller branch: `refused(...)` (`DocumentController.aclRefused`); servlet filter:
+controller branch: `refused(...)` (`DocumentController.aclRefused`), or `throw notFound(code,
+sentence)` where the method returns the resource (`DocumentController.noDocument`); servlet filter:
 `writeProblem` (`TenantContextFilter`); gateway: `writeProblem(exchange, ...)`
 (`TenantFilter`). Python: `raise ApiError(status, code, sentence)`
 (`services/rag-service/src/api/dependencies.py`). The sentence never repeats an exception or

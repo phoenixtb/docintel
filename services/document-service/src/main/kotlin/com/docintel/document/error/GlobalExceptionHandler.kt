@@ -14,6 +14,7 @@ import org.springframework.web.HttpRequestMethodNotSupportedException
 import org.springframework.web.bind.MissingServletRequestParameterException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
+import org.springframework.web.servlet.resource.NoResourceFoundException
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
 import org.springframework.web.multipart.MaxUploadSizeExceededException
 import org.springframework.web.multipart.support.MissingServletRequestPartException
@@ -114,6 +115,16 @@ class GlobalExceptionHandler {
 
     private fun malformed(message: String): ResponseEntity<ProblemDetail> =
         problemResponse(HttpStatus.BAD_REQUEST, "MALFORMED_REQUEST", message)
+
+    /** A refusal a controller decided on: the status and code are its own. */
+    @ExceptionHandler(RefusedException::class)
+    fun handleRefused(e: RefusedException): ResponseEntity<ProblemDetail> =
+        problemResponse(e.status, e.code, e.message!!)
+
+    /** No handler and no static resource at the path: the caller's mistake, not a defect. */
+    @ExceptionHandler(NoResourceFoundException::class)
+    fun handleUnknownPath(e: NoResourceFoundException): ResponseEntity<ProblemDetail> =
+        problemResponse(HttpStatus.NOT_FOUND, "NOT_FOUND", "Nothing is served at this path.")
 
     @ExceptionHandler(NoSuchElementException::class)
     fun handleNotFound(e: NoSuchElementException): ResponseEntity<ProblemDetail> =
