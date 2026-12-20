@@ -927,4 +927,5 @@ Open decisions:
 - **PR #91 — no request on a connection that is closing (2026-12-21):** a question asked about 5 s
   after the previous one could end in "The document search failed": Qdrant closes an idle
   connection after about the time the client kept it. The client now gives it up after 2 s. The
-  Python services keep idle connections for 75 s, longer than the gateway (30 s) uses them.
+  Python services keep idle connections for 75 s, longer than the gateway (30 s) uses them;
+  calls to the IdP and the Kotlin services' calls to Qdrant follow the same rule.

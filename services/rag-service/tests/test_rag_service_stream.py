@@ -10,6 +10,7 @@ from typing import AsyncIterator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from pydantic import BaseModel, ValidationError
 
 from src.events import (
     ErrorCode,
@@ -1318,7 +1319,26 @@ async def test_a_failed_search_is_logged_with_the_reason_behind_the_store_error(
     with caplog.at_level("ERROR", logger="src.pipelines.query"):
         await _collect(svc.stream(**_make_stream_kwargs(svc)))
 
-    assert "Server disconnected" in caplog.text
+    assert "ConnectionError: Server disconnected" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_the_log_of_an_unreadable_search_response_does_not_quote_it(caplog):
+    class Point(BaseModel):
+        score: float
+
+    svc = _make_service()
+    error = RuntimeError("Error during hybrid search")
+    with pytest.raises(ValidationError) as unreadable:
+        Point.model_validate({"score": "the salary is 4417"})
+    error.__cause__ = unreadable.value
+    svc._retriever.run.side_effect = error
+    with caplog.at_level("ERROR", logger="src.pipelines.query"):
+        await _collect(svc.stream(**_make_stream_kwargs(svc)))
+
+    assert "ValidationError" in caplog.text
+    assert "4417" not in caplog.text
 
 
 @pytest.mark.asyncio

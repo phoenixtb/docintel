@@ -76,6 +76,7 @@ class BackendAddressesTest {
     @Test
     fun `an idle pooled connection is closed after the configured time`() {
         assertEquals(Duration.ofSeconds(30), routeProperties.pool.maxIdleTime)
+        assertEquals(Duration.ofSeconds(30), addresses.maxIdle)
     }
 
     @Test

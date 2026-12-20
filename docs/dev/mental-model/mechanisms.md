@@ -832,13 +832,21 @@ after `GATEWAY_BACKEND_DNS_TTL`. The route client's pool closes a connection idl
 handed to a request; a connection in use keeps its address until it closes.
 
 **The caller gives an idle connection up before the server closes it.** A request sent on a
-connection the server is closing at that moment is lost, so for every pooled HTTP connection:
+connection the server is closing at that moment is lost, so for every pooled HTTP connection
+between two of our containers whose server closes idle ones:
 
 | Caller | gives up after | Server | closes after |
 |---|---|---|---|
 | gateway | 30 s (`GATEWAY_POOL_MAX_IDLE`) | Python services | 75 s (`--timeout-keep-alive` in each Dockerfile; uvicorn's default is 5 s) |
 | document-service `VectorStoreClient` | 30 s | ingestion-service | 75 s |
+| gateway's own calls, admin-service `ZitadelService` | 30 s | the IdP's proxy (nginx) | 65 s |
 | rag-service, ingestion-service | 2 s (`connection_options()` in `docintel_common.vector_store`) | Qdrant | about 5 s, not configurable |
+| admin-service, document-service (`QdrantProperties.restTemplate()`) | at once: a connection per call | Qdrant | |
+
+`SimpleClientHttpRequestFactory` is no way to call Qdrant: the JDK keeps a connection for 5 s
+too, even when the request says `Connection: close` and the answer does not, and it does not
+repeat a POST or DELETE as Spring sends them (streamed). For our own services, which keep one
+for 60 s or more, it is fine.
 
 The price: an expired address is not used while DNS is unreachable. A new connection made more
 than 5 s after the last lookup needs DNS to answer, and waits up to 5 s for it before failing
