@@ -1,30 +1,23 @@
 """
-Langfuse Tracing Integration
-============================
+Langfuse traces of RAG queries.
 
-Provides observability for the RAG service using the Langfuse Python SDK.
+One Langfuse trace per query: a single root observation that holds the question, and the answer
+or the error code once the query ends. Langfuse's SDK is built on OpenTelemetry, and so is the
+request tracing of this service (docintel_common.telemetry, to Tempo). The two are kept apart on
+purpose:
 
-Haystack 2.x native tracing (OpenTelemetry / LangfuseConnector) requires
-haystack-experimental and Langfuse SDK v3+. Until we upgrade, this module
-provides a lightweight wrapper that:
+  - Langfuse gets a tracer provider of its own. A Langfuse observation holds the question and
+    the answer; on the process-wide provider it would be exported to Tempo as well, and the
+    service's HTTP spans would be offered to Langfuse.
+  - The trace id is derived from the request id and passed in explicitly, so the observation is
+    a root: it is not a child of the request's server span, and whether that request is sampled
+    for Tempo does not decide whether Langfuse records the query.
 
-  - Creates a top-level Langfuse trace per query
-  - Attaches spans for service-layer steps (embedding, cache, domain routing)
-  - The Haystack Pipeline's internal component runs are instrumented
-    automatically when HAYSTACK_CONTENT_TRACING_ENABLED=true is set and
-    a compatible tracer is registered
-
-Usage:
-    tracer = LangfuseTracer(settings)
-    with tracer.trace("rag_query", inputs={...}, user_id=...) as t:
-        ...
-        with t.span("cache_check"):
-            ...
+The id of the trace, not the request id, is what a deep link needs
+(`{langfuse_host}/trace/{trace_id}`): Langfuse accepts only 32 lowercase hex characters.
 """
 
 import logging
-from collections.abc import Generator
-from contextlib import contextmanager
 from typing import Any
 
 from .config import Settings, get_settings
@@ -32,174 +25,133 @@ from .config import Settings, get_settings
 logger = logging.getLogger(__name__)
 
 
-class _Span:
-    """Thin wrapper around a Langfuse span. No-ops when Langfuse is off."""
+class QueryTrace:
+    """The trace of one query. Every method does nothing when Langfuse is off."""
 
-    def __init__(self, span: Any | None) -> None:
-        self._span = span
+    def __init__(self, observation: Any | None = None, trace_id: str = "") -> None:
+        self._observation = observation
+        self.trace_id = trace_id
 
-    def end(self, output: dict[str, Any] | None = None) -> None:
-        if self._span is None:
-            return
-        if output:
-            self._span.update(output=output)
-        self._span.end()
+    def update(self, output: dict[str, Any]) -> None:
+        self._quietly(lambda o: o.update(output=output))
 
-    def error(self, message: str) -> None:
-        if self._span:
-            self._span.update(level="ERROR", status_message=message)
+    def error(self, code: str) -> None:
+        self._quietly(lambda o: o.update(level="ERROR", status_message=code))
 
-
-class _Trace:
-    """Thin wrapper around a Langfuse trace context."""
-
-    def __init__(self, trace: Any | None, client: Any | None) -> None:
-        self._trace = trace
-        self._client = client
-
-    @contextmanager
-    def span(self, name: str, input: dict[str, Any] | None = None) -> Generator[_Span]:
-        if self._trace is None:
-            yield _Span(None)
-            return
-
-        lf_span = self._trace.span(name=name, input=input or {})
-        wrapper = _Span(lf_span)
+    def end(self) -> None:
+        """Close the observation; only then is it sent. Safe to call more than once."""
         try:
-            yield wrapper
-        except Exception as exc:
-            wrapper.error(str(exc))
-            raise
+            self._quietly(lambda o: o.end())
         finally:
-            wrapper.end()
+            self._observation = None
 
-    def generation(
-        self,
-        name: str,
-        model: str,
-        input: str,
-        output: str,
-        latency_ms: int | None = None,
-    ) -> None:
-        if self._trace is None:
+    def _quietly(self, act: Any) -> None:
+        # A trace is never worth a failed query.
+        if self._observation is None:
             return
-        self._trace.generation(
-            name=name,
-            model=model,
-            input=input,
-            output=output,
-            metadata={"latency_ms": latency_ms} if latency_ms else None,
-        )
-
-    def update(self, output: dict[str, Any] | None = None, **kwargs: Any) -> None:
-        if self._trace:
-            self._trace.update(output=output, **kwargs)
-
-    def flush(self) -> None:
-        if self._client:
-            self._client.flush()
+        try:
+            act(self._observation)
+        except Exception as exc:
+            logger.warning("Langfuse trace not updated: %s", exc)
 
 
 class LangfuseTracer:
     """
-    Service-scoped Langfuse tracer.
+    Service-scoped Langfuse client: one at start-up (on app.state), `start_trace` per query.
 
-    Instantiate once at startup (stored on app.state). Provides per-request
-    trace contexts via the `trace()` context manager.
+    `span_exporter` replaces the exporter to Langfuse (tests).
     """
 
-    def __init__(self, settings: Settings | None = None) -> None:
+    def __init__(
+        self, settings: Settings | None = None, *, span_exporter: Any | None = None
+    ) -> None:
         self._client: Any | None = None
+        self._provider: Any | None = None
         cfg = settings or get_settings()
 
-        if cfg.langfuse_enabled:
-            try:
-                from langfuse import Langfuse
-
-                self._client = Langfuse(
-                    public_key=cfg.langfuse_public_key,
-                    secret_key=cfg.langfuse_secret_key,
-                    host=cfg.langfuse_host,
-                )
-                logger.info("Langfuse tracing enabled (host=%s)", cfg.langfuse_host)
-            except Exception as exc:
-                logger.warning("Langfuse init failed, tracing disabled: %s", exc)
-        else:
+        if not cfg.langfuse_enabled:
             logger.info("Langfuse tracing disabled (no credentials)")
+            return
+        try:
+            from langfuse import Langfuse
+            from opentelemetry.sdk.trace import TracerProvider
+            from opentelemetry.sdk.trace.sampling import ALWAYS_ON
+
+            # Not the process-wide provider: see the module docstring. Every query is
+            # recorded: with a provider of the caller's, the SDK applies no sample rate, and
+            # the sampler is named so that OTEL_TRACES_SAMPLER does not pick one.
+            self._provider = TracerProvider(sampler=ALWAYS_ON)
+            self._client = Langfuse(
+                public_key=cfg.langfuse_public_key,
+                secret_key=cfg.langfuse_secret_key,
+                base_url=cfg.langfuse_host,
+                tracer_provider=self._provider,
+                span_exporter=span_exporter,
+            )
+            logger.info("Langfuse tracing enabled (host=%s)", cfg.langfuse_host)
+        except Exception as exc:
+            logger.warning("Langfuse init failed, tracing disabled: %s", exc)
 
     @property
     def enabled(self) -> bool:
         return self._client is not None
 
-    @contextmanager
-    def trace(
-        self,
-        name: str,
-        inputs: dict[str, Any] | None = None,
-        user_id: str | None = None,
-        session_id: str | None = None,
-        tags: list[str] | None = None,
-    ) -> Generator[_Trace]:
-        """
-        Context manager that creates a Langfuse trace for the duration of a block.
-
-        Yields a _Trace object for attaching child spans and generations.
-        All methods on _Trace are no-ops when Langfuse is disabled.
-        """
-        if self._client is None:
-            yield _Trace(None, None)
-            return
-
-        lf_trace = self._client.trace(
-            name=name,
-            user_id=user_id,
-            session_id=session_id,
-            tags=tags or [],
-            input=inputs or {},
-        )
-        wrapper = _Trace(lf_trace, self._client)
-        try:
-            yield wrapper
-        except Exception as exc:
-            lf_trace.update(output={"error": str(exc)}, level="ERROR")
-            raise
-        finally:
-            self._client.flush()
-
     def start_trace(
         self,
         name: str,
-        trace_id: str,
+        request_id: str,
         inputs: dict[str, Any] | None = None,
         user_id: str | None = None,
         session_id: str | None = None,
         tags: list[str] | None = None,
-    ) -> _Trace:
+    ) -> QueryTrace:
         """
-        Create a trace with an explicit id (B4 — lets query_events store the
-        exact same id the RAG pipeline generates, so the UI can deep-link
-        `{langfuse_host}/trace/{trace_id}` without a round-trip lookup).
-
-        Unlike `trace()`, this is not a context manager — the caller owns the
-        returned _Trace and may call `.update()` / `.flush()` on it once the
-        query completes. No-ops (returns a null _Trace) when Langfuse is disabled.
+        Open the trace of one query. The caller owns the result and must call `end()` on it,
+        whichever way the query ends. The trace id is a function of `request_id`, so a retried
+        lookup finds the same trace.
         """
         if self._client is None:
-            return _Trace(None, None)
-        lf_trace = self._client.trace(
-            id=trace_id,
-            name=name,
-            user_id=user_id,
-            session_id=session_id,
-            tags=tags or [],
-            input=inputs or {},
-        )
-        return _Trace(lf_trace, self._client)
+            return QueryTrace()
+        try:
+            from langfuse import propagate_attributes
+            from opentelemetry import context as otel_context
+
+            trace_id = self._client.create_trace_id(seed=request_id)
+            # `propagate_attributes` copies the trace-level attributes onto observations
+            # started inside it, and also writes them onto the span that is current when it
+            # is entered. That span is the request's server span, which goes to Tempo: user,
+            # conversation and tenant would follow it there. So it is entered in an empty
+            # context: no span is current, and no baggage of the request is copied onto the
+            # observation either.
+            no_span = otel_context.attach(otel_context.Context())
+            try:
+                with propagate_attributes(
+                    trace_name=name, user_id=user_id, session_id=session_id, tags=tags or None
+                ):
+                    observation = self._client.start_observation(
+                        trace_context={"trace_id": trace_id},
+                        name=name,
+                        as_type="span",
+                        input=inputs or {},
+                    )
+            finally:
+                otel_context.detach(no_span)
+            return QueryTrace(observation, trace_id)
+        except Exception as exc:
+            # A trace is never worth a failed query.
+            logger.warning("Langfuse trace not started: %s", exc)
+            return QueryTrace()
+
+    def flush(self) -> None:
+        if self._client is not None:
+            self._client.flush()
 
     def shutdown(self) -> None:
-        """Flush and close the Langfuse client."""
-        if self._client:
+        """Send what is buffered and stop the threads of the client and of its provider."""
+        if self._client is not None and self._provider is not None:
             try:
-                self._client.flush()
-            except Exception:
-                pass
+                self._client.shutdown()
+            except Exception as exc:
+                logger.warning("Langfuse shutdown failed: %s", exc)
+            finally:
+                self._provider.shutdown()

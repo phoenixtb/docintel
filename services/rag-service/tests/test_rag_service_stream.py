@@ -25,6 +25,7 @@ from src.events import (
 )
 from src.pipelines.query import RAGService
 from src.config import Settings
+from src.tracing import QueryTrace
 
 
 # ---------------------------------------------------------------------------
@@ -579,24 +580,25 @@ async def test_stream_no_trace_id_when_tracer_absent():
 
 @pytest.mark.asyncio
 @pytest.mark.unit
-async def test_stream_creates_trace_with_request_id_when_tracer_enabled():
-    """B4 — when the tracer is enabled, the Langfuse trace id equals request_id
-    so ClickHouse's trace_id column can deep-link straight to it."""
+async def test_stream_opens_a_trace_for_the_request_stores_its_id_and_ends_it():
+    """The query event stores the trace's own id, which is what a deep link to Langfuse needs."""
     svc = _make_service()
     outcome = QueryOutcome()
     mock_tracer = MagicMock()
     mock_tracer.enabled = True
     mock_trace = MagicMock()
+    mock_trace.trace_id = "0af7651916cd43dd8448eb211c80319c"
     mock_tracer.start_trace.return_value = mock_trace
 
     with _patch_llm(svc, ["answer"]):
         await _collect(svc.stream(**_make_stream_kwargs(svc, outcome=outcome, tracer=mock_tracer)))
 
     mock_tracer.start_trace.assert_called_once()
-    assert mock_tracer.start_trace.call_args.kwargs["trace_id"] == "req-001"
-    assert outcome.trace_id == "req-001"
+    assert mock_tracer.start_trace.call_args.kwargs["request_id"] == "req-001"
+    assert outcome.trace_id == "0af7651916cd43dd8448eb211c80319c"
     mock_trace.update.assert_called_once()
-    mock_trace.flush.assert_called_once()
+    mock_trace.error.assert_not_called()
+    mock_trace.end.assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -1086,6 +1088,7 @@ async def test_a_request_that_overlaps_another_keeps_its_own_outcome():
     }
     tracer = MagicMock()
     tracer.enabled = True
+    tracer.start_trace.side_effect = lambda **kw: QueryTrace(trace_id=f"trace-of-{kw['request_id']}")
     usage = {
         "model-a": {"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110},
         "model-b": {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10},
@@ -1135,7 +1138,7 @@ async def test_a_request_that_overlaps_another_keeps_its_own_outcome():
         await _collect(stream_a)
 
     assert outcome_c.tokens_used == {"prompt": 900, "completion": 90}
-    assert outcome_a.trace_id == "req-a"
+    assert outcome_a.trace_id == "trace-of-req-a"
     assert outcome_a.tokens_used == {"prompt": 100, "completion": 10}
     assert outcome_a.retrieval_mode == "hybrid"
     assert outcome_b.trace_id == ""

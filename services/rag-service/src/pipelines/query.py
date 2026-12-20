@@ -29,7 +29,8 @@ import json
 import logging
 import threading
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import aclosing
 from typing import TYPE_CHECKING, Any
 
 from docintel_common.domain import DOMAIN_LABELS
@@ -69,7 +70,7 @@ from ..events import (
     ThinkingTokenEvent,
     TokenEvent,
 )
-from ..tracing import LangfuseTracer
+from ..tracing import LangfuseTracer, QueryTrace
 from ..utils.asyncio import _run_db
 from .answer_guard import TrailingRefusalGuard
 
@@ -538,6 +539,93 @@ class RAGService:
         """
         Unified RAG streaming generator — single source of truth for both paths.
 
+        Yields the events of `_stream` unchanged and owns the query's Langfuse trace around
+        them: the trace is opened here and closed whichever way the stream ends — completion,
+        an early return, an error event, or the client going away — because an observation
+        that is never ended is never sent.
+        """
+        if outcome is None:
+            outcome = QueryOutcome()
+        trace = QueryTrace()
+        if tracer is not None and tracer.enabled:
+            trace = tracer.start_trace(
+                name="rag_query",
+                request_id=request_id,
+                inputs={"question": question},
+                user_id=user_id,
+                session_id=conversation_id,
+                tags=[tenant_id],
+            )
+            # What the query event stores and the UI deep-links to: the trace's own id.
+            outcome.trace_id = trace.trace_id
+        try:
+            # aclosing: when this generator is closed or cancelled, `_stream` is closed with
+            # it and not when the garbage collector finds it, so its LLM task is cancelled.
+            async with aclosing(
+                self._stream(
+                    question=question,
+                    tenant_id=tenant_id,
+                    user_context=user_context,
+                    user_id=user_id,
+                    history=history,
+                    context_state=context_state,
+                    document_type=document_type,
+                    top_k=top_k,
+                    min_score=min_score,
+                    use_cache=use_cache,
+                    use_reranking=use_reranking,
+                    effective_model=effective_model,
+                    effective_thinking=effective_thinking,
+                    settings=settings,
+                    llm_semaphore=llm_semaphore,
+                    request_id=request_id,
+                    model_profile_resolver=model_profile_resolver,
+                    conversation_id=conversation_id,
+                    summarizer=summarizer,
+                    retrieve_only=retrieve_only,
+                    trace=trace,
+                    outcome=outcome,
+                )
+            ) as events:
+                async for event in events:
+                    if isinstance(event, ErrorEvent):
+                        trace.error(event.code.value)
+                    yield event
+        except Exception as exc:
+            trace.error(type(exc).__name__)
+            raise
+        finally:
+            trace.end()
+
+    async def _stream(
+        self,
+        *,
+        question: str,
+        tenant_id: str,
+        user_context: UserContext,
+        user_id: str | None,
+        history: list[dict[str, Any]] | None,
+        context_state: dict[str, Any] | None,
+        document_type: str | None,
+        top_k: int | None,
+        min_score: float | None,
+        use_cache: bool,
+        use_reranking: bool,
+        effective_model: str,
+        effective_thinking: bool,
+        settings: Settings,
+        llm_semaphore: asyncio.Semaphore,
+        request_id: str,
+        model_profile_resolver: ModelProfileResolver | None = None,
+        conversation_id: str | None = None,
+        summarizer: AnchoredSummarizer | None = None,
+        retrieve_only: bool = False,
+        trace: QueryTrace,
+        outcome: QueryOutcome,
+    ) -> AsyncGenerator[PipelineEvent]:
+        """
+        The query itself.
+
         Yields typed PipelineEvents in stream order. Callers serialize to SSE
         (streaming handler) or aggregate into a dict (query handler).
 
@@ -549,8 +637,6 @@ class RAGService:
         (token usage, cost, trace id, …). This object is shared by every
         concurrent request, so nothing about one request is stored on self.
         """
-        if outcome is None:
-            outcome = QueryOutcome()
         loop = asyncio.get_running_loop()
         cfg = settings
         effective_top_k = top_k if top_k is not None else cfg.rag_default_top_k
@@ -558,21 +644,6 @@ class RAGService:
 
         if not self._ready:
             await loop.run_in_executor(None, self.warm_up)
-
-        # B4 — create a Langfuse trace with an explicit id equal to request_id
-        # (== query_id) so ClickHouse can store a single id that both
-        # identifies the query and deep-links to its trace.
-        trace = None
-        if tracer is not None and tracer.enabled:
-            trace = tracer.start_trace(
-                name="rag_query",
-                trace_id=request_id,
-                inputs={"question": question},
-                user_id=user_id,
-                session_id=conversation_id,
-                tags=[tenant_id],
-            )
-            outcome.trace_id = request_id
 
         # ── 1. Initial metadata ───────────────────────────────────────────────
         initial_context = (
@@ -1144,9 +1215,7 @@ class RAGService:
         # ── 13. Build sources ─────────────────────────────────────────────────
         sources = _build_sources(documents)
 
-        if trace is not None:
-            trace.update(output={"answer": answer, "source_count": len(sources)})
-            trace.flush()
+        trace.update(output={"answer": answer, "source_count": len(sources)})
 
         # ── 14. Cache write (fire-and-forget) ─────────────────────────────────
         if cacheable and self._cache_writer and answer:

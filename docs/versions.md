@@ -61,6 +61,7 @@ Gradle 8.11.1 does not start on JDK 25 or newer: run `./gradlew` with a JDK 21 `
 | `clickhouse/clickhouse-server` | 25.1.3.23 | compose and analytics-service-py tenant-data tests, kept equal by `scripts/check-image-pins.sh` |
 | `ghcr.io/zitadel/zitadel`, `zitadel-login` | v4.12.1 | compose |
 | `langfuse/langfuse` / `langfuse-worker` | 3 / pinned digest | compose |
+| `langfuse` (Python SDK) | ≥ 4, < 5 (lock: 4.18.0) | rag-service. SDK 5 requires Langfuse server ≥ 4.59; SDK 4 requires ≥ 3.63 |
 | `openpolicyagent/opa` | 0.70.0-static | compose |
 | `traefik` | v3.6.8 | compose |
 | `prom/prometheus` / `grafana/grafana` | v3.2.1 / 11.4.0 | compose |

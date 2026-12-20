@@ -39,10 +39,9 @@ dependencies = [
     "fastembed>=0.4.0",
 
     # Observability
-    # tracing.py wraps the v2 API (client.trace/span/generation) — v3+ removed
-    # it (OTEL-based rewrite). Unpinned, uv resolves 4.x and every traced query
-    # dies with AttributeError. Bump only together with a tracing.py rewrite.
-    "langfuse>=2.57.0,<3",
+    # The SDK's major follows the Langfuse server's: 5.x needs server >= 4.59, compose
+    # runs server 3 (docs/adr/0015-langfuse-apart-from-request-traces.md).
+    "langfuse>=4,<5",
     "prometheus-fastapi-instrumentator>=7.0.0",
     "prometheus-client>=0.21.0",
     

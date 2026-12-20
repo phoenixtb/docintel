@@ -118,6 +118,7 @@ later stages react to.** Every hop into an object (upload, ingest, delete) carri
 | A deleted tenant's id is retired, never reused | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#tenant-lifecycle-and-user-list), `V8__retire_deleted_tenant_ids.sql`, §3 Tenancy and internal auth |
 | A Redis outage costs a request a bounded wait at the gateway: rate limits and quotas let it through uncounted; access rules (token, OPA) still fail closed | [ADR-0012](../adr/0012-redis-outage-at-the-gateway.md) |
 | Every error response is an RFC 9457 problem document with `code` and `request_id`; `type` is the code as a URN; one switch, no period with both shapes | [ADR-0014](../adr/0014-problem-details.md) |
+| Langfuse query traces use their own tracer provider and an explicit trace id derived from the request id; nothing of them reaches Tempo; SDK major follows the Langfuse server's | [ADR-0015](../adr/0015-langfuse-apart-from-request-traces.md) |
 | Traces: OTLP over HTTP straight to one Tempo container shown in the existing Grafana; Micrometer Tracing in the Kotlin services; off unless switched on; no query strings in spans | [ADR-0013](../adr/0013-traces-to-tempo.md), §3 Tracing |
 | A tenant's deletion is a recorded task with ordered, repeatable steps, retried without limit; nothing is removed until issued tokens have expired; the tenant row goes last. Creation stays one synchronous request | [ADR-0009](../adr/0009-tenant-deletion-task.md) |
 | The gateway holds the browser's session: it is the OIDC client, tokens stay in a session store only it reaches (`gateway-redis`), the browser gets an HttpOnly cookie; a request is authenticated by a bearer token or by the session's token, through the same checks | [ADR-0011](../adr/0011-browser-session-at-the-gateway.md), [contracts/browser-session.md](../contracts/browser-session.md), §3 Browser session at the gateway |
@@ -868,3 +869,10 @@ Open decisions:
   because the services' own clients use it. `docintel_common.telemetry` now instruments
   `httpx2` as well, so model calls stay in the request's trace. `tests/integration` keeps
   SDK 2.x, held there by `ragas`.
+- **PR #80 — Langfuse SDK 4 (2026-12-20):** `langfuse` 2.60.10 → 4.18.0 in rag-service; SDK 5
+  needs Langfuse server 4, which compose does not run yet. The SDK is now OpenTelemetry-based:
+  `src/tracing.py` is rewritten around one root observation per query on a tracer provider of
+  its own (ADR-0015). A query event's `trace_id` is now the Langfuse trace id (32 hex
+  characters), no longer the request id. `RAGService.stream` became a wrapper that owns the
+  trace around `_stream`: a query that ends early is sent too, and one that ends in an error
+  event carries the error code.
