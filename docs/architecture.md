@@ -75,7 +75,7 @@ DocIntel is a multi-tenant document Q&A system built with a polyglot microservic
 - Response generation via LLM
 
 **Key Technologies:**
-- Haystack 2.x for pipelines
+- Haystack 3 for pipelines
 - LiteLLM for LLM abstraction
 - Chonkie for chunking
 - Qdrant for vectors

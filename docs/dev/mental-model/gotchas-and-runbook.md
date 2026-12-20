@@ -232,7 +232,8 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   raise the server first.
 - **A hybrid query has two limits.** `RAG_RETRIEVER_TOP_K` bounds the fused result;
   `RAG_HYBRID_PREFETCH_LIMIT` bounds what each branch hands to the fusion, so at most twice
-  that many chunks reach the reranker. Left out, the limit is the library's to choose:
+  that many chunks reach the reranker (four times with `USE_QUERY_EXPANSION`, which retrieves
+  twice). Left out, the limit is the library's to choose:
   `qdrant-haystack` 10 sent none (Qdrant then takes 10), 14 and later send 2 × top_k, which
   would rerank 50 chunks per query.
 - **`qdrant-haystack` wraps errors in hybrid mode only.** The dense retriever raises Qdrant's

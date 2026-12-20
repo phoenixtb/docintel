@@ -124,8 +124,9 @@ class Settings(BaseSettings):
     # ── RAG parameters ────────────────────────────────────────────────────────
     rag_retriever_top_k: int = 50
     # Candidates each branch (dense, BM25) of a hybrid query hands to the fusion, so at most
-    # twice this many chunks reach the reranker, whatever rag_retriever_top_k is. More
-    # candidates cost reranker time on every query: measure with the retrieval gate first.
+    # twice this many chunks reach the reranker, whatever rag_retriever_top_k is (four times
+    # with query expansion, which retrieves twice). More candidates cost reranker time on
+    # every query: measure with the retrieval gate first.
     rag_hybrid_prefetch_limit: int = Field(default=10, ge=1)
     rag_reranker_top_k: int = 10
     rag_default_top_k: int = 5

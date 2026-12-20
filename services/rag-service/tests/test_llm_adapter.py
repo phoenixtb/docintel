@@ -2,16 +2,17 @@
 Unit tests for LLM adapter (ThinkingAwareChatGenerator, extract_reasoning_content,
 build_streaming_generator).
 
-All tests run without any running infrastructure — Haystack internals are either
-imported normally (unit-testing the actual code path) or mocked at the delta level.
+No running infrastructure: chunks are parsed by the real OpenAI SDK and go through Haystack's
+own stream loop; one test streams them from a local HTTP server.
 """
 
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
+from fastapi import FastAPI
 from haystack.components.generators.chat.openai import OpenAIChatGenerator
 from haystack.dataclasses import ChatMessage, StreamingChunk
 from haystack.utils import Secret
@@ -103,7 +104,7 @@ class _ModelServer(BaseHTTPRequestHandler):
 
 
 @pytest.mark.unit
-def test_a_streamed_answer_keeps_thinking_content_and_usage_through_the_real_sdk():
+def test_a_streamed_answer_keeps_thinking_status_and_usage_through_the_real_sdk():
     """`run()` against a local HTTP server: the request we send and every field we read back."""
 
     def event(**fields) -> dict:
@@ -118,6 +119,7 @@ def test_a_streamed_answer_keeps_thinking_content_and_usage_through_the_real_sdk
         events = [
             delta(role="assistant", content=""),
             delta(reasoning_content="hmm"),
+            event(choices=[{"index": 0, "delta": {}}], lmforge={"status": "call2_prefill"}),
             delta(content="Thirty "),
             delta(content="days."),
             event(usage={"prompt_tokens": 5, "completion_tokens": 7, "total_tokens": 12}),
@@ -143,6 +145,7 @@ def test_a_streamed_answer_keeps_thinking_content_and_usage_through_the_real_sdk
         server.server_close()
 
     assert [r for r in map(extract_reasoning_content, received) if r] == ["hmm"]
+    assert [s for s in map(extract_lmforge_status, received) if s] == ["call2_prefill"]
     assert "".join(c.content for c in received) == "Thirty days." == result["replies"][0].text
     assert extract_usage(received[-1])["total_tokens"] == 12
     (request,) = Server.requests
@@ -351,7 +354,7 @@ class TestExtractUsage:
         assert extract_usage(chunk) is None
 
     def test_returns_usage_dict_when_present(self):
-        """Haystack's own chunk conversion (haystack-ai~=2.18) writes
+        """Haystack's own chunk conversion writes
         chunk.meta['usage'] from the raw OpenAI usage object on the trailing
         chunk — extract_usage just reads it back out."""
         from src.components.llm_adapter import extract_usage
@@ -537,3 +540,22 @@ class TestCheckThinkingAdapter:
             pytest.raises(RuntimeError, match="thinking tokens would be dropped"),
         ):
             check_thinking_adapter()
+
+    @pytest.mark.asyncio
+    async def test_the_service_does_not_start_when_the_check_fails(self):
+        from src.api import main
+
+        with (
+            patch.object(main, "Settings"),
+            patch.object(main, "load_identity_public_keys"),
+            patch.object(main, "load_service_public_keys"),
+            patch.object(main, "carry_trace_into_executor_threads"),
+            patch.object(main, "LangfuseTracer"),
+            patch.object(main, "_probe_llm_engine", AsyncMock()),
+            patch.object(main, "_prewarm_chat_model", AsyncMock()),
+            patch.object(main, "_ensure_qdrant_ready", side_effect=AssertionError("started")),
+            patch.object(main, "check_thinking_adapter", side_effect=RuntimeError("dropped")),
+            pytest.raises(RuntimeError, match="dropped"),
+        ):
+            async with main.lifespan(FastAPI()):
+                pass
