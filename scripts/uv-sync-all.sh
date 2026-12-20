@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Sync all DocIntel Python projects with UV (Python 3.12).
+# Sync all DocIntel Python projects with UV (Python 3.14).
 # Run from repo root: ./scripts/uv-sync-all.sh [--extra dev]
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
-PYTHON_VERSION="${DOCINTEL_PYTHON:-3.12}"
+PYTHON_VERSION="${DOCINTEL_PYTHON:-3.14}"
 EXTRA="${1:---extra dev}"
 
 if ! command -v uv &>/dev/null; then

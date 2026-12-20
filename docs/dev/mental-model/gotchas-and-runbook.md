@@ -203,12 +203,18 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   makes FastAPI build a response model and validate through pydantic instead of
   `jsonable_encoder`. rag-service routes without a `response_model` therefore declare
   `response_model=None` explicitly.
-- **`TYPE_CHECKING` imports in runtime annotations.** rag-service modules mostly lack
-  `from __future__ import annotations`, so a function annotation naming a `TYPE_CHECKING`-only
-  import raises `NameError` at import time; quote it. `tests/test_imports.py` catches this.
-- **mypy targets 3.12, the image runs 3.11.** numpy's stubs use 3.12-only syntax that mypy rejects
-  under `python_version = "3.11"`. ruff's `target-version = "py311"` still guards syntax until the
-  image moves to 3.12.
+- **`TYPE_CHECKING` imports in runtime annotations.** Python 3.14 evaluates annotations only
+  when something reads them, so an annotation naming a `TYPE_CHECKING`-only import no longer
+  fails at import and ruff (`target-version = "py314"`) removes the quotes. It still raises
+  `NameError` where the annotations are read: FastAPI for a route handler's parameters and
+  return type, pydantic for a model's fields, SQLAlchemy for `Mapped[...]`. Import such a name
+  for real. `tests/test_imports.py` in rag-service catches the import-time cases.
+- **No pip in the Python service images.** The Dockerfiles uninstall the base image's pip:
+  nothing uses it, and its bundled list of vendored packages (an old setuptools) fails the
+  image scan. Inside a container, install with `uv pip install --system`.
+- **One Python version everywhere.** Images, CI, `.python-version`, `requires-python`, ruff and
+  mypy all name 3.14; the locks hold wheels for no other. Code may use 3.14 syntax
+  (`except A, B:`, `def f[T]`), which an older interpreter rejects at import.
 - **`env-config.js` is only filled in by the container.** `docker-entrypoint.sh` substitutes the
   `__PUBLIC_*__` placeholders at nginx start. Outside the container (and so in Playwright) the SPA
   sees the literal placeholders and OIDC discovery 404s; the e2e fixture routes `/env-config.js`.

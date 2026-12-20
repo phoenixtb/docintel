@@ -36,7 +36,7 @@ class BM25SparseDocumentEmbedder:
     def warm_up(self) -> None:
         self._loaded_model()
 
-    def _loaded_model(self) -> "SparseTextEmbedding":
+    def _loaded_model(self) -> SparseTextEmbedding:
         if self._model is None:
             from fastembed import SparseTextEmbedding
 
@@ -81,7 +81,7 @@ class BM25SparseTextEmbedder:
     def warm_up(self) -> None:
         self._loaded_model()
 
-    def _loaded_model(self) -> "SparseTextEmbedding":
+    def _loaded_model(self) -> SparseTextEmbedding:
         if self._model is None:
             from fastembed import SparseTextEmbedding
 

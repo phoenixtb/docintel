@@ -12,7 +12,7 @@ family. The web UI pins through `package-lock.json`. This table lists the anchor
 | Java (toolchain, runtime images) | 21 (`eclipse-temurin:21-*-alpine`) | `services/*/build.gradle.kts`, `lib/docintel-identity-kotlin/build.gradle.kts`, Dockerfiles |
 | Kotlin | 1.9.25 | `services/*/build.gradle.kts`, `lib/docintel-identity-kotlin/build.gradle.kts` |
 | Gradle wrapper | 8.11.1 | `gradle/wrapper/gradle-wrapper.properties` in each service and in `lib/docintel-identity-kotlin` |
-| Python | ≥ 3.11 (images `python:3.11-slim`); ingestion-service < 3.13 | `pyproject.toml`, Dockerfiles |
+| Python | 3.14 (images `python:3.14-slim`; `python:3.14-alpine` for the Zitadel actions target) | `requires-python = ">=3.14"` in every `pyproject.toml`, Dockerfiles, `.python-version`, CI |
 | Node (web UI build) | 22 (`node:22-alpine`) | `services/web-ui/Dockerfile` |
 | LMForge (host) | ≥ 0.3.0 with rerank `score_type: "probability"` | rag-service reranker ([contract](contracts/reranker.md)); older versions make every rerank call degraded |
 | uv | 0.12.22 | Python Dockerfiles (`ghcr.io/astral-sh/uv:0.12.22`), CI `python-locks` |

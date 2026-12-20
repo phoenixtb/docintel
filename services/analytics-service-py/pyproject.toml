@@ -2,7 +2,7 @@
 name = "analytics-service"
 version = "0.1.0"
 description = "DocIntel Analytics Service — event telemetry and feedback via ClickHouse"
-requires-python = ">=3.11"
+requires-python = ">=3.14"
 
 dependencies = [
     # A7: Redis Streams consumer for query telemetry (docintel_common.messaging

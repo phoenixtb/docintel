@@ -3,9 +3,7 @@ name = "ingestion-service"
 version = "0.1.0"
 description = "DocIntel Ingestion Service — structure-aware document parsing, chunking, embedding and indexing"
 readme = "README.md"
-# 3.11.5: the first release soupsieve 4 (the line with its security fixes) installs on;
-# below it the lock would keep a second, vulnerable soupsieve.
-requires-python = ">=3.11.5,<3.13"
+requires-python = ">=3.14"
 license = {text = "MIT"}
 
 dependencies = [
@@ -21,7 +19,6 @@ dependencies = [
     "httpx>=0.27.0",
 
     # Docling — structure-aware document parsing + chunking.
-    # docling-haystack 0.1.1 constrains to Python <3.13 (matching our requires-python above).
     "docling-haystack>=0.1.1",
 
     # PDF probe + per-page router: numpy for bitmap coverage estimation.
@@ -94,7 +91,7 @@ packages = ["src"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py311"
+target-version = "py314"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "W", "UP"]
@@ -104,5 +101,5 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 
 [tool.mypy]
-python_version = "3.11"
+python_version = "3.14"
 strict = true

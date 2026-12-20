@@ -1,4 +1,4 @@
-FROM python:3.11-slim
+FROM python:3.14-slim
 
 WORKDIR /app
 
@@ -11,6 +11,10 @@ ARG TORCH_VERSION=2.11.0+cpu
 
 # Pull uv binary — 10-100x faster than pip
 COPY --from=ghcr.io/astral-sh/uv:0.12.22 /uv /usr/local/bin/uv
+
+# The base image's pip is never used (uv installs everything), so it is taken out: one
+# tool less at run time, and no bundled copies of its own dependencies for a scanner to find.
+RUN uv pip uninstall --system pip
 
 RUN apt-get update && apt-get install -y \
     curl \

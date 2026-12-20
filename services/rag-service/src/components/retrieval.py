@@ -33,8 +33,8 @@ from ..config import Settings, get_settings
 from ..stores import open_tenant_store
 
 # LRU cache with a 100-tenant cap to prevent unbounded memory growth.
-_retriever_cache: "LRUCache[str, tuple[QdrantHybridRetriever, QdrantEmbeddingRetriever]]" = (
-    LRUCache(maxsize=100)
+_retriever_cache: LRUCache[str, tuple[QdrantHybridRetriever, QdrantEmbeddingRetriever]] = LRUCache(
+    maxsize=100
 )
 _cache_lock = Lock()
 

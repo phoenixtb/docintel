@@ -104,7 +104,7 @@ class AnchoredSummarizer:
         self,
         existing_summary: str | None,
         new_span: list[dict[str, Any]],
-        loop: "asyncio.AbstractEventLoop | None" = None,
+        loop: asyncio.AbstractEventLoop | None = None,
     ) -> str:
         """Async entry point — offloads sync HTTP to thread pool."""
         import asyncio

@@ -399,8 +399,8 @@ configure_tracing(app, service="rag-service")
 
 @app.middleware("http")
 async def request_id_middleware(
-    request: Request, call_next: Callable[[Request], Awaitable["Response"]]
-) -> "Response":
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
     """
     Set the request id for logs and echo it on the response.
 

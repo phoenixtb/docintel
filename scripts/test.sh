@@ -107,7 +107,7 @@ run_pytest() {
         return 1
     fi
     echo "  Syncing deps (uv)..."
-    (cd "$PROJECT_DIR/$dir" && uv sync --python 3.12 --extra dev -q && uv run --no-sync pytest "$tests")
+    (cd "$PROJECT_DIR/$dir" && uv sync --python 3.14 --extra dev -q && uv run --no-sync pytest "$tests")
 }
 
 # ── Result bookkeeping ────────────────────────────────────────────────────────
@@ -157,7 +157,7 @@ run_e2e() {
         echo -e "${RED}uv not found. Install: https://docs.astral.sh/uv/${NC}"
         return 1
     fi
-    (cd "$PROJECT_DIR/tests/integration" && uv sync --python 3.12 --extra dev -q && uv run --no-sync python run_tests.py)
+    (cd "$PROJECT_DIR/tests/integration" && uv sync --python 3.14 --extra dev -q && uv run --no-sync python run_tests.py)
 }
 
 run_action() {

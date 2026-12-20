@@ -58,7 +58,7 @@ class _Trace:
         self._client = client
 
     @contextmanager
-    def span(self, name: str, input: dict[str, Any] | None = None) -> Generator[_Span, None, None]:
+    def span(self, name: str, input: dict[str, Any] | None = None) -> Generator[_Span]:
         if self._trace is None:
             yield _Span(None)
             return
@@ -139,7 +139,7 @@ class LangfuseTracer:
         user_id: str | None = None,
         session_id: str | None = None,
         tags: list[str] | None = None,
-    ) -> Generator[_Trace, None, None]:
+    ) -> Generator[_Trace]:
         """
         Context manager that creates a Langfuse trace for the duration of a block.
 
