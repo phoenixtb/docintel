@@ -10,7 +10,9 @@ whatever the average does.
 
 Retrieval-only runs: embedding and reranking with no generation, so a run repeats
 closely enough to compare question by question (three runs of the same code gave the
-same result for every question). The one allowance is rank: two passages the reranker
+same result for every question). Follow-up questions are the exception: what is searched
+for depends on a generated first answer, a rewriting by the model and its timeout, so run a
+lost follow-up again on an idle machine before believing it. The one allowance is rank: two passages the reranker
 scores alike can swap, so a document that slips one place is a note, and one that
 slips further is a regression.
 

@@ -38,6 +38,9 @@
 ```
 Query
   │
+  ├─ FollowUpRewriter (inside a conversation only)
+  │    Rewrites the question to stand alone; used for search, not for the prompt
+  │
   ├─ [optional] TransformersZeroShotTextRouter (DeBERTa)
   │    Classifies into: hr_policy | technical | contracts | general
   │    Disabled by default (RAG_USE_DOMAIN_ROUTING=false)
@@ -279,6 +282,8 @@ Payload indexes created on: `tenant_id`, `document_id`, `domain`, `allowed_roles
 | `LLM_CONCURRENCY_LIMIT` | `3` | Max concurrent LLM requests |
 | `USE_CACHE` | `true` | Enable semantic caching |
 | `RAG_USE_DOMAIN_ROUTING` | `false` | Enable DeBERTa domain classifier |
+| `RAG_REWRITE_FOLLOW_UPS` | `true` | Rewrite a follow-up question to stand alone before searching |
+| `RAG_FOLLOW_UP_TIMEOUT_S` | `5` | Longest wait for that; then the question is searched for as typed |
 | `USE_QUERY_EXPANSION` | `false` | Enable Ollama-based query expansion |
 | `POSTGRES_URL` | `postgresql://...` | Conversation history DB |
 | `LANGFUSE_PUBLIC_KEY` | `` | Langfuse tracing (optional) |
