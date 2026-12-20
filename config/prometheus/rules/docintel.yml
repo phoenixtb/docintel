@@ -2,9 +2,14 @@ groups:
   - name: docintel.rag
     rules:
       - alert: RagHighErrorRate
+        # Summed before dividing: the two sides differ in the status label, and a division of
+        # the raw series would pair 5xx only with itself and always give 1.
         expr: |
-          rate(http_requests_total{job="rag-service",status=~"5.."}[5m])
-          / rate(http_requests_total{job="rag-service"}[5m]) > 0.05
+          sum by (job) (rate(http_requests_total{job="rag-service",status=~"5.."}[5m]))
+          / sum by (job) (rate(http_requests_total{job="rag-service"}[5m])) > 0.05
+          # Not on a handful of requests: one failure in ten is not an error rate. 0.1/s is
+          # 30 requests in the 5 minutes.
+          and sum by (job) (rate(http_requests_total{job="rag-service"}[5m])) > 0.1
         for: 2m
         labels:
           severity: warning
@@ -12,13 +17,17 @@ groups:
           summary: "RAG service error rate > 5% for 2m"
 
       - alert: RagHighLatency
+        # The request histogram with buckets up to 60 s; it has no route label, so this is
+        # every rag-service request. A streamed answer counts until its last byte.
         expr: |
-          histogram_quantile(0.99, rate(rag_query_latency_seconds_bucket[5m])) > 30
+          histogram_quantile(0.99,
+            sum by (job, le) (rate(http_request_duration_highr_seconds_bucket{job="rag-service"}[5m]))) > 30
+          and sum by (job) (rate(http_request_duration_highr_seconds_count{job="rag-service"}[5m])) > 0.1
         for: 5m
         labels:
           severity: warning
         annotations:
-          summary: "RAG p99 query latency > 30s"
+          summary: "RAG p99 request latency > 30s"
 
       - alert: RagLLMQueueFull
         expr: rag_llm_queue_waiting > 5
@@ -39,9 +48,11 @@ groups:
           summary: "Service {{ $labels.job }} is down"
 
       - alert: GatewayHighErrorRate
+        # The gateway is a Spring service: its request counter is Micrometer's.
         expr: |
-          rate(http_requests_total{job="api-gateway",status=~"5.."}[5m])
-          / rate(http_requests_total{job="api-gateway"}[5m]) > 0.05
+          sum by (job) (rate(http_server_requests_seconds_count{job="api-gateway",status=~"5.."}[5m]))
+          / sum by (job) (rate(http_server_requests_seconds_count{job="api-gateway"}[5m])) > 0.05
+          and sum by (job) (rate(http_server_requests_seconds_count{job="api-gateway"}[5m])) > 0.1
         for: 2m
         labels:
           severity: warning

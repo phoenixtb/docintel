@@ -27,7 +27,7 @@ MEMBERS = {
     },
     "identity": {"zitadel-proxy", "zitadel-api", "zitadel-login", "zitadel-oidc", "docintel-actions", "postgres"},
     "langfuse": {"langfuse-web", "langfuse-worker", "langfuse-redis", "postgres", "clickhouse", "object-store", "rag-service"},
-    "monitoring": {"prometheus", "grafana", "clickhouse", "tempo"},
+    "monitoring": {"prometheus", "grafana", "clickhouse", "tempo", "alertmanager"},
     "gateway-session": {"api-gateway", "gateway-redis"},
 }
 
@@ -86,6 +86,18 @@ def test_prometheus_shares_a_network_with_every_scrape_target():
         for target in static["targets"]
     } - {"localhost"}
     assert hosts <= set(SERVICES)
+    assert sorted(h for h in hosts if not _reachable("prometheus", h)) == []
+
+
+def test_prometheus_shares_a_network_with_the_alertmanager_it_sends_to():
+    alerting = yaml.safe_load((REPO_ROOT / "config/prometheus/prometheus.yml").read_text())["alerting"]
+    hosts = {
+        target.split(":")[0]
+        for manager in alerting["alertmanagers"]
+        for static in manager.get("static_configs", [])
+        for target in static["targets"]
+    }
+    assert hosts == {"alertmanager"}
     assert sorted(h for h in hosts if not _reachable("prometheus", h)) == []
 
 

@@ -13,7 +13,7 @@ Sections 1, 2, 8 and 11 are in this file. The others each have their own file, n
 |---|---|---|---|
 | 1 | Start here | this file | |
 | 2 | System map | this file | |
-| 3 | Cross-cutting mechanisms | [mental-model/mechanisms.md](mental-model/mechanisms.md) | object storage, messaging, config and secrets, logging, tracing, tenancy and internal auth, the gateway edge |
+| 3 | Cross-cutting mechanisms | [mental-model/mechanisms.md](mental-model/mechanisms.md) | object storage, messaging, config and secrets, logging, tracing, alerting, tenancy and internal auth, the gateway edge |
 | 4 | Flows | [mental-model/flows.md](mental-model/flows.md) | one per capability: upload and ingestion, document status, document deletion, tenant bucket lifecycle |
 | 5 | Data and contracts | [mental-model/data-and-contracts.md](mental-model/data-and-contracts.md) | tables, streams and schemas in brief, linking to the contracts |
 | 6 | Recipes | [mental-model/recipes.md](mental-model/recipes.md) | checklists for adding an endpoint, a consumer, a migration, a test, a config knob |
@@ -93,7 +93,7 @@ later stages react to.** Every hop into an object (upload, ingest, delete) carri
 | `services/` | one directory per deployable: Kotlin (`api-gateway`, `document-service`, `admin-service`), Python (`rag-service`, `ingestion-service`, `data-loader`, `analytics-service-py`), `web-ui` (SvelteKit) |
 | `lib/docintel-common/` | shared Python mechanisms: messaging, errors, tracing, internal auth, object store |
 | `lib/docintel-identity-kotlin/` | the identity code the Kotlin services share: tenant-id rule, identity-token verifier, service-token signer and verifier; a Gradle included build, no Spring |
-| `config/` | Postgres init, Zitadel blueprints, OPA policies, Prometheus/Grafana, Tempo |
+| `config/` | Postgres init, Zitadel blueprints, OPA policies, Prometheus (rules and their tests), Alertmanager, Grafana, Tempo |
 | `scripts/` | setup/start/stop/cleanup/backup; `scripts/lib/` holds the sourced helpers |
 | `terraform/` | the OpenTofu stack `start.sh` applies: `identity` (Zitadel orgs, project, users, application) |
 | `tests/` | cross-service contract, e2e, integration and script (bats) tests |
@@ -189,6 +189,9 @@ Open decisions:
   gateway's own handler for unexpected errors, which would also give them the error envelope.
 - **Log storage.** Compose keeps logs only in Docker's per-container buffers.
   analytics-service's lines carry no request id.
+- **Where alerts are delivered.** The stack delivers to one generic webhook when
+  `ALERT_WEBHOOK_URL` is set and to nobody otherwise. The channel (chat, pager, mail), who is
+  on call, and a route by severity are undecided.
 - **Who may read the trace store outside development, and the sampling rate there.** Spans
   carry tenant and document ids in paths. analytics-service is traced but, with no request-id
   middleware, still logs no `requestId`.
@@ -803,3 +806,8 @@ Open decisions:
   the entry as a span under it (`EventSpans` in document-service, `handling_event` in
   docintel-common). An upload is one trace from the gateway through the outbox, ingestion and
   the result's consumer. ingestion-service's processing pool carries the trace into its threads.
+- **PR #72 — alerts are delivered (2026-12-20):** Alertmanager joins the stack; Prometheus sends
+  it what fires, and it posts grouped alerts to `ALERT_WEBHOOK_URL` when one is set. Three of
+  the six rules were wrong and are corrected: the gateway and RAG-latency rules read metrics
+  that do not exist, and the RAG error-rate rule fired at any 5xx. Every rule now has a unit
+  test (`scripts/check-alert-rules.sh`, CI job "Alert rules").

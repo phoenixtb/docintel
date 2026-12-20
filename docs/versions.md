@@ -62,4 +62,5 @@ Gradle 8.11.1 does not start on JDK 25 or newer: run `./gradlew` with a JDK 21 `
 | `traefik` | v3.6.8 | compose |
 | `prom/prometheus` / `grafana/grafana` | v3.2.1 / 11.4.0 | compose |
 | `grafana/tempo` | 3.1.2 | compose: the trace store (ADR-0013) |
+| `prom/alertmanager` | v0.35.1 | compose: alert grouping and delivery; its `amtool` checks the configuration in CI |
 | `aquasec/trivy` | 0.77.0 (by digest) | `scripts/scan-vulnerabilities.sh`: the vulnerability gate, locally and in CI |

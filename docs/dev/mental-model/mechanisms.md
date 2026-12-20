@@ -682,6 +682,41 @@ need, `clearance` is `None` when the identity has none, and then nothing is read
 implementations are held to `acl_permits` by `tests/test_document_acl.py`, which runs every
 reader against every ACL on a real Qdrant and a real OPA.
 
+### Alerting
+
+The idea to own: a rule is code, and it can be wrong in a way nothing shows: a rule that reads
+a metric no service exports is healthy and silent for ever. Each rule therefore has a unit
+test fed with series named and labelled as the services export them.
+
+```mermaid
+flowchart LR
+  S[services /metrics] -->|scrape 15 s| P[Prometheus]
+  P -->|rule true for its hold time| A[Alertmanager]
+  A -->|group, inhibit, repeat| W[webhook: ALERT_WEBHOOK_URL]
+  A -.-> UI[UI :9093, Grafana]
+```
+
+| Step | Where |
+|---|---|
+| The rules: what fires, after how long, with which severity | `config/prometheus/rules/docintel.yml` |
+| Their unit tests, and the validity of the Alertmanager configuration | `config/prometheus/tests/docintel_test.yml`, `scripts/check-alert-rules.sh` (CI job "Alert rules") |
+| Prometheus sends firing alerts on | `alerting` in `config/prometheus/prometheus.yml` |
+| One notification per alert name and service after 30 s, repeated every 4 h while firing, and one when it resolves; a `ServiceDown` silences the same service's warnings | `config/alertmanager/alertmanager.yml` |
+| The destination is optional and comes from the environment; the container writes it to the file the receiver reads, and with none starts the receiver without its webhook | `ALERT_WEBHOOK_URL` (`.env.example`), the `alertmanager` entrypoint in `docker-compose.yml` |
+
+| Alert | Fires when | Severity |
+|---|---|---|
+| `ServiceDown` | a scrape target has not answered for 1 min. For `redis` and `postgres` the target is the exporter, not the store: a stopped Redis behind a running exporter does not fire it | critical |
+| `GatewayHighErrorRate` | more than 5 % of gateway responses are 5xx for 2 min, at 0.1 requests a second or more | warning |
+| `RagHighErrorRate` | more than 5 % of rag-service responses are 5xx for 2 min, at 0.1 requests a second or more | warning |
+| `RagHighLatency` | rag-service's p99 request time (a streamed answer to its last byte) is above 30 s for 5 min, at 0.1 requests a second or more | warning |
+| `RagLLMQueueFull` | more than 5 requests wait for a model slot for 1 min | warning |
+| `RedisMemoryHigh` | Redis is above 70 % of `maxmemory` for 5 min | warning |
+
+The webhook body is Alertmanager's own JSON; a chat tool that wants another shape needs a
+relay or its own receiver type in `alertmanager.yml`. Alertmanager is on the `monitoring`
+network only and published on loopback, like Prometheus.
+
 ### Gateway edge: timeouts, breakers, actuator
 
 The idea to own: **a slow or dead backend costs the caller a bounded wait and a stable error
