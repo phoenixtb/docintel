@@ -55,7 +55,7 @@ Gradle 8.11.1 does not start on JDK 25 or newer: run `./gradlew` with a JDK 21 `
 | `debian` | 13-slim | `scripts/backup.sh` (GNU tar with xattrs) |
 | `postgres` | 18.1-trixie (compose), 15-alpine (Kotlin tests) | |
 | `redis` | 7.4.0-alpine | compose, document-service tests |
-| `qdrant/qdrant` | v1.20.4 | compose and the Qdrant tests of docintel-common, rag-service and ingestion-service, kept equal by `scripts/check-image-pins.sh`. The tag appears three times in compose (two images, `QDRANT_VERSION` of `qdrant-storage-guard`). An existing volume is upgraded one minor at a time: `scripts/upgrade-qdrant.sh` |
+| `qdrant/qdrant` | v1.20.4 | compose and the Qdrant tests of docintel-common, rag-service and ingestion-service, kept equal by `scripts/check-image-pins.sh`. The tag appears twice in compose: the image and `QDRANT_VERSION`, which the storage check compares with the volume's record. An existing volume is upgraded one minor at a time: `scripts/upgrade-qdrant.sh` |
 | `qdrant-client` | ≥ 1.20.1 (lock: 1.20.1) | `docintel-common[qdrant]`, rag-service, ingestion-service |
 | `clickhouse/clickhouse-server` | 25.1.3.23 | compose and analytics-service-py tenant-data tests, kept equal by `scripts/check-image-pins.sh` |
 | `ghcr.io/zitadel/zitadel`, `zitadel-login` | v4.12.1 | compose |

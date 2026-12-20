@@ -4,27 +4,30 @@
 #
 #   scripts/upgrade-qdrant.sh                   # upgrade, one minor at a time
 #   scripts/upgrade-qdrant.sh --from v1.16.3    # for a volume with no recorded version
-#   scripts/upgrade-qdrant.sh --check           # exit 0: nothing to step through, 3: stepping needed
 #
 # Qdrant reads the storage of the previous minor only. A volume written by a
 # version several minors older is started once with the last release of each
-# minor in between (QDRANT_RELEASES in scripts/lib/qdrant.sh). Compose refuses
-# to start Qdrant on such a volume (service qdrant-storage-guard), which is what
-# sends an operator here.
+# minor in between (QDRANT_RELEASES in scripts/lib/qdrant.sh). The qdrant
+# container refuses to start on such a volume (config/qdrant/storage-guard.sh),
+# which is what sends an operator here.
 #
-# The version a volume was written by is the one recorded in it
-# (config/qdrant/storage-guard.sh). A volume from before that record existed has
-# none, and the version has to be given with --from: the release whose
-# docker-compose.yml the installation last ran (v1.16.3 before this script existed).
+# The version a volume was written by is the one recorded in it. A volume from
+# before that record existed has none, and the version has to be given with
+# --from: the release whose docker-compose.yml the installation last ran
+# (v1.16.3 before this script existed).
 #
-# Before the first step the script stops the services that write to Qdrant and
-# keeps every collection's exact point count in the volume. After each step it
-# waits until Qdrant reports the expected version and every collection is green,
-# and compares the counts with that reference. A run that found a difference
-# leaves the reference in place, so a second run compares with the same numbers.
+# What a run does:
+#   1. stops the services that write to Qdrant;
+#   2. starts Qdrant as the version the volume was written by, takes a snapshot
+#      of every collection into backups/qdrant-upgrade-<time>/ and keeps every
+#      collection's exact point count in the volume;
+#   3. for each step: starts Qdrant as that version, waits until it reports the
+#      version, has recorded it and no collection is red, and compares the
+#      counts with the ones kept. A difference ends the run; a second run
+#      compares with the same numbers.
 #
 # A step cannot be undone, and a snapshot restores only into the minor that
-# wrote it or the next one: take a backup first (scripts/backup.sh).
+# wrote it or the next one: the snapshots of step 2 are the way back (runbook).
 # ==============================================================================
 set -euo pipefail
 
@@ -43,17 +46,15 @@ die() {
     exit 1
 }
 
-check_only=false
 from=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --check) check_only=true ;;
         --from)
-            [ "$#" -ge 2 ] || { echo "usage: $0 [--check] [--from vX.Y.Z]" >&2; exit 2; }
+            [ "$#" -ge 2 ] || { echo "usage: $0 [--from vX.Y.Z]" >&2; exit 2; }
             from="$2"
             shift
             ;;
-        *) echo "usage: $0 [--check] [--from vX.Y.Z]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--from vX.Y.Z]" >&2; exit 2 ;;
     esac
     shift
 done
@@ -62,6 +63,14 @@ if [ -n "$from" ] && ! qdrant_minor "$from" > /dev/null; then
     exit 2
 fi
 
+if [ ! -f "$PROJECT_DIR/.env" ]; then
+    die ".env is missing: run ./scripts/setup.sh (or setup-lmforge.sh) first"
+fi
+# compose refuses to load a project whose env_file is missing.
+# shellcheck source=lib/zitadel_env.sh
+source "$SCRIPT_DIR/lib/zitadel_env.sh"
+ensure_zitadel_env_files
+
 # The compose file chain start.sh uses (GPU and DOCINTEL_DATA_DIR overlays): with the base
 # file alone, a volume that the storage overlay binds to a host directory would be replaced
 # by an empty named one.
@@ -69,7 +78,7 @@ set -a
 # shellcheck source=../config/defaults.env
 source "$PROJECT_DIR/config/defaults.env"
 # shellcheck disable=SC1091
-[ -f "$PROJECT_DIR/.env" ] && source "$PROJECT_DIR/.env"
+source "$PROJECT_DIR/.env"
 set +a
 # shellcheck source=lib/profile_config.sh
 source "$SCRIPT_DIR/lib/profile_config.sh"
@@ -82,9 +91,9 @@ compose() {
     docker compose $COMPOSE_FILES "$@"
 }
 
-# storage-guard.sh on the volume, without starting anything else.
+# storage-guard.sh on the volume, in a container of its own beside whatever runs.
 guard() {
-    compose run --rm --no-deps -T qdrant-storage-guard "$@"
+    compose run --rm --no-deps -T --entrypoint bash qdrant /guard/storage-guard.sh "$@"
 }
 
 target=$(grep -E '^[[:space:]]+image: qdrant/qdrant:' docker-compose.yml | sed 's/.*qdrant\/qdrant://' | sort -u)
@@ -99,31 +108,27 @@ if [ -n "$recorded" ]; then
 fi
 
 if [ -z "$from" ]; then
-    # Nothing recorded: fine on an empty volume, where the guard records the pinned version
-    # itself, and otherwise a question only the operator can answer. The qdrant container's
-    # image is no answer: a refused start has already recreated it with the pinned image.
-    if guard check; then
-        echo "The volume holds no collections: nothing to upgrade."
-        exit 0
-    fi
-    die "pass the version this volume last ran with: $0 --from vX.Y.Z"
+    # Nothing recorded: fine on an empty volume, and otherwise a question only the operator
+    # can answer. The qdrant container's image is no answer: after a refused start the
+    # container already carries the pinned image.
+    verdict=0
+    guard check || verdict=$?
+    case "$verdict" in
+        0) echo "The volume holds no collections: nothing to upgrade."; exit 0 ;;
+        1) die "pass the version this volume last ran with: $0 --from vX.Y.Z" ;;
+        *) die "the storage check could not run (exit $verdict): docker compose logs qdrant" ;;
+    esac
 fi
 
-steps=$(qdrant_upgrade_steps "$from" "$target") || exit 1
-step_count=$(printf '%s' "$steps" | grep -c . || true)
-if $check_only; then
-    if [ "$step_count" -le 1 ]; then
-        echo "Qdrant $from -> $target: nothing to step through."
-        exit 0
-    fi
-    echo "Qdrant storage is at $from and docker-compose.yml pins $target: run scripts/upgrade-qdrant.sh" >&2
-    exit 3
+if [ "$(qdrant_minor "$from")" -gt "$(qdrant_minor "$target")" ]; then
+    die "the volume was written by $from, newer than the $target docker-compose.yml pins: Qdrant cannot go back"
 fi
+steps=$(qdrant_upgrade_steps "$from" "$target") || exit 1
 if [ -z "$recorded" ]; then
     guard adopt "$from" || die "could not record $from in the volume"
     echo "Recorded $from as the version of this volume."
 fi
-if [ "$step_count" -eq 0 ]; then
+if [ -z "$steps" ]; then
     echo "Qdrant $from -> $target: nothing to upgrade."
     exit 0
 fi
@@ -136,14 +141,16 @@ point_counts() {
     names=$(printf '%s' "$listing" |
         python3 -c 'import sys, json; print("\n".join(sorted(c["name"] for c in json.load(sys.stdin)["result"]["collections"])))') || return 1
     for name in $names; do
-        answer=$(qdrant_curl -sf --max-time 120 -X POST "$QDRANT_URL/collections/$name/points/count" \
+        answer=$(qdrant_curl -sf --max-time 300 -X POST "$QDRANT_URL/collections/$name/points/count" \
             -H 'content-type: application/json' -d '{"exact": true}') || return 1
         count=$(printf '%s' "$answer" | python3 -c 'import sys, json; print(json.load(sys.stdin)["result"]["count"])') || return 1
         echo "$name $count"
     done
 }
 
-# Returns 0 once Qdrant answers as <version> and every collection is green.
+# Returns 0 once Qdrant answers as <version>, has recorded it in the volume, and no
+# collection is red. Yellow (optimising) and grey (optimisation waiting for the next write,
+# usual after a restart) both serve all their points.
 ready_as() {
     local want="${1#v}" answer names name
     answer=$(qdrant_curl -sf --max-time 10 "$QDRANT_URL/") || return 1
@@ -153,8 +160,9 @@ ready_as() {
         python3 -c 'import sys, json; print("\n".join(c["name"] for c in json.load(sys.stdin)["result"]["collections"]))') || return 1
     for name in $names; do
         answer=$(qdrant_curl -sf --max-time 30 "$QDRANT_URL/collections/$name") || return 1
-        printf '%s' "$answer" | python3 -c 'import sys, json; sys.exit(0 if json.load(sys.stdin)["result"]["status"] == "green" else 1)' || return 1
+        printf '%s' "$answer" | python3 -c 'import sys, json; sys.exit(0 if json.load(sys.stdin)["result"]["status"] in ("green", "yellow", "grey") else 1)' || return 1
     done
+    [ "$(guard show 2>/dev/null)" = "$1" ]
 }
 
 override=$(mktemp)
@@ -165,35 +173,55 @@ start_as() {
     local version="$1" attempt
     cat > "$override" <<YAML
 services:
-  qdrant-storage-guard:
+  qdrant:
     image: qdrant/qdrant:${version}
     environment:
       - QDRANT_VERSION=${version}
-  qdrant:
-    image: qdrant/qdrant:${version}
+      # Keeps the reference counts in the volume from one step to the next.
+      - QDRANT_UPGRADE_STEP=1
 YAML
-    compose -f "$override" up -d --wait qdrant >&2 || die "Qdrant $version did not start: docker compose logs qdrant qdrant-storage-guard"
+    compose -f "$override" up -d --wait qdrant >&2 || die "Qdrant $version did not start: docker compose logs qdrant"
     for attempt in $(seq 1 "${QDRANT_READY_ATTEMPTS:-60}"); do
         if ready_as "$version"; then
             return 0
         fi
         sleep "${QDRANT_READY_INTERVAL:-5}"
     done
-    die "Qdrant $version is up but does not report every collection green at $QDRANT_URL (is the API key right, is the port bound to localhost?)"
+    die "Qdrant $version is up, but at $QDRANT_URL it does not answer as $version with every collection readable (docker compose logs qdrant; is QDRANT_API_KEY the container's, is the port bound to localhost?)"
 }
 
 echo "Stopping the services that use Qdrant: $QDRANT_CLIENTS"
 # shellcheck disable=SC2086
 compose stop $QDRANT_CLIENTS >&2 || true
 
+# One snapshot of every collection, downloaded. Fails rather than leave one out.
+snapshot_all() {
+    local directory="$1" listing names name answer snapshot
+    listing=$(qdrant_curl -sf --max-time 30 "$QDRANT_URL/collections") || return 1
+    names=$(printf '%s' "$listing" |
+        python3 -c 'import sys, json; print("\n".join(sorted(c["name"] for c in json.load(sys.stdin)["result"]["collections"])))') || return 1
+    mkdir -p "$directory"
+    for name in $names; do
+        answer=$(qdrant_curl -sf --max-time 1800 -X POST "$QDRANT_URL/collections/$name/snapshots?wait=true") || return 1
+        snapshot=$(printf '%s' "$answer" | python3 -c 'import sys, json; print(json.load(sys.stdin)["result"]["name"])') || return 1
+        qdrant_curl -sf --max-time 1800 "$QDRANT_URL/collections/$name/snapshots/$snapshot" -o "$directory/$name.snapshot" || return 1
+        [ -s "$directory/$name.snapshot" ] || return 1
+        echo "  $directory/$name.snapshot"
+    done
+}
+
 start_as "$from"
 reference=$(guard baseline-show) || die "could not read the reference kept in the volume"
 if [ -n "$reference" ]; then
-    echo "Comparing with the reference an earlier run kept."
+    echo "An earlier run stopped part way: comparing with the counts it kept, and taking no new snapshots."
 else
     reference=$(point_counts) || die "could not count the points at $QDRANT_URL"
-    printf '%s\n' "$reference" | compose run --rm --no-deps -T -i qdrant-storage-guard baseline-save ||
-        die "could not keep the reference in the volume"
+    if [ -n "$reference" ]; then
+        snapshots="$PROJECT_DIR/backups/qdrant-upgrade-$(date -u +%Y%m%dT%H%M%SZ)"
+        echo "Snapshots of Qdrant $from (they restore into ${from%.*}.x or the next minor only):"
+        snapshot_all "$snapshots" || die "a snapshot failed; nothing has been upgraded"
+    fi
+    printf '%s\n' "$reference" | guard baseline-save || die "could not keep the reference in the volume"
 fi
 echo "Qdrant $from: $(printf '%s' "$reference" | grep -c . || true) collections."
 
@@ -203,9 +231,9 @@ for version in $steps; do
     if [ "$now" != "$reference" ]; then
         echo "upgrade-qdrant: point counts differ at $version (reference first):" >&2
         diff <(printf '%s\n' "$reference") <(printf '%s\n' "$now") >&2 || true
-        die "stopped. Qdrant is left running as $version; restore the backup into a new volume (runbook)."
+        die "stopped. Qdrant is left running as $version; see the runbook row on a failed Qdrant upgrade before starting anything."
     fi
-    echo "Qdrant $version: every collection green, point counts unchanged."
+    echo "Qdrant $version: serving, point counts unchanged."
 done
 guard baseline-clear || true
 echo "Done. Start everything on the new version with: ./scripts/start.sh --build"

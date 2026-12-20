@@ -859,6 +859,7 @@ Open decisions:
   the five Python images, because nothing uses it and its vendored-package list fails the scan.
 - **PR #78 — Qdrant 1.20 (2026-12-20):** server v1.16.3 → v1.20.4, `qdrant-client` 1.18.0 →
   1.20.1. An existing volume cannot jump four minors and Qdrant does not check: the
-  one-shot compose service `qdrant-storage-guard` refuses a version more than one minor ahead
-  of the one recorded in the volume, and `scripts/upgrade-qdrant.sh` steps a volume through
-  each minor. An installation from before this change runs the script once with `--from v1.16.3`.
+  `qdrant` container now starts through `config/qdrant/storage-guard.sh`, which refuses a
+  version more than one minor ahead of the one recorded in the volume, and
+  `scripts/upgrade-qdrant.sh` snapshots the collections and steps a volume through each
+  minor. An installation from before this change runs the script once with `--from v1.16.3`.

@@ -287,12 +287,7 @@ fi
 
 phase "1/6" "Starting backing infrastructure services..."
 # shellcheck disable=SC2086
-if ! docker compose $COMPOSE_FILES up -d postgres redis object-store object-store-init qdrant clickhouse langfuse-web langfuse-worker; then
-    # The one-shot check in front of Qdrant says why it refused (config/qdrant/storage-guard.sh).
-    # shellcheck disable=SC2086
-    docker compose $COMPOSE_FILES logs --no-log-prefix --tail 5 qdrant-storage-guard 2>/dev/null || true
-    fail "Backing services did not start. Check the lines above and: docker compose ps -a"
-fi
+docker compose $COMPOSE_FILES up -d postgres redis object-store object-store-init qdrant clickhouse langfuse-web langfuse-worker
 
 log "Waiting for Postgres..."
 for i in $(seq 1 30); do
@@ -318,7 +313,7 @@ for i in $(seq 1 20); do
     if curl -sf http://localhost:6333/healthz > /dev/null 2>&1; then
         ok "Qdrant ready"; break
     fi
-    [ $i -eq 20 ] && fail "Qdrant timed out. Check: docker compose logs qdrant"
+    [ $i -eq 20 ] && fail "Qdrant timed out. Check: docker compose logs qdrant (a line from qdrant-storage-guard there means the volume needs ./scripts/upgrade-qdrant.sh)"
     sleep 3
 done
 

@@ -89,3 +89,6 @@ services/ingestion-service/.venv/
 # Local-only docs (scratch space, not committed)
 docs/future_features/
 docs/intermediate_thoughts/
+
+# scripts/backup.sh and scripts/upgrade-qdrant.sh write here
+/backups/
