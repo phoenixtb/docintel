@@ -1,11 +1,12 @@
 """
 Every module under src/ must import cleanly.
 
-Most modules don't use `from __future__ import annotations`, so their function
-annotations are evaluated at import time. An annotation that names something
-imported only under `if TYPE_CHECKING:` passes mypy but raises NameError the
-first time the module is imported, and a module no other test imports would
-ship broken.
+Python 3.14 evaluates an annotation only when something reads it, but FastAPI
+(route handlers), pydantic (model fields) and Haystack (`@component` run
+methods) read theirs while the module is imported. An annotation there that
+names something imported only under `if TYPE_CHECKING:` passes mypy and raises
+NameError at import, and a module no other test imports would ship broken.
+Annotations nothing reads are not covered by this test.
 """
 
 import importlib

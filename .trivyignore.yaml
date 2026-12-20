@@ -12,16 +12,6 @@ vulnerabilities:
       - "pkg:pypi/fsspec@2026.4.0"
     expired_at: 2027-01-31
     statement: "HIGH; fixed in 2026.6.0. rag-service and data-loader: `datasets` 5.0.0 holds fsspec at 2026.4.0. Pending: a `datasets` release that admits the fix."
-  - id: CVE-2026-23949
-    purls:
-      - "pkg:pypi/jaraco.context@5.3.0"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 6.1.0. jaraco.context 5.3.0 is vendored inside setuptools in the python:3.11-slim base image of analytics-service and data-loader (site-packages/setuptools/_vendor), not in any lock. Pending: removing or upgrading setuptools in those images."
-  - id: CVE-2026-24049
-    purls:
-      - "pkg:pypi/wheel@0.45.1"
-    expired_at: 2027-01-31
-    statement: "HIGH; fixed in 0.46.2. wheel 0.45.1 is vendored inside setuptools in the python:3.11-slim base image of analytics-service and data-loader (site-packages/setuptools/_vendor), not in any lock. Pending: removing or upgrading setuptools in those images."
   # ── JVM services: fixed only in Spring Framework 7 ───────────────────────
   - id: CVE-2026-47892
     purls:

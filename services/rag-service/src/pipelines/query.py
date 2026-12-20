@@ -101,7 +101,7 @@ def _parse_json_answer(raw: str) -> str:
         if isinstance(parsed, dict) and "answer" in parsed:
             answer: str = parsed["answer"]
             return answer
-    except (json.JSONDecodeError, TypeError):
+    except json.JSONDecodeError, TypeError:
         pass
     return raw
 
@@ -359,7 +359,7 @@ class RAGService:
         *,
         tenant_id: str,
         user_id: str,
-        summarizer: "AnchoredSummarizer | None" = None,
+        summarizer: AnchoredSummarizer | None = None,
     ) -> None:
         try:
             from ..db import add_message
@@ -392,7 +392,7 @@ class RAGService:
         conversation_id: str,
         tenant_id: str,
         user_id: str,
-        summarizer: "AnchoredSummarizer",
+        summarizer: AnchoredSummarizer,
     ) -> None:
         """
         Anchored iterative compression (fire-and-forget).
@@ -530,7 +530,7 @@ class RAGService:
         request_id: str,
         model_profile_resolver: ModelProfileResolver | None = None,
         conversation_id: str | None = None,
-        summarizer: "AnchoredSummarizer | None" = None,
+        summarizer: AnchoredSummarizer | None = None,
         tracer: LangfuseTracer | None = None,
         retrieve_only: bool = False,
         outcome: QueryOutcome | None = None,
@@ -1223,7 +1223,7 @@ class RAGService:
         request_id: str,
         model_profile_resolver: ModelProfileResolver | None = None,
         conversation_id: str | None = None,
-        summarizer: "AnchoredSummarizer | None" = None,
+        summarizer: AnchoredSummarizer | None = None,
         tracer: LangfuseTracer | None = None,
         retrieve_only: bool = False,
     ) -> dict[str, Any]:

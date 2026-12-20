@@ -63,7 +63,7 @@ if TYPE_CHECKING:
 
 
 @event.listens_for(engine, "begin")
-def _set_rls_on_begin(conn: "Connection") -> None:
+def _set_rls_on_begin(conn: Connection) -> None:
     """
     Set PostgreSQL RLS session variables at the start of each transaction.
 
@@ -97,7 +97,7 @@ class Conversation(Base):
         DateTime(timezone=True), nullable=True, server_default=func.now(), onupdate=func.now()
     )
 
-    messages: Mapped[list["Message"]] = relationship(
+    messages: Mapped[list[Message]] = relationship(
         "Message",
         back_populates="conversation",
         cascade="all, delete-orphan",
@@ -123,7 +123,7 @@ class Message(Base):
         DateTime(timezone=True), nullable=True, server_default=func.now()
     )
 
-    conversation: Mapped["Conversation"] = relationship("Conversation", back_populates="messages")
+    conversation: Mapped[Conversation] = relationship("Conversation", back_populates="messages")
 
 
 # =============================================================================

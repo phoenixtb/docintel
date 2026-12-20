@@ -1,10 +1,13 @@
-FROM python:3.11-slim
+FROM python:3.14-slim
 
 WORKDIR /app
 
-# Pull uv binary — needed to resolve the docintel-common path dependency
-# (not on PyPI; pip has no way to install it without a local checkout).
+# uv installs the locked dependencies and the docintel-common path dependency.
 COPY --from=ghcr.io/astral-sh/uv:0.12.22 /uv /usr/local/bin/uv
+
+# The base image's pip is never used (uv installs everything), so it is taken out: one
+# tool less at run time, and no bundled copies of its own dependencies for a scanner to find.
+RUN uv pip uninstall --system pip
 
 # This service takes only the `otel` extra of docintel-common, so its lock (and image)
 # carries no torch/transformers/psycopg2.
