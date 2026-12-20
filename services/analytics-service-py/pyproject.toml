@@ -8,7 +8,7 @@ dependencies = [
     # A7: Redis Streams consumer for query telemetry (docintel_common.messaging
     # only — the package's other submodules, e.g. the torch-based domain
     # classifier, are lazily imported and never loaded by this service).
-    "docintel-common",
+    "docintel-common[otel]",
 
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.34.0",

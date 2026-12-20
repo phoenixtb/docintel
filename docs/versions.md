@@ -26,6 +26,7 @@ Gradle 8.11.1 does not start on JDK 25 or newer: run `./gradlew` with a JDK 21 `
 |---|---|---|
 | Spring Boot | 3.5.16 | Kotlin services. The last release of the 3.5 line (June 2026); the maintained line is 4.x |
 | Spring Cloud (BOM) | 2025.0.3 | api-gateway — Spring Cloud Gateway 4.3.5 |
+| OpenTelemetry Python: `opentelemetry-sdk`, `opentelemetry-exporter-otlp-proto-http` / `opentelemetry-instrumentation-fastapi`, `-httpx` | 1.46.2 / 0.67b2 | `docintel-common[otel]`, taken by the four Python services |
 | Micrometer Tracing / OpenTelemetry SDK | 1.5.12 / 1.49.0 (Spring Boot BOM) | the three Kotlin services: `micrometer-tracing-bridge-otel`, `opentelemetry-exporter-otlp` |
 | Tomcat / Netty / Jackson (BOM) | 10.1.63 / 4.1.142.Final / 2.21.10 | Kotlin services: `extra["…version"]` in each `build.gradle.kts`, ahead of what Spring Boot 3.5.16 manages (Tomcat: document-service, admin-service) |
 | PostgreSQL JDBC / HttpCore 5 | 42.7.15 / 5.4.4 | document-service, admin-service — same mechanism |

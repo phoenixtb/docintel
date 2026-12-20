@@ -79,6 +79,9 @@ flowchart LR
   GW -.->|spans, OTLP/HTTP| TP[(Tempo)]
   DOC -.-> TP
   ADM -.-> TP
+  RAG -.-> TP
+  ING -.-> TP
+  DL -.-> TP
 ```
 
 Rule of thumb: **REST for questions and commands that need an answer now; streams for facts that
@@ -186,7 +189,8 @@ Open decisions:
   gateway's own handler for unexpected errors, which would also give them the error envelope.
 - **Log storage.** Compose keeps logs only in Docker's per-container buffers.
   analytics-service's lines carry no request id.
-- **Traces stop at the Python services and at the outbox** (ADR-0013 marks both as future). Who
+- **Traces stop at the outbox** (ADR-0013 marks stream hops as future), so ingestion is in no
+  trace; analytics-service is traced but, with no request-id middleware, still logs no `requestId`. Who
   may read the trace store outside development, and the sampling rate there, are undecided:
   spans carry tenant and document ids in paths.
 
@@ -789,3 +793,9 @@ Open decisions:
   carry `traceId` and `spanId`. Off unless `TRACING_ENABLED` is set; compose sets it. The
   backends' hand-built HTTP clients take the observation registry. Spans hold no query string
   and no exception message; a caller's trace headers are dropped at the gateway.
+- **PR #70 — traces for the Python services (2026-12-20):** rag-service, ingestion-service,
+  data-loader and analytics-service continue the caller's trace and export spans to Tempo
+  (`docintel_common.telemetry`, extra `otel`); a query is one trace from the gateway through
+  rag-service's vector-store, policy and model calls. Their JSON log lines carry `traceId` and
+  `spanId`. Same switches and the same scrubbing as the Kotlin services. rag-service's default
+  thread pool carries the trace context into worker threads.

@@ -19,6 +19,7 @@ import httpx
 from docintel_common.errors import ApiError, install_error_handlers
 from docintel_common.internal_auth import load_identity_public_keys, load_service_public_keys
 from docintel_common.messaging import TOPIC_ANALYTICS_QUERY, RedisStreamBus
+from docintel_common.telemetry import carry_trace_into_executor_threads, configure_tracing
 from docintel_common.tracing import TraceContext, configure_trace_logging
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -191,6 +192,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Fail at startup, not on the first request, when the gateway's key is missing or unusable.
     load_identity_public_keys(settings.internal_identity_public_keys)
     load_service_public_keys(settings.internal_service_public_keys)
+
+    # Pipeline steps run on the loop's default executor; their calls (vector store, models,
+    # policy) belong to the request's trace only if the executor carries it into the thread.
+    carry_trace_into_executor_threads()
 
     logger.info("RAG Service starting (version=%s)", settings.service_version)
     logger.info("QDRANT_URL=%s", settings.qdrant_url)
@@ -388,6 +393,8 @@ install_error_handlers(app)
 # At import, as in the other services: uvicorn writes its start-up lines before the
 # lifespan runs.
 configure_trace_logging(service="rag-service")
+# Requests served and httpx calls made become spans when TRACING_ENABLED=true (ADR-0013).
+configure_tracing(app, service="rag-service")
 
 
 @app.middleware("http")

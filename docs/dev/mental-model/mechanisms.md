@@ -359,7 +359,7 @@ sequenceDiagram
   GW->>ADM: traceparent (client span)
   Note over ADM: server span, same trace id
   ADM->>AN: traceparent (client span)
-  Note over AN: header ignored: no tracer yet
+  Note over AN: server span, same trace id
   GW-->>T: spans, OTLP/HTTP, in batches
   ADM-->>T: spans
 ```
@@ -373,11 +373,17 @@ sequenceDiagram
 | The gateway's proxied call is a client span with the route id | Spring Cloud Gateway, no code here |
 | A backend's own call is a client span because its client holds the registry | `DocumentServiceClient`, `RagServiceClient`, `AnalyticsServiceClient` (admin-service); `VectorStoreClient` (document-service) |
 | `traceId` and `spanId` reach the MDC, and so every log line of the request | Micrometer Tracing; in the gateway through the same Reactor context propagation as §Logging |
+| Python: one call sets up the provider, the exporter behind the scrubber, and the FastAPI and httpx instrumentation; `/health` and `/metrics` are not traced | `configure_tracing(app, service=…)` in `docintel_common/telemetry.py`, called beside `configure_trace_logging` in each service's `main.py` |
+| Python: a call made outside any request starts no trace and is sent marked not sampled | `_requests_only` (the sampler) in `telemetry.py` |
+| Python: work handed to `run_in_executor(None, …)` stays in the request's trace | `carry_trace_into_executor_threads()`, called in the lifespan of rag-service and ingestion-service |
+| Python: `traceId` and `spanId` of the current span on each JSON line | `EcsJsonFormatter` via `current_trace_ids()` |
 | The store: one Tempo container, 72 h on a volume, read through Grafana's `Tempo` data source | `config/tempo/tempo.yaml`, `config/grafana/provisioning/datasources/tempo.yml` |
 
-What is not traced: the Python services (they receive `traceparent` and ignore it), calls to
-Zitadel, OPA, Qdrant, Postgres, Redis and the object store, and the stream hops: document-service's
-`EventTrace` gives an event a trace id of its own, unrelated to the request that queued it.
+What is not traced: from the Kotlin services, calls to Zitadel, OPA and Qdrant; from any
+service, Postgres, Redis, ClickHouse and the object store (a Python service's httpx calls to
+Qdrant, OPA and the model runtime are spans); and the stream hops: document-service's
+`EventTrace` gives an event a trace id of its own, unrelated to the request that queued it, so
+ingestion is in no trace.
 
 ### Tenancy and internal auth
 

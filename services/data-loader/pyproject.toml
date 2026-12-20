@@ -9,7 +9,7 @@ license = {text = "MIT"}
 dependencies = [
     # Shared DocIntel library — internal_auth (signed service tokens), tracing,
     # and [s3] for the object-store adapter. No [ml]/[db] extras needed.
-    "docintel-common[s3]",
+    "docintel-common[s3,otel]",
 
     # Web Framework
     "fastapi>=0.115.0",

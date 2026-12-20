@@ -31,6 +31,8 @@ import uuid
 from contextvars import ContextVar
 from datetime import datetime, timezone
 
+from docintel_common.telemetry import current_trace_ids
+
 _request_id: ContextVar[str] = ContextVar("request_id", default="-")
 _tenant_id:  ContextVar[str] = ContextVar("tenant_id",  default="-")
 _user_id:    ContextVar[str] = ContextVar("user_id",    default="-")
@@ -166,6 +168,11 @@ class EcsJsonFormatter(logging.Formatter):
             value = getattr(record, attribute, "-")
             if value and value != "-":
                 line[field] = str(value)
+        # The span this line was written under. An explicit `extra={"traceId": ...}` wins, and
+        # then the span id, which belongs to another trace, is left out.
+        ids = current_trace_ids()
+        if ids is not None and "traceId" not in vars(record):
+            line["traceId"], line["spanId"] = ids
         labels: dict[str, object] = {}
         for name, value in vars(record).items():
             if name in _RECORD_ATTRIBUTES or not isinstance(name, str) or name.startswith("_"):

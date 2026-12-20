@@ -22,8 +22,7 @@ before exposing it to a network you do not control.
 - **Local models**: generation, embeddings and reranking are served by an OpenAI-compatible
   runtime on the host ([LMForge](https://github.com/phoenixtb/lmforge) by default; Ollama and vLLM are alternatives).
   No cloud API key is needed.
-- **Observability**: JSON logs with request and trace ids, request traces in Tempo (the Kotlin
-  services so far), Langfuse traces of the query pipeline, Prometheus and Grafana, query analytics
+- **Observability**: JSON logs with request and trace ids, request traces in Tempo, Langfuse traces of the query pipeline, Prometheus and Grafana, query analytics
   in ClickHouse.
 
 ## Architecture

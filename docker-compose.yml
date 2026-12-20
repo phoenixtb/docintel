@@ -162,6 +162,10 @@ services:
     environment:
       # One JSON object per log line, ECS field names (docs/contracts/log-fields.md).
       - LOG_FORMAT=ecs
+      # Every request is traced and its spans sent to Tempo (docs/adr/0013-traces-to-tempo.md).
+      - TRACING_ENABLED=${TRACING_ENABLED:-true}
+      - TRACING_SAMPLING_PROBABILITY=${TRACING_SAMPLING_PROBABILITY:-1.0}
+      - OTLP_TRACES_ENDPOINT=http://tempo:4318/v1/traces
       - QDRANT_URL=http://qdrant:6333
       - QDRANT_API_KEY=${QDRANT_API_KEY:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       # LLM Engine — OpenAI-compatible chat completions endpoint.
@@ -233,6 +237,9 @@ services:
       - LANGFUSE_SECRET_KEY=${LANGFUSE_SECRET_KEY:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       # Disable Haystack's outbound telemetry ping (also avoids ~/.config write at startup)
       - HAYSTACK_TELEMETRY_ENABLED=false
+      # Spans come from docintel_common.telemetry only; Haystack would add its own per component
+      # if it were first imported after the tracer exists.
+      - HAYSTACK_AUTO_TRACE_ENABLED=false
       - POSTGRES_URL=postgresql://docintel_rag:${DOCINTEL_RAG_DB_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}@postgres:5432/docintel
       - OPA_URL=http://opa:8181
       # Caller accepted: admin-service (tenant deletion). Calls no backend.
@@ -275,6 +282,10 @@ services:
     environment:
       # One JSON object per log line, ECS field names (docs/contracts/log-fields.md).
       - LOG_FORMAT=ecs
+      # Every request is traced and its spans sent to Tempo (docs/adr/0013-traces-to-tempo.md).
+      - TRACING_ENABLED=${TRACING_ENABLED:-true}
+      - TRACING_SAMPLING_PROBABILITY=${TRACING_SAMPLING_PROBABILITY:-1.0}
+      - OTLP_TRACES_ENDPOINT=http://tempo:4318/v1/traces
       - OBJECT_STORE_ENDPOINT=${OBJECT_STORE_ENDPOINT:-http://object-store:7070}
       - OBJECT_STORE_REGION=${OBJECT_STORE_REGION:-us-east-1}
       - OBJECT_STORE_ACCESS_KEY=${OBJECT_STORE_ACCESS_KEY:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
@@ -326,6 +337,10 @@ services:
     environment:
       # One JSON object per log line, ECS field names (docs/contracts/log-fields.md).
       - LOG_FORMAT=ecs
+      # Every request is traced and its spans sent to Tempo (docs/adr/0013-traces-to-tempo.md).
+      - TRACING_ENABLED=${TRACING_ENABLED:-true}
+      - TRACING_SAMPLING_PROBABILITY=${TRACING_SAMPLING_PROBABILITY:-1.0}
+      - OTLP_TRACES_ENDPOINT=http://tempo:4318/v1/traces
       - OBJECT_STORE_ENDPOINT=${OBJECT_STORE_ENDPOINT:-http://object-store:7070}
       - OBJECT_STORE_REGION=${OBJECT_STORE_REGION:-us-east-1}
       - OBJECT_STORE_ACCESS_KEY=${OBJECT_STORE_ACCESS_KEY:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
@@ -350,6 +365,9 @@ services:
       - VLM_RENDER_DPI=${VLM_RENDER_DPI:-150}
       - INGESTION_USE_PAGE_ROUTING=${INGESTION_USE_PAGE_ROUTING:-true}
       - HAYSTACK_TELEMETRY_ENABLED=false
+      # Spans come from docintel_common.telemetry only; Haystack would add its own per component
+      # if it were first imported after the tracer exists.
+      - HAYSTACK_AUTO_TRACE_ENABLED=false
       # DOMAIN_CLASSIFIER_MODEL is consumed by docintel-common inside the container image
       # Caller accepted: document-service (vector deletes). Own key signs calls to document-service.
       - INTERNAL_SERVICE_PUBLIC_KEYS=document-service=${SERVICE_PUBKEYS_DOCUMENT:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
@@ -402,6 +420,10 @@ services:
     environment:
       # One JSON object per log line, ECS field names (docs/contracts/log-fields.md).
       - LOG_FORMAT=ecs
+      # Every request is traced and its spans sent to Tempo (docs/adr/0013-traces-to-tempo.md).
+      - TRACING_ENABLED=${TRACING_ENABLED:-true}
+      - TRACING_SAMPLING_PROBABILITY=${TRACING_SAMPLING_PROBABILITY:-1.0}
+      - OTLP_TRACES_ENDPOINT=http://tempo:4318/v1/traces
       - CLICKHOUSE_HOST=clickhouse
       - CLICKHOUSE_PORT=8123
       - CLICKHOUSE_USER=${CLICKHOUSE_USER}

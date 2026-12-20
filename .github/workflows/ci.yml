@@ -132,7 +132,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install dependencies
-        run: uv sync --extra s3 --extra dev
+        run: uv sync --extra s3 --extra otel --extra dev
 
       - name: Lint object-store adapter
         run: |

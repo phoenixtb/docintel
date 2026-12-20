@@ -40,6 +40,7 @@ from docintel_common.internal_auth import (
     load_identity_public_keys,
     load_service_public_keys,
 )
+from docintel_common.telemetry import configure_tracing
 from docintel_common.tracing import configure_trace_logging
 
 from .config import Settings, get_settings
@@ -104,6 +105,9 @@ Instrumentator(
     should_group_status_codes=True,
     excluded_handlers=["/health", "/metrics"],
 ).instrument(app).expose(app, endpoint="/metrics")
+
+# Requests served and httpx calls made become spans when TRACING_ENABLED=true (ADR-0013).
+configure_tracing(app, service="analytics-service")
 
 
 def _settings() -> Settings:
