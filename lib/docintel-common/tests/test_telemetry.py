@@ -13,6 +13,8 @@ import asyncio
 import json
 import logging
 import threading
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -26,6 +28,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from opentelemetry.trace import SpanKind, StatusCode
 
 from docintel_common import telemetry
+from docintel_common.messaging import envelope_fields
 from docintel_common.tracing import EcsJsonFormatter
 
 CALLER_TRACE = "0af7651916cd43dd8448eb211c80319c"
@@ -107,6 +110,10 @@ def traced_module() -> Traced:
         if q == "boom":
             raise ValueError(f"cannot search for {q}")
         return {}
+
+    @app.post("/uploads")
+    async def upload() -> dict:
+        return {"traceparent": envelope_fields(datetime.now(timezone.utc))["traceparent"]}
 
     @app.get("/health")
     async def health() -> dict:
@@ -245,6 +252,96 @@ def test_a_line_written_outside_a_request_has_no_trace_id(traced: Traced) -> Non
     traced.write("starting")  # type: ignore[attr-defined]
 
     assert "traceId" not in traced.lines[0] and "spanId" not in traced.lines[0]
+
+
+ENTRY = f"00-{CALLER_TRACE}-{CALLER_SPAN}-01"
+OTHER = "00-11111111111111111111111111111111-2222222222222222-01"
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def test_an_event_published_while_a_request_is_served_carries_the_requests_trace(traced: Traced) -> None:
+    published = traced.client.post("/uploads", headers={"traceparent": TRACEPARENT}).json()["traceparent"]
+
+    server = next(s for s in traced.spans() if s.kind is SpanKind.SERVER)
+    assert published == f"00-{CALLER_TRACE}-{server.context.span_id:016x}-01"
+
+
+def test_handling_an_entry_is_a_span_whose_parent_queued_the_event(traced: Traced, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TRACING_ENABLED", "true")
+    with telemetry.handling_event("documents.ready", ENTRY, message_id="1-0"):
+        httpx.get(f"{traced.callee.url}/vectors/7")
+        answer = envelope_fields(_now(), traceparent=ENTRY)["traceparent"]
+        about_another = envelope_fields(_now(), traceparent=OTHER)["traceparent"]
+
+    consumer, client = (next(s for s in traced.spans() if s.kind is kind) for kind in (SpanKind.CONSUMER, SpanKind.CLIENT))
+    assert consumer.name == "documents.ready process"
+    assert (format(consumer.context.trace_id, "032x"), format(consumer.parent.span_id, "016x")) == (CALLER_TRACE, CALLER_SPAN)
+    assert dict(consumer.attributes) == {
+        "messaging.system": "redis", "messaging.destination.name": "documents.ready", "messaging.message.id": "1-0",
+    }
+    # The call made and the event published while handling are children of the handling.
+    assert client.parent.span_id == consumer.context.span_id
+    assert traced.callee.received[0].split("-")[1] == CALLER_TRACE
+    assert answer == f"00-{CALLER_TRACE}-{consumer.context.span_id:016x}-01"
+    # An event the caller ties to another trace keeps that trace.
+    assert about_another == OTHER
+    assert telemetry.current_traceparent() is None
+
+
+@pytest.mark.parametrize("traceparent", [None, "junk", "00-" + "0" * 32 + "-b7ad6b7169203331-01"])
+def test_an_entry_without_a_usable_traceparent_starts_a_trace(
+    traced: Traced, monkeypatch: pytest.MonkeyPatch, traceparent: str | None
+) -> None:
+    monkeypatch.setenv("TRACING_ENABLED", "true")
+    with telemetry.handling_event("documents.ready", traceparent):
+        published = envelope_fields(_now())["traceparent"]
+
+    consumer = traced.spans()[0]
+    assert consumer.parent is None
+    assert published.split("-")[1] == format(consumer.context.trace_id, "032x") != CALLER_TRACE
+
+
+def test_an_entry_that_was_not_sampled_is_handled_without_a_span_and_passed_on_as_not_sampled(
+    traced: Traced, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TRACING_ENABLED", "true")
+    with telemetry.handling_event("documents.ready", f"00-{CALLER_TRACE}-{CALLER_SPAN}-00"):
+        published = envelope_fields(_now())["traceparent"]
+
+    assert traced.spans() == []
+    assert published.split("-")[1] == CALLER_TRACE
+    assert int(published.rsplit("-", 1)[1], 16) & 1 == 0
+
+
+def test_outside_any_span_an_event_keeps_the_trace_of_its_cause_or_starts_one(traced: Traced) -> None:
+    assert envelope_fields(_now(), traceparent=ENTRY)["traceparent"] == ENTRY
+    first, second = (envelope_fields(_now())["traceparent"] for _ in range(2))
+    assert first != second and first.endswith("-01")
+
+
+def test_with_tracing_off_an_entry_is_handled_without_a_span(traced: Traced, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("TRACING_ENABLED", raising=False)
+    with telemetry.handling_event("documents.ready", ENTRY):
+        assert telemetry.current_traceparent() is None
+        assert envelope_fields(_now(), traceparent=ENTRY)["traceparent"] == ENTRY
+
+    assert traced.spans() == []
+
+
+def test_a_pool_of_its_own_carries_the_entrys_trace_and_is_a_plain_pool_with_tracing_off(
+    traced: Traced, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TRACING_ENABLED", "true")
+    with telemetry.thread_pool(max_workers=1) as pool, telemetry.handling_event("documents.ready", ENTRY):
+        pool.submit(httpx.get, f"{traced.callee.url}/embed").result()
+    assert traced.callee.received[0].split("-")[1] == CALLER_TRACE
+
+    monkeypatch.delenv("TRACING_ENABLED")
+    with telemetry.thread_pool(max_workers=1) as pool:
+        assert type(pool) is ThreadPoolExecutor
 
 
 def test_the_executor_is_left_alone_with_tracing_off(monkeypatch: pytest.MonkeyPatch) -> None:

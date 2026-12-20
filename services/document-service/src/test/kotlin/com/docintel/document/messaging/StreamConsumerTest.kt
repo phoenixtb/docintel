@@ -54,13 +54,15 @@ class StreamConsumerTest {
             deadLetters = deadLetters,
             inbox = inbox,
             objectMapper = objectMapper,
+            eventSpans = EventSpans(null),
         )
         ingestionConsumer = IngestionCompleteConsumer(
             documentService = documentService,
             redisTemplate = redisTemplate,
             deadLetters = deadLetters,
             inbox = inbox,
-            objectMapper = objectMapper
+            objectMapper = objectMapper,
+            eventSpans = EventSpans(null),
         )
     }
 

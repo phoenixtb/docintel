@@ -22,9 +22,16 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 - **`management.tracing.enabled=false` does not remove the tracer.** Only the exporter and the
   header propagation are conditional; spans are still made and `traceId` still reaches the MDC.
 - **Two writers of the MDC key `traceId` in document-service.** The tracer removes the key when
-  an observation's scope closes, and `EventTrace.under` removes it when it ends. They do not
-  meet today: stream consumers make no observed call. A consumer that calls an observed HTTP
-  client would lose the event's id for the rest of its handling.
+  a span's scope closes, and `EventTrace.under` removes it when it ends. `EventSpans.handling`
+  nests them (span scope outside, `EventTrace` inside, same trace id), so the key is set for
+  the whole handling. Opening one without the other inside a consumer loses the id for the
+  rest of the handling.
+- **A thread pool of a service's own is outside the trace** unless it is made with
+  `telemetry.thread_pool(...)`; calls from its threads are then dropped by the sampler as
+  calls outside any request, without an error.
+- **The parent span of a trace can be missing in Tempo.** An event queued outside any span (a
+  scheduled sweep, a Python publisher with tracing off) carries a made-up span id; the
+  consumer's span names it as parent and Tempo shows the trace as starting at the consumer.
 - **`loop.run_in_executor` starts its function with an empty context.** Unlike
   `asyncio.to_thread`, it copies no context variables: the trace is lost in the worker thread,
   and so are `TraceContext`'s request, tenant and user ids on log lines written there.

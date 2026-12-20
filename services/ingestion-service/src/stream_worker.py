@@ -52,6 +52,7 @@ from docintel_common.messaging import (
     envelope_of,
 )
 from docintel_common.object_store import ObjectNotFoundError
+from docintel_common.telemetry import handling_event, thread_pool
 from docintel_common.vector_store import VectorSchemaMismatchError
 from docintel_common.security import Classification, DocumentACL
 
@@ -92,7 +93,8 @@ async def run_stream_worker(settings: Settings) -> None:
     except Exception as e:
         logger.warning("Could not tidy up old consumers: %s", e)
 
-    process_pool = ThreadPoolExecutor(max_workers=settings.docling_max_workers)
+    # Parsing, embedding and indexing run here; the pool carries the entry's trace into its threads.
+    process_pool = thread_pool(max_workers=settings.docling_max_workers)
     worker = StreamWorker(bus, settings, process_pool, consumer)
     logger.info(
         "Stream worker started — consuming '%s' as '%s' in group '%s' (max_workers=%d)",
@@ -215,10 +217,13 @@ class StreamWorker:
 
     async def _run_one(self, msg_id: str, payload: dict) -> None:
         try:
-            await _handle_message(
-                self._bus, msg_id, payload, self._settings, self._pool,
-                owned=lambda: msg_id not in self._lost,
-            )
+            # One span per entry, child of the span that queued it: the calls made for the
+            # document and the events published about it belong to the upload's trace.
+            with handling_event(TOPIC_DOCUMENTS_READY, envelope_of(payload).traceparent, message_id=msg_id):
+                await _handle_message(
+                    self._bus, msg_id, payload, self._settings, self._pool,
+                    owned=lambda: msg_id not in self._lost,
+                )
         except asyncio.CancelledError:
             raise
         except Exception:

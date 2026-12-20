@@ -57,9 +57,8 @@ data class EventEnvelope(
 /**
  * The trace the current thread works under. A stream consumer sets it from the entry it handles;
  * an event queued meanwhile is published with the same trace, and log lines carry its id
- * (`traceId` in the MDC, the key the tracer uses for a request's lines). The tracer that follows
- * HTTP requests does not feed this holder: an event queued by a request or a scheduled job
- * starts a trace of its own here, so a request's trace ends at the outbox.
+ * (`traceId` in the MDC, the key the tracer uses for a request's lines). [EventSpans] joins
+ * this holder to the tracer; on its own it is the trace when there is no tracer.
  */
 object EventTrace {
     private const val MDC_KEY = "traceId"
