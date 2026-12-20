@@ -17,9 +17,14 @@ class Settings(BaseSettings):
     clickhouse_password: str = "clickhouse"
     clickhouse_database: str = "docintel_analytics"
     # How long ClickHouse keeps what users typed and were answered (questions, answers,
-    # sources, feedback comments), and the events themselves. Applied at startup.
-    analytics_text_retention_days: int = Field(default=90, ge=1)
-    analytics_row_retention_months: int = Field(default=13, ge=1)
+    # sources, feedback comments), and the events themselves. Applied at startup. Bounded
+    # above because `created_at + interval` past 2106 wraps into the past in a DateTime and
+    # would expire everything at once.
+    analytics_text_retention_days: int = Field(default=90, ge=1, le=3650)
+    analytics_row_retention_months: int = Field(default=13, ge=1, le=120)
+    # Seconds between attempts to create the schema and set the retention when ClickHouse
+    # refused at startup.
+    analytics_schema_retry_interval_s: float = Field(default=60.0, gt=0)
 
     service_version: str = "0.1.0"
 

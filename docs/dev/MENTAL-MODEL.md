@@ -119,15 +119,17 @@ later stages react to.** Every hop into an object (upload, ingest, delete) carri
 | A Redis outage costs a request a bounded wait at the gateway: rate limits and quotas let it through uncounted; access rules (token, OPA) still fail closed | [ADR-0012](../adr/0012-redis-outage-at-the-gateway.md) |
 | Every error response is an RFC 9457 problem document with `code` and `request_id`; `type` is the code as a URN; one switch, no period with both shapes | [ADR-0014](../adr/0014-problem-details.md) |
 | Langfuse query traces use their own tracer provider and an explicit trace id derived from the request id; nothing of them reaches Tempo; SDK major follows the Langfuse server's | [ADR-0015](../adr/0015-langfuse-apart-from-request-traces.md) |
-| Analytics keep what users typed and were answered for 90 days and the rows for 13 months (ClickHouse TTLs set at startup, both in `.env`); Langfuse keeps its traces until a decision is taken | [ADR-0016](../adr/0016-analytics-retention.md) |
+| Analytics keep what users typed and were answered for 90 days and the rows for 13 months (ClickHouse TTLs set at startup without waiting for the rewrite, retried and alerted when they cannot be set, both in `.env`); Langfuse, the stream and the answer cache are not covered | [ADR-0016](../adr/0016-analytics-retention.md) |
 | Traces: OTLP over HTTP straight to one Tempo container shown in the existing Grafana; Micrometer Tracing in the Kotlin services; off unless switched on; no query strings in spans | [ADR-0013](../adr/0013-traces-to-tempo.md), §3 Tracing |
 | A tenant's deletion is a recorded task with ordered, repeatable steps, retried without limit; nothing is removed until issued tokens have expired; the tenant row goes last. Creation stays one synchronous request | [ADR-0009](../adr/0009-tenant-deletion-task.md) |
 | The gateway holds the browser's session: it is the OIDC client, tokens stay in a session store only it reaches (`gateway-redis`), the browser gets an HttpOnly cookie; a request is authenticated by a bearer token or by the session's token, through the same checks | [ADR-0011](../adr/0011-browser-session-at-the-gateway.md), [contracts/browser-session.md](../contracts/browser-session.md), §3 Browser session at the gateway |
 | A document's access list (classification, allowed roles, allowed users) is set at upload within the uploader's own reach, stored by document-service, carried in `documents.ready` and stamped on every chunk; the same content keeps its ACL. A query applies it in the Qdrant filter, in one OPA decision and on every cache hit; document-service on every read of a document | [ADR-0010](../adr/0010-document-access-control.md), [contracts/document-acl.md](../contracts/document-acl.md) |
 
 Open decisions:
-- **Langfuse keeps every question and answer.** Its open-source edition has no retention; the
-  options are in ADR-0016.
+- **Question and answer text outside analytics' ClickHouse tables.** Langfuse keeps it forever
+  (its open-source edition has no retention); the `analytics.query` stream keeps the last ~100 000
+  questions whatever their age; the answer cache keeps entries until invalidated. Options are in
+  ADR-0016.
 - **Tests do not run the Flyway schema.** document-service tests use Hibernate `create-drop`, so
   row-level security, foreign keys and check constraints are absent there; constraint-name
   mappings are proven against a constructed exception, not the database.
@@ -940,5 +942,5 @@ Open decisions:
   Reprocess button on finished and failed documents.
 - **PR #94 — analytics retention (2026-12-21):** ClickHouse blanks the question, answer,
   sources and comment of analytics events after 90 days and deletes the events after 13 months
-  (`ANALYTICS_TEXT_RETENTION_DAYS`, `ANALYTICS_ROW_RETENTION_MONTHS`). Langfuse traces are not
-  covered (ADR-0016).
+  (`ANALYTICS_TEXT_RETENTION_DAYS`, `ANALYTICS_ROW_RETENTION_MONTHS`); an alert fires when
+  analytics-service cannot set them. Langfuse traces are not covered (ADR-0016).

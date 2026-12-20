@@ -75,3 +75,16 @@ groups:
           severity: warning
         annotations:
           summary: "Redis uses {{ $value | humanizePercentage }} of maxmemory; writes are rejected at 100 %"
+
+  - name: docintel.analytics
+    rules:
+      # analytics-service could not create its ClickHouse schema or set its retention TTLs at
+      # startup and is still retrying: until it succeeds no question or answer expires
+      # (docs/adr/0016-analytics-retention.md).
+      - alert: AnalyticsRetentionNotApplied
+        expr: analytics_retention_applied{job="analytics-service"} == 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "analytics-service has not set its ClickHouse schema and retention for 15m; nothing expires"
