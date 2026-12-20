@@ -722,8 +722,8 @@ can miss a document but not change what was asked.
 | the rewritten question is in the query's Langfuse trace (`search_question`), never in a log | it is user content |
 | text of an earlier answer, hence of a document, can steer the rewriting | it changes only what is searched for: the ACL filter and OPA decide what is readable as before |
 
-Measured with the `Follow-ups:` golden suites (25 answerable follow-ups): the right document is
-found for 24 with the rewriting and for 10 without, at about 1.2 s per follow-up on the reference
+Measured with the `Follow-ups:` golden suites (29 answerable follow-ups): the right document is
+found for 28 with the rewriting and for 11 without, at about 1.2 s per follow-up on the reference
 Mac. `rag_follow_up_questions_total{result}` counts rewritten, unchanged, failed and timed-out ones.
 Switch: `RAG_REWRITE_FOLLOW_UPS`.
 

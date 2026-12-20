@@ -1,12 +1,12 @@
 {
   "aggregates": {
-    "abstention_correct": 0.969,
-    "context_recall": 0.992,
-    "hit_at_k": 1.0,
-    "mrr": 0.992,
-    "questions": 97
+    "abstention_correct": 0.97,
+    "context_recall": 0.983,
+    "hit_at_k": 0.989,
+    "mrr": 0.978,
+    "questions": 130
   },
-  "commit": "e22c1fa+changes",
+  "commit": "54c5f2e",
   "k": 5,
   "questions": {
     "Contracts :: Are there any cryptocurrency or blockchain payment provisions in these contracts?": {
@@ -68,6 +68,204 @@
       "hit": null,
       "recall": null,
       "reciprocal_rank": null
+    },
+    "Follow-ups: HR :: Could I be punished for reporting a concern in good faith? → Who looks into it?": {
+      "abstention_correct": null,
+      "hit": false,
+      "recall": 0.0,
+      "reciprocal_rank": 0.0
+    },
+    "Follow-ups: HR :: What is the work from home policy? → How many days of annual leave am I entitled to?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Follow-ups: HR :: What is the work from home policy? → What happens if someone breaks it again and again?": {
+      "abstention_correct": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Follow-ups: HR :: What is the work from home policy? → Who can let me accept a gift that the gift policy would not allow?": {
+      "abstention_correct": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Follow-ups: contracts :: What are the delivery and quality terms of the supply contract with Shenzhen LOHAS Supply Chain Management? → What happens if a delivery is late?": {
+      "abstention_correct": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Follow-ups: contracts :: What are the terms of Gianluca Rotino's consulting agreement with Kiromic? → And what about Tom Watson's?": {
+      "abstention_correct": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 0.5
+    },
+    "Follow-ups: contracts :: What are the terms of Gianluca Rotino's consulting agreement with Kiromic? → How much is he paid?": {
+      "abstention_correct": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Follow-ups: contracts :: What are the terms of Gianluca Rotino's consulting agreement with Kiromic? → What does the aircraft lease agreement say about engine maintenance reserves?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Follow-ups: contracts :: What are the terms of Gianluca Rotino's consulting agreement with Kiromic? → What rights to DepoDur does Pacira grant to EKR Therapeutics? → How long does it last?": {
+      "abstention_correct": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Follow-ups: contracts :: What does Tom Watson's endorsement agreement with Adams Golf require of him? → How long does it last?": {
+      "abstention_correct": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Follow-ups: contracts :: What does Tom Watson's endorsement agreement with Adams Golf require of him? → What rights to DepoDur does Pacira grant to EKR Therapeutics?": {
+      "abstention_correct": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Follow-ups: contracts :: What does WhiteSmoke agree to do with Google's toolbar under the promotion and distribution agreement? → What about confidentiality?": {
+      "abstention_correct": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Follow-ups: contracts :: What is the initial term of the strategic alliance between EDGE Communications Solutions and FTE Networks? → And how can it be terminated early?": {
+      "abstention_correct": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Follow-ups: contracts :: What is the role of the remarketing agent for MetLife's Series E senior component debentures? → What fee do they get for that?": {
+      "abstention_correct": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Follow-ups: contracts :: What rights to DepoDur does Pacira grant to EKR Therapeutics? → What is the earn-out formula in the share purchase agreement?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Follow-ups: contracts :: What rights to DepoDur does Pacira grant to EKR Therapeutics? → Which country does it cover?": {
+      "abstention_correct": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Follow-ups: contracts :: What services does i-on provide to Centrack International under the web site hosting agreement, and what are the fees? → How can either side end it?": {
+      "abstention_correct": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Follow-ups: contracts :: What territory does the distributor agreement between Electric City Corp. and Electric City of Illinois cover? → May they sell competing products?": {
+      "abstention_correct": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Follow-ups: contracts :: Which product do Dova Pharmaceuticals and Valeant co-promote, and how is Valeant compensated? → Who owns the trademarks?": {
+      "abstention_correct": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Follow-ups: technical :: How do I add a Sign in with Hugging Face button to my Space? → Which scopes can it ask for?": {
+      "abstention_correct": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Follow-ups: technical :: How do I keep state between events in a Gradio Blocks app? → How do I plot geographic data on a map in a Gradio app?": {
+      "abstention_correct": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Follow-ups: technical :: How does BigBird's sparse attention let it handle long sequences? → What tasks is it good at?": {
+      "abstention_correct": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Follow-ups: technical :: How does Q-learning update its Q-table? → How does it choose between exploring and exploiting?": {
+      "abstention_correct": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Follow-ups: technical :: How is the F1 score computed and what do its averaging options mean? → How does Q-learning update its Q-table? → How does it choose between exploring and exploiting?": {
+      "abstention_correct": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Follow-ups: technical :: What does the ROUGE metric measure and what inputs does it take? → And MAPE?": {
+      "abstention_correct": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Follow-ups: technical :: What does the ROUGE metric measure and what inputs does it take? → And what is MAPE? → What are its limitations?": {
+      "abstention_correct": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Follow-ups: technical :: What does the ROUGE metric measure and what inputs does it take? → What is dynamic padding and why does it speed up training? → Back to the metric: which values can it return?": {
+      "abstention_correct": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Follow-ups: technical :: What does the Trainer class provide, and which arguments customise training? → How do I change the loss it uses?": {
+      "abstention_correct": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Follow-ups: technical :: What does the Trainer class provide, and which arguments customise training? → How do I serve a model with NVIDIA Triton Inference Server?": {
+      "abstention_correct": true,
+      "hit": null,
+      "recall": null,
+      "reciprocal_rank": null
+    },
+    "Follow-ups: technical :: What is contrastive search and how does it improve generated text? → Which parameters control it?": {
+      "abstention_correct": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Follow-ups: technical :: What is dynamic padding and why does it speed up training? → How do I switch it on?": {
+      "abstention_correct": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Follow-ups: technical :: What is the difference between a Dataset and an IterableDataset, and when should I use each? → How do I shuffle the second one?": {
+      "abstention_correct": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Follow-ups: technical :: What roles can a Hugging Face user access token have, and what does each allow? → How do I create one?": {
+      "abstention_correct": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
     },
     "Golden: HR :: Can I claim overtime without getting it agreed first?": {
       "abstention_correct": true,
