@@ -16,12 +16,12 @@ import reactor.core.publisher.Mono
  *
  * Only [UpstreamCallException] is handled; `UpstreamCallFilter` raises it for errors of the
  * proxied call alone, so a failure of the gateway's own dependencies (Redis, OPA) is never
- * labelled an upstream one. A failure without a code of its own ([UpstreamFailure.CONNECTION_LOST])
- * and a response already committed are passed on as the original exception, to Boot's
- * `DefaultErrorWebExceptionHandler` (order -1), as before this handler existed.
+ * labelled an upstream one. A backend that closed or reset the connection before answering is a
+ * 502 `UPSTREAM_CONNECTION_LOST`. A response already committed is passed on as the original
+ * exception, to [UnexpectedErrorHandler], which can only pass it on too.
  */
 @Component
-@Order(-2)
+@Order(-3)
 class UpstreamErrorHandler : WebExceptionHandler {
 
     private val log = LoggerFactory.getLogger(javaClass)
@@ -33,9 +33,7 @@ class UpstreamErrorHandler : WebExceptionHandler {
         val status = failure.status
         val code = failure.code
         val message = failure.message
-        if (status == null || code == null || message == null || exchange.response.isCommitted) {
-            return Mono.error(original)
-        }
+        if (exchange.response.isCommitted) return Mono.error(original)
 
         val routeId = exchange.getAttribute<Route>(GATEWAY_ROUTE_ATTR)?.id
         // Outside the filter chain, so the Reactor context that carries the id is not in reach.

@@ -17,6 +17,29 @@ private val mapper = ObjectMapper().addMixIn(ProblemDetail::class.java, ProblemD
 fun problemType(code: String): URI = URI.create("urn:docintel:problem:" + code.lowercase().replace('_', '-'))
 
 /**
+ * The code and sentence of an error the gateway has no code of its own for: one per status, so
+ * that what the framework refuses (an unknown path, a path the firewall rejects, a rate limit)
+ * reads like every other error. Never built from an exception's text.
+ */
+fun genericProblem(status: HttpStatus): Pair<String, String> = when (status) {
+    HttpStatus.BAD_REQUEST -> "BAD_REQUEST" to "The request is not one the gateway accepts."
+    HttpStatus.UNAUTHORIZED -> "UNAUTHORIZED" to "Missing or invalid credentials."
+    HttpStatus.FORBIDDEN -> "FORBIDDEN" to "Access denied."
+    HttpStatus.NOT_FOUND -> "NOT_FOUND" to "Nothing is served at this path."
+    HttpStatus.METHOD_NOT_ALLOWED -> "METHOD_NOT_ALLOWED" to "The method is not supported for this path."
+    HttpStatus.TOO_MANY_REQUESTS -> "TOO_MANY_REQUESTS" to "Too many requests. Try again shortly."
+    HttpStatus.INTERNAL_SERVER_ERROR -> "INTERNAL_ERROR" to "Internal server error."
+    HttpStatus.SERVICE_UNAVAILABLE -> "SERVICE_UNAVAILABLE" to "The service is temporarily unavailable."
+    else -> "HTTP_${status.value()}" to "${status.reasonPhrase}."
+}
+
+/** [writeProblem] with the generic code and sentence of [status]. */
+fun writeGenericProblem(exchange: ServerWebExchange, status: HttpStatus): Mono<Void> {
+    val (code, detail) = genericProblem(status)
+    return writeProblem(exchange, status, code, detail)
+}
+
+/**
  * Answers with the one error body of every DocIntel service, an RFC 9457 problem document
  * (`application/problem+json`, docs/contracts/errors.md):
  *

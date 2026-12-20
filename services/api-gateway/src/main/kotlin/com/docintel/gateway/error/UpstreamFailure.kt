@@ -9,10 +9,10 @@ import java.net.ConnectException
 import java.net.UnknownHostException
 
 /**
- * What went wrong in the proxied call to a backend. [status] and [code] are null when the
- * gateway has no code of its own for the failure and Boot's default handling answers.
+ * What went wrong in the proxied call to a backend, and the status, code and sentence the
+ * gateway answers it with.
  */
-enum class UpstreamFailure(val status: HttpStatus?, val code: String?, val message: String?) {
+enum class UpstreamFailure(val status: HttpStatus, val code: String, val message: String) {
     /** The backend sent no response headers within the route's response timeout. */
     TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "UPSTREAM_TIMEOUT", "The upstream service did not respond in time."),
 
@@ -23,7 +23,7 @@ enum class UpstreamFailure(val status: HttpStatus?, val code: String?, val messa
     CIRCUIT_OPEN(HttpStatus.SERVICE_UNAVAILABLE, "UPSTREAM_UNAVAILABLE", "The upstream service is unavailable."),
 
     /** Any other I/O failure on the connection (reset, closed before the response). */
-    CONNECTION_LOST(null, null, null),
+    CONNECTION_LOST(HttpStatus.BAD_GATEWAY, "UPSTREAM_CONNECTION_LOST", "The upstream service closed the connection before answering."),
     ;
 
     companion object {

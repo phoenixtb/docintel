@@ -573,5 +573,32 @@ class GatewayIntegrationTest {
         assertEquals(400, response.statusCode())
         wireMock.verify(0, anyRequestedFor(urlPathMatching("/internal/.*")))
         wireMock.verify(0, postRequestedFor(urlPathEqualTo(GatewayTestInfra.OPA_ALLOW_PATH)))
+        // The firewall sets the status and writes nothing; the gateway gives the refusal a body.
+        assertEquals("application/problem+json", response.headers().firstValue("Content-Type").orElse(null))
+        val problem = com.fasterxml.jackson.databind.ObjectMapper().readTree(response.body())
+        assertEquals("BAD_REQUEST", problem["code"].asText())
+        assertEquals(response.headers().firstValue("X-Request-Id").orElse(null), problem["request_id"].asText())
+    }
+
+    // ---- Errors the framework would answer --------------------------------------------------
+
+    @Test
+    fun `a path no route serves is a 404 problem`() {
+        val response = webTestClient.get().uri("/api/v9/nothing")
+            .headers { it.setBearerAuth(GatewayTestInfra.token()) }
+            .exchange().expectStatus().isNotFound
+
+        GatewayTestInfra.assertProblemRequestIdMatchesHeader(response, code = "NOT_FOUND")
+    }
+
+    @Test
+    fun `a backend's 404 without a body stays without one`() {
+        wireMock.stubFor(get(urlPathEqualTo("/internal/documents/bodiless")).willReturn(aResponse().withStatus(404)))
+
+        webTestClient.get().uri("/api/v1/documents/bodiless")
+            .headers { it.setBearerAuth(GatewayTestInfra.token()) }
+            .exchange()
+            .expectStatus().isNotFound
+            .expectBody().isEmpty
     }
 }

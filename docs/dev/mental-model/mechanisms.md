@@ -333,12 +333,12 @@ or the trace context in Python) → the gateway forwards it as it is.
 | `NoProblemInstance` (same files) | removes the `instance` Spring MVC adds to a handler's problem: the path behind the gateway's rewrite |
 | `RefusedException`, `notFound` (same files) | a refusal a controller decides on where its return type is the resource: thrown with status and code, answered by the handler |
 | `services/*/.../error/GlobalExceptionHandler.kt` | exception → status, code, sentence; a constraint is mapped by its name, anything unknown is a 500 |
-| `services/api-gateway/.../error/Problems.kt` | `writeProblem`, the one way a gateway filter or handler ends a request with an error |
+| `services/api-gateway/.../error/Problems.kt` | `writeProblem`, the one way a gateway filter or handler ends a request with an error; `genericProblem`, the code and sentence of a status without a code of its own |
+| `services/api-gateway/.../error/EmptyRefusalFilter.kt` | a body for a refusal the framework ends without one (firewall 400, rate limiter 429); never touches a backend's response |
+| `services/api-gateway/.../error/UnexpectedErrorHandler.kt` | every error nothing else answered: its own status with the generic code, else 500; replaces Boot's handler and logs the path without the query string |
 | `services/web-ui/src/lib/problem.ts` | `problemOf`: the `code` and `detail` of a response body |
 
-The three `Problems.kt` are copies; the framework-written gateway responses (firewall 400,
-rate-limiter 429, unrouted 404, unexpected 500) are not problem documents yet
-([open decisions](../MENTAL-MODEL.md#8-decisions-index)).
+The three `Problems.kt` are copies ([open decisions](../MENTAL-MODEL.md#8-decisions-index)).
 
 ### Logging
 
@@ -764,11 +764,12 @@ A proxied call, after the filters above:
    for every method; a response timeout only for GET, HEAD, DELETE and OPTIONS, because for a
    request with a body it also measures the client's upload. A backend's own 4xx/5xx never
    counts. Nothing is retried.
-4. `UpstreamErrorHandler` (a `WebExceptionHandler` ahead of Boot's) answers only an
-   `UpstreamCallException`: 504 `UPSTREAM_TIMEOUT`, or 503 `UPSTREAM_UNAVAILABLE` for a refused or
-   unresolvable backend or an open breaker. A failure raised before routing never passes through
-   `UpstreamCallFilter`, so it is not an `UPSTREAM_*` answer; a connection reset mid-call keeps
-   Boot's 500. The shared Redis is the exception to "a dependency down fails the request": the
+4. `UpstreamErrorHandler` (the first `WebExceptionHandler`) answers only an
+   `UpstreamCallException`: 504 `UPSTREAM_TIMEOUT`, 503 `UPSTREAM_UNAVAILABLE` for a refused or
+   unresolvable backend or an open breaker, 502 `UPSTREAM_CONNECTION_LOST` for a connection
+   closed or reset before the response headers. A failure raised before routing never passes
+   through `UpstreamCallFilter`, so it is not an `UPSTREAM_*` answer: `UnexpectedErrorHandler`
+   makes it a 500 `INTERNAL_ERROR`. The shared Redis is the exception to "a dependency down fails the request": the
    rate limiter and the quota filter wait at most 1 s for it and then let the request through
    uncounted ([ADR-0012](../../adr/0012-redis-outage-at-the-gateway.md)).
 

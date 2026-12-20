@@ -50,11 +50,9 @@ Access tokens, session cookies, e-mail addresses and names: no service logs requ
 token contents. The gateway's access line leaves the query string out, because `/auth/callback`
 carries the authorization code there.
 
-One known exception: when the gateway answers 500 through Spring Boot's default error handler,
-that handler logs the request URI with its query string at ERROR. On `/auth/callback` (the token
-endpoint unreachable, the session store down) that line holds the authorization code, which is
-single-use, short-lived and useless without the client secret. It is listed in the open
-decisions of the [mental model](../dev/MENTAL-MODEL.md).
+The gateway's line for an unexpected error (`UnexpectedErrorHandler`, ERROR, with the stack
+trace) names the method and the path, never the query string, for the same reason. Spring
+Boot's default handler, which logged the whole URI, no longer answers anything.
 
 uvicorn's access line (`log.logger` = `uvicorn.access`) is the exception to "no query string": its
 message is the request line as received. The Python services are reached only by the gateway and
