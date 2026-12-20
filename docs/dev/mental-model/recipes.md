@@ -21,8 +21,9 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 **Consume a stream in document-service:**
 1. Add the topic and payload class to `messaging/StreamTopics.kt` and the topic to
    `docs/contracts/events.md`.
-2. Write the listener like `IngestionCompleteConsumer`: run under the entry's trace
-   (`EventTrace.under`); unknown version or unreadable payload → `DeadLetters`; tenant
+2. Write the listener like `IngestionCompleteConsumer`: handle the entry inside
+   `EventSpans.handling(topic, envelope.traceparent)`, which makes it a span of the entry's
+   trace; unknown version or unreadable payload → `DeadLetters`; tenant
    context, then the effect inside `StreamInbox.once` keyed by `StreamInbox.keyOf`, then
    acknowledge; on any other failure log and return without acknowledging.
 3. Add a `StreamBinding` in `StreamConsumerStarter.bindings()`; that gives it the group,

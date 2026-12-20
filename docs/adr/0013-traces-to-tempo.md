@@ -56,7 +56,14 @@ each, or move its dashboards, alert rules and scrape configuration into the bund
   the consumer's handling is a span under it. An upload is one trace from the gateway through
   the outbox, ingestion and the result's consumer. The span covers the handling, not the wait
   in the stream; the gap before it is the queueing time.
-- A retried entry is handled again under the same parent: one span per delivery.
+- A retried entry is handled again under the same parent: one span per delivery. A handling
+  that fails is a span without an error status: the consumers catch the failure to decide
+  between retry and dead letter.
+- A chain that starts outside any span (a scheduled sweep that queues a document again, each
+  file of a data-loader load) carries a made-up `traceparent` marked sampled, so it is stored
+  whatever the sampling probability. The probability governs traces that start with a request.
+- Each file of a data-loader load is a trace of its own, not a child of the load request: one
+  request publishes up to a million files.
 - In a Python service a call made outside any request starts no trace (model downloads at
   start-up, a client library's background flush); it goes out marked not sampled, so the
   callee stores nothing either. A Kotlin service's scheduled job does start a trace with its

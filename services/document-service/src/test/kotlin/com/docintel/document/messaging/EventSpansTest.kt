@@ -77,10 +77,12 @@ class EventSpansTest {
 
     @Test
     fun `an event queued while a request is handled continues the request's trace`() {
-        val (traceId, queued) = tracing.inTrace { spans.traceparentForNewEvent() }
+        val (traceId, seen) = tracing.inTrace {
+            tracing.tracer.currentSpan()!!.context().spanId() to spans.traceparentForNewEvent()
+        }
+        val (requestSpan, queued) = seen
 
-        assertEquals(traceId, parts(queued)[1])
-        assertEquals("01", parts(queued)[3])
+        assertEquals(listOf("00", traceId, requestSpan, "01"), parts(queued))
     }
 
     @Test
