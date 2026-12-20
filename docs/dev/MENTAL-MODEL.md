@@ -924,3 +924,7 @@ Open decisions:
   add to 28 of 79 answers what the documents do not cover, sometimes wrongly. It now names a gap only
   when the question asked for it (8 of 79), and the harness reports the share. In the web UI a number
   in brackets is a citation badge only when the answer has that source.
+- **PR #91 — no request on a connection that is closing (2026-12-21):** a question asked about 5 s
+  after the previous one could end in "The document search failed": Qdrant closes an idle
+  connection after about the time the client kept it. The client now gives it up after 2 s. The
+  Python services keep idle connections for 75 s, longer than the gateway (30 s) uses them.

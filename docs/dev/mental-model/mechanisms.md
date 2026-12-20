@@ -831,6 +831,15 @@ after `GATEWAY_BACKEND_DNS_TTL`. The route client's pool closes a connection idl
 `GATEWAY_POOL_MAX_IDLE` (30 s), so one to a backend that went away without closing it is not
 handed to a request; a connection in use keeps its address until it closes.
 
+**The caller gives an idle connection up before the server closes it.** A request sent on a
+connection the server is closing at that moment is lost, so for every pooled HTTP connection:
+
+| Caller | gives up after | Server | closes after |
+|---|---|---|---|
+| gateway | 30 s (`GATEWAY_POOL_MAX_IDLE`) | Python services | 75 s (`--timeout-keep-alive` in each Dockerfile; uvicorn's default is 5 s) |
+| document-service `VectorStoreClient` | 30 s | ingestion-service | 75 s |
+| rag-service, ingestion-service | 2 s (`connection_options()` in `docintel_common.vector_store`) | Qdrant | about 5 s, not configurable |
+
 The price: an expired address is not used while DNS is unreachable. A new connection made more
 than 5 s after the last lookup needs DNS to answer, and waits up to 5 s for it before failing
 (the 2 s connect timeout starts after the lookup). Before, a DNS outage shorter than 600 s went

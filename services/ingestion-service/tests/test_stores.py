@@ -7,7 +7,7 @@ The schema itself is tested against a real Qdrant in docintel-common
 from unittest.mock import MagicMock, patch
 
 import pytest
-from docintel_common.vector_store import VectorSchemaMismatchError
+from docintel_common.vector_store import VectorSchemaMismatchError, connection_options
 
 from src import stores
 from src.stores import get_document_store
@@ -64,7 +64,11 @@ def test_one_plain_client_serves_every_tenant(empty_caches: MagicMock) -> None:
         get_document_store("acme", _settings("key"))
         get_document_store("globex", _settings("key"))
 
-    empty_caches.assert_called_once_with(url="http://qdrant:6333", api_key="key")
+    empty_caches.assert_called_once_with(url="http://qdrant:6333", api_key="key", **connection_options())
+
+
+def test_the_document_store_gives_up_idle_connections_like_the_plain_client() -> None:
+    assert _store_kwargs_for(None)["client_kwargs"] == connection_options()
 
 
 def _store_kwargs_for(api_key: str | None) -> dict:

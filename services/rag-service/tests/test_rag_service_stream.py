@@ -1309,6 +1309,20 @@ async def test_a_failed_stage_is_logged_with_its_cause_and_request_id(caplog):
 
 @pytest.mark.asyncio
 @pytest.mark.unit
+async def test_a_failed_search_is_logged_with_the_reason_behind_the_store_error(caplog):
+    """The store's own message is "Error during hybrid search", whatever went wrong."""
+    svc = _make_service()
+    error = RuntimeError("Error during hybrid search")
+    error.__cause__ = ConnectionError("Server disconnected")
+    svc._retriever.run.side_effect = error
+    with caplog.at_level("ERROR", logger="src.pipelines.query"):
+        await _collect(svc.stream(**_make_stream_kwargs(svc)))
+
+    assert "Server disconnected" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
 async def test_query_raises_the_pipeline_error_code_not_the_cause():
     svc = _make_service()
     _fail_retrieval(svc)

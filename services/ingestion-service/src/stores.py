@@ -9,7 +9,7 @@ that does not have that schema is refused, never written to and never repaired h
 import logging
 from functools import lru_cache
 
-from docintel_common.vector_store import ensure_tenant_collection, tenant_collection_name
+from docintel_common.vector_store import connection_options, ensure_tenant_collection, tenant_collection_name
 from haystack.utils import Secret
 from haystack_integrations.document_stores.qdrant import QdrantDocumentStore
 from qdrant_client import QdrantClient
@@ -25,7 +25,7 @@ _SCROLL_PAGE = 1000
 
 @lru_cache(maxsize=4)
 def _client_for(url: str, api_key: str | None) -> QdrantClient:
-    return QdrantClient(url=url, api_key=api_key)
+    return QdrantClient(url=url, api_key=api_key, **connection_options())
 
 
 def qdrant_client(settings: Settings | None = None) -> QdrantClient:
@@ -60,6 +60,7 @@ def get_document_store(tenant_id: str, settings: Settings | None = None) -> Qdra
         use_sparse_embeddings=True,
         sparse_idf=True,
         recreate_index=False,
+        client_kwargs=connection_options(),
         # gRPC must stay disabled: chunks written before docling-haystack 3 hold docling's
         # binary_hash as a uint64, beyond protobuf's int64 ("Value out of range"). HTTP/REST
         # accepts arbitrary JSON ints.

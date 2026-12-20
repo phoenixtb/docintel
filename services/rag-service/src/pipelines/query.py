@@ -752,7 +752,8 @@ class RAGService:
             retrieved_docs = retrieval_result["documents"]
             outcome.retrieval_mode = retrieval_result.get("retrieval_mode", "dense")
         except Exception as e:
-            logger.error("Retrieval failed: query_id=%s %s", request_id, e)
+            # Haystack's message names the operation only; the reason is in the chained exception.
+            logger.error("Retrieval failed: query_id=%s %s", request_id, e, exc_info=True)
             yield ErrorEvent(code=ErrorCode.RETRIEVAL_FAILED)
             return
 

@@ -24,6 +24,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+import httpx  # qdrant-client's own HTTP library: its `limits` argument is one of httpx's
 from qdrant_client import QdrantClient
 from qdrant_client import models as qm
 from qdrant_client.http.exceptions import UnexpectedResponse
@@ -31,6 +32,24 @@ from qdrant_client.http.exceptions import UnexpectedResponse
 DENSE_VECTOR = "text-dense"
 SPARSE_VECTOR = "text-sparse"
 TENANT_COLLECTION_PREFIX = "documents_"
+
+# Qdrant closes a connection that was idle for about 5 s, and httpx keeps one for 5 s: a call
+# made at that moment is written to a connection the server is closing and fails with "Server
+# disconnected without sending a response". The client has to give up the connection first.
+_IDLE_SECONDS = 2.0
+
+
+def connection_options() -> dict[str, Any]:
+    """
+    Arguments every ``QdrantClient`` is built with, also the one inside Haystack's store
+    (``client_kwargs``). The pool sizes are httpx's defaults, which naming limits would drop.
+    """
+    return {
+        "limits": httpx.Limits(
+            max_connections=100, max_keepalive_connections=20, keepalive_expiry=_IDLE_SECONDS
+        )
+    }
+
 
 # Payload fields a query filters on. Missing ones are created, never reported: adding an
 # index to a live collection breaks neither a reader nor a writer.
