@@ -835,3 +835,8 @@ Open decisions:
   ([ADR-0014](../adr/0014-problem-details.md), [contract](../contracts/errors.md)). Codes are
   unchanged; `message` became `detail`; the two Kotlin backends wrote `requestId`, now
   `request_id` like the rest. The web UI, ingestion-service and the harness read the new body.
+- **PR #75 — backend error gaps (2026-12-20):** in document-service and admin-service, the 404s
+  and 403s that had no body now carry a code (`DOCUMENT_NOT_FOUND`, `DATA_SOURCE_NOT_FOUND`,
+  `CLEANUP_JOB_NOT_FOUND`, `MODEL_PROFILE_NOT_FOUND`, `TENANT_DELETION_NOT_FOUND`,
+  `TENANT_NOT_FOUND`, `FORBIDDEN`); a path nothing is served at is 404 `NOT_FOUND`, not 500;
+  admin-service answers a wrong method 405 and a wrong content type 415, not 500.

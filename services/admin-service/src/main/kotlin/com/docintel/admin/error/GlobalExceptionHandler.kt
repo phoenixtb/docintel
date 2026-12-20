@@ -2,12 +2,16 @@ package com.docintel.admin.error
 
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.http.converter.HttpMessageNotReadableException
+import org.springframework.web.HttpMediaTypeNotSupportedException
+import org.springframework.web.HttpRequestMethodNotSupportedException
 import org.springframework.web.bind.MethodArgumentNotValidException
 import org.springframework.web.bind.MissingRequestHeaderException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
+import org.springframework.web.servlet.resource.NoResourceFoundException
 import org.springframework.http.ProblemDetail
 
 /**
@@ -19,9 +23,26 @@ class GlobalExceptionHandler {
 
     private val log = LoggerFactory.getLogger(javaClass)
 
-    @ExceptionHandler(NoSuchElementException::class)
-    fun handleNotFound(e: NoSuchElementException): ResponseEntity<ProblemDetail> =
-        problemResponse(HttpStatus.NOT_FOUND, "NOT_FOUND", e.message ?: "Resource not found.")
+    /** A refusal a controller decided on: the status and code are its own. */
+    @ExceptionHandler(RefusedException::class)
+    fun handleRefused(e: RefusedException): ResponseEntity<ProblemDetail> =
+        problemResponse(e.status, e.code, e.message!!)
+
+    /** No handler and no static resource at the path: the caller's mistake, not a defect. */
+    @ExceptionHandler(NoResourceFoundException::class)
+    fun handleUnknownPath(e: NoResourceFoundException): ResponseEntity<ProblemDetail> =
+        problemResponse(HttpStatus.NOT_FOUND, "NOT_FOUND", "Nothing is served at this path.")
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException::class)
+    fun handleUnsupportedMediaType(e: HttpMediaTypeNotSupportedException): ResponseEntity<ProblemDetail> =
+        problemResponse(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE", "The Content-Type of the request is not one this operation accepts.")
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException::class)
+    fun handleMethodNotAllowed(e: HttpRequestMethodNotSupportedException): ResponseEntity<ProblemDetail> {
+        val response = ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED).contentType(MediaType.APPLICATION_PROBLEM_JSON)
+        e.supportedHttpMethods?.let { response.allow(*it.toTypedArray()) }
+        return response.body(problem(HttpStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "The method is not supported for this path."))
+    }
 
     @ExceptionHandler(PlatformAdminRequiredException::class)
     fun handlePlatformAdminRequired(e: PlatformAdminRequiredException): ResponseEntity<ProblemDetail> {

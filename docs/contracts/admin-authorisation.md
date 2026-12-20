@@ -164,7 +164,7 @@ self-registration are off for the instance (`terraform/modules/zitadel/project/m
 |---|---|---|---|
 | `POST /api/v1/tenants` | refuse an existing tenant id; reserve the org id, refusing a retired id; find the org by name, or create it with the reserved id; grant it the DocIntel project unless it holds the grant; then insert the tenant row | 409 `TENANT_ALREADY_EXISTS`: the tenant exists. 409 `TENANT_ID_RETIRED`: the id belonged to a deleted tenant. Both before any remote call. 409 `TENANT_ORG_CONFLICT`: an org of the tenant's name has another id, or is not active (a deleted tenant's org keeps its name); nothing is granted or written. | 502 `IDENTITY_PROVIDER_ERROR`; no tenant row. An org created before a failed project grant stays, and a retry, which reuses the reserved id, finds it and adds only the grant. |
 | `DELETE /api/v1/tenants/{t}` | refuse `default` and an unknown tenant; in one transaction mark the tenant `DELETING` and record its deletion; answer 202 with the deletion (`status`, `step`, `attempts`, `detail`, `nextAttemptAt`, `requestedAt`, `completedAt`). The removal runs in the background ([ADR-0009](../adr/0009-tenant-deletion-task.md)): the organisation is deactivated, then after 16 minutes documents, conversations, analytics, cache entries, the collection and the bucket are removed, and last the tenant row with the id's retirement. Asking again changes nothing, except that a `BLOCKED` deletion is made due again | 409 `TENANT_PROTECTED`: `default`, the fallback tenant of several services. 404 `TENANT_NOT_FOUND`: no such tenant. | none in the request: a Zitadel failure is a retried step; an organisation that owns the DocIntel project or holds no grant of it blocks the deletion (`status: BLOCKED`) and nothing is removed |
-| `GET /api/v1/admin/tenants/{t}/deletion` | the recorded deletion of the tenant, also after the tenant is gone | 404: no deletion of this tenant was ever requested | — |
+| `GET /api/v1/admin/tenants/{t}/deletion` | the recorded deletion of the tenant, also after the tenant is gone | 404 `TENANT_DELETION_NOT_FOUND`: no deletion of this tenant was ever requested | — |
 | `GET /api/v1/tenants/{t}/users` | find the org; search its users in pages of 100 until a page holds fewer; read each user's grant | — | 502 `IDENTITY_PROVIDER_ERROR`, never an empty or partially-roled list. A tenant without an org has no users (200, `[]`). |
 
 Deactivating the org stops new sign-ins. It does not end sessions: the gateway validates JWTs
@@ -217,7 +217,12 @@ The body is the problem document of [errors](errors.md).
 | 400 | `VALIDATION_FAILED` | admin-service | a body field breaks its constraint, e.g. a tenant `id` that is not a tenant id ([tenant-id.md](tenant-id.md)); the message names the fields (any admin-service endpoint) |
 | 404 | `TENANT_ORG_NOT_FOUND` | admin-service | role assignment: no Zitadel organisation is named after the tenant |
 | 404 | `TENANT_USER_NOT_FOUND` | admin-service | role assignment: the user is not in the tenant's organisation (or does not exist) |
-| 404 | `TENANT_NOT_FOUND` | admin-service | tenant delete: no tenant with that id (before any remote call) |
+| 404 | `TENANT_NOT_FOUND` | admin-service | tenant delete (before any remote call) or update: no tenant with that id; the detail names the id from the path |
+| 404 | `TENANT_DELETION_NOT_FOUND` | admin-service | `GET …/tenants/{t}/deletion`: no deletion of this tenant was ever requested |
+| 404 | `MODEL_PROFILE_NOT_FOUND` | admin-service | model profile update or delete: no profile with that id in the addressed scope (a tenant profile's id under the platform path, or the reverse, included) |
+| 404 | `NOT_FOUND` | admin-service | nothing is served at the path |
+| 405 | `METHOD_NOT_ALLOWED` | admin-service | the path exists and does not take the method; `Allow` names those it does |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` | admin-service | a body that is not JSON by its `Content-Type` |
 | 409 | `TENANT_ALREADY_EXISTS` | admin-service | tenant create: a tenant with that id exists (before any remote call) |
 | 409 | `TENANT_ID_RETIRED` | admin-service | tenant create: the id belonged to a deleted tenant (before any remote call) |
 | 409 | `ROLE_GRANT_INACTIVE` | admin-service | role assignment: the user's DocIntel grant is deactivated in Zitadel; reactivate it there first |

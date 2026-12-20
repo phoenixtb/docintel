@@ -3,6 +3,7 @@ package com.docintel.document.error
 import com.fasterxml.jackson.databind.ObjectMapper
 import jakarta.servlet.http.HttpServletResponse
 import org.slf4j.MDC
+import org.springframework.http.HttpStatus
 import org.springframework.http.HttpStatusCode
 import org.springframework.http.MediaType
 import org.springframework.http.ProblemDetail
@@ -44,6 +45,15 @@ fun problemResponse(status: HttpStatusCode, code: String, detail: String): Respo
 /** The same answer for a controller method whose success body is a resource. */
 fun refused(status: HttpStatusCode, code: String, detail: String): ResponseEntity<Any> =
     ResponseEntity.status(status).contentType(MediaType.APPLICATION_PROBLEM_JSON).body(problem(status, code, detail))
+
+/**
+ * A refusal a controller decides on where its return type is the resource: thrown, and
+ * answered by GlobalExceptionHandler with [status], [code] and the message as the detail.
+ */
+class RefusedException(val status: HttpStatus, val code: String, detail: String) : RuntimeException(detail)
+
+/** The addressed thing does not exist, or is not the caller's to see: the answer is the same. */
+fun notFound(code: String, detail: String) = RefusedException(HttpStatus.NOT_FOUND, code, detail)
 
 // A problem document's extension members are top-level only with Spring's mix-in; the mapper
 // is this file's own so that a filter's answer does not depend on which mapper it was given.

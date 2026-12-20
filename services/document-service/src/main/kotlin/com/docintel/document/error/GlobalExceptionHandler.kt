@@ -14,6 +14,7 @@ import org.springframework.web.HttpRequestMethodNotSupportedException
 import org.springframework.web.bind.MissingServletRequestParameterException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
+import org.springframework.web.servlet.resource.NoResourceFoundException
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
 import org.springframework.web.multipart.MaxUploadSizeExceededException
 import org.springframework.web.multipart.support.MissingServletRequestPartException
@@ -21,10 +22,9 @@ import org.springframework.http.ProblemDetail
 
 /**
  * Turns every uncaught exception into a problem document ([problem]), replacing Spring
- * Boot's default /error body ({"timestamp","status","error","path"}). Controllers that already return a
- * deliberate error ResponseEntity (e.g. 404 on a caught IllegalArgumentException)
- * are unaffected — this only catches what would otherwise propagate to Boot's
- * default handler.
+ * Boot's default /error body ({"timestamp","status","error","path"}). A refusal a
+ * controller decides on arrives here as a [RefusedException], or is returned by the controller
+ * itself ([refused]).
  */
 @RestControllerAdvice
 class GlobalExceptionHandler {
@@ -115,9 +115,15 @@ class GlobalExceptionHandler {
     private fun malformed(message: String): ResponseEntity<ProblemDetail> =
         problemResponse(HttpStatus.BAD_REQUEST, "MALFORMED_REQUEST", message)
 
-    @ExceptionHandler(NoSuchElementException::class)
-    fun handleNotFound(e: NoSuchElementException): ResponseEntity<ProblemDetail> =
-        problemResponse(HttpStatus.NOT_FOUND, "NOT_FOUND", e.message ?: "Resource not found.")
+    /** A refusal a controller decided on: the status and code are its own. */
+    @ExceptionHandler(RefusedException::class)
+    fun handleRefused(e: RefusedException): ResponseEntity<ProblemDetail> =
+        problemResponse(e.status, e.code, e.message!!)
+
+    /** No handler and no static resource at the path: the caller's mistake, not a defect. */
+    @ExceptionHandler(NoResourceFoundException::class)
+    fun handleUnknownPath(e: NoResourceFoundException): ResponseEntity<ProblemDetail> =
+        problemResponse(HttpStatus.NOT_FOUND, "NOT_FOUND", "Nothing is served at this path.")
 
     /**
      * A constraint the database refused, mapped by the constraint's name: each names one cause

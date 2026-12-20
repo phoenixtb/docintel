@@ -82,6 +82,43 @@ class AdminControllerTest : BaseIntegrationTest() {
         verify(exactly = 0) { cacheService.clearAllCache() }
     }
 
+    private fun org.springframework.test.web.servlet.ResultActions.andExpectProblem(status: Int, code: String) =
+        andExpect(status().`is`(status))
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().contentType("application/problem+json"))
+            // Exactly the contract's members: Spring MVC would add `instance`, the internal path.
+            .andExpect(jsonPath("$.keys()").value(org.hamcrest.Matchers.containsInAnyOrder("type", "title", "status", "detail", "code", "request_id")))
+            .andExpect(jsonPath("$.status").value(status))
+            .andExpect(jsonPath("$.code").value(code))
+
+    @Test
+    fun `a path nothing is served at is 404, not an internal error`() {
+        mockMvc.perform(MockMvcRequestBuilders.get("/internal/no-such-thing").asGatewayUser("platform", "platform_admin"))
+            .andExpectProblem(404, "NOT_FOUND")
+    }
+
+    @Test
+    fun `a method the path does not take is 405 and names the ones it does`() {
+        mockMvc.perform(MockMvcRequestBuilders.patch("/internal/tenants").asGatewayUser("platform", "platform_admin"))
+            .andExpectProblem(405, "METHOD_NOT_ALLOWED")
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().exists("Allow"))
+    }
+
+    @Test
+    fun `a body of another content type is 415`() {
+        mockMvc.perform(
+            MockMvcRequestBuilders.post("/internal/tenants").asGatewayUser("platform", "platform_admin")
+                .contentType("text/plain").content("id=x")
+        ).andExpectProblem(415, "UNSUPPORTED_MEDIA_TYPE")
+    }
+
+    @Test
+    fun `updating a tenant that does not exist is 404 TENANT_NOT_FOUND`() {
+        mockMvc.perform(
+            MockMvcRequestBuilders.put("/internal/tenants/no-such-tenant").asGatewayUser("platform", "platform_admin")
+                .contentType("application/json").content("""{"name": "Renamed"}""")
+        ).andExpectProblem(404, "TENANT_NOT_FOUND")
+    }
+
     @Test
     fun `refuses a controller request that carries only a user id`() {
         mockMvc.perform(MockMvcRequestBuilders.get("/internal/tenants").header("X-User-Id", "user-1"))
@@ -265,7 +302,7 @@ class AdminControllerTest : BaseIntegrationTest() {
                 .contentType("application/json")
                 .content("""{"modelPattern": "hijacked*"}""")
         )
-            .andExpect(status().isNotFound)
+            .andExpect(status().isNotFound).andExpect(jsonPath("$.code").value("MODEL_PROFILE_NOT_FOUND"))
 
         assertEquals("tenant-model*", modelProfileRepository.findById(tenantProfile.id)?.modelPattern)
     }
@@ -278,7 +315,7 @@ class AdminControllerTest : BaseIntegrationTest() {
             MockMvcRequestBuilders.delete("/internal/model-profiles/${tenantProfile.id}")
                 .asGatewayUser("platform", "platform_admin")
         )
-            .andExpect(status().isNotFound)
+            .andExpect(status().isNotFound).andExpect(jsonPath("$.code").value("MODEL_PROFILE_NOT_FOUND"))
 
         assertEquals(tenantProfile.id, modelProfileRepository.findById(tenantProfile.id)?.id)
     }
@@ -316,12 +353,12 @@ class AdminControllerTest : BaseIntegrationTest() {
                 .contentType("application/json")
                 .content("""{"modelPattern": "hijacked*"}""")
         )
-            .andExpect(status().isNotFound)
+            .andExpect(status().isNotFound).andExpect(jsonPath("$.code").value("MODEL_PROFILE_NOT_FOUND"))
         mockMvc.perform(
             MockMvcRequestBuilders.delete("/internal/tenants/tenant-1/model-profiles/${platformProfile.id}")
                 .asGatewayUser("tenant-1", "tenant_admin")
         )
-            .andExpect(status().isNotFound)
+            .andExpect(status().isNotFound).andExpect(jsonPath("$.code").value("MODEL_PROFILE_NOT_FOUND"))
 
         assertEquals("platform-model*", modelProfileRepository.findById(platformProfile.id)?.modelPattern)
     }

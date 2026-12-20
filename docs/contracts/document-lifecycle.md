@@ -69,20 +69,22 @@ Consequences a caller can rely on:
 | 403 | `CLASSIFICATION_ABOVE_CLEARANCE` | the requested classification is above the uploader's clearance |
 | 409 | `ACL_CONFLICT` | the same content is already stored with another ACL than the one asked for, or with one that does not let the uploader read it; the stored ACL is kept and the document is not returned |
 | 404 | `TENANT_NOT_FOUND` | the tenant of the request has no row in `tenants` |
-| 404 | `DATA_SOURCE_NOT_FOUND` | a document names a data source that does not exist |
-| 404 | `DOCUMENT_NOT_FOUND` | chunks were sent for a document that does not exist |
-| 404 | `NOT_FOUND` | the addressed resource does not exist |
+| 404 | `DATA_SOURCE_NOT_FOUND` | the addressed data source does not exist in the caller's tenant; a document names a data source that does not exist |
+| 404 | `DOCUMENT_NOT_FOUND` | the addressed document (read, chunks, delete, reprocess) does not exist in the tenant or is not the caller's to read: one answer for both ([document-acl.md](document-acl.md)); chunks were sent for a document that does not exist |
+| 404 | `CLEANUP_JOB_NOT_FOUND` | the addressed cleanup job (status, cancel, event stream) does not exist in the caller's tenant |
+| 404 | `NOT_FOUND` | nothing is served at the path |
 | 409 | `DOCUMENT_CONFLICT` | two requests changed the same document at once (retry), or a document with this content already exists or is being created |
 | 409 | `CONFLICT` | a cleanup job is already running for the tenant |
-| 403 | `FORBIDDEN` | the caller may not perform the operation (see [internal-auth.md](internal-auth.md)) |
+| 403 | `FORBIDDEN` | the caller may not perform the operation (see [internal-auth.md](internal-auth.md)); another tenant was named with `tenant_id` or `targetTenantId` without the `documents:delete_all` permission |
 | 413 | `PAYLOAD_TOO_LARGE` | the upload exceeds the size limit |
 | 400 | `MALFORMED_REQUEST` | an id that is not a UUID, a parameter or body field of the wrong form (an unknown status), a missing required parameter or `file` part, a body that is missing or not JSON, a list ordered by a field other than `chunkCount`, `classification`, `contentType`, `createdAt`, `fileSize`, `filename`, `status`, `updatedAt`; the message names the parameter, never the value sent |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | an upload that is not `multipart/form-data`; a JSON operation sent another content type |
 | 405 | `METHOD_NOT_ALLOWED` | the path exists and does not support the method; the `Allow` header names those it does |
 | 500 | `INTERNAL_ERROR` | anything else; details are in the log under `requestId` |
 
-The three `*_NOT_FOUND` codes and `DOCUMENT_CONFLICT` for a creation are mapped from the name of
-the database constraint that refused the write; a constraint without a mapping is a 500.
+For a write the database refused, `TENANT_NOT_FOUND`, `DATA_SOURCE_NOT_FOUND`,
+`DOCUMENT_NOT_FOUND` and `DOCUMENT_CONFLICT` are mapped from the name of the constraint; a
+constraint without a mapping is a 500.
 
 ## Chunk writes belong to a run
 

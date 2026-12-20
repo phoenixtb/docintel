@@ -23,7 +23,6 @@ import org.slf4j.LoggerFactory
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.Pageable
 import org.springframework.data.web.PageableDefault
-import jakarta.servlet.http.HttpServletResponse
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
@@ -31,6 +30,8 @@ import org.springframework.web.bind.annotation.*
 import org.springframework.web.multipart.MultipartFile
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
 import java.util.UUID
+import com.docintel.document.error.RefusedException
+import com.docintel.document.error.notFound
 import com.docintel.document.error.refused
 
 /** Error code of a chunk write or run check for a run the document no longer waits for. */
@@ -178,9 +179,9 @@ class DocumentController(
         @RequestHeader("X-User-Id", required = false) userId: String?,
     ): ResponseEntity<DocumentDetailResponse> {
         val effectiveTenant = resolveAdminTenantOverride(tenantId, tenantOverride, rolesHeader)
-            ?: return ResponseEntity.status(403).build()
+            ?: throw crossTenantRefused()
         val document = documentService.getDocument(id, effectiveTenant, includeChunks, subject(role, clearance, userId))
-            ?: return ResponseEntity.notFound().build()
+            ?: throw noDocument()
         return ResponseEntity.ok(document)
     }
 
@@ -200,7 +201,7 @@ class DocumentController(
         // what the response does not show.
         if (pageable.sort.any { it.property !in LIST_SORT_FIELDS }) throw UnsupportedSortException(LIST_SORT_FIELDS)
         val effectiveTenant = resolveAdminTenantOverride(tenantId, tenantOverride, rolesHeader)
-            ?: return ResponseEntity.status(403).build()
+            ?: throw crossTenantRefused()
         val documents = documentService.listDocuments(effectiveTenant, status, pageable, subject(role, clearance, userId))
         return ResponseEntity.ok(documents)
     }
@@ -225,8 +226,8 @@ class DocumentController(
         @RequestHeader("X-User-Id", required = false) userId: String?,
     ): ResponseEntity<Void> {
         val queued = documentService.markForDeletion(id, tenantId, subject(role, clearance, userId))
-        return if (queued) ResponseEntity.accepted().build()
-        else ResponseEntity.notFound().build()
+        if (!queued) throw noDocument()
+        return ResponseEntity.accepted().build()
     }
 
     @GetMapping("/{id}/chunks")
@@ -238,7 +239,7 @@ class DocumentController(
         @RequestHeader("X-User-Id", required = false) userId: String?,
     ): ResponseEntity<List<ChunkResponse>> {
         val chunks = documentService.getDocumentChunks(id, tenantId, subject(role, clearance, userId))
-            ?: return ResponseEntity.notFound().build()
+            ?: throw noDocument()
         return ResponseEntity.ok(chunks)
     }
 
@@ -254,9 +255,9 @@ class DocumentController(
         return try {
             documentService.reprocessDocument(id, tenantId, domain, subject(role, clearance, userId))
                 ?.let { ResponseEntity.ok(it) }
-                ?: ResponseEntity.notFound().build()
+                ?: throw noDocument()
         } catch (e: IllegalArgumentException) {
-            ResponseEntity.notFound().build()
+            throw noDocument()
         }
     }
 
@@ -328,8 +329,7 @@ class DocumentController(
         @PathVariable id: UUID,
         @RequestHeader("X-Tenant-Id") tenantId: String
     ): ResponseEntity<DataSourceResponse> {
-        val dataSource = documentService.getDataSource(id, tenantId)
-            ?: return ResponseEntity.notFound().build()
+        val dataSource = documentService.getDataSource(id, tenantId) ?: throw noDataSource()
         return ResponseEntity.ok(dataSource)
     }
 
@@ -349,7 +349,7 @@ class DocumentController(
         return try {
             ResponseEntity.ok(documentService.completeDataSource(id, tenantId, documentCount))
         } catch (e: IllegalArgumentException) {
-            ResponseEntity.notFound().build()
+            throw noDataSource()
         }
     }
 
@@ -361,7 +361,7 @@ class DocumentController(
         return try {
             ResponseEntity.ok(documentService.failDataSource(id, tenantId))
         } catch (e: IllegalArgumentException) {
-            ResponseEntity.notFound().build()
+            throw noDataSource()
         }
     }
 
@@ -445,13 +445,8 @@ class DocumentController(
     fun cleanupJobEvents(
         @PathVariable jobId: UUID,
         @RequestHeader("X-Tenant-Id") tenantId: String,
-        response: HttpServletResponse,
     ): SseEmitter {
-        val status = cleanupJobService.getJobStatus(jobId, tenantId)
-        if (status == null) {
-            response.sendError(HttpServletResponse.SC_NOT_FOUND)
-            return SseEmitter(0L)
-        }
+        val status = cleanupJobService.getJobStatus(jobId, tenantId) ?: throw noCleanupJob()
         val emitter = cleanupSseRegistry.register(jobId.toString())
         // Race-condition guard: if job already finished before client connected, replay final state.
         if (status.status.isTerminal()) {
@@ -468,7 +463,7 @@ class DocumentController(
     ): ResponseEntity<*> {
         return ResponseEntity.ok(
             cleanupJobService.getJobStatus(jobId, tenantId)
-                ?: return ResponseEntity.notFound().build<Any>(),
+                ?: throw noCleanupJob(),
         )
     }
 
@@ -479,13 +474,24 @@ class DocumentController(
         @RequestHeader("X-Tenant-Id") tenantId: String,
     ): ResponseEntity<*> {
         val cancelled = cleanupJobService.cancelJob(jobId, tenantId)
-        return if (cancelled) ResponseEntity.ok(mapOf("cancelled" to true, "jobId" to jobId))
-        else ResponseEntity.notFound().build<Any>()
+        if (!cancelled) throw noCleanupJob()
+        return ResponseEntity.ok(mapOf("cancelled" to true, "jobId" to jobId))
     }
 
     // ==========================================================================
     // Private helpers
     // ==========================================================================
+
+    // One sentence for a document that does not exist and one the caller may not read: the
+    // answer must not tell them apart (docs/contracts/document-acl.md).
+    private fun noDocument() = notFound("DOCUMENT_NOT_FOUND", "The document does not exist.")
+
+    private fun noDataSource() = notFound("DATA_SOURCE_NOT_FOUND", "The data source does not exist.")
+
+    private fun noCleanupJob() = notFound("CLEANUP_JOB_NOT_FOUND", "The cleanup job does not exist.")
+
+    private fun crossTenantRefused() =
+        RefusedException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Another tenant's documents require the documents:delete_all role.")
 
     /**
      * Resolves effective tenant for read/stats endpoints.
