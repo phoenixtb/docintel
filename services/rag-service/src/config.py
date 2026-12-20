@@ -18,7 +18,6 @@ Model tiers:
   Sparse (BM25)→ fastembed local       (no server, CPU, lightweight)
   Reranker     → RERANKER_MODEL        (cross-encoder served by the inference engine at
                                        RERANKER_URL)
-  Domain router→ RAG_DOMAIN_ROUTER_MODEL (optional, disabled by default)
 """
 
 from functools import lru_cache
@@ -193,11 +192,6 @@ class Settings(BaseSettings):
 
     # ── Semantic caching ──────────────────────────────────────────────────────
     use_cache: bool = True
-
-    # ── Domain routing ────────────────────────────────────────────────────────
-    rag_use_domain_routing: bool = True
-    rag_domain_router_model: str = "MoritzLaurer/deberta-v3-base-zeroshot-v1.1-all-33"
-    rag_domain_routing_confidence: float = 0.6
 
     # ── Follow-up questions ───────────────────────────────────────────────────
     # A question in a conversation is rewritten to stand alone before it is searched for

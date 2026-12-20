@@ -9,7 +9,7 @@ Flow (stream):
   1. MetadataEvent(cache_hit=False)
   2. Follow-up rewrite (conversations only), then dense + sparse embed
   3. Cache check → on hit: typewriter TokenEvents → SourcesEvent → return
-  4. Route (domain filter) → RoutingEvent
+  4. Limit to the document type the caller named, if any → RoutingEvent
   5. SecureRetriever
   6. OpaChunkValidator (A6/A7 — closes streaming security gap)
   7. Rerank (optional)
@@ -33,11 +33,9 @@ from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing
 from typing import TYPE_CHECKING, Any
 
-from docintel_common.domain import DOMAIN_LABELS
 from docintel_common.security import UserContext
 from haystack.components.embedders.openai_text_embedder import OpenAITextEmbedder
 from haystack.utils import Secret
-from haystack_integrations.components.routers.transformers import TransformersZeroShotTextRouter
 
 from ..components.cache import SemanticCacheChecker, SemanticCacheWriter
 from ..components.embedders import BM25SparseTextEmbedder
@@ -54,7 +52,6 @@ from ..components.prompt import PromptBuilder
 from ..components.query_transform import FollowUpRewriter, QueryExpander
 from ..components.reranker import LmforgeReranker
 from ..components.retrieval import SecureRetriever
-from ..components.routing import DomainFilterBuilder
 from ..config import Settings, get_settings
 from ..events import (
     ErrorCode,
@@ -154,7 +151,6 @@ class RAGService:
     Owns:
       - Dense + sparse embedders
       - Semantic cache checker / writer
-      - Domain router (optional)
       - Retriever, OPA validator, reranker, prompt builder (direct references,
         no longer wrapped in a Haystack pipeline at runtime)
       - Conversation helpers (PostgreSQL)
@@ -174,10 +170,6 @@ class RAGService:
         # Semantic cache
         self._cache_checker: SemanticCacheChecker | None = None
         self._cache_writer: SemanticCacheWriter | None = None
-
-        # Domain routing
-        self._domain_router: TransformersZeroShotTextRouter | None = None
-        self._domain_filter_builder: DomainFilterBuilder | None = None
 
         # Core RAG components (direct references, replacing Haystack pipeline)
         self._retriever: SecureRetriever | None = None
@@ -241,18 +233,6 @@ class RAGService:
                     qdrant_url=cfg.qdrant_url, qdrant_api_key=cfg.qdrant_api_key
                 )
 
-            if cfg.rag_use_domain_routing:
-                try:
-                    self._domain_router = TransformersZeroShotTextRouter(
-                        labels=DOMAIN_LABELS,
-                        model=cfg.rag_domain_router_model,
-                    )
-                    self._domain_router.warm_up()
-                    self._domain_filter_builder = DomainFilterBuilder()
-                except Exception as e:
-                    logger.warning("Domain router unavailable, routing disabled: %s", e)
-                    self._domain_router = None
-
             # Core components — instantiate and warm up individually (no pipeline wrapper)
             self._retriever = SecureRetriever(settings=cfg)
             self._opa_validator = OpaChunkValidator(opa_url=cfg.opa_url)
@@ -273,9 +253,8 @@ class RAGService:
 
             self._ready = True
             logger.info(
-                "RAGService ready (cache=%s, domain_routing=%s)",
+                "RAGService ready (cache=%s)",
                 cfg.use_cache,
-                cfg.rag_use_domain_routing,
             )
 
     # ── Conversation helpers ─────────────────────────────────────────────────
@@ -499,34 +478,6 @@ class RAGService:
         )
         return rewritten
 
-    # ── Domain routing helper ────────────────────────────────────────────────
-
-    def _resolve_domain_filter(
-        self,
-        question: str,
-        document_type: str | None,
-    ) -> tuple[str | None, dict[str, Any] | None]:
-        """
-        Returns (detected_domain, domain_filter).
-
-        Priority:
-          1. Explicit document_type from caller
-          2. Auto-detect via domain router (if enabled)
-          3. None → search all domains
-        """
-        if document_type and document_type != "all":
-            return document_type, {"key": "document_type", "match": {"value": document_type}}
-
-        if self._domain_router and self._domain_filter_builder:
-            try:
-                router_output = self._domain_router.run(text=question)
-                filter_result = self._domain_filter_builder.run(**router_output)
-                return filter_result["detected_domain"], filter_result["domain_filter"]
-            except Exception as e:
-                logger.warning("Domain routing failed, searching all domains: %s", e)
-
-        return None, None
-
     # ── Primary streaming generator ──────────────────────────────────────────
 
     async def stream(
@@ -706,6 +657,7 @@ class RAGService:
         # exchange. The cache entry records the chunks' ACLs only, so such a turn is
         # neither answered from the cache nor written to it.
         cacheable = use_cache and not history
+        named_type = document_type if document_type and document_type != "all" else None
         if cacheable and self._cache_checker:
             try:
                 cache_result = await loop.run_in_executor(
@@ -714,6 +666,7 @@ class RAGService:
                         query_embedding=query_embedding,
                         tenant_id=tenant_id,
                         user_context=user_context,
+                        document_type=named_type,
                     ),
                 )
                 if cache_result["cache_hit"]:
@@ -776,18 +729,13 @@ class RAGService:
                     )
                     expanded_embedding = None
 
-        # ── 4. Route ──────────────────────────────────────────────────────────
-        try:
-            detected_domain, domain_filter = await loop.run_in_executor(
-                None,
-                lambda: self._resolve_domain_filter(search_question, document_type),
-            )
-        except Exception as e:
-            logger.warning("Domain routing failed (fallback to all): %s", e)
-            detected_domain, domain_filter = None, None
-
-        explicit = bool(document_type and document_type != "all")
-        yield RoutingEvent(domain=detected_domain, explicit=explicit)
+        # ── 4. Document type ──────────────────────────────────────────────────
+        # Limits the search only when the caller names a type. Guessing one from the question
+        # hid the documents of every other type behind each wrong guess.
+        domain_filter = (
+            {"key": "document_type", "match": {"value": named_type}} if named_type else None
+        )
+        yield RoutingEvent(domain=named_type, explicit=named_type is not None)
 
         # ── 5. Retrieve ───────────────────────────────────────────────────────
         try:
@@ -1267,6 +1215,7 @@ class RAGService:
                             tenant_id=tenant_id,
                             user_context=user_context,
                             documents=documents,
+                            document_type=named_type,
                         ),
                     )
                 except Exception as e:

@@ -69,17 +69,6 @@ class TestPromptBuilderUnit:
 
 
 @pytest.mark.unit
-class TestRouterUnit:
-    """Unit tests for router components."""
-
-    def test_domain_filter_builder_can_be_imported(self):
-        """DomainFilterBuilder can be imported."""
-        from src.components.routing import DomainFilterBuilder
-        builder = DomainFilterBuilder()
-        assert builder is not None
-
-
-@pytest.mark.unit
 class TestPromptBuilder:
     """Tests for PromptBuilder component."""
 
@@ -193,53 +182,6 @@ class TestPromptBuilderMessages:
 
         assert "answers only part of the question, answer that part" in system
         assert "If no retrieved chunk is relevant to the question, the whole reply is" in system
-
-
-@pytest.mark.unit
-class TestDomainFilterBuilder:
-    """Tests for DomainFilterBuilder component."""
-
-    def test_domain_filter_builder_detects_hr_policy(self):
-        """Builder detects hr_policy domain."""
-        from src.components.routing import DomainFilterBuilder
-        builder = DomainFilterBuilder()
-
-        result = builder.run(hr_policy="What is the leave policy?")
-
-        assert result["detected_domain"] == "hr_policy"
-        assert result["query"] == "What is the leave policy?"
-
-    def test_domain_filter_builder_detects_technical(self):
-        """Builder detects technical domain."""
-        from src.components.routing import DomainFilterBuilder
-        builder = DomainFilterBuilder()
-
-        result = builder.run(technical="How does the API authentication work?")
-
-        assert result["detected_domain"] == "technical"
-
-    def test_domain_filter_builder_detects_contracts(self):
-        """Builder detects contracts domain."""
-        from src.components.routing import DomainFilterBuilder
-        builder = DomainFilterBuilder()
-
-        result = builder.run(contracts="What are the termination clauses?")
-
-        assert result["detected_domain"] == "contracts"
-
-    def test_domain_filter_builder_explicit_override(self):
-        """Builder uses explicit domain when provided."""
-        from src.components.routing import DomainFilterBuilder
-        builder = DomainFilterBuilder()
-
-        result = builder.run(
-            general="Some question text",
-            explicit_domain="contracts",
-        )
-
-        assert result["detected_domain"] == "contracts"
-
-
 
 
 @pytest.mark.integration
@@ -521,7 +463,7 @@ class TestResponseCacheCollection:
         )
 
         assert set(client.get_collection("cache_one_index").payload_schema) == {
-            "tenant_id", "reader_role", "reader_clearance",
+            "tenant_id", "reader_role", "reader_clearance", "searched_type",
         }
 
 

@@ -9,8 +9,8 @@ REPO_ROOT = pathlib.Path(__file__).parent.parent.parent
 COMPOSE_FILE = REPO_ROOT / "docker-compose.yml"
 GPU_OVERRIDE_FILE = REPO_ROOT / "docker-compose.gpu.yml"
 
-ML_SERVICES = ["rag-service", "data-loader", "ingestion-service"]
-GPU_SERVICES = ["rag-service", "ingestion-service"]
+ML_SERVICES = ["data-loader", "ingestion-service"]
+GPU_SERVICES = ["ingestion-service"]
 
 
 def _load_compose(path: pathlib.Path) -> dict:
@@ -79,8 +79,8 @@ class TestGpuComposeOverride:
         self.gpu = _load_compose(GPU_OVERRIDE_FILE)
         self.services = self.gpu.get("services", {})
 
-    def test_gpu_override_has_rag_service(self):
-        assert "rag-service" in self.services, "gpu override must include rag-service"
+    def test_gpu_override_does_not_have_rag_service(self):
+        assert "rag-service" not in self.services, "rag-service runs no local model"
 
     def test_gpu_override_has_ingestion_service(self):
         assert "ingestion-service" in self.services, "gpu override must include ingestion-service"
@@ -88,19 +88,6 @@ class TestGpuComposeOverride:
     def test_gpu_override_does_not_have_data_loader(self):
         assert "data-loader" not in self.services, (
             "data-loader must NOT be in gpu override (no ML inference at runtime)"
-        )
-
-    def test_rag_service_has_gpu_device_reservation(self):
-        devices = (
-            self.services["rag-service"]
-            .get("deploy", {})
-            .get("resources", {})
-            .get("reservations", {})
-            .get("devices", [])
-        )
-        assert len(devices) > 0, "rag-service must have GPU device reservation in gpu overlay"
-        assert any(d.get("driver") == "nvidia" for d in devices), (
-            "rag-service GPU reservation must use driver=nvidia"
         )
 
     def test_ingestion_service_has_gpu_device_reservation(self):

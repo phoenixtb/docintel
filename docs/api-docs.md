@@ -92,7 +92,7 @@ Content-Type: application/json
       "score": 0.89
     }
   ],
-  "detected_domain": "hr_policy",
+  "routed_domain": null,
   "cache_hit": false,
   "cost_usd": 0.0001
 }

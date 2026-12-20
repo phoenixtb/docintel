@@ -59,7 +59,6 @@ Gradle 8.11.1 does not start on JDK 25 or newer: run `./gradlew` with a JDK 21 `
 | `qdrant-client` | ≥ 1.20.1 (lock: 1.20.1) | `docintel-common[qdrant]`, rag-service, ingestion-service |
 | `haystack-ai` | ≥ 3.6.0, < 4 (lock: 3.6.0) | rag-service, ingestion-service |
 | `qdrant-haystack` | ≥ 15.0.1 (lock: 15.0.1) | rag-service, ingestion-service |
-| `transformers-haystack` | ≥ 2.2.0 (lock: 2.2.0) | rag-service: the zero-shot domain router, which left `haystack-ai` in 3.0 |
 | `fastembed-haystack` / `docling-haystack` | ≥ 3.0.1 / ≥ 3.0.0 (locks: 3.0.1 / 3.0.0) | ingestion-service |
 | `openai` (Python SDK) | ≥ 3.74.1 (lock: 3.74.1) in rag-service and ingestion-service; 2.53.0 in `tests/integration` | Used through Haystack's OpenAI components and LiteLLM. The harness stays on 2.x: `ragas` 0.4.3 needs a `langchain-openai` that excludes SDK 3 |
 | `clickhouse/clickhouse-server` | 26.3.80.13 (LTS) | compose and the ClickHouse tests of analytics-service-py, kept equal by `scripts/check-image-pins.sh`. Not 26.8 LTS: it reads the bare millisecond integers Langfuse 3 sends as seconds and stores the year 9999 (runbook, gotchas). Not checked with server 4, whose own compose file runs 26.3. An existing volume: back it up first, the upgrade cannot be undone |

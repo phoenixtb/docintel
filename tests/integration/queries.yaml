@@ -11,7 +11,7 @@
 #                        corpora where many documents say the same thing (the HR question/answer
 #                        pairs) and no single file is "the" answer
 #                        A question with neither field has no retrieval metric. Naming the whole
-#                        domain is not relevance: a query is already filtered to its domain.
+#                        document type is not relevance.
 #   after              — the question, or list of questions, asked first in the same
 #                        conversation; `question` is then their follow-up
 #   ground_truth       — reference answer text (used by LLM judge for faithfulness/relevancy)
@@ -302,9 +302,11 @@ suites:
   # carry the first 600 characters of a passage, so a phrase has to lie within them.
   # A question is written from what a user would ask, not tuned until it is
   # retrieved: one the pipeline misses stays in the set and shows in the baseline.
+  # document_type is "all" because the web UI names none. The suites above name one,
+  # and a source of another type fails the question.
   # ---------------------------------------------------------------------------
   - name: "Golden: technical"
-    document_type: "technical"
+    document_type: "all"
     metrics_only: true
     queries:
       - question: "How do I add an SSH key to my Hugging Face account so that I can push to a repository over SSH?"
@@ -437,7 +439,7 @@ suites:
         relevant_docs: []
 
   - name: "Golden: contracts"
-    document_type: "contracts"
+    document_type: "all"
     metrics_only: true
     queries:
       - question: "What territory does the distributor agreement between Electric City Corp. and Electric City of Illinois cover?"
@@ -534,7 +536,7 @@ suites:
         relevant_docs: []
 
   - name: "Golden: HR"
-    document_type: "hr_policy"
+    document_type: "all"
     metrics_only: true
     queries:
       - question: "Can I claim overtime without getting it agreed first?"
@@ -596,7 +598,7 @@ suites:
   # alone or change the subject must not be pulled back to the earlier one.
   # ---------------------------------------------------------------------------
   - name: "Follow-ups: contracts"
-    document_type: "contracts"
+    document_type: "all"
     metrics_only: true
     queries:
       - after: "What does Tom Watson's endorsement agreement with Adams Golf require of him?"
@@ -648,7 +650,7 @@ suites:
         relevant_docs: ["PACIRA"]
 
   - name: "Follow-ups: technical"
-    document_type: "technical"
+    document_type: "all"
     metrics_only: true
     queries:
       - after: "What does the ROUGE metric measure and what inputs does it take?"
@@ -697,7 +699,7 @@ suites:
         relevant_docs: ["technical_0040"]
 
   - name: "Follow-ups: HR"
-    document_type: "hr_policy"
+    document_type: "all"
     metrics_only: true
     queries:
       - after: "What is the work from home policy?"

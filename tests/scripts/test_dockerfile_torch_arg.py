@@ -1,5 +1,5 @@
 """
-Static-parse tests: verify that all three ML Dockerfiles have the torch pre-install
+Static-parse tests: verify that both Dockerfiles that install torch have the torch pre-install
 ARG declarations and RUN statements in the correct order relative to project deps install.
 """
 import pathlib
@@ -7,7 +7,6 @@ import re
 
 REPO_ROOT = pathlib.Path(__file__).parent.parent.parent
 ML_DOCKERFILES = [
-    REPO_ROOT / "services" / "rag-service" / "Dockerfile",
     REPO_ROOT / "services" / "ingestion-service" / "Dockerfile",
     REPO_ROOT / "services" / "data-loader" / "Dockerfile",
 ]

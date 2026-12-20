@@ -29,7 +29,7 @@ JSON. There is no `id:` and no `retry:` — reconnection is a fresh `POST`
 | Payload shape | When |
 |---|---|
 | `{"metadata": {"query_id", "cache_hit", ...}}` | First event. `cache_hit=false` always sent first; a second `metadata` event with `cache_hit=true` follows immediately if the answer is served from cache. Optional keys added incrementally as pipeline stages complete: `context_state`, `reranker_degraded`, `retrieval_mode`, `rerank_candidates_in`, `rerank_candidates_out`, `query_expanded`, `rerank_skipped`. |
-| `{"routing": {"domain", "explicit"}}` | After domain routing resolves. |
+| `{"routing": {"domain", "explicit"}}` | Before the search. `domain` is the `document_type` the request names, `null` when it names none (all types are searched); `explicit` is true when it names one. |
 | `{"queued": true, "message": "..."}` | Only emitted if the LLM concurrency semaphore is saturated. |
 | `{"thinking_token": "..."}` | Only when the resolved model has thinking mode enabled; one per reasoning token. |
 | `{"status": "generating_answer"}` | Only when the model re-prefills after its thinking budget is exhausted — the UI should show an indicator since no tokens arrive for several seconds. |

@@ -643,7 +643,6 @@
                     : currentRoutedDomain === 'contracts' ? 'Contract'
                     : currentRoutedDomain }
                   </span>
-                  <span class="text-slate-700">(auto-routed)</span>
                 </div>
               {/if}
               {#if isGeneratingAnswer && !currentResponse}

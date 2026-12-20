@@ -41,10 +41,6 @@ Query
   ├─ FollowUpRewriter (inside a conversation only)
   │    Rewrites the question to stand alone; used for search, not for the prompt
   │
-  ├─ [optional] TransformersZeroShotTextRouter (DeBERTa)
-  │    Classifies into: hr_policy | technical | contracts | general
-  │    Disabled by default (RAG_USE_DOMAIN_ROUTING=false)
-  │
   ├─ [optional] QueryExpander (Ollama qwen3:1.7b)
   │    Generates synonym expansions to bridge vocabulary gap
   │    Disabled by default (USE_QUERY_EXPANSION=false)
@@ -59,7 +55,7 @@ Query
   │    Qdrant hybrid retriever (dense + BM25 sparse via fastembed)
   │    Applies Qdrant RRF fusion
   │    Mandatory filters: tenant_id, document ACL (allowed_roles, allowed_users)
-  │    Optional filter: domain classification
+  │    Optional filter: the document type the request names
   │
   ├─ SentenceTransformersSimilarityRanker (ms-marco-MiniLM-L-6-v2, top_k=10→5)
   │    Can be disabled per-request (use_reranking=false)
@@ -103,7 +99,7 @@ Chunks (text + metadata)
 
 `SecureRetriever` builds a mandatory Qdrant filter combining:
 - `tenant_id = <current_tenant>` (always enforced)
-- `OR domain IN [classified_domain, "general"]` (if domain routing enabled)
+- `document_type = <type>` when the request names one (`document_type` other than `all`)
 - ACL `should` block (nested in `must` to guarantee enforcement):
   - `allowed_roles IS EMPTY OR NULL` (no restriction = public)
   - OR `allowed_roles CONTAINS <user_role>`
@@ -246,7 +242,6 @@ Payload indexes created on: `tenant_id`, `document_id`, `domain`, `allowed_roles
 | `components/cache.py` | `SemanticCacheChecker`, `SemanticCacheWriter`, `invalidate_cache` |
 | `components/embedders.py` | Ollama dense embedder, Fastembed sparse embedder factories |
 | `components/retrieval.py` | `SecureRetriever`, `_build_acl_filter`, `_retriever_cache` |
-| `components/routing.py` | `DomainRouter` (zero-shot DeBERTa) |
 | `components/query_transform.py` | `QueryExpander` (Ollama-based) |
 | `components/prompt.py` | Haystack `PromptBuilder` wrapper |
 | `components/generation.py` | `OllamaChatGenerator` wrapper |
@@ -281,7 +276,6 @@ Payload indexes created on: `tenant_id`, `document_id`, `domain`, `allowed_roles
 | `RAG_USE_HYBRID_SEARCH` | `true` | Dense + sparse (BM25) fusion |
 | `LLM_CONCURRENCY_LIMIT` | `3` | Max concurrent LLM requests |
 | `USE_CACHE` | `true` | Enable semantic caching |
-| `RAG_USE_DOMAIN_ROUTING` | `false` | Enable DeBERTa domain classifier |
 | `RAG_REWRITE_FOLLOW_UPS` | `true` | Rewrite a follow-up question to stand alone before searching |
 | `RAG_FOLLOW_UP_TIMEOUT_S` | `5` | Longest wait for that; then the question is searched for as typed |
 | `USE_QUERY_EXPANSION` | `false` | Enable Ollama-based query expansion |

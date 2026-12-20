@@ -850,6 +850,7 @@ def evaluate(
     expect_opa_denied: bool = False,
     expect_abstention: bool | None = None,
     retrieval_only: bool = False,
+    document_type: str = "all",
 ) -> dict:
     """
     Evaluate a streaming result against expectations.
@@ -866,6 +867,7 @@ def evaluate(
     retrieval_only            : G3 — no answer text was generated (retrieve_only request).
                                Abstention is judged from source_count instead of text, and
                                keyword/answer-length checks are skipped (nothing to check).
+    document_type             : the type the question named; a source of another type fails it.
     """
     answer = result["answer"].lower()
 
@@ -918,8 +920,13 @@ def evaluate(
             except ImportError:
                 pass
 
+    types_ok = document_type == "all" or all(
+        s.get("domain") == document_type for s in result.get("sources", [])
+    )
+
     passed = (
         result["error"] is None
+        and types_ok
         and (retrieval_only or len(result["answer"]) >= min_answer_length)
         and sources_ok
         and len(keyword_miss) == 0
@@ -1464,6 +1471,7 @@ def main() -> int:
                     expect_opa_denied=expect_opa_denied,
                     expect_abstention=expect_abstention,
                     retrieval_only=args.retrieval_only,
+                    document_type=doc_type,
                 )
 
                 # Quality metrics (only when --metrics flag is set)

@@ -75,8 +75,6 @@ def _make_service(settings: Settings | None = None) -> RAGService:
 
     svc._cache_checker = None
     svc._cache_writer = None
-    svc._domain_router = None
-    svc._domain_filter_builder = None
 
     svc._retriever = MagicMock()
     svc._retriever.run.return_value = {"documents": [_make_doc()]}
@@ -197,6 +195,31 @@ async def test_stream_emits_routing_event():
         events = await _collect(svc.stream(**_make_stream_kwargs(svc)))
     routing_events = [e for e in events if isinstance(e, RoutingEvent)]
     assert len(routing_events) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+@pytest.mark.parametrize("document_type", [None, "all"])
+async def test_a_question_without_a_document_type_is_searched_for_in_all_of_them(document_type):
+    svc = _make_service()
+    with _patch_llm(svc, ["answer"]):
+        events = await _collect(svc.stream(**_make_stream_kwargs(svc, document_type=document_type)))
+
+    assert svc._retriever.run.call_args.kwargs["domain_filter"] is None
+    assert [e for e in events if isinstance(e, RoutingEvent)] == [RoutingEvent(domain=None, explicit=False)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_a_document_type_the_caller_names_limits_the_search_to_it():
+    svc = _make_service()
+    with _patch_llm(svc, ["answer"]):
+        events = await _collect(svc.stream(**_make_stream_kwargs(svc, document_type="contracts")))
+
+    assert svc._retriever.run.call_args.kwargs["domain_filter"] == {
+        "key": "document_type", "match": {"value": "contracts"},
+    }
+    assert [e for e in events if isinstance(e, RoutingEvent)] == [RoutingEvent(domain="contracts", explicit=True)]
 
 
 @pytest.mark.asyncio
@@ -1306,7 +1329,7 @@ def test_warm_up_gives_the_embedder_and_reranker_their_timeouts_and_retry_limits
         LLM_EMBED_TIMEOUT_S="4", LLM_EMBED_MAX_RETRIES="1",
         RERANKER_TIMEOUT_S="9", RERANKER_CONNECT_TIMEOUT_S="1", RERANKER_MAX_RETRIES="0",
         RERANKER_BREAKER_FAILURES="2", RERANKER_BREAKER_OPEN_S="7",
-        USE_CACHE="false", RAG_USE_DOMAIN_ROUTING="false",
+        USE_CACHE="false",
     )
     svc = RAGService(settings)
     with (
@@ -1333,6 +1356,24 @@ def test_outbound_limits_that_cannot_work_stop_the_service_at_startup(bad):
 
     with pytest.raises(ValidationError):
         _make_settings(**bad)
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+@pytest.mark.parametrize(("asked", "recorded"), [("contracts", "contracts"), ("all", None), (None, None)])
+async def test_the_cache_is_read_and_written_for_the_document_type_of_the_question(asked, recorded):
+    svc = _make_service()
+    svc._cache_checker = MagicMock()
+    svc._cache_checker.run.return_value = {"cache_hit": False}
+    svc._cache_writer = MagicMock()
+
+    with _patch_llm(svc, ["Delaware."]):
+        await _collect(svc.stream(**_make_stream_kwargs(svc, use_cache=True, document_type=asked)))
+        pending = asyncio.all_tasks() - {asyncio.current_task()}
+        await asyncio.gather(*pending, return_exceptions=True)
+
+    assert svc._cache_checker.run.call_args.kwargs["document_type"] == recorded
+    assert svc._cache_writer.run.call_args.kwargs["document_type"] == recorded
 
 
 @pytest.mark.asyncio

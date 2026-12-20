@@ -88,7 +88,9 @@ Not covered:
 
 `response_cache` belongs to rag-service alone and is not part of this contract: one unnamed
 dense vector of the embedding dimension, `Cosine`, payload indexes `tenant_id`, `reader_role` and
-`reader_clearance` (who may be served an entry: [document-acl.md](document-acl.md#where-it-is-enforced)).
+`reader_clearance` (who may be served an entry: [document-acl.md](document-acl.md#where-it-is-enforced)),
+and `searched_type` (the document type the question named, or `all`: an answer is served only to
+a question about the same; entries without it never are).
 rag-service creates it at startup, adds the indexes it lacks and
 replaces one of another vector size (`TestResponseCacheCollection`); it holds nothing that
 cannot be computed again. admin-service counts and deletes its points and never creates or

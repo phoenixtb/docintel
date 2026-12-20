@@ -90,7 +90,7 @@ def run_evaluation(dataset, output_path: Path):
                 "ground_truth": ground_truth,
                 "answer": response["answer"],
                 "contexts": [s.get("content", "") for s in response.get("sources", [])],
-                "detected_domain": response.get("detected_domain"),
+                "routed_domain": response.get("routed_domain"),
                 "cache_hit": response.get("cache_hit"),
                 "cost_usd": response.get("cost_usd"),
             })

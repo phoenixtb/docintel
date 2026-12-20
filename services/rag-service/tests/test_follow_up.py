@@ -161,10 +161,6 @@ async def test_the_summary_is_written_by_the_model_it_is_given(model):
 
 def _service(rewritten=REWRITTEN, **settings):
     svc = _make_service(_make_settings(**settings))
-    svc._domain_router = MagicMock()
-    svc._domain_filter_builder = MagicMock()
-    svc._domain_filter_builder.run.return_value = {"detected_domain": None, "domain_filter": None}
-    svc._domain_router.run.return_value = {}
     svc._follow_up_rewriter.run = AsyncMock(
         **({"side_effect": rewritten} if not isinstance(rewritten, str) else {"return_value": Completion(rewritten, prompt_tokens=90, completion_tokens=12)})
     )
@@ -181,7 +177,6 @@ def _searched_for(svc) -> set[str]:
     return {
         svc._dense_embedder.run.call_args.kwargs["text"],
         svc._sparse_embedder.run.call_args.kwargs["text"],
-        svc._domain_router.run.call_args.kwargs["text"],
         svc._reranker.run.call_args.kwargs["query"],
     }
 

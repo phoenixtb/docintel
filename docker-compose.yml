@@ -154,9 +154,6 @@ services:
     build:
       context: .
       dockerfile: services/rag-service/Dockerfile
-      args:
-        TORCH_INDEX: ${TORCH_INDEX:-https://download.pytorch.org/whl/cpu}
-        TORCH_VERSION: ${TORCH_VERSION:-2.11.0+cpu}
     image: docintel-rag-service:${PROFILE_TAG:-cpu}
     pull_policy: never
     environment:
@@ -225,9 +222,6 @@ services:
       - RAG_MIN_RELEVANCE_SCORE=${RAG_MIN_RELEVANCE_SCORE:-0.70}
       - RAG_MIN_CONTEXT_SCORE=${RAG_MIN_CONTEXT_SCORE:-0.20}
       - RAG_MIN_SCORE_FALLBACK_TOPK=${RAG_MIN_SCORE_FALLBACK_TOPK:-0}
-      # Domain router — rag-service reads RAG_DOMAIN_ROUTER_MODEL (field: rag_domain_router_model)
-      - RAG_USE_DOMAIN_ROUTING=${RAG_USE_DOMAIN_ROUTING:-true}
-      - RAG_DOMAIN_ROUTER_MODEL=${DEFAULT_DOMAIN_CLASSIFIER_MODEL:-MoritzLaurer/deberta-v3-base-zeroshot-v1.1-all-33}
       # Document Service (for sample dataset record creation)
       - DOCUMENT_SERVICE_URL=http://document-service:8081
       # A7: query telemetry publishes to analytics.query (Redis Streams) —
