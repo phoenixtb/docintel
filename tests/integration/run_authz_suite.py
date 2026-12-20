@@ -38,10 +38,10 @@ Three parts:
 
 Exit code 0 when every check passed, 1 otherwise.
 
-What a run changes when the policy holds: the e2e tenant's answer cache is cleared, and
-the two query rows each count against the tenant's daily query quota (the gateway counts
-before rag-service refuses the empty body). Nothing else: allowed requests are reads,
-empty bodies, filters that match nothing and ids that do not exist.
+What a run changes when the policy holds: the e2e tenant's answer cache is cleared.
+Nothing else: allowed requests are reads, empty bodies, filters that match nothing and ids
+that do not exist; the two query rows take a unit of the daily query quota and get it back
+when rag-service refuses the empty body.
 
 What a run would change if the policy were broken: a cell that expects 403 sends a
 request that is refused today. Where a harmless form exists it is used (a cleanup

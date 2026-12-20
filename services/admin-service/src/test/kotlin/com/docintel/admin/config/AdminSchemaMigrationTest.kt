@@ -160,6 +160,26 @@ class AdminSchemaMigrationTest {
     }
 
     @Test
+    fun `a tenant's quota limits can be neither missing nor negative`() {
+        superuser().use { c ->
+            for ((column, value, constraint) in listOf(
+                Triple("quota_documents", "-1", "tenants_quota_documents_check"),
+                Triple("quota_queries_per_day", "-1", "tenants_quota_queries_per_day_check"),
+                Triple("quota_documents", "NULL", "quota_documents"),
+                Triple("quota_queries_per_day", "NULL", "quota_queries_per_day"),
+            )) {
+                val e = assertThrows<SQLException> {
+                    c.createStatement().use { it.executeUpdate("INSERT INTO admin.tenants (id, name, $column) VALUES ('t-quota', 'Q', $value)") }
+                }
+                assertTrue(constraint in e.message!!, "$column = $value: ${e.message}")
+            }
+            c.createStatement().use {
+                assertEquals(1, it.executeUpdate("INSERT INTO admin.tenants (id, name, quota_documents, quota_queries_per_day) VALUES ('t-quota', 'Q', 0, 0)"))
+            }
+        }
+    }
+
+    @Test
     fun `the legacy docintel_app role gets nothing on reservations`() {
         superuser().use { c ->
             for (privilege in listOf("SELECT", "INSERT", "UPDATE", "DELETE")) {

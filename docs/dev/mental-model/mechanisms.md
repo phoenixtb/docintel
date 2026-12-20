@@ -491,8 +491,12 @@ Gateway filter chain for a routed request (order values in brackets):
    permissions and tenant. A denial or an OPA outage → 403 `FORBIDDEN`. OPA reads the raw path;
    it can, because Spring Security's firewall has already answered 400 to `//`, `/./`, `/../`,
    `;` and encoded `/` or `.`.
-6. `QuotaEnforcementFilter` [-97] counts a query against the tenant's daily quota → 429 `QUOTA_EXCEEDED` when used up; no limit published, or no answer from Redis within 1 s → the query passes uncounted ([Quotas](#quotas)).
-7. Route filters (rate limiter), then `UpstreamCallFilter` [10001] and the proxied call
+6. Route filters: the rate limiter (429 `TOO_MANY_REQUESTS`).
+7. `QuotaEnforcementFilter` [1000], on routes with `metadata.quota: queries`, counts a query
+   against the tenant's daily quota → 429 `QUOTA_EXCEEDED` when used up; no limit published, or
+   no answer from Redis within 1 s → the query passes uncounted ([Quotas](#quotas)). It runs
+   after the rate limiter so that a query refused there takes no unit.
+8. `UpstreamCallFilter` [10001] and the proxied call
    ([Gateway edge](#gateway-edge-timeouts-breakers-actuator)).
 
 A backend authenticates every request outside its open paths (health, metrics, API docs, plus
@@ -814,7 +818,7 @@ sequenceDiagram
   else counted
     G->>Q: POST /query
     Q-->>G: status
-    G->>R: DECR day count unless 2xx
+    G->>R: DECR day count unless a 2xx was sent
   end
 ```
 
@@ -824,6 +828,12 @@ sequenceDiagram
 | `services/admin-service/.../scheduler/QuotaLimitSweep.kt` | startup and every `docintel.quotas.publish-interval`, as the platform (row-level security) |
 | `services/admin-service/.../config/QuotaProperties.kt` | interval and TTL, TTL ≥ 2 intervals |
 | `services/api-gateway/.../filter/QuotaEnforcementFilter.kt` | the counting script, refund, 429, metric `docintel_quota_checks_total` |
+| `services/api-gateway/src/main/resources/application.yml` | `quota: queries` in the metadata of the two query routes: the only requests counted |
+| `services/admin-service/.../db/migration/V10__tenant_quota_constraints.sql` | quota columns `NOT NULL` and `≥ 0` |
+
+A unit is given back when no 2xx reached the client: the backend answered 4xx/5xx, the
+connection failed (502), or the client went away before the answer began. A stream that began
+with 200 stays counted, however it ends.
 
 ### Gateway edge: timeouts, breakers, actuator
 

@@ -3,6 +3,7 @@ package com.docintel.gateway
 import com.docintel.gateway.filter.QuotaEnforcementFilter
 import com.docintel.gateway.support.GatewayTestInfra
 import com.github.tomakehurst.wiremock.client.WireMock.aResponse
+import com.github.tomakehurst.wiremock.http.Fault
 import com.github.tomakehurst.wiremock.client.WireMock.post
 import com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor
 import com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo
@@ -46,6 +47,8 @@ class QueryQuotaIntegrationTest {
 
     private val wireMock get() = GatewayTestInfra.wireMock
 
+    private val CODE = Regex(""""code"\s*:\s*"([A-Z_]+)"""")
+
     companion object {
         @JvmStatic
         @DynamicPropertySource
@@ -88,6 +91,34 @@ class QueryQuotaIntegrationTest {
 
     private fun count(): Long? = redis.opsForValue().get(countKey()).block()?.toLong()
 
+    /** A unit is given back after the response has gone out: wait for it, within a bound. */
+    private fun awaitCount(expected: Long) {
+        val deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos()
+        while (count() != expected) {
+            check(System.nanoTime() < deadline) { "count is ${count()}, expected $expected" }
+            Thread.sleep(20)
+        }
+    }
+
+    /** Sends [n] queries at once with a non-blocking client; returns each one's status and code. */
+    private fun concurrently(n: Int): List<Pair<Int, String?>> {
+        val client = WebClient.create("http://localhost:$port")
+        val token = GatewayTestInfra.token(tenantId = tenant)
+        return Flux.range(1, n)
+            .flatMap({ _ ->
+                client.post().uri("/api/v1/query")
+                    .headers { it.setBearerAuth(token) }
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue("""{"question": "q"}""")
+                    .exchangeToMono { response ->
+                        response.bodyToMono(String::class.java).defaultIfEmpty("{}").map { body ->
+                            response.statusCode().value() to CODE.find(body)?.groupValues?.get(1)
+                        }
+                    }
+            }, n)
+            .collectList().block(Duration.ofSeconds(30))!!
+    }
+
     @Test
     fun `the queries of a day pass up to the limit, then are refused until 00 00 UTC`() {
         limit(2)
@@ -121,22 +152,23 @@ class QueryQuotaIntegrationTest {
     fun `concurrent queries never take more units than the limit`() {
         limit(5)
 
-        // A non-blocking client, so the twelve queries are in flight at once.
-        val client = WebClient.create("http://localhost:$port")
-        val token = GatewayTestInfra.token(tenantId = tenant)
-        val statuses = Flux.range(1, 12)
-            .flatMap({ _ ->
-                client.post().uri("/api/v1/query")
-                    .headers { it.setBearerAuth(token) }
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .bodyValue("""{"question": "q"}""")
-                    .exchangeToMono { response -> response.releaseBody().thenReturn(response.statusCode().value()) }
-            }, 12)
-            .collectList().block(Duration.ofSeconds(30))!!
+        val answers = concurrently(12)
 
-        assertEquals(5, statuses.count { it == 200 }, "statuses $statuses")
-        assertEquals(7, statuses.count { it == 429 }, "statuses $statuses")
+        assertEquals(5, answers.count { it.first == 200 }, "answers $answers")
+        assertEquals(7, answers.count { it == (429 to "QUOTA_EXCEEDED") }, "answers $answers")
         assertEquals(5L, count())
+    }
+
+    @Test
+    fun `a query the rate limiter refuses takes no unit`() {
+        limit(1000)
+
+        // Beyond the query route's burst (30), so the tenant's rate limit refuses some at once.
+        val answers = concurrently(80)
+
+        val limited = answers.count { it == (429 to "TOO_MANY_REQUESTS") }
+        assertTrue(limited > 0, "no query was rate limited: $answers")
+        awaitCount(answers.count { it.first == 200 }.toLong())
     }
 
     @Test
@@ -146,9 +178,19 @@ class QueryQuotaIntegrationTest {
 
         query().expectStatus().isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY)
 
-        assertEquals(0L, count())
+        awaitCount(0)
         answerQueriesWith(200)
         query().expectStatus().isOk
+    }
+
+    @Test
+    fun `a query whose backend drops the connection gets its unit back`() {
+        limit(1)
+        wireMock.stubFor(post(urlPathEqualTo("/query")).willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)))
+
+        query().expectStatus().isEqualTo(HttpStatus.BAD_GATEWAY)
+
+        awaitCount(0)
     }
 
     @Test

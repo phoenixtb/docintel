@@ -4,6 +4,7 @@ import com.docintel.admin.service.QuotaLimitPublisher
 import com.docintel.admin.tenant.TenantContext
 import com.docintel.admin.tenant.TenantContextHolder
 import org.slf4j.LoggerFactory
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 
@@ -11,9 +12,11 @@ import org.springframework.stereotype.Component
  * Rewrites every active tenant's quota limits to Redis at startup and then every
  * `docintel.quotas.publish-interval` (QuotaProperties): after a Redis restart without its data,
  * or a write that failed when a quota was changed, the limits are back within one interval.
- * Replicas write the same values, so running on each is harmless.
+ * Replicas write the same values, so running on each is harmless. Tests turn it off
+ * (`docintel.quotas.sweep-enabled: false`) so that a sweep cannot overwrite what they set up.
  */
 @Component
+@ConditionalOnProperty(prefix = "docintel.quotas", name = ["sweep-enabled"], havingValue = "true", matchIfMissing = true)
 class QuotaLimitSweep(private val publisher: QuotaLimitPublisher) {
     private val log = LoggerFactory.getLogger(javaClass)
 

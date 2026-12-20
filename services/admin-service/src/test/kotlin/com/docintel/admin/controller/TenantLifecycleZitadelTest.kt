@@ -7,6 +7,7 @@ import com.docintel.admin.service.CacheService
 import com.docintel.admin.service.DocumentServiceClient
 import com.docintel.admin.service.ModelProfileService
 import com.docintel.admin.service.ProvisioningService
+import com.docintel.admin.service.QuotaLimitPublisher
 import com.docintel.admin.service.RagServiceClient
 import com.docintel.admin.service.ZitadelService.Companion.GRANT_ACTIVE
 import com.docintel.admin.config.Jitter
@@ -47,6 +48,7 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
 import org.springframework.context.annotation.Import
 import org.springframework.http.HttpHeaders
+import org.springframework.data.redis.core.StringRedisTemplate
 import org.springframework.http.HttpStatus
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.DynamicPropertyRegistry
@@ -97,6 +99,7 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
     @Autowired private lateinit var deletionTasks: TenantDeletionTaskRepository
     @Autowired private lateinit var clock: MutableClock
 
+    @Autowired private lateinit var redis: StringRedisTemplate
     @MockkBean private lateinit var provisioningService: ProvisioningService
     @MockkBean private lateinit var modelProfileService: ModelProfileService
     @MockkBean private lateinit var cacheService: CacheService
@@ -167,6 +170,22 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
                 .withRequestBody(equalToJson("""{"grantedOrgId": "$reserved", "roleKeys": ["tenant_admin", "tenant_user"]}"""))
         )
         assertEquals(1, tenantRows("gamma"))
+    }
+
+    @Test
+    fun `a created tenant's quota limits are in Redis when the creation returns`() {
+        stubOrgSearch("[]")
+        stubOrgCreationEchoingTheRequestedId()
+        stubGrantedProjects("[]", orgId = null)
+        stubProjectGrant(okJson("""{"grantId": "pg-1"}"""))
+
+        mockMvc.perform(asPlatformAdmin(MockMvcRequestBuilders.post("/internal/tenants"))
+            .contentType("application/json")
+            .content("""{"id": "gamma", "name": "Gamma", "quotaDocuments": 12, "quotaQueriesPerDay": 34}"""))
+            .andExpect(status().isOk)
+
+        assertEquals("12", redis.opsForValue().get(QuotaLimitPublisher.documentsKey("gamma")))
+        assertEquals("34", redis.opsForValue().get(QuotaLimitPublisher.queriesPerDayKey("gamma")))
     }
 
     @Test

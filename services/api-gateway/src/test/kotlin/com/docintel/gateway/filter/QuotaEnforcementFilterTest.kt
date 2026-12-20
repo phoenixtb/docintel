@@ -10,6 +10,8 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.springframework.cloud.gateway.filter.GatewayFilterChain
+import org.springframework.cloud.gateway.route.Route
+import org.springframework.cloud.gateway.support.ServerWebExchangeUtils
 import org.springframework.data.redis.RedisConnectionFailureException
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate
 import org.springframework.data.redis.core.ReactiveValueOperations
@@ -47,13 +49,26 @@ class QuotaEnforcementFilterTest {
         Mono.empty()
     }
 
-    private fun exchange(method: HttpMethod = HttpMethod.POST, path: String = "/api/v1/query", tenant: String? = "acme") =
+    private fun route(quota: String?) = Route.async().id("r").uri("http://backend").predicate { true }
+        .metadata(if (quota == null) emptyMap() else mapOf(QuotaEnforcementFilter.QUOTA_METADATA to quota))
+        .build()
+
+    /** A request as the filter sees it after routing: the matched route names its quota. */
+    private fun exchange(method: HttpMethod = HttpMethod.POST, quota: String? = "queries", tenant: String? = "acme") =
         MockServerWebExchange.from(
-            MockServerHttpRequest.method(method, path).apply { tenant?.let { header(TenantFilter.TENANT_HEADER, it) } },
-        )
+            MockServerHttpRequest.method(method, "/query").apply { tenant?.let { header(TenantFilter.TENANT_HEADER, it) } },
+        ).apply { attributes[ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR] = route(quota) }
+
+    private fun isCount(script: RedisScript<*>) = script.scriptAsString.contains("INCR")
+    private fun isGiveBack(script: RedisScript<*>) = script.scriptAsString.contains("EXISTS")
 
     private fun scriptAnswers(result: Flux<Long>) {
-        every { redis.execute(any<RedisScript<Long>>(), any<List<String>>(), any<List<String>>()) } returns result
+        every { redis.execute(match<RedisScript<Long>> { isCount(it) }, any<List<String>>(), any<List<String>>()) } returns result
+        every { redis.execute(match<RedisScript<Long>> { isGiveBack(it) }, any<List<String>>(), any<List<String>>()) } returns Flux.just(2L)
+    }
+
+    private fun givenBack(times: Int) = verify(exactly = times) {
+        redis.execute(match<RedisScript<Long>> { isGiveBack(it) }, listOf("quota:acme:queries:2026-12-21"), emptyList<String>())
     }
 
     private fun checks(outcome: String) =
@@ -69,18 +84,18 @@ class QuotaEnforcementFilterTest {
         assertEquals(1.0, checks("counted"))
         verify {
             redis.execute(
-                any<RedisScript<Long>>(),
+                match<RedisScript<Long>> { isCount(it) },
                 listOf("quota:acme:limit:queries_per_day", "quota:acme:queries:2026-12-21"),
                 listOf(Instant.parse("2026-12-22T00:00:00Z").epochSecond.toString()),
             )
         }
-        verify(exactly = 0) { values.decrement(any()) }
+        givenBack(0)
     }
 
     @Test
     fun `a query over the quota is refused with when it renews and not passed on`() {
         scriptAnswers(Flux.just(-2L))
-        val exchange = exchange(path = "/api/v1/query/stream")
+        val exchange = exchange()
 
         StepVerifier.create(filter.filter(exchange, answered)).verifyComplete()
 
@@ -94,7 +109,6 @@ class QuotaEnforcementFilterTest {
     @Test
     fun `a counted query that is not answered gets its unit back`() {
         scriptAnswers(Flux.just(3L))
-        every { values.decrement("quota:acme:queries:2026-12-21") } returns Mono.just(2L)
         val refusedByBackend = GatewayFilterChain { exchange ->
             exchange.response.statusCode = HttpStatus.UNPROCESSABLE_ENTITY
             Mono.empty()
@@ -102,19 +116,47 @@ class QuotaEnforcementFilterTest {
 
         StepVerifier.create(filter.filter(exchange(), refusedByBackend)).verifyComplete()
 
-        verify(exactly = 1) { values.decrement("quota:acme:queries:2026-12-21") }
+        givenBack(1)
+        assertEquals(1.0, checks("given_back"))
     }
 
     @Test
     fun `a counted query whose backend fails gets its unit back and the failure is not taken for Redis's`() {
         scriptAnswers(Flux.just(3L))
-        every { values.decrement(any()) } returns Mono.just(2L)
         val failing = GatewayFilterChain { Mono.error(IllegalStateException("backend")) }
 
         StepVerifier.create(filter.filter(exchange(), failing)).verifyError(IllegalStateException::class.java)
 
-        verify(exactly = 1) { values.decrement("quota:acme:queries:2026-12-21") }
+        givenBack(1)
         assertEquals(0.0, checks("unchecked"))
+    }
+
+    @Test
+    fun `a query the client gives up before any answer was sent gets its unit back`() {
+        scriptAnswers(Flux.just(3L))
+        val waiting = GatewayFilterChain { Mono.never() }
+
+        // Counted (the script answered) and waiting for the backend when the client goes.
+        StepVerifier.create(filter.filter(exchange(), waiting))
+            .expectSubscription()
+            .expectNoEvent(Duration.ofMillis(50))
+            .thenCancel()
+            .verify()
+
+        givenBack(1)
+    }
+
+    @Test
+    fun `a stream cut short after its answer began stays counted`() {
+        scriptAnswers(Flux.just(3L))
+        val cutShort = GatewayFilterChain { exchange ->
+            exchange.response.statusCode = HttpStatus.OK
+            exchange.response.setComplete().then(Mono.error(IllegalStateException("stream cut")))
+        }
+
+        StepVerifier.create(filter.filter(exchange(), cutShort)).verifyError(IllegalStateException::class.java)
+
+        givenBack(0)
     }
 
     @Test
@@ -160,9 +202,9 @@ class QuotaEnforcementFilterTest {
 
     @Test
     fun `requests that carry no quota do not ask Redis`() {
-        StepVerifier.create(filter.filter(exchange(HttpMethod.GET, "/api/v1/query"), answered)).verifyComplete()
-        StepVerifier.create(filter.filter(exchange(path = "/api/v1/documents"), answered)).verifyComplete()
-        StepVerifier.create(filter.filter(exchange(path = "/api/v1/documents/d1/reprocess"), answered)).verifyComplete()
+        StepVerifier.create(filter.filter(exchange(HttpMethod.GET), answered)).verifyComplete()
+        StepVerifier.create(filter.filter(exchange(quota = null), answered)).verifyComplete()
+        StepVerifier.create(filter.filter(exchange(quota = "documents"), answered)).verifyComplete()
         StepVerifier.create(filter.filter(exchange(tenant = null), answered)).verifyComplete()
 
         assertTrue(passedOn)

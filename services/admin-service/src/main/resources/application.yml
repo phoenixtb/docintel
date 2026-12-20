@@ -23,6 +23,13 @@ spring:
       connect-timeout: ${REDIS_CONNECT_TIMEOUT:2s}
       timeout: ${REDIS_TIMEOUT:2s}
 
+  # Two scheduled jobs (TenantDeletionWorker, QuotaLimitSweep): one thread each, so a tenant
+  # deletion step waiting on a remote call does not hold back the quota sweep.
+  task:
+    scheduling:
+      pool:
+        size: 2
+
 server:
   port: 8082
 
@@ -125,5 +132,6 @@ docintel:
   # Tenants' quota limits are copied to the shared Redis at startup, on every change and every
   # publish-interval, each with limit-ttl (at least two intervals): QuotaLimitPublisher.
   quotas:
+    sweep-enabled: ${QUOTA_SWEEP_ENABLED:true}
     publish-interval: ${QUOTA_PUBLISH_INTERVAL:PT5M}
     limit-ttl: ${QUOTA_LIMIT_TTL:PT15M}

@@ -6,6 +6,8 @@ import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.cloud.gateway.filter.GatewayFilterChain
 import org.springframework.cloud.gateway.filter.GlobalFilter
+import org.springframework.cloud.gateway.route.Route
+import org.springframework.cloud.gateway.support.ServerWebExchangeUtils
 import org.springframework.core.Ordered
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate
 import org.springframework.data.redis.core.script.RedisScript
@@ -15,6 +17,7 @@ import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Component
 import org.springframework.web.server.ServerWebExchange
 import reactor.core.publisher.Mono
+import reactor.core.publisher.SignalType
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -57,7 +60,8 @@ class QuotaEnforcementFilter(
     override fun filter(exchange: ServerWebExchange, chain: GatewayFilterChain): Mono<Void> {
         val req = exchange.request
         val tenantId = req.headers.getFirst(TenantFilter.TENANT_HEADER) ?: return chain.filter(exchange)
-        if (req.method != HttpMethod.POST || req.uri.path !in QUERY_PATHS) return chain.filter(exchange)
+        val route = exchange.getAttribute<Route>(ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR)
+        if (req.method != HttpMethod.POST || route?.metadata?.get(QUOTA_METADATA) != QUERIES) return chain.filter(exchange)
 
         val now = clock.instant()
         val day = LocalDate.ofInstant(now, ZoneOffset.UTC)
@@ -77,18 +81,36 @@ class QuotaEnforcementFilter(
                 meters.counter(CHECKS_METRIC, "kind", "queries", "outcome", decision.outcome).increment()
                 when (decision) {
                     Decision.REFUSED -> refuse(exchange, tenantId, now, renewsAt)
-                    Decision.COUNTED -> chain.filter(exchange).doFinally { giveBackUnlessAnswered(exchange, countKey) }
+                    Decision.COUNTED -> chain.filter(exchange).doFinally { signal -> giveBackUnlessAnswered(exchange, signal, countKey) }
                     else -> chain.filter(exchange)
                 }
             }
     }
 
-    /** A query that ended without a 2xx was not answered: its unit goes back. */
-    private fun giveBackUnlessAnswered(exchange: ServerWebExchange, countKey: String) {
-        if (exchange.response.statusCode?.is2xxSuccessful == true) return
-        redis.opsForValue().decrement(countKey)
+    /**
+     * A query is answered when its 2xx was sent: completed with one, or failed or cancelled after
+     * its headers went out (a stream cut short). Anything else gets its unit back. The status is
+     * read only once the response is committed or complete: before that, reactor-netty reports
+     * the 200 it defaults to.
+     */
+    private fun giveBackUnlessAnswered(exchange: ServerWebExchange, signal: SignalType, countKey: String) {
+        val response = exchange.response
+        val sent2xx = response.statusCode?.is2xxSuccessful == true
+        val answered = when (signal) {
+            SignalType.ON_COMPLETE -> sent2xx
+            else -> response.isCommitted && sent2xx
+        }
+        if (answered) return
+        redis.execute(GIVE_BACK, listOf(countKey), emptyList<String>())
+            .next()
             .timeout(redisTimeout)
-            .subscribe({}, { failure -> log.warn("Query quota unit not given back ({})", failure.javaClass.simpleName) })
+            .subscribe(
+                { meters.counter(CHECKS_METRIC, "kind", "queries", "outcome", "given_back").increment() },
+                { failure ->
+                    meters.counter(CHECKS_METRIC, "kind", "queries", "outcome", "give_back_failed").increment()
+                    log.warn("Query quota unit not given back ({})", failure.javaClass.simpleName)
+                },
+            )
     }
 
     private fun refuse(exchange: ServerWebExchange, tenantId: String, now: Instant, renewsAt: Instant): Mono<Void> {
@@ -116,10 +138,14 @@ class QuotaEnforcementFilter(
         else -> Decision.REFUSED
     }
 
-    override fun getOrder(): Int = -97
+    // After the route's own filters, so a query the rate limiter refuses takes no unit; before
+    // UpstreamCallFilter (10001) and the proxied call.
+    override fun getOrder(): Int = 1000
 
     companion object {
-        val QUERY_PATHS = setOf("/api/v1/query", "/api/v1/query/stream")
+        /** Route metadata naming the quota a route counts against (application.yml). */
+        const val QUOTA_METADATA = "quota"
+        const val QUERIES = "queries"
         const val CHECKS_METRIC = "docintel.quota.checks"
         private const val NO_LIMIT = -1L
 
@@ -130,6 +156,15 @@ class QuotaEnforcementFilter(
          * KEYS[1] the limit, KEYS[2] the day's count; ARGV[1] when the day ends (epoch seconds).
          * Returns the count after this query, -1 without a limit, -2 when the quota is used up.
          */
+        /**
+         * KEYS[1] the day's count. Takes a unit back only while the day's count exists: a query
+         * that ends after its day expired leaves no key behind (a DECR would create one, with no TTL).
+         */
+        private val GIVE_BACK: RedisScript<Long> = RedisScript.of(
+            "if redis.call('EXISTS', KEYS[1]) == 1 then return redis.call('DECR', KEYS[1]) end return 0",
+            Long::class.javaObjectType,
+        )
+
         private val COUNT: RedisScript<Long> = RedisScript.of(
             """
             local limit = tonumber(redis.call('GET', KEYS[1]))

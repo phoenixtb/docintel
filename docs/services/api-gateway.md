@@ -85,16 +85,10 @@ OPA container runs with `--watch` so policy file changes hot-reload automaticall
 
 ## Quota Enforcement (`QuotaEnforcementFilter`)
 
-Redis keys used:
-
-| Key | Meaning |
-|-----|---------|
-| `quota:{tenant_id}:limit:documents` | Max document count (set by admin-service on tenant create/update) |
-| `quota:{tenant_id}:doc_count` | Current document count |
-| `quota:{tenant_id}:limit:queries_per_day` | Max daily queries |
-| `quota:{tenant_id}:daily_queries:{date}` | Today's query count (TTL ~25h) |
-
-Returns `429 Too Many Requests` with `X-Quota-Exceeded` header when exceeded.
+Counts queries (routes with `metadata.quota: queries`) against the tenant's daily limit, which
+admin-service publishes to Redis; a used-up quota is 429 `QUOTA_EXCEEDED` with `Retry-After`
+until 00:00 UTC. Keys, refund rules and the metric: [contracts/quotas.md](../contracts/quotas.md);
+the design: [ADR-0017](../adr/0017-quotas.md).
 
 ---
 

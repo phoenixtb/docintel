@@ -69,6 +69,9 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
     afterwards as its record; `step` (next to run), `status` (`PENDING`, `BLOCKED`, `DONE`),
     `attempts`, `next_attempt_at`, `claimed_until`, `detail`. No foreign key to `admin.tenants`
     (it outlives the tenant row); `docintel_admin` has SELECT, INSERT, UPDATE.
+  - `admin.tenants.quota_documents`, `quota_queries_per_day` (V10): `NOT NULL`, CHECK `≥ 0`;
+    NULLs were set to the defaults (1000, 10000) and negatives to 0. Published to Redis
+    ([contracts/quotas.md](../../contracts/quotas.md)).
   - Both services keep Flyway history in their own schema (`admin.`/`documents.flyway_schema_history`);
     Flyway's PostgreSQL advisory lock is keyed on that table name, so the two runs never wait on
     each other and replicas of one service serialise.

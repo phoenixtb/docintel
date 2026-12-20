@@ -23,8 +23,11 @@ and answered with the rate limiter's code. Owner decision 2026-12-21: quotas mus
    `unchecked` apart.
 3. **The gateway counts queries per UTC day** (`POST /api/v1/query` and `/query/stream`) with one
    Lua script: read the limit, `INCR` the day's count, `EXPIREAT` the end of the day, and give
-   the unit back when over the limit, so concurrent queries never exceed it. A query that ends
-   without a 2xx gets its unit back. A refusal is 429 `QUOTA_EXCEEDED` with `Retry-After` until
+   the unit back when over the limit, so concurrent queries never exceed it. A query whose
+   client received no 2xx gets its unit back (backend 4xx/5xx, connection failure, client gone
+   before the answer began). Counted routes are marked `quota: queries` in their metadata, not
+   matched by path, and the filter runs after the route filters, so a query the rate limiter
+   refuses takes no unit. A refusal is 429 `QUOTA_EXCEEDED` with `Retry-After` until
    00:00 UTC, a code apart from the rate limiter's `TOO_MANY_REQUESTS`.
 4. **Documents are counted by document-service**, the only service that knows how many a
    tenant has, at upload under a per-tenant lock (next change). The gateway's document check,
@@ -37,3 +40,8 @@ and answered with the rate limiter's code. Owner decision 2026-12-21: quotas mus
   uncounted.
 - Admin-service down for longer than the key lifetime (15 min) lifts every limit until it is back.
 - A streamed answer is counted once its 200 is sent, even if the stream later reports an error.
+- A sweep that read the tenants just before a quota change can write the old value just after
+  the change's own write; it is corrected by the next sweep (5 min). Not worth a lock for a
+  limit of use.
+- Limits are `NOT NULL` and `≥ 0` in the database (V10), so neither a missing value read as 0
+  nor a negative one can lock a tenant out.

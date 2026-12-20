@@ -221,6 +221,8 @@ spring:
           metadata:
             audience: rag-service
             response-timeout: 400000
+            # Counted against the tenant's daily query quota (QuotaEnforcementFilter).
+            quota: queries
 
         # SSE — the chat answer stream. response-timeout=-1: no bound on the wait for the
         # response headers, and no circuit breaker (UpstreamCallFilter).
@@ -238,6 +240,7 @@ spring:
             audience: rag-service
             response-timeout: -1
             connect-timeout: 10000
+            quota: queries
 
         - id: ingestion-service-ingest
           uri: ${INGESTION_SERVICE_URL:http://localhost:8001}

@@ -27,8 +27,16 @@ class QuotaLimitPublisher(
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
-    /** One tenant's limits, after a change; false when Redis refused (the sweep retries). */
-    fun publish(tenantId: String): Boolean = write(limits("AND id = ?", tenantId))
+    /**
+     * One tenant's limits, after a change; false when they could not be read or written (the
+     * sweep retries). Never throws: the change it follows is already committed.
+     */
+    fun publish(tenantId: String): Boolean = try {
+        write(limits("AND id = ?", tenantId))
+    } catch (e: DataAccessException) {
+        log.warn("Quota limits of tenant {} not read: {}", tenantId, e.message)
+        false
+    }
 
     /** Every active tenant's limits; returns how many tenants were written, 0 when Redis refused. */
     fun publishAll(): Int {

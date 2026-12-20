@@ -948,4 +948,6 @@ Open decisions:
 - **PR #95 — query quotas work (2026-12-21):** admin-service publishes each tenant's limits to
   Redis; the gateway counts queries per UTC day atomically, gives back the unit of a query that
   was not answered, and refuses with 429 `QUOTA_EXCEEDED` and `Retry-After`. The chat shows the
-  reason. The gateway's document check, which read a count nothing kept, is gone.
+  reason. The gateway's document check, which read a count nothing kept, is gone. Counted
+  routes are marked by metadata, the count runs after the rate limiter, a query whose client
+  received no 2xx gets its unit back, and quota columns are `NOT NULL`, `≥ 0` (admin V10).
