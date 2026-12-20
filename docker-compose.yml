@@ -581,8 +581,33 @@ services:
   # Data Layer (pinned versions - never use :latest)
   # ============================================================================
 
+  # Runs before every start of Qdrant and ends. Qdrant reads the storage of the previous
+  # minor version only and does not check that itself, so this refuses a version more
+  # than one minor ahead of the one recorded in the volume (config/qdrant/storage-guard.sh;
+  # scripts/upgrade-qdrant.sh takes a volume through the minors in between).
+  # QDRANT_VERSION is the tag of both images here: tests/scripts/test_qdrant_storage_guard.bats.
+  qdrant-storage-guard:
+    image: qdrant/qdrant:v1.20.4
+    entrypoint: ["bash", "/guard/storage-guard.sh"]
+    command: ["check"]
+    environment:
+      - QDRANT_VERSION=v1.20.4
+    volumes:
+      - qdrant-data:/qdrant/storage
+      # The directory, not the file: a single-file mount keeps the old file after a checkout.
+      - ./config/qdrant:/guard:ro
+    network_mode: none
+    restart: "no"
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+
   qdrant:
     image: qdrant/qdrant:v1.20.4
+    depends_on:
+      qdrant-storage-guard:
+        condition: service_completed_successfully
     ports:
       # Loopback by default, like every port but the three edge ones (DATA_PLANE_BIND).
       - "${DATA_PLANE_BIND:-127.0.0.1}:6333:6333"

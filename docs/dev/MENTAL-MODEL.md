@@ -93,7 +93,7 @@ later stages react to.** Every hop into an object (upload, ingest, delete) carri
 | `services/` | one directory per deployable: Kotlin (`api-gateway`, `document-service`, `admin-service`), Python (`rag-service`, `ingestion-service`, `data-loader`, `analytics-service-py`), `web-ui` (SvelteKit) |
 | `lib/docintel-common/` | shared Python mechanisms: messaging, errors, tracing, internal auth, object store |
 | `lib/docintel-identity-kotlin/` | the identity code the Kotlin services share: tenant-id rule, identity-token verifier, service-token signer and verifier; a Gradle included build, no Spring |
-| `config/` | Postgres init, Zitadel blueprints, OPA policies, Prometheus (rules and their tests), Alertmanager, Grafana, Tempo |
+| `config/` | Postgres init, Zitadel blueprints, OPA policies, Prometheus (rules and their tests), Alertmanager, Grafana, Tempo, the Qdrant storage guard |
 | `scripts/` | setup/start/stop/cleanup/backup; `scripts/lib/` holds the sourced helpers |
 | `terraform/` | the OpenTofu stack `start.sh` applies: `identity` (Zitadel orgs, project, users, application) |
 | `tests/` | cross-service contract, e2e, integration and script (bats) tests |
@@ -858,5 +858,7 @@ Open decisions:
   no setuptools, which ends two vulnerability-scan exceptions; their pip is uninstalled in
   the five Python images, because nothing uses it and its vendored-package list fails the scan.
 - **PR #78 — Qdrant 1.20 (2026-12-20):** server v1.16.3 → v1.20.4, `qdrant-client` 1.18.0 →
-  1.20.1. An existing volume cannot jump four minors: `scripts/upgrade-qdrant.sh` steps it
-  through each, and `start.sh` refuses to start Qdrant on storage more than one minor behind.
+  1.20.1. An existing volume cannot jump four minors and Qdrant does not check: the
+  one-shot compose service `qdrant-storage-guard` refuses a version more than one minor ahead
+  of the one recorded in the volume, and `scripts/upgrade-qdrant.sh` steps a volume through
+  each minor. An installation from before this change runs the script once with `--from v1.16.3`.

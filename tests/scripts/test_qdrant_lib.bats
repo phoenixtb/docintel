@@ -104,6 +104,22 @@ teardown() {
 }
 
 @test "the last listed release is the one docker-compose.yml pins" {
-    pinned=$(grep -E '^\s+image: qdrant/qdrant:' "$REPO_ROOT/docker-compose.yml" | sed 's/.*qdrant\/qdrant://')
+    pinned=$(grep -E '^[[:space:]]+image: qdrant/qdrant:' "$REPO_ROOT/docker-compose.yml" | sed 's/.*qdrant\/qdrant://' | sort -u)
     [ "${QDRANT_RELEASES##* }" = "$pinned" ]
+}
+
+@test "the listed releases leave out no minor" {
+    previous=""
+    for release in $QDRANT_RELEASES; do
+        minor=$(qdrant_minor "$release")
+        if [ -n "$previous" ]; then
+            [ "$minor" -eq $((previous + 1)) ]
+        fi
+        previous="$minor"
+    done
+}
+
+@test "a version with letters in it is not a version" {
+    run qdrant_minor v1.2a.3
+    [ "$status" -eq 1 ]
 }

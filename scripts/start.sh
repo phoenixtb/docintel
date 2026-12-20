@@ -286,11 +286,13 @@ fi
 # =============================================================================
 
 phase "1/6" "Starting backing infrastructure services..."
-# Qdrant reads the storage of the previous minor only: a volume several minors behind the
-# pinned version is upgraded step by step, not started with the new version.
-"$SCRIPT_DIR/upgrade-qdrant.sh" --check || fail "Qdrant's storage is more than one minor version behind. Back up (./scripts/backup.sh), then run ./scripts/upgrade-qdrant.sh"
 # shellcheck disable=SC2086
-docker compose $COMPOSE_FILES up -d postgres redis object-store object-store-init qdrant clickhouse langfuse-web langfuse-worker
+if ! docker compose $COMPOSE_FILES up -d postgres redis object-store object-store-init qdrant clickhouse langfuse-web langfuse-worker; then
+    # The one-shot check in front of Qdrant says why it refused (config/qdrant/storage-guard.sh).
+    # shellcheck disable=SC2086
+    docker compose $COMPOSE_FILES logs --no-log-prefix --tail 5 qdrant-storage-guard 2>/dev/null || true
+    fail "Backing services did not start. Check the lines above and: docker compose ps -a"
+fi
 
 log "Waiting for Postgres..."
 for i in $(seq 1 30); do

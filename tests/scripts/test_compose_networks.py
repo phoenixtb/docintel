@@ -47,7 +47,9 @@ def test_every_network_has_exactly_its_members():
 
 def test_every_service_names_its_networks():
     # A service without `networks` would land on the implicit default network, alone.
-    assert [s for s in SERVICES if not _networks(s)] == []
+    # `network_mode: none` is the other honest answer: the service has no network at all.
+    unnamed = [s for s in SERVICES if not _networks(s) and SERVICES[s].get("network_mode") != "none"]
+    assert unnamed == []
     for overlay in REPO_ROOT.glob("docker-compose.*.yml"):
         services = (yaml.safe_load(overlay.read_text()) or {}).get("services") or {}
         assert [s for s, body in services.items() if "networks" in (body or {})] == [], overlay.name

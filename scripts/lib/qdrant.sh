@@ -37,15 +37,17 @@ qdrant_curl() {
 # The last release of every Qdrant minor since the oldest one this repository has pinned.
 # Qdrant reads the storage of the previous minor only, so an existing volume has to pass
 # through each of them in turn. The last entry is the version docker-compose.yml pins
-# (tests/scripts/test_qdrant_lib.bats checks it); add a minor here when the pin moves to it.
+# (tests/scripts/test_qdrant_lib.bats checks it, and that no minor is left out); add a
+# minor here when the pin moves to it.
 QDRANT_RELEASES="v1.16.3 v1.17.1 v1.18.3 v1.19.2 v1.20.4"
 
 # qdrant_minor <vX.Y.Z> — echoes Y; returns 1 for anything that is not a 1.x version tag.
 qdrant_minor() {
-    case "$1" in
-        v1.[0-9]*.[0-9]*) printf '%s' "$1" | cut -d. -f2 ;;
-        *) return 1 ;;
-    esac
+    if [[ "$1" =~ ^v1\.([0-9]+)\.[0-9]+$ ]]; then
+        printf '%s' "${BASH_REMATCH[1]}"
+    else
+        return 1
+    fi
 }
 
 # qdrant_upgrade_steps <from> <to> — echoes, one a line, the versions storage written by
@@ -58,7 +60,9 @@ qdrant_upgrade_steps() {
     from_minor=$(qdrant_minor "$1") || { echo "not a Qdrant version tag: $1" >&2; return 1; }
     to_minor=$(qdrant_minor "$2") || { echo "not a Qdrant version tag: $2" >&2; return 1; }
     first_minor=$(qdrant_minor "${QDRANT_RELEASES%% *}")
-    [ "$from_minor" -ge "$to_minor" ] && return 0
+    if [ "$from_minor" -ge "$to_minor" ]; then
+        return 0
+    fi
     if [ "$from_minor" -lt "$first_minor" ]; then
         echo "no upgrade path is listed from $1 (older than ${QDRANT_RELEASES%% *})" >&2
         return 1
