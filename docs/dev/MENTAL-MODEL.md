@@ -874,4 +874,5 @@ Open decisions:
   `src/tracing.py` is rewritten around one root observation per query on a tracer provider of
   its own (ADR-0015). A query event's `trace_id` is now the Langfuse trace id (32 hex
   characters), no longer the request id. `RAGService.stream` became a wrapper that owns the
-  trace around `_stream`; a query that ends early or in an error is now marked and sent too.
+  trace around `_stream`: a query that ends early is sent too, and one that ends in an error
+  event carries the error code.

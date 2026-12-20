@@ -33,18 +33,26 @@ class QueryTrace:
         self.trace_id = trace_id
 
     def update(self, output: dict[str, Any]) -> None:
-        if self._observation is not None:
-            self._observation.update(output=output)
+        self._quietly(lambda o: o.update(output=output))
 
     def error(self, code: str) -> None:
-        if self._observation is not None:
-            self._observation.update(level="ERROR", status_message=code)
+        self._quietly(lambda o: o.update(level="ERROR", status_message=code))
 
     def end(self) -> None:
         """Close the observation; only then is it sent. Safe to call more than once."""
-        observation, self._observation = self._observation, None
-        if observation is not None:
-            observation.end()
+        try:
+            self._quietly(lambda o: o.end())
+        finally:
+            self._observation = None
+
+    def _quietly(self, act: Any) -> None:
+        # A trace is never worth a failed query.
+        if self._observation is None:
+            return
+        try:
+            act(self._observation)
+        except Exception as exc:
+            logger.warning("Langfuse trace not updated: %s", exc)
 
 
 class LangfuseTracer:
@@ -58,6 +66,7 @@ class LangfuseTracer:
         self, settings: Settings | None = None, *, span_exporter: Any | None = None
     ) -> None:
         self._client: Any | None = None
+        self._provider: Any | None = None
         cfg = settings or get_settings()
 
         if not cfg.langfuse_enabled:
@@ -66,13 +75,17 @@ class LangfuseTracer:
         try:
             from langfuse import Langfuse
             from opentelemetry.sdk.trace import TracerProvider
+            from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 
+            # Not the process-wide provider: see the module docstring. Every query is
+            # recorded: with a provider of the caller's, the SDK applies no sample rate, and
+            # the sampler is named so that OTEL_TRACES_SAMPLER does not pick one.
+            self._provider = TracerProvider(sampler=ALWAYS_ON)
             self._client = Langfuse(
                 public_key=cfg.langfuse_public_key,
                 secret_key=cfg.langfuse_secret_key,
                 base_url=cfg.langfuse_host,
-                # Not the process-wide provider: see the module docstring.
-                tracer_provider=TracerProvider(),
+                tracer_provider=self._provider,
                 span_exporter=span_exporter,
             )
             logger.info("Langfuse tracing enabled (host=%s)", cfg.langfuse_host)
@@ -101,18 +114,27 @@ class LangfuseTracer:
             return QueryTrace()
         try:
             from langfuse import propagate_attributes
+            from opentelemetry import context as otel_context
+            from opentelemetry import trace as otel_trace
 
             trace_id = self._client.create_trace_id(seed=request_id)
-            # Trace-level attributes are copied onto observations started inside this block.
-            with propagate_attributes(
-                trace_name=name, user_id=user_id, session_id=session_id, tags=tags or None
-            ):
-                observation = self._client.start_observation(
-                    trace_context={"trace_id": trace_id},
-                    name=name,
-                    as_type="span",
-                    input=inputs or {},
-                )
+            # `propagate_attributes` copies the trace-level attributes onto observations
+            # started inside it, and also writes them onto the span that is current when it
+            # is entered. That span is the request's server span, which goes to Tempo: user,
+            # conversation and tenant would follow it there. So no span is current here.
+            no_span = otel_context.attach(otel_trace.set_span_in_context(otel_trace.INVALID_SPAN))
+            try:
+                with propagate_attributes(
+                    trace_name=name, user_id=user_id, session_id=session_id, tags=tags or None
+                ):
+                    observation = self._client.start_observation(
+                        trace_context={"trace_id": trace_id},
+                        name=name,
+                        as_type="span",
+                        input=inputs or {},
+                    )
+            finally:
+                otel_context.detach(no_span)
             return QueryTrace(observation, trace_id)
         except Exception as exc:
             # A trace is never worth a failed query.
@@ -124,9 +146,10 @@ class LangfuseTracer:
             self._client.flush()
 
     def shutdown(self) -> None:
-        """Send what is buffered and stop the client's threads."""
-        if self._client is not None:
+        """Send what is buffered and stop the threads of the client and of its provider."""
+        if self._client is not None and self._provider is not None:
             try:
                 self._client.shutdown()
+                self._provider.shutdown()
             except Exception as exc:
                 logger.warning("Langfuse shutdown failed: %s", exc)

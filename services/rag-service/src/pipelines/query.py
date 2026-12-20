@@ -559,8 +559,8 @@ class RAGService:
             # What the query event stores and the UI deep-links to: the trace's own id.
             outcome.trace_id = trace.trace_id
         try:
-            # aclosing: when the consumer stops early, `_stream` is closed now, not when the
-            # garbage collector finds it, so its LLM task is cancelled at once.
+            # aclosing: when this generator is closed or cancelled, `_stream` is closed with
+            # it and not when the garbage collector finds it, so its LLM task is cancelled.
             async with aclosing(
                 self._stream(
                     question=question,

@@ -221,6 +221,9 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 - **A Langfuse observation that is never ended is never sent.** `start_observation` returns an
   object the caller must `end()`; a code path that returns without it loses the trace
   silently. `RAGService.stream` ends it in a `finally` for that reason.
+- **`propagate_attributes` of the Langfuse SDK writes onto the current span.** Entered inside
+  a request, it puts user id, session id, tags and trace name on the FastAPI server span,
+  which is exported to Tempo. `LangfuseTracer.start_trace` enters it with no span current.
 - **The Langfuse SDK keeps one client per public key for the process.** A second
   `Langfuse(public_key=…)` with the same key returns the first and ignores its arguments,
   exporter and tracer provider included. Tests of `tracing.py` use a new key each.

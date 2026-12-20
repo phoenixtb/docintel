@@ -17,9 +17,9 @@ from opentelemetry import trace as otel_trace
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
-from opentelemetry.sdk.trace.sampling import ALWAYS_OFF
+from opentelemetry.sdk.trace.sampling import ALWAYS_OFF, ALWAYS_ON
 
-from src.events import ErrorCode, MetadataEvent, QueryOutcome
+from src.events import ErrorCode, MetadataEvent, QueryOutcome, SourcesEvent
 from src.tracing import LangfuseTracer, QueryTrace
 
 from test_rag_service_stream import (
@@ -109,23 +109,62 @@ def test_an_error_is_recorded_as_a_level_and_a_code(recorded: Recorded) -> None:
     assert span.attributes["langfuse.observation.status_message"] == "RETRIEVAL_FAILED"
 
 
-def test_the_trace_is_apart_from_the_requests_own_trace(recorded: Recorded) -> None:
-    """Inside a request span that is not sampled, Langfuse still records, under its own id,
-    and the request's provider is given nothing of it."""
+def test_a_sampled_request_span_receives_nothing_of_the_query_trace(recorded: Recorded) -> None:
+    """The request's span is recording, as with compose's sampling of every request: it gets
+    no user, conversation, tenant or trace name, and its provider is handed no observation."""
     requests_exporter = InMemorySpanExporter()
-    requests_provider = TracerProvider(sampler=ALWAYS_OFF)
+    requests_provider = TracerProvider(sampler=ALWAYS_ON)
     requests_provider.add_span_processor(SimpleSpanProcessor(requests_exporter))
 
     with requests_provider.get_tracer("request").start_as_current_span("POST /query") as request_span:
-        trace = recorded.tracer.start_trace(name="rag_query", request_id="req-1", inputs={"question": "secret?"})
+        trace = recorded.tracer.start_trace(
+            name="rag_query",
+            request_id="req-1",
+            inputs={"question": "secret?"},
+            user_id="user-7",
+            session_id="conversation-3",
+            tags=["alpha"],
+        )
         # The observation is not made current: a call the request makes next is not its child.
         assert otel_trace.get_current_span() is request_span
+        trace.update(output={"answer": "also secret"})
+        trace.end()
+
+    (sent_to_tempo,) = requests_exporter.get_finished_spans()
+    assert sent_to_tempo.name == "POST /query"
+    assert dict(sent_to_tempo.attributes) == {}
+    (sent_to_langfuse,) = recorded.spans()
+    assert sent_to_langfuse.attributes["user.id"] == "user-7"
+    assert sent_to_langfuse.context.trace_id != request_span.get_span_context().trace_id
+
+
+def test_a_request_that_is_not_sampled_is_still_recorded_in_langfuse(recorded: Recorded) -> None:
+    unsampled = TracerProvider(sampler=ALWAYS_OFF)
+
+    with unsampled.get_tracer("request").start_as_current_span("POST /query"):
+        trace = recorded.tracer.start_trace(name="rag_query", request_id="req-1")
         trace.end()
 
     (span,) = recorded.spans()
     assert format(span.context.trace_id, "032x") == trace.trace_id
-    assert span.context.trace_id != request_span.get_span_context().trace_id
-    assert requests_exporter.get_finished_spans() == ()
+
+
+def test_the_langfuse_client_leaves_the_process_wide_tracer_provider_alone() -> None:
+    before = otel_trace.get_tracer_provider()
+    tracer = LangfuseTracer(
+        _make_settings(
+            LANGFUSE_PUBLIC_KEY=f"pk-test-{uuid.uuid4().hex}",
+            LANGFUSE_SECRET_KEY="sk-test",
+            LANGFUSE_HOST="http://127.0.0.1:9",
+        ),
+        span_exporter=InMemorySpanExporter(),
+    )
+    try:
+        assert tracer.enabled
+        assert otel_trace.get_tracer_provider() is before
+        assert tracer._client._resources.tracer_provider is tracer._provider is not before
+    finally:
+        tracer.shutdown()
 
 
 def test_without_credentials_nothing_is_traced() -> None:
@@ -140,12 +179,27 @@ def test_without_credentials_nothing_is_traced() -> None:
     assert trace.trace_id == ""
 
 
-def test_a_trace_that_cannot_be_started_does_not_fail_the_query(recorded: Recorded) -> None:
-    with patch.object(recorded.tracer._client, "start_observation", side_effect=RuntimeError("boom")):
-        trace = recorded.tracer.start_trace(name="rag_query", request_id="req-1")
+@pytest.mark.asyncio
+async def test_a_trace_that_cannot_be_started_or_ended_does_not_fail_the_query(recorded: Recorded) -> None:
+    svc = _make_service()
+    with (
+        patch.object(recorded.tracer._client, "start_observation", side_effect=RuntimeError("boom")),
+        _patch_llm(svc, ["answer"]),
+    ):
+        outcome = QueryOutcome()
+        events = await _collect(svc.stream(**_make_stream_kwargs(svc, outcome=outcome, tracer=recorded.tracer)))
+    assert isinstance(events[-1], SourcesEvent) and outcome.trace_id == ""
 
-    assert isinstance(trace, QueryTrace)
-    assert trace.trace_id == ""
+    class Broken:
+        def update(self, **_: object) -> None:
+            raise RuntimeError("boom")
+
+        end = update
+
+    trace = QueryTrace(Broken(), "0" * 32)
+    trace.update(output={})
+    trace.error("X")
+    trace.end()
 
 
 @pytest.mark.asyncio
