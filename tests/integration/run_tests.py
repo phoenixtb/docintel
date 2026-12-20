@@ -999,7 +999,7 @@ def write_markdown(report: dict, path: Path) -> None:
             f"| Faithfulness (avg) | {qs.get('faithfulness_avg', 'N/A')} |",
             f"| Answer Relevancy (avg) | {qs.get('answer_relevancy_avg', 'N/A')} |",
             f"| Citation Coverage (avg) | {qs.get('citation_coverage_avg', 'N/A')} |",
-            f"| Full answers that add what the documents lack | {qs.get('gap_remark_rate', 'N/A')} |",
+            f"| Answered questions whose answer adds what the documents lack | {qs.get('gap_remark_rate', 'N/A')} |",
             f"| Abstention Correct | {qs.get('abstention_correct_rate', 'N/A')} |",
             f"| hit@{qs.get('k', 5)} (avg) | {qs.get('hit_at_k_avg', 'N/A')} |",
             f"| MRR (avg) | {qs.get('mrr_avg', 'N/A')} |",
@@ -1512,7 +1512,7 @@ def main() -> int:
                             answer=result["answer"],
                             num_sources=result["source_count"],
                         )
-                        # Only where the documents hold the whole answer.
+                        # Only where a document answers the question; a follow-up is not labelled.
                         if expect_abstention is False:
                             gen_m["gap_remark"] = _metrics_mod.has_gap_remark(result["answer"])
                     quality_metrics = {"retrieval": ret_m, "generation": gen_m}

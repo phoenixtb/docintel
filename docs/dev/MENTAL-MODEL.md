@@ -920,7 +920,7 @@ Open decisions:
   ask as the web UI does. The answer cache records the type a question named: it had given the
   answer for one type to a question about another. rag-service no longer contains torch, and needs no GPU.
   `RAG_USE_DOMAIN_ROUTING` and `DEFAULT_DOMAIN_CLASSIFIER_MODEL` are gone.
-- **PR #90 — answers without unasked remarks (2026-12-21):** the system prompt made the model end
-  41 of 107 answers with what the documents do not cover, sometimes wrongly. It now names a gap only
-  when the question asked for it (10 of 106), and the harness reports the share. In the web UI a number
+- **PR #90 — answers without unasked remarks (2026-12-21):** the system prompt made the model
+  add to 28 of 79 answers what the documents do not cover, sometimes wrongly. It now names a gap only
+  when the question asked for it (8 of 79), and the harness reports the share. In the web UI a number
   in brackets is a citation badge only when the answer has that source.

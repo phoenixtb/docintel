@@ -141,9 +141,19 @@ def abstention_correct(answer: str, expect_abstention: bool) -> bool:
     return is_abstention(answer) == expect_abstention
 
 
+_DOCUMENTS = r"(?:documents?|context|passages?|chunks?|excerpts?|sources?)"
 _GAP_REMARK = re.compile(
-    r"\b(documents?|context|passages?|chunks?|excerpts?)\b[^.]{0,60}\b(do|does|did) not\b"
-    r"|\bnot (covered|specified|mentioned|provided|stated) in the\b",
+    # "the retrieved documents do not explicitly specify …": the documents are the subject, so a
+    # rule such as "documents that do not carry a signature are returned" is none.
+    rf"\b{_DOCUMENTS}\b(?:\s+\w+){{0,2}}?\s+(?:(?:do|does|did)\s+not|(?:do|does|did)n['’]t)\s+(?:\w+ly\s+)?"
+    r"(?:contain|cover|specify|mention|state|provide|include|describe|detail|define|address|say|indicate|give|list)\b"
+    # "… is not covered in the documents"
+    r"|\bnot\s+(?:\w+ly\s+)?(?:covered|specified|mentioned|provided|stated|included|described|detailed|defined)"
+    rf"\s+(?:in|by)\s+(?:the|these|this)\s+(?:\w+\s+){{0,2}}{_DOCUMENTS}\b"
+    # "I don't have information on …"
+    r"|\bI\s+(?:do\s+not|don['’]t)\s+have\b"
+    # "there is no information about … in the documents"
+    rf"|\bno\s+(?:\w+\s+)?(?:information|mention|details?)\b[^.]{{0,80}}\b{_DOCUMENTS}\b",
     re.IGNORECASE,
 )
 
