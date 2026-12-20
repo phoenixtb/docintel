@@ -206,7 +206,7 @@ Settings come from the environment. `.env.example` holds labelled dev defaults, 
 No secret has a default in the compose files: each is `${NAME:?…}`, so `docker compose` stops at
 interpolation when `.env` lacks one. The dev values live in `.env.example` only; setup generates
 the internal gateway secret, the identity key pair (private half to the gateway only), the Qdrant
-API key, the Langfuse Redis password, the session Redis password and the Zitadel master key and copies the rest, so
+API key, the Langfuse Redis password, the Langfuse project keys, the session Redis password and the Zitadel master key and copies the rest, so
 a fresh install still runs on passwords that are in the repository until `.env` is edited (open
 decision, §8).
 `cleanup.sh` checks that compose can load the project before it removes anything, and setup keeps

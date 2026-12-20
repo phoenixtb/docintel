@@ -797,7 +797,7 @@ services:
   # ============================================================================
 
   # ============================================================================
-  # Observability (Langfuse v3 with ClickHouse)
+  # Observability (Langfuse with ClickHouse)
   # ============================================================================
   # Based on official Langfuse docker-compose:
   # https://github.com/langfuse/langfuse/blob/main/docker-compose.yml
@@ -839,7 +839,7 @@ services:
   # Langfuse Worker - processes background jobs.
   # Same version as langfuse-web: web registers background migrations, the worker has their code.
   langfuse-worker:
-    image: langfuse/langfuse-worker:3.227.1
+    image: langfuse/langfuse-worker:4.101.0
     restart: always
     depends_on:
       postgres:
@@ -890,7 +890,7 @@ services:
 
   # Langfuse Web - UI and API
   langfuse-web:
-    image: langfuse/langfuse:3.227.1
+    image: langfuse/langfuse:4.101.0
     restart: always
     ports:
       - "${DATA_PLANE_BIND:-127.0.0.1}:3000:3000"
@@ -906,7 +906,7 @@ services:
     deploy:
       resources:
         limits:
-          # Langfuse v3 web needs >1G during fresh init (DB + ClickHouse
+          # Langfuse web needs >1G during fresh init (DB + ClickHouse
           # migrations + headless org/project/user provisioning), where it OOM'd
           # the Node heap. 2G clears startup; it settles well below this after.
           memory: 2G

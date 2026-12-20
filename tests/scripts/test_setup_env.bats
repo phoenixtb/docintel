@@ -221,6 +221,37 @@ public_of() {
     [ "$password" != "$(env_value LANGFUSE_REDIS_PASSWORD)" ]
 }
 
+@test "a fresh setup generates Langfuse project keys of the form Langfuse 4 accepts" {
+    setup_common_env > /dev/null
+
+    [[ "$(env_value LANGFUSE_PUBLIC_KEY)" =~ ^pk-lf-[0-9a-f]{32}$ ]]
+    [[ "$(env_value LANGFUSE_SECRET_KEY)" =~ ^sk-lf-[0-9a-f]{64}$ ]]
+}
+
+@test "setup replaces Langfuse keys of the old form as a pair, in every place they stand" {
+    printf 'LANGFUSE_PUBLIC_KEY=lf_pk_1\nLANGFUSE_SECRET_KEY=lf_sk_1\nLANGFUSE_PUBLIC_KEY=lf_pk_2\nLANGFUSE_SECRET_KEY=sk-lf-kept-alone\n' \
+        > "$PROJECT_DIR/.env"
+
+    run setup_common_env
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Replaced the old Langfuse keys"* ]]
+    [ "$(grep -c '^LANGFUSE_PUBLIC_KEY=' "$PROJECT_DIR/.env")" -eq 1 ]
+    [ "$(grep -c '^LANGFUSE_SECRET_KEY=' "$PROJECT_DIR/.env")" -eq 1 ]
+    [[ "$(env_value LANGFUSE_PUBLIC_KEY)" == pk-lf-* ]]
+    [[ "$(env_value LANGFUSE_SECRET_KEY)" == sk-lf-* ]]
+    [ "$(env_value LANGFUSE_SECRET_KEY)" != "sk-lf-kept-alone" ]
+}
+
+@test "setup keeps a valid pair of Langfuse keys, quoted or not" {
+    printf 'LANGFUSE_PUBLIC_KEY="pk-lf-cloud"\nLANGFUSE_SECRET_KEY=sk-lf-cloud\n' > "$PROJECT_DIR/.env"
+
+    setup_common_env > /dev/null
+
+    [ "$(env_value LANGFUSE_PUBLIC_KEY)" = '"pk-lf-cloud"' ]
+    [ "$(env_value LANGFUSE_SECRET_KEY)" = "sk-lf-cloud" ]
+}
+
 @test "an .env from before a key existed is backfilled and keeps its own values" {
     printf 'POSTGRES_PASSWORD=mine\nZITADEL_MASTERKEY=0123456789abcdef0123456789abcdef\n' > "$PROJECT_DIR/.env"
 
