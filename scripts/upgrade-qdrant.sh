@@ -24,8 +24,8 @@
 #      of every collection into backups/qdrant-upgrade-<time>/ and keeps every
 #      collection's exact point count in the volume;
 #   3. for each step: starts Qdrant as that version, waits until it reports the
-#      version, has recorded it and no collection is red, and compares the
-#      counts with the ones kept. A difference ends the run; a second run
+#      version, has recorded it and every collection is green or grey, and
+#      compares the counts with the ones kept. A difference ends the run; a second run
 #      compares with the same numbers.
 #
 # A run that was interrupted is run again: it starts the version whose first
@@ -75,6 +75,11 @@ while [ "$#" -gt 0 ]; do
     esac
     shift
 done
+modes=0
+if [ -n "$from" ]; then modes=$((modes + 1)); fi
+if [ -n "$only_start" ]; then modes=$((modes + 1)); fi
+if $forget_reference; then modes=$((modes + 1)); fi
+if [ "$modes" -gt 1 ]; then usage; fi
 for given in "$from" "$only_start"; do
     if [ -n "$given" ] && ! qdrant_minor "$given" > /dev/null; then
         echo "a version tag such as v1.16.3 is needed, got: $given" >&2
@@ -153,7 +158,7 @@ trap 'rm -f "$override"' EXIT
 
 # Starts Qdrant as <version> on the volume and waits until it serves every collection.
 start_as() {
-    local version="$1" attempt
+    local version="$1" attempt state
     cat > "$override" <<YAML
 services:
   qdrant:
@@ -171,12 +176,16 @@ YAML
         if ready_as "$version"; then
             return 0
         fi
-        if [ "$(compose ps -a --format '{{.State}}' qdrant | head -1)" = "exited" ]; then
-            die "Qdrant $version stopped while starting: docker compose logs qdrant. Run this script again once the cause is fixed"
-        fi
+        state=$(compose ps -a --format '{{.State}}' qdrant | head -1)
+        case "$state" in
+            exited | dead | "")
+                die "Qdrant $version stopped while starting (${state:-no container}): docker compose logs qdrant. Run this script again once the cause is fixed"
+                ;;
+        esac
         sleep "${QDRANT_READY_INTERVAL:-5}"
     done
-    die "Qdrant $version is up, but at $QDRANT_URL it does not answer as $version with every collection readable (docker compose logs qdrant; is QDRANT_API_KEY the container's, is the port bound to localhost?)"
+    echo "upgrade-qdrant: the qdrant container is still running and may still be loading: leave it running, and run this script again later." >&2
+    die "Qdrant $version runs, but at $QDRANT_URL it does not answer as $version with every collection readable (docker compose logs qdrant; is QDRANT_API_KEY the container's, is the port bound to localhost?)"
 }
 
 target=$(grep -E '^[[:space:]]+image: qdrant/qdrant:' docker-compose.yml | sed 's/.*qdrant\/qdrant://' | sort -u)
@@ -195,11 +204,14 @@ fi
 
 recorded=$(guard show) || die "could not read the version recorded in the volume"
 unfinished=$(guard show-pending) || die "could not read the volume"
-if [ -n "$unfinished" ] && [ -n "$recorded" ]; then
+if [ -n "$unfinished" ]; then
     # A first start of this version was cut short: the storage may be partly converted, and
     # only this version may be started on it. It takes the place of the recorded one.
+    qdrant_minor "$unfinished" > /dev/null ||
+        die "the volume's pending marker is not a version tag ('$unfinished'): it was edited by hand; put the version that was being started into .docintel-qdrant-version.pending"
     echo "A first start of Qdrant $unfinished did not finish; starting it again."
-    [ -z "$from" ] || [ "$from" = "$recorded" ] || die "the volume records $recorded; --from $from contradicts it"
+    [ -z "$from" ] || [ "$from" = "$recorded" ] || [ "$from" = "$unfinished" ] ||
+        die "the volume records ${recorded:-nothing} and a start of $unfinished; --from $from contradicts it"
     from="$unfinished"
 elif [ -n "$recorded" ]; then
     if [ -n "$from" ] && [ "$from" != "$recorded" ]; then
@@ -225,7 +237,7 @@ if [ "$(qdrant_minor "$from")" -gt "$(qdrant_minor "$target")" ]; then
     die "the volume was written by $from, newer than the $target docker-compose.yml pins: Qdrant cannot go back"
 fi
 steps=$(qdrant_upgrade_steps "$from" "$target") || exit 1
-if [ -z "$recorded" ]; then
+if [ -z "$recorded" ] && [ -z "$unfinished" ]; then
     guard adopt "$from" || die "could not record $from in the volume"
     echo "Recorded $from as the version of this volume."
 fi
@@ -264,10 +276,23 @@ sys.exit(0 if size > 0 and expected in (None, digest.hexdigest()) else 1)' "$dir
     done
 }
 
+# Ends the run when the counts are not the reference's.
+compare_at() {
+    local version="$1" now
+    now=$(point_counts) || die "could not count the points at $QDRANT_URL as $version"
+    if [ "$now" != "$reference" ]; then
+        echo "upgrade-qdrant: point counts differ at $version (reference first):" >&2
+        diff <(printf '%s\n' "$reference") <(printf '%s\n' "$now") >&2 || true
+        die "stopped. Qdrant is left running as $version; see the runbook row on a failed Qdrant upgrade before starting anything."
+    fi
+    echo "Qdrant $version: serving, point counts unchanged."
+}
+
 start_as "$from"
 reference=$(guard baseline-show) || die "could not read the reference kept in the volume"
 if [ -n "$reference" ]; then
     echo "An earlier run stopped part way: comparing with the counts it kept, and taking no new snapshots."
+    compare_at "$from"
 else
     reference=$(point_counts) || die "could not count the points at $QDRANT_URL"
     if [ -n "$reference" ]; then
@@ -281,13 +306,7 @@ echo "Qdrant $from: $(printf '%s' "$reference" | grep -c . || true) collections.
 
 for version in $steps; do
     start_as "$version"
-    now=$(point_counts) || die "could not count the points at $QDRANT_URL after the step to $version"
-    if [ "$now" != "$reference" ]; then
-        echo "upgrade-qdrant: point counts differ at $version (reference first):" >&2
-        diff <(printf '%s\n' "$reference") <(printf '%s\n' "$now") >&2 || true
-        die "stopped. Qdrant is left running as $version; see the runbook row on a failed Qdrant upgrade before starting anything."
-    fi
-    echo "Qdrant $version: serving, point counts unchanged."
+    compare_at "$version"
 done
 guard baseline-clear || true
 echo "Done. Start everything on the new version with: ./scripts/start.sh --build"

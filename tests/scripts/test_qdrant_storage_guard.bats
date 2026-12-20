@@ -37,7 +37,7 @@ with_collections() {
     with_collections
     QDRANT_VERSION=v1.20.4 run bash "$GUARD" check
     [ "$status" -eq 1 ]
-    [[ "$output" == *"upgrade-qdrant.sh --from"* ]]
+    [[ "$output" == *"upgrade-qdrant.sh --from"* ]] || false
     [ ! -f "$MARKER" ]
 }
 
@@ -46,7 +46,7 @@ with_collections() {
     echo v1.16.3 > "$MARKER"
     QDRANT_VERSION=v1.20.4 run bash "$GUARD" check
     [ "$status" -eq 1 ]
-    [[ "$output" == *"more than one minor version ahead"* ]]
+    [[ "$output" == *"more than one minor version ahead"* ]] || false
     [ "$(cat "$MARKER")" = "v1.16.3" ]
 }
 
@@ -79,7 +79,7 @@ with_collections() {
     echo v1.20.4 > "$MARKER"
     QDRANT_VERSION=v1.19.2 run bash "$GUARD" check
     [ "$status" -eq 1 ]
-    [[ "$output" == *"is older and cannot read it"* ]]
+    [[ "$output" == *"is older and cannot read it"* ]] || false
 }
 
 @test "a pinned version that is not a version tag is wrong use, not a refusal of the storage" {
@@ -107,7 +107,7 @@ with_collections() {
     QDRANT_VERSION=v1.20.4 run bash "$GUARD" check
     chmod 755 "$QDRANT_STORAGE_DIR/collections"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"cannot be read"* ]]
+    [[ "$output" == *"cannot be read"* ]] || false
 }
 
 # ---- starting Qdrant ---------------------------------------------------------
@@ -172,11 +172,29 @@ wait_for_record() {
     with_collections
     echo v1.19.2 > "$MARKER"
     export QDRANT_HTTP_PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+    # Qdrant's command returns, nothing listens yet: the version is pending, not recorded.
     QDRANT_GUARD_ATTEMPTS=100 QDRANT_GUARD_INTERVAL=0.1 QDRANT_VERSION=v1.20.4 bash "$GUARD" run true 3>&-
-    sleep 0.5
     [ "$(bash "$GUARD" show)" = "v1.19.2" ]
     serve_ready_on "$QDRANT_HTTP_PORT"
     wait_for_record v1.20.4
+}
+
+@test "a record that cannot be written leaves the version pending" {
+    with_collections
+    echo v1.19.2 > "$MARKER"
+    mkdir "$MARKER.tmp"
+    serve_ready
+    QDRANT_GUARD_ATTEMPTS=50 QDRANT_GUARD_INTERVAL=0.1 QDRANT_VERSION=v1.20.4 \
+        bash "$GUARD" run true 3>&- 2> "$QDRANT_STORAGE_DIR/guard.log"
+    for _ in $(seq 1 50); do
+        if grep -q "it stays pending" "$QDRANT_STORAGE_DIR/guard.log"; then break; fi
+        sleep 0.1
+    done
+    grep -q "it stays pending" "$QDRANT_STORAGE_DIR/guard.log"
+    [ "$(bash "$GUARD" show)" = "v1.19.2" ]
+    [ "$(bash "$GUARD" show-pending)" = "v1.20.4" ]
+    QDRANT_VERSION=v1.19.2 run bash "$GUARD" check
+    [ "$status" -eq 1 ]
 }
 
 @test "a first start of a new minor that was cut short leaves only that minor startable" {
@@ -190,7 +208,7 @@ wait_for_record() {
     # Back to the recorded minor: refused, the storage may be partly converted.
     QDRANT_VERSION=v1.19.2 run bash "$GUARD" check
     [ "$status" -eq 1 ]
-    [[ "$output" == *"did not finish"* ]]
+    [[ "$output" == *"did not finish"* ]] || false
     # The same minor again: allowed, and serving ends the pending state.
     serve_ready
     QDRANT_GUARD_ATTEMPTS=50 QDRANT_GUARD_INTERVAL=0.1 QDRANT_VERSION=v1.20.4 bash "$GUARD" run true 3>&-
@@ -354,8 +372,8 @@ upgrade() {
     upgrade
     [ "$status" -eq 0 ]
     [ "$(tr '\n' ' ' < "$STUB_DIR/ups")" = "v1.16.3 v1.17.1 v1.18.3 v1.19.2 v1.20.4 " ]
-    [[ "$output" == *"Qdrant v1.20.4: serving, point counts unchanged."* ]]
-    [[ "$output" == *"Done."* ]]
+    [[ "$output" == *"Qdrant v1.20.4: serving, point counts unchanged."* ]] || false
+    [[ "$output" == *"Done."* ]] || false
     [ -z "$(QDRANT_STORAGE_DIR="$STUB_DIR/storage" bash "$GUARD" baseline-show)" ]
     [ ! -s "$STUB_DIR/refusals" ]
     ls "$PROJECT"/backups/qdrant-upgrade-*/probe.snapshot
@@ -366,7 +384,7 @@ upgrade() {
     rm "$PROJECT/.env"
     upgrade
     [ "$status" -eq 1 ]
-    [[ "$output" == *".env is missing"* ]]
+    [[ "$output" == *".env is missing"* ]] || false
     [ ! -f "$STUB_DIR/ups" ]
 }
 
@@ -375,8 +393,8 @@ upgrade() {
     echo "/points/count" > "$STUB_DIR/fail"
     upgrade
     [ "$status" -eq 1 ]
-    [[ "$output" == *"could not count the points"* ]]
-    [[ "$output" != *"unchanged"* ]]
+    [[ "$output" == *"could not count the points"* ]] || false
+    [[ "$output" != *"unchanged"* ]] || false
     [ "$(cat "$STUB_DIR/ups")" = "v1.16.3" ]
 }
 
@@ -385,7 +403,7 @@ upgrade() {
     echo "/snapshots" > "$STUB_DIR/fail"
     upgrade
     [ "$status" -eq 1 ]
-    [[ "$output" == *"a snapshot failed; nothing has been upgraded"* ]]
+    [[ "$output" == *"a snapshot failed; nothing has been upgraded"* ]] || false
     [ "$(cat "$STUB_DIR/ups")" = "v1.16.3" ]
 }
 
@@ -394,8 +412,8 @@ upgrade() {
     echo "http" > "$STUB_DIR/fail"
     upgrade
     [ "$status" -eq 1 ]
-    [[ "$output" != *"unchanged"* ]]
-    [[ "$output" != *"Done."* ]]
+    [[ "$output" != *"unchanged"* ]] || false
+    [[ "$output" != *"Done."* ]] || false
 }
 
 @test "a point lost at one step stops there and keeps the reference for the next run" {
@@ -403,16 +421,17 @@ upgrade() {
     touch "$STUB_DIR/lose-at-v1.18.3"
     upgrade
     [ "$status" -eq 1 ]
-    [[ "$output" == *"point counts differ at v1.18.3"* ]]
+    [[ "$output" == *"point counts differ at v1.18.3"* ]] || false
     [ "$(tail -1 "$STUB_DIR/ups")" = "v1.18.3" ]
     [ "$(QDRANT_STORAGE_DIR="$STUB_DIR/storage" bash "$GUARD" baseline-show)" = "probe 500" ]
 
-    # The second run starts from the damaged state and still compares with 500.
+    # The second run starts from the damaged state, still compares with 500, and goes no further.
     rm "$STUB_DIR/lose-at-v1.18.3"
     upgrade
     [ "$status" -eq 1 ]
-    [[ "$output" == *"comparing with the counts it kept"* ]]
-    [[ "$output" == *"point counts differ at v1.19.2"* ]]
+    [[ "$output" == *"comparing with the counts it kept"* ]] || false
+    [[ "$output" == *"point counts differ at v1.18.3"* ]] || false
+    [ "$(tail -1 "$STUB_DIR/ups")" = "v1.18.3" ]
 }
 
 @test "the stopped run's counts are given up on request, and the next run counts anew" {
@@ -425,7 +444,7 @@ upgrade() {
     [ "$status" -eq 0 ]
     upgrade
     [ "$status" -eq 0 ]
-    [[ "$output" == *"Qdrant v1.20.4: serving, point counts unchanged."* ]]
+    [[ "$output" == *"Qdrant v1.20.4: serving, point counts unchanged."* ]] || false
 }
 
 @test "a snapshot that is not the file Qdrant made ends the upgrade before any step" {
@@ -433,7 +452,7 @@ upgrade() {
     export STUB_SNAPSHOT_BODY=truncated
     upgrade
     [ "$status" -eq 1 ]
-    [[ "$output" == *"a snapshot failed; nothing has been upgraded"* ]]
+    [[ "$output" == *"a snapshot failed; nothing has been upgraded"* ]] || false
     [ "$(cat "$STUB_DIR/ups")" = "v1.16.3" ]
 }
 
@@ -442,15 +461,56 @@ upgrade() {
     touch "$STUB_DIR/crash-at-v1.18.3"
     upgrade
     [ "$status" -eq 1 ]
-    [[ "$output" == *"Qdrant v1.18.3 stopped while starting"* ]]
+    [[ "$output" == *"Qdrant v1.18.3 stopped while starting"* ]] || false
 
     rm "$STUB_DIR/crash-at-v1.18.3"
     upgrade
     [ "$status" -eq 0 ]
-    [[ "$output" == *"A first start of Qdrant v1.18.3 did not finish; starting it again."* ]]
+    [[ "$output" == *"A first start of Qdrant v1.18.3 did not finish; starting it again."* ]] || false
     # Never back to v1.17.1, which the record still named.
     [ "$(tr '\n' ' ' < "$STUB_DIR/ups")" = "v1.16.3 v1.17.1 v1.18.3 v1.18.3 v1.19.2 v1.20.4 " ]
     [ ! -s "$STUB_DIR/refusals" ]
+}
+
+@test "a point lost while the last minor's interrupted start is finished is found, and the reference kept" {
+    stubs v1.16.3
+    touch "$STUB_DIR/crash-at-v1.20.4"
+    upgrade
+    [ "$status" -eq 1 ]
+    rm "$STUB_DIR/crash-at-v1.20.4"
+    touch "$STUB_DIR/lose-at-v1.20.4"
+    upgrade
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"point counts differ at v1.20.4"* ]] || false
+    [[ "$output" != *"Done."* ]] || false
+    [ "$(QDRANT_STORAGE_DIR="$STUB_DIR/storage" bash "$GUARD" baseline-show)" = "probe 500" ]
+}
+
+@test "a volume whose very first start was cut short is resumed without being asked for a version" {
+    stubs v1.16.3
+    rm "$STUB_DIR/storage/.docintel-qdrant-version"
+    echo v1.20.4 > "$STUB_DIR/storage/.docintel-qdrant-version.pending"
+    upgrade
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"A first start of Qdrant v1.20.4 did not finish; starting it again."* ]] || false
+    [ "$(cat "$STUB_DIR/ups")" = "v1.20.4" ]
+    [ "$(QDRANT_STORAGE_DIR="$STUB_DIR/storage" bash "$GUARD" show)" = "v1.20.4" ]
+}
+
+@test "a container that is gone ends the wait at once" {
+    stubs v1.16.3
+    touch "$STUB_DIR/crash-at-v1.17.1"
+    export QDRANT_READY_ATTEMPTS=3
+    upgrade
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"stopped while starting"* ]] || false
+}
+
+@test "the modes of the script do not combine" {
+    run "$REPO_ROOT/scripts/upgrade-qdrant.sh" --from v1.16.3 --forget-reference
+    [ "$status" -eq 2 ]
+    run "$REPO_ROOT/scripts/upgrade-qdrant.sh" --start-as v1.16.3 --from v1.16.3
+    [ "$status" -eq 2 ]
 }
 
 @test "--start-as only starts Qdrant as the version given" {
@@ -458,7 +518,7 @@ upgrade() {
     upgrade --start-as v1.16.3
     [ "$status" -eq 0 ]
     [ "$(cat "$STUB_DIR/ups")" = "v1.16.3" ]
-    [[ "$output" == *"Qdrant v1.16.3 is serving"* ]]
+    [[ "$output" == *"Qdrant v1.16.3 is serving"* ]] || false
 }
 
 @test "a volume without a record is upgraded from the version given, which is recorded first" {
@@ -466,7 +526,7 @@ upgrade() {
     rm "$STUB_DIR/storage/.docintel-qdrant-version"
     upgrade --from v1.19.2
     [ "$status" -eq 0 ]
-    [[ "$output" == *"Recorded v1.19.2 as the version of this volume."* ]]
+    [[ "$output" == *"Recorded v1.19.2 as the version of this volume."* ]] || false
     [ "$(tr '\n' ' ' < "$STUB_DIR/ups")" = "v1.19.2 v1.20.4 " ]
 }
 
@@ -475,7 +535,7 @@ upgrade() {
     rm "$STUB_DIR/storage/.docintel-qdrant-version"
     upgrade
     [ "$status" -eq 1 ]
-    [[ "$output" == *"--from vX.Y.Z"* ]]
+    [[ "$output" == *"--from vX.Y.Z"* ]] || false
     [ ! -f "$STUB_DIR/ups" ]
 }
 
@@ -483,7 +543,7 @@ upgrade() {
     stubs v1.16.3
     upgrade --from v1.19.2
     [ "$status" -eq 1 ]
-    [[ "$output" == *"contradicts"* ]]
+    [[ "$output" == *"contradicts"* ]] || false
     [ ! -f "$STUB_DIR/ups" ]
 }
 
@@ -491,7 +551,7 @@ upgrade() {
     stubs v1.20.1
     upgrade
     [ "$status" -eq 0 ]
-    [[ "$output" == *"nothing to upgrade"* ]]
+    [[ "$output" == *"nothing to upgrade"* ]] || false
     [ ! -f "$STUB_DIR/ups" ]
 }
 
@@ -499,7 +559,7 @@ upgrade() {
     stubs v1.21.0
     upgrade
     [ "$status" -eq 1 ]
-    [[ "$output" == *"cannot go back"* ]]
+    [[ "$output" == *"cannot go back"* ]] || false
 }
 
 @test "--from without a version tag is wrong use" {

@@ -44,8 +44,8 @@ teardown() {
     echo "QDRANT_API_KEY=" > "$PROJECT_DIR/.env"
     run qdrant_api_key
     [ "$status" -eq 1 ]
-    [[ "$output" == *"QDRANT_API_KEY is missing"* ]]
-    [[ "$output" == *"setup.sh"* ]]
+    [[ "$output" == *"QDRANT_API_KEY is missing"* ]] || false
+    [[ "$output" == *"setup.sh"* ]] || false
 }
 
 @test "qdrant_curl hands the key to curl on stdin and never as an argument" {
@@ -94,13 +94,13 @@ teardown() {
 @test "storage older than the first listed release has no known path" {
     run qdrant_upgrade_steps v1.12.4 v1.20.4
     [ "$status" -eq 1 ]
-    [[ "$output" == *"no upgrade path"* ]]
+    [[ "$output" == *"no upgrade path"* ]] || false
 }
 
 @test "a tag that is not a version is refused" {
     run qdrant_upgrade_steps latest v1.20.4
     [ "$status" -eq 1 ]
-    [[ "$output" == *"not a Qdrant version tag"* ]]
+    [[ "$output" == *"not a Qdrant version tag"* ]] || false
 }
 
 @test "the last listed release is the one docker-compose.yml pins" {

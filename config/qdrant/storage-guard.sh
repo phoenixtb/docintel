@@ -141,8 +141,13 @@ record_when_serving() {
             # A reference left by an upgrade is over once Qdrant is started the ordinary way.
             # Before the record, so that whoever sees the record sees this done too.
             if [ -z "${QDRANT_UPGRADE_STEP:-}" ]; then rm -f "$BASELINE"; fi
-            record "$QDRANT_VERSION"
-            rm -f "$PENDING"
+            # The pending state ends only with the record written: without it the record
+            # would name the older minor for storage this one has converted.
+            if record "$QDRANT_VERSION"; then
+                rm -f "$PENDING"
+            else
+                say "could not record ${QDRANT_VERSION} in ${STORAGE} (is the volume full?); it stays pending"
+            fi
             return 0
         fi
         sleep "${QDRANT_GUARD_INTERVAL:-5}"
