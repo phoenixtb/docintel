@@ -54,6 +54,8 @@ stream: trimming by age (`XADD … MINID`) besides length. Both are open decisio
   (`query_text != ''` already excludes blanks).
 - Shortening a retention deletes data at the next merge, without a way back; lengthening it
   does not bring blanked text back.
-- While a rewrite runs, a tenant removal (`src/tenant_data.py`) answers `RemovalPending` (503),
-  because it waits for every unfinished mutation of the two tables; admin-service retries it
-  until the rewrite is done.
+- A tenant removal (`src/tenant_data.py`) waits up to 8 s for every unfinished mutation of the
+  two tables, so one that meets a longer rewrite answers `RemovalPending` (503) and admin-service
+  retries it until the rewrite is done. A rewrite that keeps failing fails every removal (500)
+  until it is killed (runbook). The gauge says only that the TTLs are stored, not that the
+  rewrite finished.

@@ -13,7 +13,7 @@ from prometheus_client import REGISTRY
 from pydantic import ValidationError
 
 from src.config import Settings
-from src.db import TEXT_COLUMNS, apply_retention, keep_trying_schema
+from src.db import TEXT_COLUMNS, apply_retention, keep_trying_schema, start_schema
 from src.metrics import ANALYTICS_RETENTION_APPLIED
 from tests.conftest import wait_for_mutations
 
@@ -209,4 +209,37 @@ def test_a_failed_start_is_retried_until_the_schema_and_retention_are_set():
 
     assert len(attempts) == 3
     assert waits == [7, 7, 7]
+    assert REGISTRY.get_sample_value("analytics_retention_applied") == 1
+
+
+def test_a_start_that_clickhouse_refuses_reports_the_retention_missing_and_retries_in_the_background():
+    calls: list[int] = []
+
+    def ensure(_settings) -> None:
+        calls.append(1)
+        raise ConnectionError("ClickHouse is down")
+
+    async def start() -> tuple[bool, float | None]:
+        task = await start_schema(Settings(analytics_schema_retry_interval_s=3600), ensure=ensure)
+        try:
+            return task is not None and not task.done(), REGISTRY.get_sample_value("analytics_retention_applied")
+        finally:
+            if task is not None:
+                task.cancel()
+
+    ANALYTICS_RETENTION_APPLIED.set(1)
+
+    retrying, applied = asyncio.run(start())
+
+    assert retrying
+    assert applied == 0
+    assert calls == [1]
+
+
+def test_a_start_that_clickhouse_accepts_reports_the_retention_set_and_leaves_nothing_running():
+    ANALYTICS_RETENTION_APPLIED.set(0)
+
+    task = asyncio.run(start_schema(Settings(), ensure=lambda _settings: None))
+
+    assert task is None
     assert REGISTRY.get_sample_value("analytics_retention_applied") == 1

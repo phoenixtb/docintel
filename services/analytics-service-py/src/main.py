@@ -44,8 +44,7 @@ from docintel_common.telemetry import configure_tracing
 from docintel_common.tracing import configure_trace_logging
 
 from .config import Settings, get_settings
-from .db import ensure_schema, get_client, keep_trying_schema
-from .metrics import ANALYTICS_RETENTION_APPLIED
+from .db import get_client, start_schema
 from .models import FeedbackEvent, QueryEvent
 from .tenant_data import RemovalPending, delete_tenant_rows, tenant_stats
 from .stream_consumer import AnalyticsStreamConsumer
@@ -61,22 +60,10 @@ async def lifespan(app: FastAPI):
     # Fail at startup, not on the first request, when the gateway's key is missing or unusable.
     load_identity_public_keys(settings.internal_identity_public_keys)
     load_service_public_keys(settings.internal_service_public_keys)
-    # The schema and its retention: tried once now, then in the background until ClickHouse
-    # accepts. The service serves meanwhile; its writes fail until the tables exist.
-    schema_task: asyncio.Task | None = None
-    try:
-        await asyncio.to_thread(ensure_schema, settings)
-        ANALYTICS_RETENTION_APPLIED.set(1)
-        logger.info("Analytics Service ready (clickhouse=%s)", settings.clickhouse_host)
-    except Exception as e:
-        ANALYTICS_RETENTION_APPLIED.set(0)
-        logger.error(
-            "ClickHouse schema bootstrap failed, retrying every %.0f s: %s",
-            settings.analytics_schema_retry_interval_s,
-            e,
-        )
-        schema_task = asyncio.create_task(keep_trying_schema(settings))
+    schema_task = await start_schema(settings)
     app.state.schema_task = schema_task
+    if schema_task is None:
+        logger.info("Analytics Service ready (clickhouse=%s)", settings.clickhouse_host)
 
     # A7: background consumer for analytics.query (Redis Streams) — batches
     # rag-service's query telemetry into ClickHouse. POST /events/query stays
@@ -88,13 +75,12 @@ async def lifespan(app: FastAPI):
 
     yield
 
-    if schema_task is not None:
-        schema_task.cancel()
-    consumer_task.cancel()
-    try:
-        await consumer_task
-    except asyncio.CancelledError:
-        pass
+    for task in (t for t in (schema_task, consumer_task) if t is not None):
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
 
 
 app = FastAPI(

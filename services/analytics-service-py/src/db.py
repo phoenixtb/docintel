@@ -171,9 +171,32 @@ def ensure_schema(settings: Settings) -> None:
     logger.info("ClickHouse schema ready (database=%s)", db)
 
 
+async def start_schema(
+    settings: Settings, ensure: Callable[[Settings], None] | None = None
+) -> "asyncio.Task[None] | None":
+    """At startup: the schema and its retention, tried once now and, if ClickHouse refuses,
+    again in the background. Returns the retrying task, or None when the first try succeeded.
+
+    The service serves meanwhile; its writes fail until the tables exist.
+    """
+    ensure = ensure or ensure_schema
+    try:
+        await asyncio.to_thread(ensure, settings)
+    except Exception as e:
+        ANALYTICS_RETENTION_APPLIED.set(0)
+        logger.error(
+            "ClickHouse schema bootstrap failed, retrying every %.0f s: %s",
+            settings.analytics_schema_retry_interval_s,
+            e,
+        )
+        return asyncio.create_task(keep_trying_schema(settings, ensure))
+    ANALYTICS_RETENTION_APPLIED.set(1)
+    return None
+
+
 async def keep_trying_schema(
     settings: Settings,
-    ensure: Callable[[Settings], None] = ensure_schema,
+    ensure: Callable[[Settings], None] | None = None,
     wait: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> None:
     """After a failed start: waits, tries again, until the schema and its retention are set.
@@ -181,6 +204,7 @@ async def keep_trying_schema(
     Until then `analytics_retention_applied` stays 0, which the alert
     `AnalyticsRetentionNotApplied` reports: without the TTLs nothing expires.
     """
+    ensure = ensure or ensure_schema
     while True:
         await wait(settings.analytics_schema_retry_interval_s)
         try:
