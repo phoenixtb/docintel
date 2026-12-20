@@ -141,6 +141,24 @@ def abstention_correct(answer: str, expect_abstention: bool) -> bool:
     return is_abstention(answer) == expect_abstention
 
 
+_GAP_REMARK = re.compile(
+    r"\b(documents?|context|passages?|chunks?|excerpts?)\b[^.]{0,60}\b(do|does|did) not\b"
+    r"|\bnot (covered|specified|mentioned|provided|stated) in the\b",
+    re.IGNORECASE,
+)
+
+
+def has_gap_remark(answer: str) -> bool | None:
+    """Heuristic: does an answer say, after answering, what the documents do not contain?
+
+    Right for a question of which only a part can be answered, noise (and often false) for
+    one that was answered. None for an abstention.
+    """
+    if not answer or is_abstention(answer):
+        return None
+    return any(_GAP_REMARK.search(s) for s in _SENTENCE_SPLIT.split(answer))
+
+
 # ---------------------------------------------------------------------------
 # Citation coverage (G6 — heuristic, no LLM needed)
 # ---------------------------------------------------------------------------

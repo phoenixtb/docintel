@@ -59,6 +59,24 @@ def test_incorrect_abstention_fails_even_with_keyword_hit():
 
 
 # ---------------------------------------------------------------------------
+# has_gap_remark()
+# ---------------------------------------------------------------------------
+
+def test_an_answer_that_adds_what_the_documents_lack_has_a_gap_remark():
+    assert metrics.has_gap_remark(
+        "Report it to HR [1]. The documents do not specify how long the investigation takes."
+    )
+
+
+def test_a_rule_stated_in_the_negative_is_no_gap_remark():
+    assert not metrics.has_gap_remark("The distributor does not sell outside the market [2].")
+
+
+def test_an_abstention_has_no_gap_remark():
+    assert metrics.has_gap_remark("The documents do not contain anything about Slurm.") is None
+
+
+# ---------------------------------------------------------------------------
 # citation_coverage() — G6
 # ---------------------------------------------------------------------------
 
