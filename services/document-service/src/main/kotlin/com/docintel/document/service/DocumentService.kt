@@ -156,7 +156,7 @@ class DocumentService(
         // by the time the row is locked. Redis is a remote call: never inside the transaction.
         val quota = documentQuota.limitOf(tenantId)
         if (quota != null && (known == null || known.status == ProcessingStatus.DELETING)) {
-            documentQuota.refuseIfFull(tenantId, quota, lock = false)
+            documentQuota.refuseIfFull(tenantId, quota, underLock = false)
         }
 
         // Object-store PUT is idempotent for content-addressable keys.
@@ -164,6 +164,10 @@ class DocumentService(
         val safeFilename = java.nio.file.Paths.get(file.originalFilename ?: "unknown").fileName.toString()
 
         return transactions.execute {
+            // The tenant's quota lock before the row lock, the only order anything takes them in.
+            // An upload of the same content that held it first has committed its row by now, and
+            // this one is answered as a duplicate, not counted against the quota.
+            if (quota != null) documentQuota.lock(tenantId)
             val existing = documentRepository.findForUpdate(documentId, tenantId)
             if (existing != null && existing.status !in DocumentLifecycle.RESTARTED_BY_UPLOAD) {
                 // Another upload of the same content got here while this one was storing the file.
@@ -173,7 +177,7 @@ class DocumentService(
             }
             if (existing != null) refuseStartingOver(existing, acl, uploader)
             if (quota != null && (existing == null || existing.status == ProcessingStatus.DELETING)) {
-                documentQuota.refuseIfFull(tenantId, quota, lock = true)
+                documentQuota.refuseIfFull(tenantId, quota, underLock = true)
             }
             register(
                 existing,

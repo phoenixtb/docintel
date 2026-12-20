@@ -32,9 +32,10 @@ and answered with the rate limiter's code. Owner decision 2026-12-21: quotas mus
 4. **Documents are counted by document-service**, the only service that knows how many a
    tenant has. An upload that adds a document reads the limit before its transaction (Redis is
    a remote call), looks at the count before storing the file, and decides inside the
-   registering transaction under `pg_advisory_xact_lock` keyed on the tenant: uploads that add
-   a document to one tenant count and insert one after another, and the lock ends with the
-   transaction. A refusal is 403 `DOCUMENT_QUOTA_EXCEEDED`, not 429: waiting frees nothing,
+   registering transaction under `pg_advisory_xact_lock` keyed on the tenant, taken before the
+   row lock: uploads that may add a document to one tenant count and insert one after another,
+   a second upload of the same content finds the first's row (a duplicate, not a refusal), and
+   the lock ends with the transaction. A refusal is 403 `DOCUMENT_QUOTA_EXCEEDED`, not 429: waiting frees nothing,
    deleting a document does. The gateway's document check, which read a count nothing
    maintained, is removed.
 
@@ -55,3 +56,5 @@ and answered with the rate limiter's code. Owner decision 2026-12-21: quotas mus
   the stored object at its content-addressed key, as any failed registration does; the look
   before storing makes that rare.
 - Documents registered by data-loader from the object store (sample datasets) are not limited.
+- With Redis down, an upload that may add a document waits up to document-service's Redis
+  command timeout (5 s, `REDIS_TIMEOUT`) for the limit, then goes on unchecked.

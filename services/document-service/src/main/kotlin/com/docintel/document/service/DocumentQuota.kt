@@ -42,19 +42,25 @@ class DocumentQuota(
     }
 
     /**
-     * Refuses an upload that would add a document beyond [limit]. Without [lock] it is the cheap
-     * look before the file is stored; with it, the decision: inside the registering transaction,
-     * after taking the tenant's quota lock, so that concurrent uploads count one after another.
+     * Takes the tenant's quota lock, held until the current transaction ends: uploads that may add
+     * a document to the tenant count and insert one after another. Taken before any row lock.
      */
-    fun refuseIfFull(tenantId: String, limit: Long, lock: Boolean) {
-        if (lock) documents.lockTenantDocumentQuota(LOCK_PREFIX + tenantId)
+    fun lock(tenantId: String) {
+        documents.lockTenantDocumentQuota(LOCK_PREFIX + tenantId)
+    }
+
+    /**
+     * Refuses an upload that would add a document beyond [limit]. Not [underLock], it is the cheap
+     * look before the file is stored; under the lock ([lock], same transaction), the decision.
+     */
+    fun refuseIfFull(tenantId: String, limit: Long, underLock: Boolean) {
         val held = documents.countByTenantIdAndStatusNot(tenantId, ProcessingStatus.DELETING)
         if (held >= limit) {
             record(REFUSED)
             log.info("Document quota of tenant {} used up ({} of {})", tenantId, held, limit)
             throw DocumentQuotaExceededException(limit)
         }
-        if (lock) record(COUNTED)
+        if (underLock) record(COUNTED)
     }
 
     private fun record(outcome: String) =
@@ -63,11 +69,11 @@ class DocumentQuota(
     companion object {
         /** The same metric as the gateway's query quota, `kind=documents`. */
         const val CHECKS_METRIC = "docintel.quota.checks"
+        const val LOCK_PREFIX = "document-quota:"
         private const val COUNTED = "counted"
         private const val REFUSED = "refused"
         private const val NO_LIMIT = "no_limit"
         private const val UNCHECKED = "unchecked"
-        private const val LOCK_PREFIX = "document-quota:"
 
         fun limitKey(tenantId: String) = "quota:$tenantId:limit:documents"
     }

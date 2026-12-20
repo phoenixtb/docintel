@@ -66,7 +66,8 @@ class DocumentQuotaTest {
     fun `under the lock an upload below the limit is counted`() {
         holding(2)
 
-        quota.refuseIfFull("acme", 3, lock = true)
+        quota.lock("acme")
+        quota.refuseIfFull("acme", 3, underLock = true)
 
         verify { documents.lockTenantDocumentQuota("document-quota:acme") }
         assertEquals(1.0, outcome("counted"))
@@ -76,7 +77,7 @@ class DocumentQuotaTest {
     fun `an upload at the limit is refused, with the limit`() {
         holding(3)
 
-        val refusal = assertFailsWith<DocumentQuotaExceededException> { quota.refuseIfFull("acme", 3, lock = false) }
+        val refusal = assertFailsWith<DocumentQuotaExceededException> { quota.refuseIfFull("acme", 3, underLock = false) }
 
         assertEquals(3, refusal.limit)
         assertEquals(1.0, outcome("refused"))
@@ -86,7 +87,7 @@ class DocumentQuotaTest {
     fun `the look before storing takes no lock and counts nothing`() {
         holding(0)
 
-        quota.refuseIfFull("acme", 3, lock = false)
+        quota.refuseIfFull("acme", 3, underLock = false)
 
         verify(exactly = 0) { documents.lockTenantDocumentQuota(any()) }
         assertEquals(0.0, outcome("counted"))

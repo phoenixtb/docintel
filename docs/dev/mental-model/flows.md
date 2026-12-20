@@ -39,7 +39,7 @@ sequenceDiagram
 2. `StorageService.storeFile` ensures the tenant bucket and PUTs at the content-addressable key,
    with no database transaction open.
 3. One transaction: lock the row (`findForUpdate`), decide again (both refusals of step 1; the
-   quota under the tenant's advisory lock), insert the document or reset a
+   quota under the tenant's advisory lock, taken before the row lock), insert the document or reset a
    FAILED/DELETING one on the same row (a queued deletion is cancelled), move it to PROCESSING
    (a start from PENDING gets a new attempt id) and insert its `documents.ready` event, which
    names that attempt, into `document_outbox` (`processDocument`). If the move is refused nothing is queued.

@@ -22,7 +22,8 @@ Only ACTIVE tenants are written. A missing limit means no limit, never a refusal
   whose document is being deleted. A duplicate of a stored document, or a FAILED document
   uploaded again, is counted already and never refused. Uploads that add a document to one
   tenant count one after another (a PostgreSQL advisory lock in the registering transaction), so
-  concurrent uploads never exceed the limit.
+  concurrent uploads never exceed the limit, and two uploads of the same new content are one
+  document (201, then 200), not a refusal.
 - Refusal: 403, code `DOCUMENT_QUOTA_EXCEEDED` ([document-lifecycle.md](document-lifecycle.md#error-codes)),
   detail naming the limit. No `Retry-After`: waiting frees nothing, deleting a document does.
 - Not checked: documents registered from the object store by data-loader

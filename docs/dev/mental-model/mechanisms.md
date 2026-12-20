@@ -822,7 +822,7 @@ sequenceDiagram
     G->>R: DECR day count unless a 2xx was sent
   end
   D->>R: GET quota:{t}:limit:documents (upload adding a document)
-  D->>D: count before storing; in the transaction advisory lock, count, 403 DOCUMENT_QUOTA_EXCEEDED or insert
+  D->>D: count before storing; in the transaction advisory lock, row lock, count, 403 DOCUMENT_QUOTA_EXCEEDED or insert
 ```
 
 | File | Role |

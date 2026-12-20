@@ -4,6 +4,7 @@ import com.docintel.document.BaseIntegrationTest
 import com.docintel.document.entity.ProcessingStatus
 import com.docintel.document.messaging.DocumentStreamPublisher
 import com.docintel.document.repository.ChunkRepository
+import com.docintel.document.repository.DeletionTaskRepository
 import com.docintel.document.repository.DocumentRepository
 import com.docintel.document.repository.OutboxRepository
 import com.docintel.document.scheduler.DeletionTaskWorker
@@ -18,6 +19,7 @@ import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
 import org.springframework.data.redis.core.StringRedisTemplate
+import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.mock.web.MockMultipartFile
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.ResultActions
@@ -52,6 +54,8 @@ class DocumentQuotaUploadTest : BaseIntegrationTest() {
     @Autowired private lateinit var redis: StringRedisTemplate
     @Autowired private lateinit var s3: S3Client
     @Autowired private lateinit var transactions: TransactionTemplate
+    @Autowired private lateinit var jdbc: JdbcTemplate
+    @Autowired private lateinit var deletionTaskRepository: DeletionTaskRepository
 
     @MockkBean private lateinit var vectorStoreClient: VectorStoreClient
     @MockkBean(relaxed = true) private lateinit var documentStreamPublisher: DocumentStreamPublisher
@@ -64,6 +68,7 @@ class DocumentQuotaUploadTest : BaseIntegrationTest() {
     @BeforeEach
     fun setUp() {
         outboxRepository.deleteAllInBatch()
+        deletionTaskRepository.deleteAllInBatch()
         chunkRepository.deleteAllInBatch()
         documentRepository.deleteAllInBatch()
         redis.delete(DocumentQuota.limitKey(tenant))
@@ -160,8 +165,9 @@ class DocumentQuotaUploadTest : BaseIntegrationTest() {
             locked.await(10, TimeUnit.SECONDS)
             val waiting = pool.submit<Int> { upload("waits").andReturn().response.status }
 
-            // Still waiting while the lock is held (if it were not taken, the upload would be done).
-            assertEquals(false, runCatching { waiting.get(1, TimeUnit.SECONDS) }.isSuccess)
+            // PostgreSQL itself says a session waits for an advisory lock: the upload's.
+            awaitAdvisoryLockWaiter { waiting.isDone }
+            assertEquals(false, waiting.isDone)
             assertEquals(0, held())
 
             release.countDown()
@@ -170,6 +176,44 @@ class DocumentQuotaUploadTest : BaseIntegrationTest() {
             assertEquals(1, held())
         } finally {
             release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    /** Polls pg_stat_activity until a session waits for an advisory lock; fails if [gaveUp] first or after 30 s. */
+    private fun awaitAdvisoryLockWaiter(gaveUp: () -> Boolean) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        while (true) {
+            val waiters = jdbc.queryForObject(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND wait_event = 'advisory'",
+                Long::class.java,
+            )!!
+            if (waiters > 0) return
+            check(!gaveUp()) { "the upload finished without waiting for the quota lock" }
+            check(System.nanoTime() < deadline) { "no session waited for the quota lock within 30 s" }
+            Thread.onSpinWait()
+        }
+    }
+
+    @Test
+    fun `two uploads of the same new content at the last unit store it once and answer both`() {
+        limit("1")
+        val start = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val statuses = (1..2).map {
+                pool.submit<Int> {
+                    start.await()
+                    upload("same bytes").andReturn().response.status
+                }
+            }
+            start.countDown()
+            val answers = statuses.map { it.get(60, TimeUnit.SECONDS) }.sorted()
+
+            // The second, behind the quota lock, finds the first's row: a duplicate, not a refusal.
+            assertEquals(listOf(200, 201), answers)
+            assertEquals(1, held())
+        } finally {
             pool.shutdownNow()
         }
     }
