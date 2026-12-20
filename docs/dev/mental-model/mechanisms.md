@@ -104,13 +104,21 @@ An entry is `payload` plus an envelope of sibling fields
 ([ADR-0007](../../adr/0007-event-envelope-and-attempt-identity.md)): `v` (a consumer
 dead-letters a version it does not know), `id` (the event, whichever entry carries it),
 `occurredAt`, `traceparent`. Who writes it: `DocumentStreamPublisher` from the outbox row
-(`EventEnvelope`), `RedisStreamBus.publish`, and `envelope_fields` for data-loader's own client.
+(`EventEnvelope`), `RedisStreamBus.publish`, and `envelope_fields` for data-loader's publisher.
 The trace crosses a stream in `traceparent`: a publisher writes the span it works under (a
 request, an entry being handled), else the trace of the causing entry, else a new one
 (`EventSpans.traceparentForNewEvent` in Kotlin, `traceparent_for_new_event` in Python); a
 consumer handles the entry as a span under it (`EventSpans.handling`, `handling_event`).
 Without a tracer the same field is carried by hand (`EventTrace`), as it was before traces
 were stored (§Tracing).
+
+Python services reach the streams through one asyncio client, `stream_client`: every attempt of
+a command has a time limit and is repeated on a new connection when the old one is dead. That includes uvloop's
+`RuntimeError` for a connection reset while idle, which redis-py does not count as a connection
+error. Python publishers have no outbox, so an event that still fails is the caller's to report:
+data-loader counts the file as `failed` in the load's result, rag-service drops the analytics
+event. The one exception is the page progress sent from the conversion thread
+(`ingestion-service/src/pipeline.py`): its own synchronous client, and a failure is ignored.
 
 Life of an entry in document-service:
 1. `StreamConsumerStarter` creates the group (at the end of the stream) and subscribes the

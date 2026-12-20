@@ -342,6 +342,13 @@ def _load_one_dataset(
                     print(f"\r  Ingesting … {done_docs}/{total_docs} ({pct}%)", end="", flush=True)
                 elif etype == "done":
                     done_docs = event.get("processed", total_docs)
+                    if event.get("failed"):
+                        # Measuring on an incomplete set would blame the search for it.
+                        print(
+                            f"\nERROR: {event['failed']} file(s) of '{dataset_key}' were not queued",
+                            file=sys.stderr,
+                        )
+                        sys.exit(1)
                     print(f"\r  ✓ Ingested {done_docs} documents for '{dataset_key}' into tenant '{tenant_id}'")
                     success = True
                     return

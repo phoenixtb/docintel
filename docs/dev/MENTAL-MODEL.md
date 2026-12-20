@@ -908,3 +908,9 @@ Open decisions:
   conversation. Long conversations are now summarised by the answering model: the model used
   before is one setup never installed, so the summary failed and older turns were lost. The
   harness can ask follow-ups (`after` in `queries.yaml`).
+- **PR #88 — a dataset load no longer loses files unnoticed (2026-12-20):** uvloop reports a
+  Redis connection reset while idle as a `RuntimeError`, which redis-py does not repeat; the event
+  was lost, the file skipped, and the load reported success. The Python services share one stream
+  client that repeats it. A load counts the files it lost (`failed` in the final event) and fails
+  when storing or queueing keeps failing. The final event also arrives for loads of more than
+  about 2000 files.

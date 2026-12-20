@@ -245,6 +245,42 @@ class MessageBus(ABC):
         ...
 
 
+def stream_client(
+    host: str,
+    port: int,
+    password: str | None = None,
+    db: int = 0,
+    *,
+    socket_timeout_s: float = 15.0,
+    connect_timeout_s: float = 5.0,
+):
+    """
+    The asyncio Redis client for streams: every attempt of a command is bounded, and a command
+    survives a connection that died while it was idle.
+
+    The client repeats a command after a connection error or a timeout, on a new connection.
+    uvloop (uvicorn's event loop) reports a write to a connection the other side has reset as a
+    RuntimeError, which the client would pass on instead: the event was then lost. A repeated
+    XADD can add an entry twice. Both carry the same envelope id, by which document-service
+    skips the second; analytics counts it.
+    """
+    import redis.asyncio as aioredis
+
+    return aioredis.Redis(
+        host=host,
+        port=port,
+        password=password or None,
+        db=db,
+        decode_responses=True,
+        # Above the longest blocking read (block_ms); redis-py's own limit, 5 s, equals the
+        # default of consume().
+        socket_timeout=socket_timeout_s,
+        socket_connect_timeout=connect_timeout_s,
+        health_check_interval=30,
+        retry_on_error=[RuntimeError],
+    )
+
+
 class RedisStreamBus(MessageBus):
     """
     Redis Streams implementation of MessageBus.
@@ -263,24 +299,14 @@ class RedisStreamBus(MessageBus):
         socket_timeout_s: float = 15.0,
         connect_timeout_s: float = 5.0,
     ) -> None:
-        import redis.asyncio as aioredis
-
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         # Where XAUTOCLAIM continues, per (topic, group): starting at 0-0 every time would
         # look at the same first entries for ever when they cannot be claimed.
         self._claim_cursor: dict[tuple[str, str], str] = {}
 
-        self._redis = aioredis.Redis(
-            host=host,
-            port=port,
-            password=password or None,
-            db=db,
-            decode_responses=True,
-            # Every command is bounded: without it a half-open connection holds a heartbeat or
-            # an acknowledgement for ever. Above the longest blocking read (block_ms).
-            socket_timeout=socket_timeout_s,
-            socket_connect_timeout=connect_timeout_s,
-            health_check_interval=30,
+        self._redis = stream_client(
+            host, port, password, db,
+            socket_timeout_s=socket_timeout_s, connect_timeout_s=connect_timeout_s,
         )
 
     @classmethod

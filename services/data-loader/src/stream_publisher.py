@@ -11,8 +11,7 @@ import logging
 from collections.abc import Callable
 from datetime import datetime, timezone
 
-import redis.asyncio as aioredis
-from docintel_common.messaging import DEFAULT_MAXLEN, envelope_fields, new_traceparent
+from docintel_common.messaging import DEFAULT_MAXLEN, envelope_fields, new_traceparent, stream_client
 
 logger = logging.getLogger(__name__)
 
@@ -31,13 +30,9 @@ class StreamPublisher:
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._clock = clock or (lambda: datetime.now(timezone.utc))
-        self._redis = aioredis.Redis(
-            host=host,
-            port=port,
-            password=password,
-            db=0,
-            decode_responses=True,
-        )
+        # It never reads with a wait, so it need not allow for one: with a silent Redis every
+        # attempt of every file takes this long.
+        self._redis = stream_client(host, port, password, socket_timeout_s=5.0)
 
     async def ensure_consumer_group(self) -> None:
         """
