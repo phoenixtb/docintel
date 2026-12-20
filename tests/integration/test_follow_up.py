@@ -16,6 +16,7 @@ def api():
     class Api(HTTPServer):
         looks = 0
         stored_after = 2
+        exchanges = 0
         refuses = ""
         deleted: list = []
 
@@ -37,7 +38,8 @@ def api():
             self.server.looks += 1
             if self.server.refuses == "GET":
                 return self.send_error(401)
-            self._json({"messages": [{}, {}] if self.server.looks >= self.server.stored_after else []})
+            stored = self.server.looks >= self.server.stored_after
+            self._json({"messages": [{}, {}] * self.server.exchanges if stored else []})
 
         def do_DELETE(self):
             self.server.deleted.append(self.path)
@@ -55,9 +57,13 @@ def api():
     server.server_close()
 
 
-def _run(api, ask, **kwargs):
+def _run(api, ask_stub, first=("first",), **kwargs):
+    def ask(question, extra):
+        api.exchanges += 1
+        return ask_stub(question, extra)
+
     return ask_follow_up(
-        base_url=f"http://127.0.0.1:{api.server_port}", first_question="first", follow_up="and then?",
+        base_url=f"http://127.0.0.1:{api.server_port}", first_questions=first, follow_up="and then?",
         tenant_id="e2e", bearer_token="t", ask=ask, sleep=lambda _: None, **kwargs,
     )
 
@@ -105,3 +111,14 @@ def test_a_failing_conversation_api_is_an_error_of_this_question_only(api, refus
 def test_a_conversation_that_cannot_be_deleted_costs_nothing(api):
     api.refuses = "DELETE"
     assert _run(api, lambda question, extra: _result())["error"] is None
+
+
+def test_several_first_questions_are_asked_in_turn_each_once_the_one_before_is_stored(api):
+    asked = []
+
+    def ask(question, extra):
+        asked.append((question, api.exchanges))
+        return _result()
+
+    _run(api, ask, first=["first", "second"])
+    assert asked == [("first", 1), ("second", 2), ("and then?", 3)]

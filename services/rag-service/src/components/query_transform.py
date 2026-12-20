@@ -121,15 +121,20 @@ class FollowUpRewriter:
 
     async def run(self, *, question: str, history: list[dict[str, Any]], model: str) -> Completion:
         """Its text is the question to search for. Raises when the model gives no usable one."""
-        conversation = "\n".join(
+        lines = [
             f"{message['role']}: {str(message['content'])[: self._MAX_MESSAGE_CHARS]}"
             for message in history
-        )
+        ]
+        last = max((i for i, m in enumerate(history) if m["role"] == "user"), default=0)
         reply = await complete_once(
             chat_url=self._chat_url,
             api_key=self._api_key,
             model=model,
-            prompt=FOLLOW_UP_PROMPT.format(conversation=conversation, question=question),
+            prompt=FOLLOW_UP_PROMPT.format(
+                earlier="\n".join(lines[:last]) or "(nothing)",
+                last_exchange="\n".join(lines[last:]),
+                question=question,
+            ),
             max_tokens=200,
             temperature=0.0,
             timeout_s=self._timeout_s,

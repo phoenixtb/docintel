@@ -772,7 +772,7 @@ def call_streaming(
 def ask_follow_up(
     *,
     base_url: str,
-    first_question: str,
+    first_questions: list[str],
     follow_up: str,
     tenant_id: str,
     bearer_token: str | None,
@@ -781,11 +781,11 @@ def ask_follow_up(
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict:
     """
-    Ask `first_question` in a new conversation, then `follow_up`, and return the result of the
+    Ask `first_questions` in a new conversation, then `follow_up`, and return the result of the
     follow-up. `ask(question, extra payload)` sends a question.
 
-    The first question is answered in full, also in a retrieval-only run: the follow-up is
-    understood from the stored exchange. It is stored after the stream ends, hence the wait.
+    The first questions are answered in full, also in a retrieval-only run: the follow-up is
+    understood from the stored exchanges. Each is stored after its stream ends, hence the wait.
     """
     headers = {"X-Tenant-Id": tenant_id}
     if bearer_token:
@@ -807,17 +807,18 @@ def ask_follow_up(
         conversation = f"{conversations}/{created.json()['id']}"
         in_conversation = {"conversation_id": created.json()["id"]}
         try:
-            first = ask(first_question, {**in_conversation, "retrieve_only": False})
-            if first["error"]:
-                return failed(f"first question failed: {first['error']}")
-            for _ in range(int(stored_within_s / 0.5)):
-                stored = client.get(conversation)
-                stored.raise_for_status()
-                if len(stored.json().get("messages", [])) >= 2:
-                    break
-                sleep(0.5)
-            else:
-                return failed("first exchange was not stored")
+            for asked, question in enumerate(first_questions, start=1):
+                first = ask(question, {**in_conversation, "retrieve_only": False})
+                if first["error"]:
+                    return failed(f"first question failed: {first['error']}")
+                for _ in range(int(stored_within_s / 0.5)):
+                    stored = client.get(conversation)
+                    stored.raise_for_status()
+                    if len(stored.json().get("messages", [])) >= 2 * asked:
+                        break
+                    sleep(0.5)
+                else:
+                    return failed("first exchange was not stored")
             return ask(follow_up, in_conversation)
         except httpx.HTTPError as exc:
             return failed(f"conversation not read: {exc}")
@@ -1386,10 +1387,11 @@ def main() -> int:
 
             for qdef in suite_def["queries"]:
                 typed = qdef["question"]
-                first_question = qdef.get("after")
+                after = qdef.get("after") or []
+                first_questions = [after] if isinstance(after, str) else after
                 # The name in reports and the baseline: the same follow-up can be asked
                 # after two different questions.
-                question = f"{first_question} → {typed}" if first_question else typed
+                question = " → ".join([*first_questions, typed])
                 expect_kw = qdef.get("expect_keywords", [])
                 expect_no_sources = bool(qdef.get("expect_no_sources", False))
                 expect_thinking_min = qdef.get("expect_thinking_length_min")
@@ -1403,7 +1405,7 @@ def main() -> int:
                 if bearer_token is not None and auth_cfg:
                     elapsed = time.time() - _token_acquired_at
                     # A follow-up has a whole answer to wait for before it is asked.
-                    margin = 120 + (timeout if first_question else 0)
+                    margin = 120 + timeout * len(first_questions)
                     if elapsed > (_token_expires_in - margin):
                         print("\n⟳  Refreshing bearer token (expiry approaching) …")
                         bearer_token, _token_expires_in = acquire_token(auth_cfg, None, None)
@@ -1435,10 +1437,10 @@ def main() -> int:
                         extra_payload={**extra_payload, **extra} or None,
                     )
 
-                if first_question:
+                if first_questions:
                     result = ask_follow_up(
                         base_url=base_url,
-                        first_question=first_question,
+                        first_questions=first_questions,
                         follow_up=typed,
                         tenant_id=tenant_id,
                         bearer_token=bearer_token,

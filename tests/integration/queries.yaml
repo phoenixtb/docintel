@@ -12,8 +12,8 @@
 #                        pairs) and no single file is "the" answer
 #                        A question with neither field has no retrieval metric. Naming the whole
 #                        domain is not relevance: a query is already filtered to its domain.
-#   after              — a question asked first in the same conversation; `question` is then
-#                        its follow-up
+#   after              — the question, or list of questions, asked first in the same
+#                        conversation; `question` is then their follow-up
 #   ground_truth       — reference answer text (used by LLM judge for faithfulness/relevancy)
 #
 # Retrieval and generation metrics require --metrics flag in run_tests.py.
@@ -643,6 +643,9 @@ suites:
         question: "What is the earn-out formula in the share purchase agreement?"
         expect_abstention: true
         relevant_docs: []
+      - after: ["What are the terms of Gianluca Rotino's consulting agreement with Kiromic?", "What rights to DepoDur does Pacira grant to EKR Therapeutics?"]
+        question: "How long does it last?"
+        relevant_docs: ["PACIRA"]
 
   - name: "Follow-ups: technical"
     document_type: "technical"
@@ -682,6 +685,16 @@ suites:
         question: "How do I serve a model with NVIDIA Triton Inference Server?"
         expect_abstention: true
         relevant_docs: []
+      # Several subjects: "it" is the last one, unless the question points further back.
+      - after: ["What does the ROUGE metric measure and what inputs does it take?", "And what is MAPE?"]
+        question: "What are its limitations?"
+        relevant_docs: ["technical_0034"]
+      - after: ["How is the F1 score computed and what do its averaging options mean?", "How does Q-learning update its Q-table?"]
+        question: "How does it choose between exploring and exploiting?"
+        relevant_docs: ["technical_0017", "technical_0083"]
+      - after: ["What does the ROUGE metric measure and what inputs does it take?", "What is dynamic padding and why does it speed up training?"]
+        question: "Back to the metric: which values can it return?"
+        relevant_docs: ["technical_0040"]
 
   - name: "Follow-ups: HR"
     document_type: "hr_policy"

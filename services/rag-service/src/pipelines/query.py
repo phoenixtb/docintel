@@ -194,6 +194,9 @@ class RAGService:
         # G2 — query expansion (optional, disabled by default)
         self._query_expander: QueryExpander | None = None
 
+        # Conversations being summarised by this process (_maybe_compress_history).
+        self._summarising: set[str] = set()
+
         # Cost/token accounting — per-tenant in-memory accumulator
         self._cost_tracker = CostTracker()
 
@@ -354,7 +357,13 @@ class RAGService:
         Triggers when total user/assistant messages exceed the threshold.
         Compresses only the newly-evictable span into the existing summary anchor, at most
         _SUMMARY_MAX_MESSAGES at a time: a longer backlog is worked off turn by turn.
+
+        One at a time per conversation: a turn that ends while the summary of the turn before
+        is being written leaves its messages to the next turn, instead of summarising both again.
         """
+        if conversation_id in self._summarising:
+            return
+        self._summarising.add(conversation_id)
         cfg = self._settings
         threshold = cfg.conversation_summary_threshold
         verbatim = cfg.conversation_verbatim_recent
@@ -436,6 +445,8 @@ class RAGService:
         except Exception as e:
             # The type only: the text can hold the conversation.
             logger.warning("History compression failed (non-fatal): %s", type(e).__name__)
+        finally:
+            self._summarising.discard(conversation_id)
 
     # ── Follow-up helper ─────────────────────────────────────────────────────
 

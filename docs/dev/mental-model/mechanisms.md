@@ -717,13 +717,15 @@ can miss a document but not change what was asked.
 | Decision | Reason |
 |---|---|
 | the model that answers also rewrites, and writes the conversation's summary | it is the only chat model known to be installed and loaded; `LLM_EXPANSION_MODEL` is not installed by setup and serves query expansion only |
-| it takes one of the `LLM_CONCURRENCY_LIMIT` slots | on a local engine it would otherwise slow the answers being written |
+| both take one of the `LLM_CONCURRENCY_LIMIT` slots; a conversation has one summary in progress at most, of ten messages at most | on a local engine they would otherwise slow the answers being written; a conversation that was never summarised catches up turn by turn |
+| the prompt shows the last exchange apart from the earlier ones | in one block the model took "it" for the first subject of the conversation |
 | the rewritten question is in the query's Langfuse trace (`search_question`), never in a log | it is user content |
 | text of an earlier answer, hence of a document, can steer the rewriting | it changes only what is searched for: the ACL filter and OPA decide what is readable as before |
 
 Measured with the `Follow-ups:` golden suites (25 answerable follow-ups): the right document is
 found for 24 with the rewriting and for 10 without, at about 1.2 s per follow-up on the reference
-Mac. Switch: `RAG_REWRITE_FOLLOW_UPS`.
+Mac. `rag_follow_up_questions_total{result}` counts rewritten, unchanged, failed and timed-out ones.
+Switch: `RAG_REWRITE_FOLLOW_UPS`.
 
 **Who a query may read from.** A document's ACL is on each of its chunks
 ([contract](../../contracts/document-acl.md)); the tenant boundary is the collection, the ACL

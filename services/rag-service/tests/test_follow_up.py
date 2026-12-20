@@ -133,6 +133,16 @@ async def test_braces_in_the_conversation_are_text(model):
     assert "use {question} and {0}" in model.requests[0]["messages"][0]["content"]
 
 
+async def test_the_last_exchange_stands_apart_from_the_earlier_ones(model):
+    later = [{"role": "user", "content": "And the Borden one?"}, {"role": "assistant", "content": "60 days."}]
+    await _rewrite(model, history=[*HISTORY, *later])
+    prompt = model.requests[0]["messages"][0]["content"]
+    earlier, rest = prompt.split("<last_exchange>")
+    last, _ = rest.split("</last_exchange>")
+    assert "Kiromic" in earlier and "Borden" not in earlier
+    assert "And the Borden one?" in last and "60 days." in last
+
+
 async def test_a_long_earlier_answer_is_shortened(model):
     await _rewrite(model, history=[{"role": "assistant", "content": "a" * 5000}])
     assert len(model.requests[0]["messages"][0]["content"]) < 3000
@@ -302,6 +312,7 @@ async def test_a_long_backlog_is_summarised_in_bounded_steps_and_in_a_model_slot
     await slots.acquire()
     waiting = asyncio.create_task(compress())
     await asyncio.sleep(0)
+    await compress()  # the next turn ends meanwhile: nothing to do, the first one is at it
     assert model.requests == []
     slots.release()
     await waiting
