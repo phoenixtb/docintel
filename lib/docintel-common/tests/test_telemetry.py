@@ -20,6 +20,7 @@ from contextlib import asynccontextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -111,6 +112,19 @@ def traced_module() -> Traced:
             raise ValueError(f"cannot search for {q}")
         return {}
 
+    @app.get("/sdk/{document_id}")
+    async def sdk(document_id: str) -> dict:
+        # As the OpenAI SDK calls a model server: through httpx2, not httpx.
+        async with httpx2.AsyncClient() as client:
+            await client.get(f"{callee.url}/embeddings/{document_id}?q=salary-of-jane")
+        return {}
+
+    @app.get("/sdk-threaded/{document_id}")
+    async def sdk_threaded(document_id: str) -> dict:
+        # As rag-service embeds a question: the SDK's blocking client on an executor thread.
+        await asyncio.get_running_loop().run_in_executor(None, httpx2.get, f"{callee.url}/embeddings/{document_id}")
+        return {}
+
     @app.post("/uploads")
     async def upload() -> dict:
         return {"traceparent": envelope_fields(datetime.now(timezone.utc))["traceparent"]}
@@ -155,6 +169,25 @@ def test_a_request_continues_the_callers_trace_and_its_outbound_call_carries_it_
     version, trace_id, span_id, flags = traced.callee.received[0].split("-")
     assert (version, trace_id, flags) == ("00", CALLER_TRACE, "01")
     assert span_id == format(client.context.span_id, "016x")
+    assert client.parent.span_id == server.context.span_id
+
+
+def test_a_call_made_through_httpx2_carries_the_trace_on_and_its_span_holds_no_query_string(traced: Traced) -> None:
+    traced.client.get("/sdk/7", headers={"traceparent": TRACEPARENT})
+
+    server, client = (next(s for s in traced.spans() if s.kind is kind) for kind in (SpanKind.SERVER, SpanKind.CLIENT))
+    version, trace_id, span_id, flags = traced.callee.received[0].split("-")
+    assert (version, trace_id, flags) == ("00", CALLER_TRACE, "01")
+    assert span_id == format(client.context.span_id, "016x")
+    assert client.parent.span_id == server.context.span_id
+    assert "salary-of-jane" not in json.dumps(dict(client.attributes), default=str)
+
+
+def test_a_blocking_httpx2_call_from_an_executor_thread_belongs_to_the_requests_trace(traced: Traced) -> None:
+    traced.client.get("/sdk-threaded/7", headers={"traceparent": TRACEPARENT})
+
+    server, client = (next(s for s in traced.spans() if s.kind is kind) for kind in (SpanKind.SERVER, SpanKind.CLIENT))
+    assert traced.callee.received[0].split("-")[1] == CALLER_TRACE
     assert client.parent.span_id == server.context.span_id
 
 

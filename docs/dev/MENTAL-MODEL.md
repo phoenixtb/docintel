@@ -863,3 +863,8 @@ Open decisions:
   version more than one minor ahead of the one recorded in the volume, and
   `scripts/upgrade-qdrant.sh` snapshots the collections and steps a volume through each
   minor. An installation from before this change runs the script once with `--from v1.16.3`.
+- **PR #79 — OpenAI SDK 3 (2026-12-20):** `openai` 2.44.0 → 3.74.1 in rag-service and
+  ingestion-service. The SDK's transport is now `httpx2`; `httpx` stays a direct dependency
+  because the services' own clients use it. `docintel_common.telemetry` now instruments
+  `httpx2` as well, so model calls stay in the request's trace. `tests/integration` keeps
+  SDK 2.x, held there by `ragas`.

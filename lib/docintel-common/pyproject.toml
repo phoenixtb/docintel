@@ -47,7 +47,7 @@ qdrant = [
 ]
 # Request traces over OTLP (docintel_common.telemetry, docs/adr/0013-traces-to-tempo.md): the
 # SDK, the OTLP/HTTP exporter, and the instrumentation of FastAPI (spans for requests served)
-# and httpx (spans for calls made, which also writes `traceparent`). Every service takes it.
+# and httpx/httpx2 (spans for calls made, which also writes `traceparent`). Every service takes it.
 otel = [
     "opentelemetry-sdk>=1.46.2",
     "opentelemetry-exporter-otlp-proto-http>=1.46.2",
@@ -58,6 +58,8 @@ dev = [
     # docintel_common.telemetry tests drive a FastAPI app and an httpx client
     "fastapi>=0.115.0",
     "httpx>=0.27.0",
+    # The transport of the OpenAI SDK, traced when a service has it installed
+    "httpx2>=2.12.0",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.24.0",
     "fakeredis>=2.0.0",
