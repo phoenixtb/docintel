@@ -106,9 +106,24 @@ def test_grafana_cannot_write(sql, grafana):
         grafana.command(sql)
 
 
-def test_grafana_cannot_lift_its_limits(grafana):
-    with pytest.raises(DatabaseError, match="max_memory_usage"):
-        grafana.query("SELECT 1 SETTINGS max_memory_usage = 1000000000")
+@pytest.mark.parametrize(
+    "setting",
+    [
+        "max_memory_usage_for_user = 0",  # 0 means no limit
+        "max_memory_usage_for_user = 1000000000",
+        "max_execution_time = 0",
+        "max_execution_time = 61",
+    ],
+)
+def test_grafana_cannot_lift_its_limits(setting, grafana):
+    with pytest.raises(DatabaseError, match=setting.split()[0]):
+        grafana.query(f"SELECT 1 SETTINGS {setting}")
+
+
+def test_grafana_queries_stop_at_the_memory_limit_of_the_user(grafana):
+    with pytest.raises(DatabaseError, match="(?i)user memory limit exceeded"):
+        # One array of 800 MB: unlike a GROUP BY, it cannot move to disk instead.
+        grafana.query("SELECT length(groupArray(number)) FROM numbers(100000000)")
 
 
 def test_grafana_user_needs_its_password(settings):

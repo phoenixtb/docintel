@@ -3,20 +3,25 @@
   Langfuse: whoever edits a dashboard can send any SQL as this user.
 
   readonly 2: no writes, but the data source plugin may send query settings (1 refuses them).
-  The grants are all it can read: the columns the dashboard uses, so no question, answer,
+  The grants are all the data it can read: the columns the dashboard uses, so no question, answer,
   comment or user id, none of Langfuse's tables, no url() or s3(). A panel that needs another
   column needs it added here.
+
+  With an empty CLICKHOUSE_GRAFANA_PASSWORD the server starts and lets this user in without a
+  password; compose refuses to start without one.
 -->
 <clickhouse>
     <profiles>
         <grafana_reader>
             <readonly>2</readonly>
             <max_execution_time>30</max_execution_time>
-            <!-- A third of the server's limit, so a dashboard cannot starve inserts. -->
-            <max_memory_usage>500000000</max_memory_usage>
+            <!-- A third of the server's limit for all of this user's queries together: the
+                 panels of a dashboard run side by side, and inserts need the rest. -->
+            <max_memory_usage_for_user>500000000</max_memory_usage_for_user>
             <constraints>
-                <max_execution_time><max>60</max></max_execution_time>
-                <max_memory_usage><max>500000000</max></max_memory_usage>
+                <!-- 0 would mean no limit. -->
+                <max_execution_time><min>1</min><max>60</max></max_execution_time>
+                <max_memory_usage_for_user><readonly/></max_memory_usage_for_user>
             </constraints>
         </grafana_reader>
     </profiles>
