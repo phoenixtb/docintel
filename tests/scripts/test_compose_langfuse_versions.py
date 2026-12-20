@@ -1,5 +1,6 @@
 """
-Static-parse test: Langfuse web and worker run the same exact version. Web registers the
+Static-parse tests: Langfuse web and worker run the same exact version, and the worker starts
+after web. Web registers the
 background migrations of its release and the worker carries their code; an older worker logs
 "Cannot find module" at each start and no later migration runs.
 """
@@ -19,3 +20,12 @@ def test_langfuse_web_and_worker_are_pinned_to_one_version():
 
     assert web and worker, "pin both to an exact version, not to a rolling tag or a digest"
     assert web.group(1) == worker.group(1)
+
+
+def test_the_langfuse_worker_waits_for_a_healthy_web_but_not_forever():
+    # A background migration that does not find the tables web creates fails for good.
+    assert SERVICES["langfuse-web"]["healthcheck"]["test"]
+    assert SERVICES["langfuse-worker"]["depends_on"]["langfuse-web"] == {
+        "condition": "service_healthy",
+        "required": False,
+    }

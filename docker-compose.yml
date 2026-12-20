@@ -797,13 +797,13 @@ services:
   # ============================================================================
 
   # ============================================================================
-  # Observability (Langfuse v3 with ClickHouse)
+  # Observability (Langfuse with ClickHouse)
   # ============================================================================
   # Based on official Langfuse docker-compose:
   # https://github.com/langfuse/langfuse/blob/main/docker-compose.yml
 
   clickhouse:
-    # 26.8 stores the timestamps Langfuse 3 sends as the year 9999 (docs/versions.md).
+    # 26.8 stores timestamps in the form Langfuse 3 sends as the year 9999 (docs/versions.md).
     image: clickhouse/clickhouse-server:26.3.80.13
     restart: always
     user: "101:101"
@@ -839,7 +839,7 @@ services:
   # Langfuse Worker - processes background jobs.
   # Same version as langfuse-web: web registers background migrations, the worker has their code.
   langfuse-worker:
-    image: langfuse/langfuse-worker:3.227.1
+    image: langfuse/langfuse-worker:4.101.0
     restart: always
     depends_on:
       postgres:
@@ -850,10 +850,17 @@ services:
         condition: service_healthy
       clickhouse:
         condition: service_healthy
+      # Web creates the tables the worker's background migrations write to; a migration that
+      # does not find them within a minute fails for good. Not required: a web that stays
+      # unhealthy is reported and the worker starts all the same.
+      langfuse-web:
+        condition: service_healthy
+        required: false
     deploy:
       resources:
         limits:
-          memory: 512M
+          # Peaked at 487 MiB while copying history into server 4's tables (2026-12-20).
+          memory: 768M
     environment: &langfuse-env
       # Database
       DATABASE_URL: postgresql://docintel:${POSTGRES_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}@postgres:5432/langfuse
@@ -890,8 +897,22 @@ services:
 
   # Langfuse Web - UI and API
   langfuse-web:
-    image: langfuse/langfuse:3.227.1
+    image: langfuse/langfuse:4.101.0
     restart: always
+    healthcheck:
+      # The image has no curl or wget, and web listens on the container's own address only.
+      # With an invalid environment it stays up and answers 500.
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://' + require('os').hostname() + ':3000/api/public/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      # It answers only after its database migrations; an upgrade has many.
+      start_period: 300s
+      start_interval: 3s
     ports:
       - "${DATA_PLANE_BIND:-127.0.0.1}:3000:3000"
     depends_on:
@@ -906,7 +927,7 @@ services:
     deploy:
       resources:
         limits:
-          # Langfuse v3 web needs >1G during fresh init (DB + ClickHouse
+          # Langfuse web needs >1G during fresh init (DB + ClickHouse
           # migrations + headless org/project/user provisioning), where it OOM'd
           # the Node heap. 2G clears startup; it settles well below this after.
           memory: 2G

@@ -205,12 +205,35 @@ ensure_service_key_pairs() {
     done
 }
 
+# ── ensure_langfuse_project_keys ──────────────────────────────────────────────
+# ensure_langfuse_project_keys <env-file>: the key pair rag-service sends traces with and
+# langfuse-web creates in its project at start. Langfuse 4 answers every request with 500 unless
+# they begin with pk-lf- and sk-lf-, which the ones .env.example used to hold do not. A pair of
+# that form is kept (a Langfuse Cloud key has it too); anything else is replaced as a pair.
+
+ensure_langfuse_project_keys() {
+    local env_file="$1" public secret
+    public=$(grep -E "^LANGFUSE_PUBLIC_KEY=" "$env_file" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d "\"'")
+    secret=$(grep -E "^LANGFUSE_SECRET_KEY=" "$env_file" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d "\"'")
+    if [[ "$public" == pk-lf-?* && "$secret" == sk-lf-?* ]]; then
+        ok "LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY already set — skipping."
+        return 0
+    fi
+    _set_env_line "$env_file" LANGFUSE_PUBLIC_KEY "pk-lf-$(openssl rand -hex 16)"
+    _set_env_line "$env_file" LANGFUSE_SECRET_KEY "sk-lf-$(openssl rand -hex 32)"
+    ok "Generated LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY → .env"
+    if [ -n "$public" ]; then
+        warn "Replaced the old Langfuse keys, which Langfuse 4 refuses. Give the new pair to anything else that uses them."
+        warn "If Langfuse 3 has data here, the next start upgrades it for good: first follow 'Upgrade Langfuse from server 3 to 4' in docs/dev/mental-model/gotchas-and-runbook.md."
+    fi
+}
+
 # ── setup_common_env ──────────────────────────────────────────────────────────
 # 1. Creates .env from .env.example if missing; if .env already exists,
 #    backfills any KEY= present in .env.example but missing from .env
 #    (never overwrites existing values).
-# 2. Generates QDRANT_API_KEY, LANGFUSE_REDIS_PASSWORD, SESSION_REDIS_PASSWORD, the service key pairs and the
-#    internal identity key pair if not set.
+# 2. Generates QDRANT_API_KEY, LANGFUSE_REDIS_PASSWORD, SESSION_REDIS_PASSWORD, the Langfuse project
+#    keys, the service key pairs and the internal identity key pair if not set.
 # 3. Creates stub Zitadel env files (generated.env, actions.env, admin-service.env, gateway.env)
 #    so `docker compose` can load the full project config before start.sh writes
 #    the real Terraform values on first boot.
@@ -265,7 +288,8 @@ setup_common_env() {
     # Generated secrets ----------------------------------------------------------
     # None of these is stored inside a data volume (each server takes it from its
     # environment or command line at start), so generating one for an existing
-    # installation is safe: the next start hands the same value to both sides.
+    # installation is safe: the next start hands the same value to both sides. Langfuse
+    # stores its project keys, and langfuse-web adds the pair it is given to the project.
     echo ""
     echo "================================================"
     echo "Generated Secrets"
@@ -274,6 +298,7 @@ setup_common_env() {
     ensure_generated_secret "$env_file" QDRANT_API_KEY
     ensure_generated_secret "$env_file" LANGFUSE_REDIS_PASSWORD
     ensure_generated_secret "$env_file" SESSION_REDIS_PASSWORD
+    ensure_langfuse_project_keys "$env_file"
     ensure_identity_key_pair "$env_file"
     ensure_service_key_pairs "$env_file"
 

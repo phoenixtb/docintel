@@ -18,7 +18,7 @@ attaches its span processor to the process-wide tracer provider and shares the a
   filter.
 
 The SDK's version is also bound to the server's: SDK 5 needs Langfuse server 4.59 or later;
-SDK 3 and 4 work with server 3.63 or later, which is what compose runs.
+SDK 3 and 4 work with server 3.63 or later.
 
 ## Decision
 

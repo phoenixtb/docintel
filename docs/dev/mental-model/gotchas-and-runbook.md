@@ -114,6 +114,7 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
     | ingestion-service (docling, OCR off) | 1.9 GB | `INGESTION_MEMORY_LIMIT`, default 3G |
     | clickhouse | 1.0 GB | 1536M |
     | langfuse-web | 1.0 GB | 2G |
+    | langfuse-worker (copying history into server 4's tables, 2026-12-20) | 0.5 GB | 768M |
     | rag-service | 0.7 GB | 1536M |
     | document-service | 0.6 GB | 1G |
     | api-gateway | 0.4 GB | 768M |
@@ -142,7 +143,7 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   - Langfuse 3 sends timestamps as bare millisecond integers in `JSONEachRow`. Up to 26.7 a
     `DateTime64(3)` column takes such a number as milliseconds; 26.8 reads it as seconds and
     stores 9999-12-31. Before moving past 26.7, insert `{"a": 1766200000123}` into a
-    `DateTime64(3)` column and check what the Langfuse version in use sends.
+    `DateTime64(3)` column and check what the Langfuse version in use sends; for server 4 this has not been checked.
   - From 26.6 the x86 image needs a CPU with AVX2.
 - **ClickHouse 26.3 can skip rows when a `DateTime64` key is compared with an integer or a
   `DateTime`** (`ts < toDateTime(…)`): the result is short by some rows, without an error. Compare
@@ -244,11 +245,16 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 - **Langfuse web and worker must be one version.** Web registers the background migrations of
   its release in PostgreSQL and the worker has their code. An older worker stops at the first
   migration it does not know ("Cannot find module") and runs none after it, while traces keep
-  arriving. In 3.227 the five `20260701_v4_step_*` rows of `background_migrations` stay
-  unfinished on purpose: they copy history into server 4's tables and wait for
-  `LANGFUSE_BACKGROUND_MIGRATION_V4_ENABLE_HISTORIC_BACKFILL` (steps 1 to 4) and
-  `…_V4_DROP_PID_TID_SORTING_TABLES` (step 5). Leave both off on server 3: the copy runs once,
-  and what arrives after it would be missing.
+  arriving.
+- **Langfuse 4 with project keys of another form converts its databases and then answers only
+  500.** The container stays up; its healthcheck is what shows it. The keys must begin with
+  `pk-lf-` and `sk-lf-`, which the ones `.env.example` held before did not. Setup replaces such
+  a pair and `start.sh` refuses to run with one; plain `docker compose up` does not check.
+- **Langfuse 4 keeps traces and observations in one table, `events_full`.** The tables `traces`
+  and `observations` stay in ClickHouse and get no new rows, and `GET /api/public/traces` is
+  404: read `/api/public/v2/observations`. The `_v4_step_5_` row of `background_migrations`
+  stays unfinished on purpose (it waits for
+  `LANGFUSE_BACKGROUND_MIGRATION_V4_DROP_PID_TID_SORTING_TABLES`).
 - **The Langfuse SDK's major is tied to the server's.** SDK 5 talks only to the server-4 API;
   raise the server first.
 - **A hybrid query has two limits.** `RAG_RETRIEVER_TOP_K` bounds the fused result;
@@ -520,7 +526,9 @@ Runbook:
 | Call Qdrant by hand | `PROJECT_DIR=$PWD bash -c 'source scripts/lib/qdrant.sh; qdrant_curl -s http://localhost:6333/collections'` keeps the key off the command line; the dashboard asks for the same key |
 | Upgrade ClickHouse on an existing volume | Within seconds of its start the new version writes parts an older one cannot read, and the older one then refuses to start ("Unknown mark file extension"), so take a copy first; `./scripts/backup.sh` does not cover ClickHouse. On the **old** checkout, with the stack up: 1. `docker compose stop langfuse-web langfuse-worker analytics-service clickhouse`. 2. `mkdir -p backups && docker run --rm --volumes-from "$(docker compose ps -aq clickhouse)" -v "$PWD/backups:/backup" debian:13-slim sh -c 'test ! -e /backup/clickhouse-<old version>.tgz && tar czf /backup/clickhouse-<old version>.tgz -C /var/lib clickhouse'` (it refuses to overwrite a copy, which may be the only good one). 3. Pull, then `./scripts/start.sh`. Query events wait in the Redis stream meanwhile; feedback and Langfuse traces sent during the stop can be lost. One server may skip versions because it is down during the change; 25.1 → 26.3 was checked table by table |
 | Go back to the older ClickHouse | What was written since the copy is lost. 1. `docker compose stop langfuse-web langfuse-worker analytics-service clickhouse`. 2. `docker run --rm --volumes-from "$(docker compose ps -aq clickhouse)" -v "$PWD/backups:/backup" debian:13-slim sh -c 'tar tzf /backup/clickhouse-<old version>.tgz >/dev/null && find /var/lib/clickhouse -mindepth 1 -delete && tar xzf /backup/clickhouse-<old version>.tgz -C /var/lib'`; nothing is deleted unless the copy can be read to its end. 3. Check out the commit with the older pin, then `./scripts/start.sh` |
-| Check that Langfuse is ready for server 4 | `docker compose exec postgres psql -U docintel -d langfuse -c "SELECT name, failed_at, failed_reason FROM background_migrations WHERE finished_at IS NULL AND name NOT LIKE '20260701_v4_step_%'"` must return no row: server 4 deletes the tables those migrations copy from. Langfuse's own guide asks for no row at all, which the five `v4_step` rows never meet on server 3. The worker looks once per start and may be up before web has registered them, so if a row is left without `failed_at`, `docker compose restart langfuse-worker` and check again. A row with `failed_at` is not retried: solve its `failed_reason` first |
+| Upgrade Langfuse from server 3 to 4 | Server 4 permanently deletes tables its earlier migrations copy from, so they must be done first. 1. On a checkout older than `3a929c5` (Langfuse web and worker not both 3.227.1): copy ClickHouse (row "Upgrade ClickHouse on an existing volume", steps 1 and 2), then `git checkout 3a929c5` and `./scripts/start.sh` (nothing new for setup to do). 2. `docker compose exec postgres psql -U docintel -d langfuse -c "SELECT name, failed_at, failed_reason FROM background_migrations WHERE finished_at IS NULL AND name NOT LIKE '20260701_v4_step_%'"` must return no row. If one is left, see the row "Run a Langfuse background migration again". 3. Copy both databases: `mkdir -p backups && test ! -e backups/langfuse3.pgdump && docker compose exec -T postgres pg_dump -U docintel -d langfuse --format=custom > backups/langfuse3.pgdump`, and ClickHouse in the same way as in step 1 under another file name; leave those services stopped until step 4. 4. `git checkout main && git pull`, then the setup script this installation uses (`setup.sh` for Ollama, `setup-lmforge.sh` for LMForge; it replaces project keys of the old form), `./scripts/start.sh`. 5. The worker copies the history in the background, a minute or two per step for 4,000 traces; the query of step 2 without its last condition then returns only `_v4_step_5_`. The audit-log row among them takes fifteen minutes by design |
+| Run a Langfuse background migration again | A row of `background_migrations` with `failed_at` is never retried, and later ones run regardless, so a failed `v4_step` leaves old traces out of the UI (they stay in ClickHouse's `traces`). Solve its `failed_reason`, then: 1. `docker compose stop langfuse-worker`. 2. `docker compose exec postgres psql -U docintel -d langfuse -c "UPDATE background_migrations SET failed_at = NULL, failed_reason = NULL WHERE failed_at IS NOT NULL"`. 3. Wait a minute. 4. `docker compose start langfuse-worker`. Not `restart`: the worker looks once per start and skips a row locked within the last minute, which the stopping worker has just done. Without `failed_at`, an unfinished row needs steps 1, 3 and 4 only |
+| Go back from Langfuse 4 to 3 | Traces since the upgrade are lost, and so are analytics events, which share the ClickHouse volume. 1. Restore ClickHouse from the copy of step 3 (row "Go back to the older ClickHouse", steps 1 and 2). 2. Replace the database: `docker compose exec postgres dropdb -U docintel --force langfuse`, `docker compose exec postgres createdb -U docintel langfuse`, `docker compose exec -T postgres pg_restore -U docintel -d langfuse --no-owner --exit-on-error < backups/langfuse3.pgdump` (`pg_restore --clean` into the existing one fails on the tables server 4 added). 3. `git checkout 3a929c5`, `./scripts/start.sh`; an older commit runs ClickHouse 25.1, which cannot start on this copy and needs the one of step 1. The new project keys stay valid there: web registers the pair it is given |
 | Shrink a ClickHouse volume that grew before `system-logs.xml` existed | for each of `metric_log`, `asynchronous_metric_log`, `trace_log`, `text_log`, `processors_profile_log`, `query_metric_log`, `opentelemetry_span_log`, `error_log`, `s3queue_log`: `docker compose exec clickhouse clickhouse-client --user … --password … -q "DROP TABLE IF EXISTS system.<table> SYNC SETTINGS max_table_size_to_drop=0"`. Langfuse (`default.*`) and analytics (`docintel_analytics.*`) tables are not touched. `system.query_log_<n>` and `part_log_<n>` are earlier tables the server renamed when an upgrade changed their columns or settings; they can be dropped the same way |
 | See what ingestion-service gave up on | `docker compose exec redis redis-cli XRANGE documents.ready.dlq - +`; the document is FAILED with the same reason. After fixing the cause, reprocess the document (`POST /documents/{id}/reprocess`) instead of replaying the entry |
 | See which ingestion instance holds what | `docker compose exec redis redis-cli XPENDING documents.ready ingestion-service - + 20`: consumer is `ingestion-service-<host>`, idle stays under 20 s while the worker lives. "has run for more than … s" in the ingestion log means a hung document still occupies a slot: restart the container to free it |

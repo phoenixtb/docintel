@@ -62,9 +62,9 @@ Gradle 8.11.1 does not start on JDK 25 or newer: run `./gradlew` with a JDK 21 `
 | `transformers-haystack` | ≥ 2.2.0 (lock: 2.2.0) | rag-service: the zero-shot domain router, which left `haystack-ai` in 3.0 |
 | `fastembed-haystack` / `docling-haystack` | ≥ 3.0.1 / ≥ 3.0.0 (locks: 3.0.1 / 3.0.0) | ingestion-service |
 | `openai` (Python SDK) | ≥ 3.74.1 (lock: 3.74.1) in rag-service and ingestion-service; 2.53.0 in `tests/integration` | Used through Haystack's OpenAI components and LiteLLM. The harness stays on 2.x: `ragas` 0.4.3 needs a `langchain-openai` that excludes SDK 3 |
-| `clickhouse/clickhouse-server` | 26.3.80.13 (LTS) | compose and the ClickHouse tests of analytics-service-py, kept equal by `scripts/check-image-pins.sh`. Not 26.8 LTS while the Langfuse server is 3.x: 26.8 stores its timestamps as the year 9999 (runbook, gotchas). An existing volume: back it up first, the upgrade cannot be undone |
+| `clickhouse/clickhouse-server` | 26.3.80.13 (LTS) | compose and the ClickHouse tests of analytics-service-py, kept equal by `scripts/check-image-pins.sh`. Not 26.8 LTS: it reads the bare millisecond integers Langfuse 3 sends as seconds and stores the year 9999 (runbook, gotchas). Not checked with server 4, whose own compose file runs 26.3. An existing volume: back it up first, the upgrade cannot be undone |
 | `ghcr.io/zitadel/zitadel`, `zitadel-login` | v4.12.1 | compose |
-| `langfuse/langfuse` / `langfuse-worker` | 3.227.1, the last 3.x | compose; always one version, `tests/scripts/test_compose_langfuse_versions.py` |
+| `langfuse/langfuse` / `langfuse-worker` | 4.101.0 | compose; always one version, `tests/scripts/test_compose_langfuse_versions.py`. Needs ClickHouse ≥ 25.12 and project keys that begin with `pk-lf-` and `sk-lf-`. From server 3: runbook |
 | `langfuse` (Python SDK) | ≥ 4, < 5 (lock: 4.18.0) | rag-service. SDK 5 requires Langfuse server ≥ 4.59; SDK 4 requires ≥ 3.63 |
 | `openpolicyagent/opa` | 0.70.0-static | compose |
 | `traefik` | v3.6.8 | compose |
