@@ -99,6 +99,30 @@ test.describe('Documents', () => {
       await expect(page.getByRole('button', { name: 'Reprocess broken-scan.pdf' })).toHaveCount(0);
     });
 
+    test('reprocesses a sample document with the domain of its dataset', async ({ page, api, signIn }) => {
+      api.documents = [
+        storedDocument({ id: 'doc-1', filename: 'techqa_0001.txt', status: 'COMPLETED', metadata: { source: 'sample_dataset', domain: 'technical' } }),
+      ];
+      api.on('POST', '/api/v1/documents/doc-1/reprocess', () => ({ json: { documentId: 'doc-1', status: 'PENDING' } }));
+      await signIn('/documents');
+
+      await page.getByRole('button', { name: 'Reprocess techqa_0001.txt' }).click();
+
+      await expect(page.getByText('Reprocessing "techqa_0001.txt"')).toBeVisible();
+      expect(api.requestsTo('POST', '/api/v1/documents/doc-1/reprocess')[0].query).toBe('?domain=technical');
+    });
+
+    test('reprocesses an upload that was given no domain without one', async ({ page, api, signIn }) => {
+      api.documents = [storedDocument({ id: 'doc-1', filename: 'notes.txt', status: 'COMPLETED', metadata: { source: 'upload' } })];
+      api.on('POST', '/api/v1/documents/doc-1/reprocess', () => ({ json: { documentId: 'doc-1', status: 'PENDING' } }));
+      await signIn('/documents');
+
+      await page.getByRole('button', { name: 'Reprocess notes.txt' }).click();
+
+      await expect(page.getByText('Reprocessing "notes.txt"')).toBeVisible();
+      expect(api.requestsTo('POST', '/api/v1/documents/doc-1/reprocess')[0].query).toBe('');
+    });
+
     test('offers no reprocessing of a document that is still being ingested', async ({ page, api, signIn }) => {
       api.documents = [
         storedDocument({ id: 'doc-1', filename: 'done.pdf', status: 'COMPLETED' }),
@@ -110,14 +134,23 @@ test.describe('Documents', () => {
       await expect(page.getByRole('button', { name: 'Reprocess busy.pdf' })).toHaveCount(0);
     });
 
-    test('shows why a reprocess was refused', async ({ page, api, signIn }) => {
-      api.documents = [storedDocument({ id: 'doc-1', filename: 'gone.pdf', status: 'COMPLETED' })];
-      api.on('POST', '/api/v1/documents/doc-1/reprocess', () => ({ status: 404, json: { code: 'DOCUMENT_NOT_FOUND' } }));
+    test('shows the reason the server gives for a refused reprocess, or its status without one', async ({ page, api, signIn }) => {
+      api.documents = [
+        storedDocument({ id: 'doc-1', filename: 'gone.pdf', status: 'COMPLETED' }),
+        storedDocument({ id: 'doc-2', filename: 'odd.pdf', status: 'COMPLETED' }),
+      ];
+      api.on('POST', '/api/v1/documents/doc-1/reprocess', () => ({
+        status: 404,
+        json: { code: 'DOCUMENT_NOT_FOUND', detail: 'Document not found.' },
+      }));
+      api.on('POST', '/api/v1/documents/doc-2/reprocess', () => ({ status: 502, json: {} }));
       await signIn('/documents');
 
       await page.getByRole('button', { name: 'Reprocess gone.pdf' }).click();
+      await expect(page.getByText('Reprocess failed: Document not found.').first()).toBeVisible();
 
-      await expect(page.getByText('Reprocess failed: HTTP 404').first()).toBeVisible();
+      await page.getByRole('button', { name: 'Reprocess odd.pdf' }).click();
+      await expect(page.getByText('Reprocess failed: HTTP 502').first()).toBeVisible();
     });
 
     test('uploads with the chosen classification and admins-only list', async ({ page, api, signIn }) => {

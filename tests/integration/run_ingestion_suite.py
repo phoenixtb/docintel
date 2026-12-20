@@ -33,6 +33,7 @@ import re
 import sys
 import time
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -113,6 +114,11 @@ def check_ingested(gateway: Gateway, sample: sample_documents.Sample, subject: S
 REPROCESSED = "plain text"
 
 
+def _instant(value: object) -> datetime:
+    """An ISO-8601 instant as the services send it; the earliest possible one if absent."""
+    return datetime.fromisoformat(value) if isinstance(value, str) else datetime.min.replace(tzinfo=UTC)
+
+
 def check_reprocessed(gateway: Gateway, sample: sample_documents.Sample, subject: Subject, report: Report) -> None:
     """A finished document is ingested again from its stored file, as the web UI's Reprocess does."""
     before = httpx.get(f"{gateway.base}/api/v1/documents/{subject.document_id}", headers=gateway.headers, timeout=30).json()
@@ -124,8 +130,17 @@ def check_reprocessed(gateway: Gateway, sample: sample_documents.Sample, subject
     )
     if not report.check(resp.status_code == 200, f"{sample.name}: reprocess accepted ({resp.status_code})"):
         return
+    # A reprocess that did nothing would leave the document COMPLETED and answering from its
+    # old chunks: the run must have started, and the document must have changed since.
+    queued = resp.json().get("status")
+    if not report.check(queued in ("PENDING", "PROCESSING"), f"{sample.name}: reprocess started a run ({queued})"):
+        return
     gateway.wait_completed(subject)
     after = httpx.get(f"{gateway.base}/api/v1/documents/{subject.document_id}", headers=gateway.headers, timeout=30).json()
+    report.check(
+        _instant(after.get("updatedAt")) > _instant(before.get("updatedAt")),
+        f"{sample.name}: completed again ({before.get('updatedAt')} -> {after.get('updatedAt')})",
+    )
     report.check(
         after.get("chunkCount") == before.get("chunkCount"),
         f"{sample.name}: reprocessed, same chunk count ({before.get('chunkCount')} -> {after.get('chunkCount')})",

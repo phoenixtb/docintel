@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
-  import { getRole, getTenantId } from '$lib/auth';
+  import { getRole, getTenantId, isTenantAdmin } from '$lib/auth';
   import {
     CLASSIFICATION_LABELS,
     DEFAULT_CLASSIFICATION,
@@ -13,6 +13,7 @@
     type DocumentAcl,
   } from '$lib/documentAcl';
   import { apiFetch } from '$lib/api';
+  import { problemOf } from '$lib/problem';
   import { toast } from 'svelte-sonner';
   import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 
@@ -412,22 +413,35 @@
   }
 
   // Reprocessing runs ingestion again from the stored file: after a failure, or to pick up a
-  // better ingestion. Uploading is the tenant admin's (documents:rw), so is this.
-  const canReprocess = getRole() === 'tenant_admin' || getRole() === 'platform_admin';
+  // better ingestion. Uploading is the tenant admin's (documents:rw), so is this. Offered for
+  // finished and failed documents only: one still being ingested has a run the sweeper restarts.
+  const canReprocess = $derived(isTenantAdmin());
   let reprocessing = $state<Record<string, boolean>>({});
 
   function isReprocessable(doc: Document): boolean {
     return canReprocess && (doc.status === 'COMPLETED' || doc.status === 'FAILED');
   }
 
+  // The domain the document was ingested with: an upload stores its hint as `domain_hint`, a
+  // sample dataset its domain as `domain`. Without one the run classifies the document itself.
+  function domainOf(doc: Document): string | null {
+    const metadata = doc.metadata ?? {};
+    const value = metadata.domain_hint ?? (metadata.source === 'sample_dataset' ? metadata.domain : undefined);
+    return typeof value === 'string' && value && value !== 'auto' ? value : null;
+  }
+
   async function reprocessDocument(doc: Document) {
+    if (reprocessing[doc.id]) return;
     reprocessing[doc.id] = true;
+    error = null;
     try {
-      // Without the hint the upload was given, the run would classify the document itself.
-      const hint = doc.metadata?.domain_hint;
-      const query = typeof hint === 'string' && hint ? `?domain=${encodeURIComponent(hint)}` : '';
+      const domain = domainOf(doc);
+      const query = domain ? `?domain=${encodeURIComponent(domain)}` : '';
       const response = await apiFetch(`/api/v1/documents/${doc.id}/reprocess${query}`, { method: 'POST' });
-      if (!response.ok) throw new Error(`Reprocess failed: HTTP ${response.status}`);
+      if (!response.ok) {
+        const { detail } = problemOf(await response.json().catch(() => null));
+        throw new Error(detail ? `Reprocess failed: ${detail}` : `Reprocess failed: HTTP ${response.status}`);
+      }
       if (expandedDocId === doc.id) expandedDocId = null;
       delete chunkCache[doc.id];
       await refreshAll();

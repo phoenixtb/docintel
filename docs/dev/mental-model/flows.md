@@ -93,10 +93,11 @@ sequenceDiagram
 
 **Reprocessing** runs ingestion again from the stored file: after a failure, or after ingestion
 changed. A tenant admin (`documents:rw`, as for uploading) uses the Reprocess button of a
-finished or failed document; the web UI sends `POST /api/v1/documents/{id}/reprocess` with the
-hint the upload was given (`metadata.domain_hint`), because a reprocess without one drops it. The
-gateway route `document-service-reprocess` forwards it; document-service checks the ACL on the
-locked row.
+finished or failed document; one still being ingested is left to its run and the sweeper. The
+web UI sends `POST /api/v1/documents/{id}/reprocess` with the domain the document was ingested
+with, because a reprocess without one drops it: an upload's `metadata.domain_hint`, a sample
+dataset's `metadata.domain`. The gateway route `document-service-reprocess` forwards it, outside
+the document quota (an upload's only); document-service checks the ACL on the locked row.
 
 Demo: upload in the UI, then find the object in the WebUI at `http://localhost:19001`. Every
 file type the upload form offers end to end (text, Markdown, Word, PDF with a text layer, scanned PDF), from

@@ -56,7 +56,8 @@ class QuotaEnforcementFilter(
         val method = req.method
 
         val exceeded: Mono<String> = when {
-            method == HttpMethod.POST && path.startsWith("/api/v1/documents") -> documentQuotaExceeded(tenantId)
+            // An upload only: a reprocess or a cleanup adds no document.
+            method == HttpMethod.POST && path == "/api/v1/documents" -> documentQuotaExceeded(tenantId)
             method == HttpMethod.POST && (path == "/api/v1/query" || path == "/api/v1/query/stream") ->
                 queryQuotaExceeded(tenantId)
             else -> return chain.filter(exchange)

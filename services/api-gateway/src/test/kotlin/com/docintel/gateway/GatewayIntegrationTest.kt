@@ -157,11 +157,23 @@ class GatewayIntegrationTest {
             .expectStatus().isOk
             .expectBody()
             .jsonPath("$.status").isEqualTo("PENDING")
-        wireMock.verify(
-            1,
+        val forwarded = wireMock.findAll(
             postRequestedFor(urlPathEqualTo("/internal/documents/$docId/reprocess"))
                 .withQueryParam("domain", equalTo("hr_policy")),
-        )
+        ).single()
+        assertEquals(listOf("document-service"), identityOf(forwarded).audience)
+    }
+
+    @Test
+    fun `routes no other method to the reprocess path`() {
+        val docId = "123e4567-e89b-12d3-a456-426614174000"
+
+        webTestClient.get()
+            .uri("/api/v1/documents/$docId/reprocess")
+            .headers { it.setBearerAuth(GatewayTestInfra.token()) }
+            .exchange()
+            .expectStatus().isNotFound
+        wireMock.verify(0, anyRequestedFor(urlPathEqualTo("/internal/documents/$docId/reprocess")))
     }
 
     @Test
