@@ -14,6 +14,7 @@
 #   run <command…>     refuse, or start <command…> and record QDRANT_VERSION once it serves
 #   check              the decision of `run` alone: exit 0 allowed, 1 refused; records nothing
 #   show               print the recorded version, nothing when there is none
+#   show-pending       print the version whose first start has not finished, if any
 #   adopt <version>    record <version> for storage that has no record yet
 #   baseline-save      keep stdin as an upgrade's reference (point counts); never overwrites
 #   baseline-show      print the reference, nothing when there is none
@@ -25,6 +26,10 @@ set -u
 
 STORAGE="${QDRANT_STORAGE_DIR:-/qdrant/storage}"
 MARKER="$STORAGE/.docintel-qdrant-version"
+# The version being started for the first time on this storage. Qdrant converts storage
+# while it loads, so between the start of a new minor and its first answer the storage is
+# neither the recorded version's nor yet the new one's: only the new one may be started.
+PENDING="$STORAGE/.docintel-qdrant-version.pending"
 BASELINE="$STORAGE/.docintel-qdrant-upgrade-baseline"
 
 say() {
@@ -52,9 +57,17 @@ recorded() {
     if [ -f "$MARKER" ]; then head -1 "$MARKER" | tr -d '[:space:]'; fi
 }
 
+pending() {
+    if [ -f "$PENDING" ]; then head -1 "$PENDING" | tr -d '[:space:]'; fi
+}
+
 # Whole or not at all: a half-written record would be refused by every command.
+write_whole() {
+    printf '%s\n' "$2" > "$1.tmp" && mv "$1.tmp" "$1"
+}
+
 record() {
-    printf '%s\n' "$1" > "$MARKER.tmp" && mv "$MARKER.tmp" "$MARKER"
+    write_whole "$MARKER" "$1"
 }
 
 check() {
@@ -62,6 +75,16 @@ check() {
     if ! pinned_minor=$(minor_of "$pinned"); then
         say "QDRANT_VERSION is not a version tag: '${pinned}'"
         return 2
+    fi
+
+    stored=$(pending)
+    if [ -n "$stored" ]; then
+        if [ "$(minor_of "$stored")" = "$pinned_minor" ]; then
+            return 0
+        fi
+        say "a first start of Qdrant ${stored} on this storage did not finish, so the storage may be partly converted."
+        say "Qdrant ${pinned} is not started on it. Run: ./scripts/upgrade-qdrant.sh (it starts ${stored} again and goes on from there)"
+        return 1
     fi
 
     if [ ! -f "$MARKER" ]; then
@@ -95,12 +118,14 @@ check() {
     fi
 }
 
-# 0 when Qdrant answers /readyz with 200: it has loaded, and migrated, every collection.
+# 0 when Qdrant answers /readyz with 200. It listens only after it has loaded, and so
+# converted, every collection; the answer itself adds nothing on a single node. The port is
+# Qdrant's default, which compose does not change.
 serving() {
-    local status
+    local status=""
     exec 3<> "/dev/tcp/127.0.0.1/${QDRANT_HTTP_PORT:-6333}" || return 1
     printf 'GET /readyz HTTP/1.0\r\n\r\n' >&3
-    read -r status <&3
+    read -r -t 5 status <&3
     exec 3<&- 3>&-
     [[ "$status" == *" 200"* ]]
 }
@@ -109,12 +134,15 @@ serving() {
 # way must not make the record say more than the storage holds.
 record_when_serving() {
     local attempt
+    # A peer that closes while the request is written must not end the wait.
+    trap '' PIPE
     for attempt in $(seq 1 "${QDRANT_GUARD_ATTEMPTS:-720}"); do
         if serving 2>/dev/null; then
             # A reference left by an upgrade is over once Qdrant is started the ordinary way.
             # Before the record, so that whoever sees the record sees this done too.
             if [ -z "${QDRANT_UPGRADE_STEP:-}" ]; then rm -f "$BASELINE"; fi
             record "$QDRANT_VERSION"
+            rm -f "$PENDING"
             return 0
         fi
         sleep "${QDRANT_GUARD_INTERVAL:-5}"
@@ -127,7 +155,10 @@ case "${1:-}" in
         shift
         [ "$#" -ge 1 ] || { say "run needs the command that starts Qdrant"; exit 2; }
         check || exit $?
-        # Left behind as a child of Qdrant when it is done; it ends on its own.
+        if [ "$(minor_of "$(recorded)")" != "$(minor_of "$QDRANT_VERSION")" ]; then
+            write_whole "$PENDING" "$QDRANT_VERSION" || { say "the storage directory cannot be written"; exit 1; }
+        fi
+        # Runs beside Qdrant, as a second child of the image's entrypoint, and ends on its own.
         record_when_serving &
         exec "$@"
         ;;
@@ -136,6 +167,9 @@ case "${1:-}" in
         ;;
     show)
         if [ -f "$MARKER" ]; then echo "$(recorded)"; fi
+        ;;
+    show-pending)
+        if [ -f "$PENDING" ]; then echo "$(pending)"; fi
         ;;
     adopt)
         if ! minor_of "${2:-}" > /dev/null; then
@@ -162,7 +196,7 @@ case "${1:-}" in
         rm -f "$BASELINE"
         ;;
     *)
-        echo "usage: storage-guard.sh run <command…> | check | show | adopt <version> | baseline-save | baseline-show | baseline-clear" >&2
+        echo "usage: storage-guard.sh run <command…> | check | show | show-pending | adopt <version> | baseline-save | baseline-show | baseline-clear" >&2
         exit 2
         ;;
 esac

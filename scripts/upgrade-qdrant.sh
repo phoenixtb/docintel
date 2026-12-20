@@ -4,6 +4,8 @@
 #
 #   scripts/upgrade-qdrant.sh                   # upgrade, one minor at a time
 #   scripts/upgrade-qdrant.sh --from v1.16.3    # for a volume with no recorded version
+#   scripts/upgrade-qdrant.sh --forget-reference   # after a stopped run: accept the volume as it is
+#   scripts/upgrade-qdrant.sh --start-as v1.16.3   # only start Qdrant as that version (restore)
 #
 # Qdrant reads the storage of the previous minor only. A volume written by a
 # version several minors older is started once with the last release of each
@@ -26,6 +28,9 @@
 #      counts with the ones kept. A difference ends the run; a second run
 #      compares with the same numbers.
 #
+# A run that was interrupted is run again: it starts the version whose first
+# start did not finish, and goes on from there.
+#
 # A step cannot be undone, and a snapshot restores only into the minor that
 # wrote it or the next one: the snapshots of step 2 are the way back (runbook).
 # ==============================================================================
@@ -47,21 +52,35 @@ die() {
 }
 
 from=""
+only_start=""
+forget_reference=false
+usage() {
+    echo "usage: $0 [--from vX.Y.Z | --forget-reference | --start-as vX.Y.Z]" >&2
+    exit 2
+}
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --from)
-            [ "$#" -ge 2 ] || { echo "usage: $0 [--from vX.Y.Z]" >&2; exit 2; }
+            [ "$#" -ge 2 ] || usage
             from="$2"
             shift
             ;;
-        *) echo "usage: $0 [--from vX.Y.Z]" >&2; exit 2 ;;
+        --start-as)
+            [ "$#" -ge 2 ] || usage
+            only_start="$2"
+            shift
+            ;;
+        --forget-reference) forget_reference=true ;;
+        *) usage ;;
     esac
     shift
 done
-if [ -n "$from" ] && ! qdrant_minor "$from" > /dev/null; then
-    echo "--from needs a version tag such as v1.16.3, got: $from" >&2
-    exit 2
-fi
+for given in "$from" "$only_start"; do
+    if [ -n "$given" ] && ! qdrant_minor "$given" > /dev/null; then
+        echo "a version tag such as v1.16.3 is needed, got: $given" >&2
+        exit 2
+    fi
+done
 
 if [ ! -f "$PROJECT_DIR/.env" ]; then
     die ".env is missing: run ./scripts/setup.sh (or setup-lmforge.sh) first"
@@ -96,11 +115,93 @@ guard() {
     compose run --rm --no-deps -T --entrypoint bash qdrant /guard/storage-guard.sh "$@"
 }
 
+# "<collection> <exact point count>" a line, sorted. Fails when Qdrant cannot be asked:
+# an empty answer must never compare equal to another empty answer.
+point_counts() {
+    local listing names name answer count
+    listing=$(qdrant_curl -sf --max-time 30 "$QDRANT_URL/collections") || return 1
+    names=$(printf '%s' "$listing" |
+        python3 -c 'import sys, json; print("\n".join(sorted(c["name"] for c in json.load(sys.stdin)["result"]["collections"])))') || return 1
+    for name in $names; do
+        answer=$(qdrant_curl -sf --max-time 300 -X POST "$QDRANT_URL/collections/$name/points/count" \
+            -H 'content-type: application/json' -d '{"exact": true}') || return 1
+        count=$(printf '%s' "$answer" | python3 -c 'import sys, json; print(json.load(sys.stdin)["result"]["count"])') || return 1
+        echo "$name $count"
+    done
+}
+
+# Returns 0 once Qdrant answers as <version>, has recorded it in the volume, and every
+# collection is green or grey. Grey is an optimisation waiting for the next write, usual
+# after a restart, and no write comes while the clients are stopped; yellow is an
+# optimisation running, which is waited for before the storage is handed to the next minor.
+ready_as() {
+    local want="${1#v}" answer names name
+    answer=$(qdrant_curl -sf --max-time 10 "$QDRANT_URL/") || return 1
+    printf '%s' "$answer" | python3 -c 'import sys, json; sys.exit(0 if json.load(sys.stdin)["version"] == sys.argv[1] else 1)' "$want" || return 1
+    answer=$(qdrant_curl -sf --max-time 30 "$QDRANT_URL/collections") || return 1
+    names=$(printf '%s' "$answer" |
+        python3 -c 'import sys, json; print("\n".join(c["name"] for c in json.load(sys.stdin)["result"]["collections"]))') || return 1
+    for name in $names; do
+        answer=$(qdrant_curl -sf --max-time 30 "$QDRANT_URL/collections/$name") || return 1
+        printf '%s' "$answer" | python3 -c 'import sys, json; sys.exit(0 if json.load(sys.stdin)["result"]["status"] in ("green", "grey") else 1)' || return 1
+    done
+    [ "$(guard show 2>/dev/null)" = "$1" ]
+}
+
+override=$(mktemp)
+trap 'rm -f "$override"' EXIT
+
+# Starts Qdrant as <version> on the volume and waits until it serves every collection.
+start_as() {
+    local version="$1" attempt
+    cat > "$override" <<YAML
+services:
+  qdrant:
+    image: qdrant/qdrant:${version}
+    environment:
+      - QDRANT_VERSION=${version}
+      # Keeps the reference counts in the volume from one step to the next.
+      - QDRANT_UPGRADE_STEP=1
+YAML
+    # No --wait: its patience is the healthcheck's, a minute, and loading a large
+    # collection on a new minor takes longer. Being stopped while it loads is what must not
+    # happen to Qdrant here.
+    compose -f "$override" up -d qdrant >&2 || die "Qdrant $version could not be started: docker compose logs qdrant"
+    for attempt in $(seq 1 "${QDRANT_READY_ATTEMPTS:-720}"); do
+        if ready_as "$version"; then
+            return 0
+        fi
+        if [ "$(compose ps -a --format '{{.State}}' qdrant | head -1)" = "exited" ]; then
+            die "Qdrant $version stopped while starting: docker compose logs qdrant. Run this script again once the cause is fixed"
+        fi
+        sleep "${QDRANT_READY_INTERVAL:-5}"
+    done
+    die "Qdrant $version is up, but at $QDRANT_URL it does not answer as $version with every collection readable (docker compose logs qdrant; is QDRANT_API_KEY the container's, is the port bound to localhost?)"
+}
+
 target=$(grep -E '^[[:space:]]+image: qdrant/qdrant:' docker-compose.yml | sed 's/.*qdrant\/qdrant://' | sort -u)
 qdrant_minor "$target" > /dev/null || die "docker-compose.yml does not pin one Qdrant version tag: '$target'"
 
+if [ -n "$only_start" ]; then
+    start_as "$only_start"
+    echo "Qdrant $only_start is serving at $QDRANT_URL."
+    exit 0
+fi
+if $forget_reference; then
+    guard baseline-clear || die "could not remove the reference kept in the volume"
+    echo "The counts kept by the stopped run are gone: the next run counts the volume as it is now."
+    exit 0
+fi
+
 recorded=$(guard show) || die "could not read the version recorded in the volume"
-if [ -n "$recorded" ]; then
+unfinished=$(guard show-pending) || die "could not read the volume"
+if [ -n "$unfinished" ] && [ -n "$recorded" ]; then
+    # A first start of this version was cut short: the storage may be partly converted, and
+    # only this version may be started on it. It takes the place of the recorded one.
+    echo "A first start of Qdrant $unfinished did not finish; starting it again."
+    [ -z "$from" ] || [ "$from" = "$recorded" ] || die "the volume records $recorded; --from $from contradicts it"
+    from="$unfinished"
+elif [ -n "$recorded" ]; then
     if [ -n "$from" ] && [ "$from" != "$recorded" ]; then
         die "the volume records $recorded; --from $from contradicts it"
     fi
@@ -128,67 +229,10 @@ if [ -z "$recorded" ]; then
     guard adopt "$from" || die "could not record $from in the volume"
     echo "Recorded $from as the version of this volume."
 fi
-if [ -z "$steps" ]; then
+if [ -z "$steps" ] && [ -z "$unfinished" ]; then
     echo "Qdrant $from -> $target: nothing to upgrade."
     exit 0
 fi
-
-# "<collection> <exact point count>" a line, sorted. Fails when Qdrant cannot be asked:
-# an empty answer must never compare equal to another empty answer.
-point_counts() {
-    local listing names name answer count
-    listing=$(qdrant_curl -sf --max-time 30 "$QDRANT_URL/collections") || return 1
-    names=$(printf '%s' "$listing" |
-        python3 -c 'import sys, json; print("\n".join(sorted(c["name"] for c in json.load(sys.stdin)["result"]["collections"])))') || return 1
-    for name in $names; do
-        answer=$(qdrant_curl -sf --max-time 300 -X POST "$QDRANT_URL/collections/$name/points/count" \
-            -H 'content-type: application/json' -d '{"exact": true}') || return 1
-        count=$(printf '%s' "$answer" | python3 -c 'import sys, json; print(json.load(sys.stdin)["result"]["count"])') || return 1
-        echo "$name $count"
-    done
-}
-
-# Returns 0 once Qdrant answers as <version>, has recorded it in the volume, and no
-# collection is red. Yellow (optimising) and grey (optimisation waiting for the next write,
-# usual after a restart) both serve all their points.
-ready_as() {
-    local want="${1#v}" answer names name
-    answer=$(qdrant_curl -sf --max-time 10 "$QDRANT_URL/") || return 1
-    printf '%s' "$answer" | python3 -c 'import sys, json; sys.exit(0 if json.load(sys.stdin)["version"] == sys.argv[1] else 1)' "$want" || return 1
-    answer=$(qdrant_curl -sf --max-time 30 "$QDRANT_URL/collections") || return 1
-    names=$(printf '%s' "$answer" |
-        python3 -c 'import sys, json; print("\n".join(c["name"] for c in json.load(sys.stdin)["result"]["collections"]))') || return 1
-    for name in $names; do
-        answer=$(qdrant_curl -sf --max-time 30 "$QDRANT_URL/collections/$name") || return 1
-        printf '%s' "$answer" | python3 -c 'import sys, json; sys.exit(0 if json.load(sys.stdin)["result"]["status"] in ("green", "yellow", "grey") else 1)' || return 1
-    done
-    [ "$(guard show 2>/dev/null)" = "$1" ]
-}
-
-override=$(mktemp)
-trap 'rm -f "$override"' EXIT
-
-# Starts Qdrant as <version> on the volume and waits until it serves every collection.
-start_as() {
-    local version="$1" attempt
-    cat > "$override" <<YAML
-services:
-  qdrant:
-    image: qdrant/qdrant:${version}
-    environment:
-      - QDRANT_VERSION=${version}
-      # Keeps the reference counts in the volume from one step to the next.
-      - QDRANT_UPGRADE_STEP=1
-YAML
-    compose -f "$override" up -d --wait qdrant >&2 || die "Qdrant $version did not start: docker compose logs qdrant"
-    for attempt in $(seq 1 "${QDRANT_READY_ATTEMPTS:-60}"); do
-        if ready_as "$version"; then
-            return 0
-        fi
-        sleep "${QDRANT_READY_INTERVAL:-5}"
-    done
-    die "Qdrant $version is up, but at $QDRANT_URL it does not answer as $version with every collection readable (docker compose logs qdrant; is QDRANT_API_KEY the container's, is the port bound to localhost?)"
-}
 
 echo "Stopping the services that use Qdrant: $QDRANT_CLIENTS"
 # shellcheck disable=SC2086
@@ -205,7 +249,17 @@ snapshot_all() {
         answer=$(qdrant_curl -sf --max-time 1800 -X POST "$QDRANT_URL/collections/$name/snapshots?wait=true") || return 1
         snapshot=$(printf '%s' "$answer" | python3 -c 'import sys, json; print(json.load(sys.stdin)["result"]["name"])') || return 1
         qdrant_curl -sf --max-time 1800 "$QDRANT_URL/collections/$name/snapshots/$snapshot" -o "$directory/$name.snapshot" || return 1
-        [ -s "$directory/$name.snapshot" ] || return 1
+        # The file is what Qdrant made: its SHA-256 where Qdrant gives one, and never empty.
+        printf '%s' "$answer" | python3 -c '
+import hashlib, json, sys
+expected = json.load(sys.stdin)["result"].get("checksum")
+digest = hashlib.sha256()
+size = 0
+with open(sys.argv[1], "rb") as file:
+    for block in iter(lambda: file.read(1 << 20), b""):
+        digest.update(block)
+        size += len(block)
+sys.exit(0 if size > 0 and expected in (None, digest.hexdigest()) else 1)' "$directory/$name.snapshot" || return 1
         echo "  $directory/$name.snapshot"
     done
 }

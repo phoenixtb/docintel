@@ -50,6 +50,13 @@ with_collections() {
     [ "$(cat "$MARKER")" = "v1.16.3" ]
 }
 
+@test "storage two minors behind is refused: one minor is the limit" {
+    with_collections
+    echo v1.18.3 > "$MARKER"
+    QDRANT_VERSION=v1.20.4 run bash "$GUARD" check
+    [ "$status" -eq 1 ]
+}
+
 @test "storage one minor behind is allowed" {
     with_collections
     echo v1.19.2 > "$MARKER"
@@ -107,7 +114,11 @@ with_collections() {
 
 # A server that answers every GET with 200, as Qdrant's /readyz does once it serves.
 serve_ready() {
-    export QDRANT_HTTP_PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+    serve_ready_on "$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+}
+
+serve_ready_on() {
+    export QDRANT_HTTP_PORT="$1"
     python3 -c '
 import http.server, sys
 class Ready(http.server.BaseHTTPRequestHandler):
@@ -155,6 +166,43 @@ wait_for_record() {
     QDRANT_VERSION=v1.20.4 run bash "$GUARD" run sleep 1
     [ "$status" -eq 0 ]
     [ "$(cat "$MARKER")" = "v1.19.2" ]
+}
+
+@test "the version is recorded when Qdrant starts to serve only after a while" {
+    with_collections
+    echo v1.19.2 > "$MARKER"
+    export QDRANT_HTTP_PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+    QDRANT_GUARD_ATTEMPTS=100 QDRANT_GUARD_INTERVAL=0.1 QDRANT_VERSION=v1.20.4 bash "$GUARD" run true 3>&-
+    sleep 0.5
+    [ "$(bash "$GUARD" show)" = "v1.19.2" ]
+    serve_ready_on "$QDRANT_HTTP_PORT"
+    wait_for_record v1.20.4
+}
+
+@test "a first start of a new minor that was cut short leaves only that minor startable" {
+    with_collections
+    echo v1.19.2 > "$MARKER"
+    QDRANT_VERSION=v1.20.4 run bash "$GUARD" run true
+    [ "$status" -eq 0 ]
+    [ "$(bash "$GUARD" show)" = "v1.19.2" ]
+    [ "$(bash "$GUARD" show-pending)" = "v1.20.4" ]
+
+    # Back to the recorded minor: refused, the storage may be partly converted.
+    QDRANT_VERSION=v1.19.2 run bash "$GUARD" check
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"did not finish"* ]]
+    # The same minor again: allowed, and serving ends the pending state.
+    serve_ready
+    QDRANT_GUARD_ATTEMPTS=50 QDRANT_GUARD_INTERVAL=0.1 QDRANT_VERSION=v1.20.4 bash "$GUARD" run true 3>&-
+    wait_for_record v1.20.4
+    [ -z "$(bash "$GUARD" show-pending)" ]
+}
+
+@test "a patch release of the recorded minor starts without a pending state" {
+    with_collections
+    echo v1.20.1 > "$MARKER"
+    QDRANT_VERSION=v1.20.4 run bash "$GUARD" run true
+    [ -z "$(bash "$GUARD" show-pending)" ]
 }
 
 @test "an ordinary start ends an upgrade's reference; a step of the upgrade keeps it" {
@@ -205,10 +253,12 @@ wait_for_record() {
 
 # ---- scripts/upgrade-qdrant.sh ----------------------------------------------
 
-# A docker and a curl that play one Qdrant volume with a collection `probe`. State in
-# $STUB_DIR: `marker` (recorded version), `baseline`, `count` (points now), `ups` (versions
-# started, in order), `fail` (a URL fragment the curl refuses). Starting a version records
-# it, as the real container does.
+# A docker and a curl that play one Qdrant volume with a collection `probe`. The volume is
+# the directory $STUB_DIR/storage, and every guard command, and the decision at each start,
+# is the real storage-guard.sh on it. Other state in $STUB_DIR: `count` (points now), `ups`
+# (versions started, in order), `state` (running or exited), `fail` (a URL fragment the
+# curl refuses), `lose-at-<version>` (a point is lost at that start), `crash-at-<version>`
+# (Qdrant dies while loading at that start).
 #
 # The script runs from a copy of what it reads, with an .env of its own: it never sees the
 # developer's .env, and what it writes (snapshots, Zitadel env stubs) stays in the copy.
@@ -221,19 +271,21 @@ stubs() {
     printf 'QDRANT_API_KEY=k\n' > "$PROJECT/.env"
     unset DOCINTEL_DATA_DIR QDRANT_URL
     STUB_DIR="$(mktemp -d)"
-    export STUB_DIR
-    echo "${1:-v1.16.3}" > "$STUB_DIR/marker"
+    export STUB_DIR GUARD
+    export STUB_PINNED=$(grep -E '^[[:space:]]+image: qdrant/qdrant:' "$REPO_ROOT/docker-compose.yml" | sed 's/.*qdrant\/qdrant://')
+    mkdir -p "$STUB_DIR/storage/collections/probe"
+    echo "${1:-v1.16.3}" > "$STUB_DIR/storage/.docintel-qdrant-version"
     echo 500 > "$STUB_DIR/count"
     cat > "$STUB_DIR/docker" <<'STUB'
 #!/bin/bash
+export QDRANT_STORAGE_DIR="$STUB_DIR/storage"
 args="$*"
 case "$args" in
-    *"storage-guard.sh show"*) cat "$STUB_DIR/marker" 2>/dev/null ;;
-    *"storage-guard.sh check"*) [ -f "$STUB_DIR/marker" ] || exit "${STUB_CHECK_EXIT:-1}" ;;
-    *"storage-guard.sh adopt "*) echo "${args##* }" > "$STUB_DIR/marker" ;;
-    *"storage-guard.sh baseline-show"*) cat "$STUB_DIR/baseline" 2>/dev/null ;;
-    *"storage-guard.sh baseline-save"*) cat > "$STUB_DIR/baseline" ;;
-    *"storage-guard.sh baseline-clear"*) rm -f "$STUB_DIR/baseline" ;;
+    *"storage-guard.sh "*)
+        # The pinned version, as the service's environment gives it to a `compose run`.
+        QDRANT_VERSION="$STUB_PINNED" exec bash "$GUARD" ${args##*storage-guard.sh }
+        ;;
+    *" ps "*) cat "$STUB_DIR/state" 2>/dev/null ;;
     *" up "*)
         while [ "$#" -gt 0 ]; do
             if [ "$1" = "-f" ]; then last="$2"; fi
@@ -241,7 +293,23 @@ case "$args" in
         done
         version=$(grep -o 'QDRANT_VERSION=.*' "$last" | cut -d= -f2)
         echo "$version" >> "$STUB_DIR/ups"
-        echo "$version" > "$STUB_DIR/marker"
+        # What the container does: decide, mark a new minor as pending, load, then record.
+        if ! QDRANT_VERSION="$version" bash "$GUARD" check 2>> "$STUB_DIR/refusals"; then
+            echo exited > "$STUB_DIR/state"
+            exit 0
+        fi
+        recorded=$(bash "$GUARD" show)
+        if [ "${recorded%.*}" != "${version%.*}" ]; then
+            echo "$version" > "$QDRANT_STORAGE_DIR/.docintel-qdrant-version.pending"
+        fi
+        if [ -f "$STUB_DIR/crash-at-$version" ]; then
+            echo exited > "$STUB_DIR/state"
+            exit 0
+        fi
+        if ! grep -q 'QDRANT_UPGRADE_STEP=1' "$last"; then bash "$GUARD" baseline-clear; fi
+        echo "$version" > "$QDRANT_STORAGE_DIR/.docintel-qdrant-version"
+        rm -f "$QDRANT_STORAGE_DIR/.docintel-qdrant-version.pending"
+        echo running > "$STUB_DIR/state"
         if [ -f "$STUB_DIR/lose-at-$version" ]; then echo 499 > "$STUB_DIR/count"; fi
         ;;
 esac
@@ -260,11 +328,12 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 if [ -f "$STUB_DIR/fail" ] && [[ "$url" == *"$(cat "$STUB_DIR/fail")"* ]]; then exit 7; fi
-version=$(cat "$STUB_DIR/marker")
+if [ "$(cat "$STUB_DIR/state" 2>/dev/null)" != "running" ]; then exit 7; fi
+version=$(cat "$STUB_DIR/storage/.docintel-qdrant-version")
 case "$url" in
     */points/count) echo "{\"result\": {\"count\": $(cat "$STUB_DIR/count")}}" ;;
-    */snapshots\?wait=true) echo '{"result": {"name": "probe-1.snapshot"}}' ;;
-    */snapshots/*) echo snapshot > "$out" ;;
+    */snapshots\?wait=true) echo "{\"result\": {\"name\": \"probe-1.snapshot\", \"checksum\": \"$(printf 'snapshot\n' | shasum -a 256 | cut -d' ' -f1)\"}}" ;;
+    */snapshots/*) echo "${STUB_SNAPSHOT_BODY:-snapshot}" > "$out" ;;
     */collections/probe) echo '{"result": {"status": "grey"}}' ;;
     */collections) echo '{"result": {"collections": [{"name": "probe"}]}}' ;;
     */) echo "{\"version\": \"${version#v}\"}" ;;
@@ -287,7 +356,8 @@ upgrade() {
     [ "$(tr '\n' ' ' < "$STUB_DIR/ups")" = "v1.16.3 v1.17.1 v1.18.3 v1.19.2 v1.20.4 " ]
     [[ "$output" == *"Qdrant v1.20.4: serving, point counts unchanged."* ]]
     [[ "$output" == *"Done."* ]]
-    [ ! -f "$STUB_DIR/baseline" ]
+    [ -z "$(QDRANT_STORAGE_DIR="$STUB_DIR/storage" bash "$GUARD" baseline-show)" ]
+    [ ! -s "$STUB_DIR/refusals" ]
     ls "$PROJECT"/backups/qdrant-upgrade-*/probe.snapshot
 }
 
@@ -335,7 +405,7 @@ upgrade() {
     [ "$status" -eq 1 ]
     [[ "$output" == *"point counts differ at v1.18.3"* ]]
     [ "$(tail -1 "$STUB_DIR/ups")" = "v1.18.3" ]
-    [ "$(cat "$STUB_DIR/baseline")" = "probe 500" ]
+    [ "$(QDRANT_STORAGE_DIR="$STUB_DIR/storage" bash "$GUARD" baseline-show)" = "probe 500" ]
 
     # The second run starts from the damaged state and still compares with 500.
     rm "$STUB_DIR/lose-at-v1.18.3"
@@ -345,9 +415,55 @@ upgrade() {
     [[ "$output" == *"point counts differ at v1.19.2"* ]]
 }
 
+@test "the stopped run's counts are given up on request, and the next run counts anew" {
+    stubs v1.16.3
+    touch "$STUB_DIR/lose-at-v1.18.3"
+    upgrade
+    [ "$status" -eq 1 ]
+    rm "$STUB_DIR/lose-at-v1.18.3"
+    upgrade --forget-reference
+    [ "$status" -eq 0 ]
+    upgrade
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Qdrant v1.20.4: serving, point counts unchanged."* ]]
+}
+
+@test "a snapshot that is not the file Qdrant made ends the upgrade before any step" {
+    stubs v1.16.3
+    export STUB_SNAPSHOT_BODY=truncated
+    upgrade
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"a snapshot failed; nothing has been upgraded"* ]]
+    [ "$(cat "$STUB_DIR/ups")" = "v1.16.3" ]
+}
+
+@test "a Qdrant that dies while loading a new minor ends the run, and the next run starts that minor again" {
+    stubs v1.16.3
+    touch "$STUB_DIR/crash-at-v1.18.3"
+    upgrade
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Qdrant v1.18.3 stopped while starting"* ]]
+
+    rm "$STUB_DIR/crash-at-v1.18.3"
+    upgrade
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"A first start of Qdrant v1.18.3 did not finish; starting it again."* ]]
+    # Never back to v1.17.1, which the record still named.
+    [ "$(tr '\n' ' ' < "$STUB_DIR/ups")" = "v1.16.3 v1.17.1 v1.18.3 v1.18.3 v1.19.2 v1.20.4 " ]
+    [ ! -s "$STUB_DIR/refusals" ]
+}
+
+@test "--start-as only starts Qdrant as the version given" {
+    stubs v1.16.3
+    upgrade --start-as v1.16.3
+    [ "$status" -eq 0 ]
+    [ "$(cat "$STUB_DIR/ups")" = "v1.16.3" ]
+    [[ "$output" == *"Qdrant v1.16.3 is serving"* ]]
+}
+
 @test "a volume without a record is upgraded from the version given, which is recorded first" {
     stubs v1.16.3
-    rm "$STUB_DIR/marker"
+    rm "$STUB_DIR/storage/.docintel-qdrant-version"
     upgrade --from v1.19.2
     [ "$status" -eq 0 ]
     [[ "$output" == *"Recorded v1.19.2 as the version of this volume."* ]]
@@ -356,7 +472,7 @@ upgrade() {
 
 @test "a volume with collections and no record needs --from" {
     stubs v1.16.3
-    rm "$STUB_DIR/marker"
+    rm "$STUB_DIR/storage/.docintel-qdrant-version"
     upgrade
     [ "$status" -eq 1 ]
     [[ "$output" == *"--from vX.Y.Z"* ]]
