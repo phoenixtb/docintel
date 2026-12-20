@@ -77,6 +77,8 @@ passage that repeats the question would count), and lies in the passage's first 
 (all a source carries). Write the question as a user would ask and keep it if the pipeline misses
 it. Then `--update-baseline`: a changed question set fails `--compare-baseline` until the baseline
 is measured again; it is not written while a request fails or the gate is breached.
+A follow-up question goes to a `Follow-ups:` suite with `after`, the question asked before it in
+the same conversation; that one is answered in full, so a follow-up takes several seconds.
 
 **Add a check to CI:** `.github/workflows/ci.yml` is the only workflow that runs on pull
 requests; a module gets one job there, never a workflow of its own (two path-filtered copies

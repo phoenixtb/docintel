@@ -706,6 +706,24 @@ reported the cost of the query before it.
 | rerank (LMForge) | 15 s for the whole call including its one retry; nothing while the circuit breaker (`src/components/circuit_breaker.py`) is open | degraded: retrieval order, no relevance gate ([contract](../../contracts/reranker.md#bounds-on-a-failing-lmforge)) |
 | access check of the retrieved chunks (OPA) | one request per query, 1 s (no breaker yet) | `ACCESS_CHECK_FAILED`: without a decision nothing is answered |
 | query expansion | `rag_query_expansion_timeout_s` 2 s | original query only |
+| rewriting a follow-up question (the answering model) | `RAG_FOLLOW_UP_TIMEOUT_S` 5 s, waiting for a model slot included | searched for as typed |
+
+**A question inside a conversation.** "What about part-timers?" names nothing that can be
+searched for. `RAGService._search_question` asks the model for a question that stands alone
+(`FollowUpRewriter`, `src/components/query_transform.py`) and that one is embedded, routed and
+reranked. Everything the user sees, and the prompt, keep the user's own words, so a bad rewriting
+can miss a document but not change what was asked.
+
+| Decision | Reason |
+|---|---|
+| the model that answers also rewrites, and writes the conversation's summary | it is the only chat model known to be installed and loaded; `LLM_EXPANSION_MODEL` is not installed by setup and serves query expansion only |
+| it takes one of the `LLM_CONCURRENCY_LIMIT` slots | on a local engine it would otherwise slow the answers being written |
+| the rewritten question is in the query's Langfuse trace (`search_question`), never in a log | it is user content |
+| text of an earlier answer, hence of a document, can steer the rewriting | it changes only what is searched for: the ACL filter and OPA decide what is readable as before |
+
+Measured with the `Follow-ups:` golden suites (25 answerable follow-ups): the right document is
+found for 24 with the rewriting and for 10 without, at about 1.2 s per follow-up on the reference
+Mac. Switch: `RAG_REWRITE_FOLLOW_UPS`.
 
 **Who a query may read from.** A document's ACL is on each of its chunks
 ([contract](../../contracts/document-acl.md)); the tenant boundary is the collection, the ACL

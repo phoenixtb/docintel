@@ -29,6 +29,7 @@ import json
 import os
 import sys
 import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -768,6 +769,51 @@ def call_streaming(
     }
 
 
+def ask_follow_up(
+    *,
+    base_url: str,
+    first_question: str,
+    follow_up: str,
+    tenant_id: str,
+    bearer_token: str | None,
+    ask: Callable[[str, dict], dict],
+    stored_within_s: float = 15.0,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict:
+    """
+    Ask `first_question` in a new conversation, then `follow_up`, and return the result of the
+    follow-up. `ask(question, extra payload)` sends a question.
+
+    The first question is answered in full, also in a retrieval-only run: the follow-up is
+    understood from the stored exchange. It is stored after the stream ends, hence the wait.
+    """
+    headers = {"X-Tenant-Id": tenant_id}
+    if bearer_token:
+        headers["Authorization"] = f"Bearer {bearer_token}"
+    conversations = f"{base_url}/api/v1/conversations"
+
+    with httpx.Client(timeout=30, headers=headers) as client:
+        created = client.post(conversations, json={"title": "harness follow-up"})
+        created.raise_for_status()
+        conversation = f"{conversations}/{created.json()['id']}"
+        in_conversation = {"conversation_id": created.json()["id"]}
+        try:
+            first = ask(first_question, {**in_conversation, "retrieve_only": False})
+            if first["error"]:
+                return {**first, "error": f"first question failed: {first['error']}"}
+            for _ in range(int(stored_within_s / 0.5)):
+                stored = client.get(conversation)
+                stored.raise_for_status()
+                if len(stored.json().get("messages", [])) >= 2:
+                    break
+                sleep(0.5)
+            else:
+                return {**first, "sources": [], "source_count": 0, "error": "first exchange was not stored"}
+            return ask(follow_up, in_conversation)
+        finally:
+            client.delete(conversation)
+
+
 # =============================================================================
 # Evaluation
 # =============================================================================
@@ -1325,7 +1371,11 @@ def main() -> int:
             }
 
             for qdef in suite_def["queries"]:
-                question = qdef["question"]
+                typed = qdef["question"]
+                first_question = qdef.get("after")
+                # The name in reports and the baseline: the same follow-up can be asked
+                # after two different questions.
+                question = f"{first_question} → {typed}" if first_question else typed
                 expect_kw = qdef.get("expect_keywords", [])
                 expect_no_sources = bool(qdef.get("expect_no_sources", False))
                 expect_thinking_min = qdef.get("expect_thinking_length_min")
@@ -1354,18 +1404,32 @@ def main() -> int:
                     )
 
                 print(f"   ⋯  {question[:65]}", end="", flush=True)
-                result = call_streaming(
-                    base_url=base_url,
-                    rag_path=rag_path,
-                    question=question,
-                    document_type=doc_type,
-                    tenant_id=tenant_id,
-                    use_reranking=use_reranking,
-                    use_cache=suite_use_cache,
-                    timeout=timeout,
-                    bearer_token=bearer_token,
-                    extra_payload=extra_payload or None,
-                )
+
+                def ask(text: str, extra: dict) -> dict:
+                    return call_streaming(
+                        base_url=base_url,
+                        rag_path=rag_path,
+                        question=text,
+                        document_type=doc_type,
+                        tenant_id=tenant_id,
+                        use_reranking=use_reranking,
+                        use_cache=suite_use_cache,
+                        timeout=timeout,
+                        bearer_token=bearer_token,
+                        extra_payload={**extra_payload, **extra} or None,
+                    )
+
+                if first_question:
+                    result = ask_follow_up(
+                        base_url=base_url,
+                        first_question=first_question,
+                        follow_up=typed,
+                        tenant_id=tenant_id,
+                        bearer_token=bearer_token,
+                        ask=ask,
+                    )
+                else:
+                    result = ask(typed, {})
                 ev = evaluate(
                     result, expect_kw,
                     min_answer_length=min_answer_length,

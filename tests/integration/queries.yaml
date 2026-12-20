@@ -12,6 +12,8 @@
 #                        pairs) and no single file is "the" answer
 #                        A question with neither field has no retrieval metric. Naming the whole
 #                        domain is not relevance: a query is already filtered to its domain.
+#   after              — a question asked first in the same conversation; `question` is then
+#                        its follow-up
 #   ground_truth       — reference answer text (used by LLM judge for faithfulness/relevancy)
 #
 # Retrieval and generation metrics require --metrics flag in run_tests.py.
@@ -584,6 +586,118 @@ suites:
         relevant_docs: []
 
       - question: "How much maternity leave am I entitled to?"
+        expect_abstention: true
+        relevant_docs: []
+
+  # ---------------------------------------------------------------------------
+  # Follow-ups
+  # `after` is asked first, in the same conversation and with a generated answer; the metrics
+  # are those of `question`. Most follow-ups name nothing to search for. Those that stand
+  # alone or change the subject must not be pulled back to the earlier one.
+  # ---------------------------------------------------------------------------
+  - name: "Follow-ups: contracts"
+    document_type: "contracts"
+    metrics_only: true
+    queries:
+      - after: "What does Tom Watson's endorsement agreement with Adams Golf require of him?"
+        question: "How long does it last?"
+        relevant_docs: ["ADAMSGOLF"]
+      - after: "What are the terms of Gianluca Rotino's consulting agreement with Kiromic?"
+        question: "How much is he paid?"
+        relevant_docs: ["KIROMIC"]
+      - after: "What are the terms of Gianluca Rotino's consulting agreement with Kiromic?"
+        question: "And what about Tom Watson's?"
+        relevant_docs: ["ADAMSGOLF"]
+      - after: "What services does i-on provide to Centrack International under the web site hosting agreement, and what are the fees?"
+        question: "How can either side end it?"
+        relevant_docs: ["CENTRACK"]
+      - after: "Which product do Dova Pharmaceuticals and Valeant co-promote, and how is Valeant compensated?"
+        question: "Who owns the trademarks?"
+        relevant_docs: ["DovaPharmaceuticals"]
+      - after: "What rights to DepoDur does Pacira grant to EKR Therapeutics?"
+        question: "Which country does it cover?"
+        relevant_docs: ["PACIRA"]
+      - after: "What territory does the distributor agreement between Electric City Corp. and Electric City of Illinois cover?"
+        question: "May they sell competing products?"
+        relevant_docs: ["LIMEENERGYCO"]
+      - after: "What are the delivery and quality terms of the supply contract with Shenzhen LOHAS Supply Chain Management?"
+        question: "What happens if a delivery is late?"
+        relevant_docs: ["LohaCompany"]
+      - after: "What is the initial term of the strategic alliance between EDGE Communications Solutions and FTE Networks?"
+        question: "And how can it be terminated early?"
+        relevant_docs: ["FTENETWORKS"]
+      - after: "What is the role of the remarketing agent for MetLife's Series E senior component debentures?"
+        question: "What fee do they get for that?"
+        relevant_docs: ["MetLife"]
+      - after: "What does WhiteSmoke agree to do with Google's toolbar under the promotion and distribution agreement?"
+        question: "What about confidentiality?"
+        relevant_docs: ["WHITESMOKE"]
+      - after: "What does Tom Watson's endorsement agreement with Adams Golf require of him?"
+        question: "What rights to DepoDur does Pacira grant to EKR Therapeutics?"
+        relevant_docs: ["PACIRA"]
+      - after: "What are the terms of Gianluca Rotino's consulting agreement with Kiromic?"
+        question: "What does the aircraft lease agreement say about engine maintenance reserves?"
+        expect_abstention: true
+        relevant_docs: []
+      - after: "What rights to DepoDur does Pacira grant to EKR Therapeutics?"
+        question: "What is the earn-out formula in the share purchase agreement?"
+        expect_abstention: true
+        relevant_docs: []
+
+  - name: "Follow-ups: technical"
+    document_type: "technical"
+    metrics_only: true
+    queries:
+      - after: "What does the ROUGE metric measure and what inputs does it take?"
+        question: "And MAPE?"
+        relevant_docs: ["technical_0034"]
+      - after: "What is the difference between a Dataset and an IterableDataset, and when should I use each?"
+        question: "How do I shuffle the second one?"
+        relevant_docs: ["technical_0016"]
+      - after: "What roles can a Hugging Face user access token have, and what does each allow?"
+        question: "How do I create one?"
+        relevant_docs: ["technical_0099"]
+      - after: "How does Q-learning update its Q-table?"
+        question: "How does it choose between exploring and exploiting?"
+        relevant_docs: ["technical_0017", "technical_0083"]
+      - after: "How do I add a Sign in with Hugging Face button to my Space?"
+        question: "Which scopes can it ask for?"
+        relevant_docs: ["technical_0088"]
+      - after: "What does the Trainer class provide, and which arguments customise training?"
+        question: "How do I change the loss it uses?"
+        relevant_docs: ["technical_0071"]
+      - after: "How does BigBird's sparse attention let it handle long sequences?"
+        question: "What tasks is it good at?"
+        relevant_docs: ["technical_0098", "technical_0064"]
+      - after: "What is contrastive search and how does it improve generated text?"
+        question: "Which parameters control it?"
+        relevant_docs: ["technical_0091"]
+      - after: "What is dynamic padding and why does it speed up training?"
+        question: "How do I switch it on?"
+        relevant_docs: ["technical_0013"]
+      - after: "How do I keep state between events in a Gradio Blocks app?"
+        question: "How do I plot geographic data on a map in a Gradio app?"
+        relevant_docs: ["technical_0008", "technical_0025"]
+      - after: "What does the Trainer class provide, and which arguments customise training?"
+        question: "How do I serve a model with NVIDIA Triton Inference Server?"
+        expect_abstention: true
+        relevant_docs: []
+
+  - name: "Follow-ups: HR"
+    document_type: "hr_policy"
+    metrics_only: true
+    queries:
+      - after: "What is the work from home policy?"
+        question: "What happens if someone breaks it again and again?"
+        relevant_text: ["revocation", "disciplinary action"]
+      - after: "Could I be punished for reporting a concern in good faith?"
+        question: "Who looks into it?"
+        relevant_text: ["Review Panel", "investigat"]
+      - after: "What is the work from home policy?"
+        question: "How often is the company policy looked at again?"
+        relevant_text: ["annually"]
+      - after: "What is the work from home policy?"
+        question: "How many days of annual leave am I entitled to?"
         expect_abstention: true
         relevant_docs: []
 

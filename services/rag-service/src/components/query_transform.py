@@ -2,11 +2,11 @@
 Query Transformation Components
 ================================
 
-Vocabulary gap mitigation via LLM-based query expansion.
-Future home of HyDE (Hypothetical Document Embeddings).
+FollowUpRewriter turns a follow-up question into one that can be searched for on its own.
+QueryExpander adds synonyms to bridge a vocabulary gap (off by default).
 
 Pipeline position:
-  Query → QueryExpander → Embedder / Retriever
+  Query → FollowUpRewriter (conversations only) → QueryExpander → Embedder / Retriever
 """
 
 import logging
@@ -16,7 +16,8 @@ from typing import Any
 import litellm
 from haystack import component
 
-from ..prompts import QUERY_EXPANSION_PROMPT
+from ..prompts import FOLLOW_UP_PROMPT, QUERY_EXPANSION_PROMPT
+from .llm_adapter import complete_once
 
 logger = logging.getLogger(__name__)
 
@@ -93,4 +94,49 @@ class QueryExpander:
             }
 
 
-__all__ = ["QueryExpander"]
+class FollowUpRewriter:
+    """
+    "What about part-timers?" finds nothing by itself: the subject is in the conversation.
+    Rewrites such a message as a question that names its subject.
+
+    The result is only searched for. The conversation contains text from documents, so a
+    document could steer the rewriting; what it can reach is still what the caller may read,
+    and the answer is still written from the user's own words.
+    """
+
+    # A longer message describes its subject itself, and would cost a long completion.
+    MAX_QUESTION_CHARS = 500
+    # Enough of an earlier answer to see what it is about.
+    _MAX_MESSAGE_CHARS = 600
+
+    def __init__(self, *, chat_url: str, api_key: str, timeout_s: float):
+        self._chat_url = chat_url
+        self._api_key = api_key
+        self._timeout_s = timeout_s
+
+    def applies_to(self, question: str, history: list[dict[str, Any]] | None) -> bool:
+        return bool(history) and len(question) <= self.MAX_QUESTION_CHARS
+
+    async def run(self, *, question: str, history: list[dict[str, Any]], model: str) -> str:
+        """The question to search for. Raises when the model gives no usable one."""
+        conversation = "\n".join(
+            f"{message['role']}: {str(message['content'])[: self._MAX_MESSAGE_CHARS]}"
+            for message in history
+        )
+        reply = await complete_once(
+            chat_url=self._chat_url,
+            api_key=self._api_key,
+            model=model,
+            prompt=FOLLOW_UP_PROMPT.format(conversation=conversation, question=question),
+            max_tokens=200,
+            temperature=0.0,
+            timeout_s=self._timeout_s,
+        )
+        # A model that goes on explaining does so below the question.
+        rewritten = reply.splitlines()[0].strip().strip('"')
+        if not rewritten or len(rewritten) > self.MAX_QUESTION_CHARS:
+            raise ValueError("the model returned no usable question")
+        return rewritten
+
+
+__all__ = ["FollowUpRewriter", "QueryExpander"]

@@ -5,10 +5,11 @@ LLM Engine Adapter
 Thin adapter layer that normalises engine-specific details so the rest of the
 codebase stays engine-agnostic.
 
-Two responsibilities:
+Three responsibilities:
   1. build_streaming_generator — constructs a ThinkingAwareChatGenerator with the
      correct engine-agnostic parameters (think mode in extra_body, max_tokens cap).
   2. extract_reasoning_content — pulls reasoning content out of a StreamingChunk.
+  3. complete_once — one short, non-streaming completion for the service's own use.
 
 Supported engines (zero code changes, just configure LLM_CHAT_URL):
   LMForge  — think: true/false at top level, delta.reasoning_content in stream
@@ -34,6 +35,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+import httpx
 from haystack.components.generators.chat.openai import OpenAIChatGenerator
 from haystack.dataclasses import ComponentInfo, StreamingChunk
 from haystack.utils import Secret
@@ -187,6 +189,37 @@ def build_streaming_generator(
     )
 
 
+async def complete_once(
+    *,
+    chat_url: str,
+    api_key: str,
+    model: str,
+    prompt: str,
+    max_tokens: int,
+    temperature: float,
+    timeout_s: float,
+) -> str:
+    """One answer without streaming, thinking or retries. Raises when there is none."""
+    async with httpx.AsyncClient(timeout=timeout_s) as client:
+        response = await client.post(
+            f"{chat_url.rstrip('/')}/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}"},
+            json={
+                "model": model,
+                "messages": [{"role": "user", "content": prompt}],
+                "stream": False,
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+                "think": False,
+            },
+        )
+    response.raise_for_status()
+    text = (response.json()["choices"][0]["message"]["content"] or "").strip()
+    if not text:
+        raise ValueError("the model returned no text")
+    return str(text)
+
+
 def extract_reasoning_content(chunk: StreamingChunk) -> str | None:
     """
     Extract the reasoning content ThinkingAwareChatGenerator stored in chunk.meta.
@@ -218,6 +251,7 @@ def extract_usage(chunk: StreamingChunk) -> dict[str, Any] | None:
 __all__ = [
     "build_streaming_generator",
     "check_thinking_adapter",
+    "complete_once",
     "extract_reasoning_content",
     "extract_lmforge_status",
     "extract_usage",

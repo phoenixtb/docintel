@@ -7,7 +7,7 @@ the legacy dict shape consumed by /query.
 
 Flow (stream):
   1. MetadataEvent(cache_hit=False)
-  2. Dense + sparse embed
+  2. Follow-up rewrite (conversations only), then dense + sparse embed
   3. Cache check → on hit: typewriter TokenEvents → SourcesEvent → return
   4. Route (domain filter) → RoutingEvent
   5. SecureRetriever
@@ -51,7 +51,7 @@ from ..components.model_profile_resolver import ModelProfileResolver
 from ..components.observability import CostTracker
 from ..components.opa import OpaChunkValidator
 from ..components.prompt import PromptBuilder
-from ..components.query_transform import QueryExpander
+from ..components.query_transform import FollowUpRewriter, QueryExpander
 from ..components.reranker import LmforgeReranker
 from ..components.retrieval import SecureRetriever
 from ..components.routing import DomainFilterBuilder
@@ -205,6 +205,12 @@ class RAGService:
         self._reranker: LmforgeReranker | None = None
         self._prompt_builder: PromptBuilder | None = None
 
+        self._follow_up_rewriter = FollowUpRewriter(
+            chat_url=self._settings.llm_chat_url,
+            api_key=self._settings.llm_api_key,
+            timeout_s=self._settings.rag_follow_up_timeout_s,
+        )
+
         # G2 — query expansion (optional, disabled by default)
         self._query_expander: QueryExpander | None = None
 
@@ -353,49 +359,13 @@ class RAGService:
             logger.warning("Could not load conversation history: %s", e)
         return [], empty_state
 
-    def _persist_conversation(
-        self,
-        conversation_id: str,
-        question: str,
-        answer: str,
-        sources: list[dict[str, Any]],
-        *,
-        tenant_id: str,
-        user_id: str,
-        summarizer: AnchoredSummarizer | None = None,
-    ) -> None:
-        try:
-            from ..db import add_message
-
-            add_message(conversation_id, "user", question, tenant_id=tenant_id, user_id=user_id)
-            add_message(
-                conversation_id,
-                "assistant",
-                answer,
-                tenant_id=tenant_id,
-                user_id=user_id,
-                sources=sources,
-            )
-        except Exception as e:
-            logger.warning("Failed to persist conversation messages: %s", e)
-            return
-
-        if summarizer is not None:
-            try:
-                loop = asyncio.get_running_loop()
-                asyncio.ensure_future(
-                    self._maybe_compress_history(conversation_id, tenant_id, user_id, summarizer),
-                    loop=loop,
-                )
-            except Exception as e:
-                logger.warning("Failed to schedule history compression: %s", e)
-
     async def _maybe_compress_history(
         self,
         conversation_id: str,
         tenant_id: str,
         user_id: str,
         summarizer: AnchoredSummarizer,
+        model: str,
     ) -> None:
         """
         Anchored iterative compression (fire-and-forget).
@@ -447,6 +417,7 @@ class RAGService:
             new_summary = await summarizer.compress(
                 existing_summary=state["session_summary"],
                 new_span=new_span,
+                model=model,
             )
 
             new_upto = summary_upto + len(new_span)
@@ -481,6 +452,49 @@ class RAGService:
 
         except Exception as e:
             logger.warning("History compression failed (non-fatal): %s", e)
+
+    # ── Follow-up helper ─────────────────────────────────────────────────────
+
+    async def _search_question(
+        self,
+        question: str,
+        history: list[dict[str, Any]] | None,
+        model: str,
+        llm_semaphore: asyncio.Semaphore,
+        request_id: str,
+    ) -> str:
+        """
+        The question to search for: the user's own, or, inside a conversation, one that can be
+        understood without it. Falls back to the user's own on any failure, so a slow or
+        missing model costs a follow-up its context and never its answer.
+        """
+        if (
+            not self._settings.rag_rewrite_follow_ups
+            or not history
+            or not self._follow_up_rewriter.applies_to(question, history)
+        ):
+            return question
+        started = time.monotonic()
+        try:
+            async with asyncio.timeout(self._settings.rag_follow_up_timeout_s), llm_semaphore:
+                rewritten = await self._follow_up_rewriter.run(
+                    question=question, history=history, model=model
+                )
+        except Exception as e:
+            # The type only: an engine's error text can quote the prompt.
+            logger.warning(
+                "Follow-up not rewritten, searching for it as typed: query_id=%s %s",
+                request_id,
+                type(e).__name__,
+            )
+            return question
+        logger.info(
+            "Follow-up rewritten: query_id=%s changed=%s seconds=%.2f",
+            request_id,
+            rewritten != question,
+            time.monotonic() - started,
+        )
+        return rewritten
 
     # ── Domain routing helper ────────────────────────────────────────────────
 
@@ -658,16 +672,23 @@ class RAGService:
         )
 
         # ── 2. Embed ──────────────────────────────────────────────────────────
+        # Everything that finds and judges documents uses search_question. The prompt, the
+        # stored conversation and the texts shown keep the user's own words.
+        search_question = await self._search_question(
+            question, history, effective_model, llm_semaphore, request_id
+        )
+        if search_question != question:
+            trace.update(output={"search_question": search_question})
         try:
             embed_result = await loop.run_in_executor(
                 None,
-                lambda: self._dense_embedder.run(text=question),  # type: ignore[union-attr]
+                lambda: self._dense_embedder.run(text=search_question),  # type: ignore[union-attr]
             )
             query_embedding: list[float] = embed_result["embedding"]
 
             sparse_result = await loop.run_in_executor(
                 None,
-                lambda: self._sparse_embedder.run(text=question),  # type: ignore[union-attr]
+                lambda: self._sparse_embedder.run(text=search_question),  # type: ignore[union-attr]
             )
             query_sparse_embedding = sparse_result.get("sparse_embedding")
         except Exception as e:
@@ -720,17 +741,20 @@ class RAGService:
         expanded_embedding: list[float] | None = None
         expanded_sparse_embedding = None
         if cfg.use_query_expansion and self._query_expander is not None:
-            expanded_query = question
+            expanded_query = search_question
             try:
                 expand_result = await asyncio.wait_for(
-                    loop.run_in_executor(None, lambda: self._query_expander.run(query=question)),  # type: ignore[union-attr]
+                    loop.run_in_executor(
+                        None,
+                        lambda: self._query_expander.run(query=search_question),  # type: ignore[union-attr]
+                    ),
                     timeout=cfg.rag_query_expansion_timeout_s,
                 )
-                expanded_query = expand_result.get("expanded_query", question)
+                expanded_query = expand_result.get("expanded_query", search_question)
             except Exception as e:
                 logger.warning("Query expansion failed/timed out, using original query only: %s", e)
 
-            if expanded_query and expanded_query.strip() != question.strip():
+            if expanded_query and expanded_query.strip() != search_question.strip():
                 try:
                     exp_embed_result = await loop.run_in_executor(
                         None,
@@ -753,7 +777,7 @@ class RAGService:
         try:
             detected_domain, domain_filter = await loop.run_in_executor(
                 None,
-                lambda: self._resolve_domain_filter(question, document_type),
+                lambda: self._resolve_domain_filter(search_question, document_type),
             )
         except Exception as e:
             logger.warning("Domain routing failed (fallback to all): %s", e)
@@ -881,7 +905,7 @@ class RAGService:
                     rerank_result = await loop.run_in_executor(
                         None,
                         lambda: self._reranker.run(  # type: ignore[union-attr]
-                            query=question,
+                            query=search_question,
                             documents=documents,
                         ),
                     )
@@ -1217,7 +1241,10 @@ class RAGService:
         # ── 13. Build sources ─────────────────────────────────────────────────
         sources = _build_sources(documents)
 
-        trace.update(output={"answer": answer, "source_count": len(sources)})
+        trace_output = {"answer": answer, "source_count": len(sources)}
+        if search_question != question:
+            trace_output["search_question"] = search_question
+        trace.update(output=trace_output)
 
         # ── 14. Cache write (fire-and-forget) ─────────────────────────────────
         if cacheable and self._cache_writer and answer:
@@ -1262,7 +1289,7 @@ class RAGService:
                         )
                     )
                     if _summ:
-                        await self._maybe_compress_history(_cid, _tid, _uid, _summ)
+                        await self._maybe_compress_history(_cid, _tid, _uid, _summ, effective_model)
                 except Exception as e:
                     logger.warning("Failed to persist conversation: %s", e)
 
