@@ -28,10 +28,10 @@ import logging
 import threading
 import uuid
 from pathlib import Path
-from typing import Iterable, List, Optional, Union
+from typing import List, Optional
 
 from haystack import Pipeline, component
-from haystack.dataclasses import ByteStream, Document
+from haystack.dataclasses import Document
 from haystack.components.converters import TextFileToDocument
 from haystack.components.joiners import DocumentJoiner
 from haystack.components.routers import FileTypeRouter
@@ -54,32 +54,6 @@ _pdf_ingestion_pipeline_cache: dict[str, Pipeline] = {}
 # so asyncio.Lock is not usable here — threading.Lock is the correct primitive.
 _pipeline_locks: dict[str, threading.Lock] = {}
 _pipeline_locks_guard = threading.Lock()  # protects writes to _pipeline_locks dict
-
-
-# ---------------------------------------------------------------------------
-# SourcesToPaths — adapter bridging FileTypeRouter → DoclingConverter
-# ---------------------------------------------------------------------------
-
-@component
-class SourcesToPaths:
-    """
-    Adapts FileTypeRouter's `sources` output (Optional[List[str|Path|ByteStream]])
-    to DoclingConverter's `paths` input (Iterable[str|Path]).
-
-    DoclingConverter is a community component that predates the Haystack 2.x
-    `sources` convention; this thin adapter keeps the pipeline fully declarative
-    without forking the upstream package.
-
-    ByteStream entries are dropped — DoclingConverter requires on-disk paths.
-    """
-
-    @component.output_types(paths=Optional[List[Union[str, Path]]])
-    def run(self, sources: Optional[List[Union[str, Path, ByteStream]]]) -> dict:
-        paths: List[Union[str, Path]] = [
-            s for s in (sources or [])
-            if not isinstance(s, ByteStream)
-        ]
-        return {"paths": paths or None}
 
 
 # ---------------------------------------------------------------------------
@@ -361,7 +335,7 @@ def _get_docling_converter(cfg: Settings, profile=None):
     """Return a hardware-aware DoclingConverter Haystack component (used for text/single-shard path)."""
     from docling.datamodel.base_models import InputFormat
     from docling.document_converter import DocumentConverter, PdfFormatOption
-    from docling_haystack.converter import DoclingConverter, ExportType
+    from haystack_integrations.components.converters.docling import DoclingConverter, ExportType
 
     options = _build_pdf_pipeline_options(cfg, profile)
 
@@ -395,7 +369,7 @@ def _build_conversion_pipeline(cfg: Settings) -> Pipeline:
 
     FileTypeRouter dispatches by MIME type:
       text/plain  → TextFileToDocument (no extraction needed, already clean text)
-      unclassified → SourcesToPaths adapter → DoclingConverter
+      unclassified → DoclingConverter
                      (PDF, DOCX, PPTX, HTML — structure-aware ONNX extraction)
     DocumentJoiner merges both branches into a single document list.
     """
@@ -408,13 +382,11 @@ def _build_conversion_pipeline(cfg: Settings) -> Pipeline:
         "text_converter",
         TextFileToDocument(encoding="utf-8"),
     )
-    pipeline.add_component("sources_to_paths", SourcesToPaths())
     pipeline.add_component("docling_converter", _get_docling_converter(cfg))
     pipeline.add_component("joiner", DocumentJoiner())
 
     pipeline.connect("router.text/plain", "text_converter.sources")
-    pipeline.connect("router.unclassified", "sources_to_paths.sources")
-    pipeline.connect("sources_to_paths.paths", "docling_converter.paths")
+    pipeline.connect("router.unclassified", "docling_converter.sources")
     pipeline.connect("text_converter.documents", "joiner.documents")
     pipeline.connect("docling_converter.documents", "joiner.documents")
 

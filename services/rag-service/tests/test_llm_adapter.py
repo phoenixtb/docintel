@@ -6,314 +6,148 @@ All tests run without any running infrastructure — Haystack internals are eith
 imported normally (unit-testing the actual code path) or mocked at the delta level.
 """
 
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest.mock import patch
+
 import pytest
-from unittest.mock import MagicMock, patch
+from haystack.components.generators.chat.openai import OpenAIChatGenerator
+from haystack.dataclasses import ChatMessage, StreamingChunk
+from haystack.utils import Secret
+from openai.types.chat import ChatCompletionChunk
+
+from src.components.llm_adapter import (
+    ThinkingAwareChatGenerator,
+    build_streaming_generator,
+    check_thinking_adapter,
+    extract_lmforge_status,
+    extract_reasoning_content,
+    extract_usage,
+)
+
+
+def _raw_chunk(delta: dict | None = None, **top_level) -> ChatCompletionChunk:
+    """A chunk as the OpenAI SDK parses it: fields outside the schema land in model_extra."""
+    choices = [] if delta is None else [{"index": 0, "delta": delta}]
+    return ChatCompletionChunk.model_validate(
+        {
+            "id": "c1",
+            "object": "chat.completion.chunk",
+            "created": 0,
+            "model": "m",
+            "choices": choices,
+            **top_level,
+        }
+    )
+
+
+def _stream(*raw_chunks: ChatCompletionChunk) -> list[StreamingChunk]:
+    """What the callback receives when Haystack's own stream loop handles these chunks."""
+    received: list[StreamingChunk] = []
+    generator = ThinkingAwareChatGenerator(api_key=Secret.from_token("none"), model="m")
+    generator._handle_stream_response(list(raw_chunks), received.append)
+    return received
 
 
 @pytest.mark.unit
-class TestThinkingAwareChatGeneratorReasoningInjection:
-    """Verify ThinkingAwareChatGenerator injects reasoning_content into StreamingChunk."""
+class TestExtensionFieldsReachTheCallback:
+    def test_reasoning_content_reaches_the_callback_beside_the_content(self):
+        (chunk,) = _stream(_raw_chunk({"content": "hello", "reasoning_content": "I am thinking"}))
+        assert chunk.content == "hello"
+        assert extract_reasoning_content(chunk) == "I am thinking"
 
-    def _make_fake_chunk(self, content: str | None = None, reasoning_content: str | None = None):
-        """Build a fake openai ChatCompletionChunk-like object."""
-        delta = MagicMock()
-        delta.content = content
-        delta.reasoning_content = reasoning_content
-        delta.model_extra = {"reasoning_content": reasoning_content} if reasoning_content else {}
-        choice = MagicMock()
-        choice.delta = delta
-        chunk = MagicMock()
-        chunk.choices = [choice]
-        return chunk
+    def test_a_chunk_without_reasoning_has_none(self):
+        (chunk,) = _stream(_raw_chunk({"content": "hello"}))
+        assert extract_reasoning_content(chunk) is None
+        assert "reasoning_content" not in chunk.meta
 
-    def test_reasoning_written_to_meta_always(self):
-        """reasoning_content is always stored in chunk.meta, never in chunk.reasoning.
+    @pytest.mark.parametrize("status", ["call2_prefill", "call3_future"])
+    def test_an_lmforge_status_at_the_top_level_is_forwarded_as_it_is(self, status):
+        (chunk,) = _stream(_raw_chunk({"content": None}, lmforge={"status": status}))
+        assert extract_lmforge_status(chunk) == status
 
-        Haystack's _warn_on_inplace_mutation guard fires when .reasoning is set after
-        construction. To avoid silent breakage on Haystack upgrades, ThinkingAwareChatGenerator
-        always writes to meta['reasoning_content'] regardless of _REASONING_CONTENT_AVAILABLE.
-        """
-        from src.components.llm_adapter import ThinkingAwareChatGenerator
+    def test_an_lmforge_status_inside_delta_is_forwarded(self):
+        (chunk,) = _stream(_raw_chunk({"content": None, "lmforge": {"status": "call2_prefill"}}))
+        assert extract_lmforge_status(chunk) == "call2_prefill"
 
-        received_chunks = []
+    @pytest.mark.parametrize("extension", [{}, {"lmforge": {"reasoning_len": 3}}, {"lmforge": "x"}])
+    def test_a_chunk_without_an_lmforge_status_has_none(self, extension):
+        (chunk,) = _stream(_raw_chunk({"content": "word"}, **extension))
+        assert extract_lmforge_status(chunk) is None
+        assert "lmforge_status" not in chunk.meta
 
-        def callback(chunk):
-            received_chunks.append(chunk)
+    def test_the_trailing_chunk_without_choices_carries_the_usage(self):
+        usage = {"prompt_tokens": 5, "completion_tokens": 7, "total_tokens": 12}
+        (chunk,) = _stream(_raw_chunk(usage=usage))
+        assert extract_usage(chunk)["total_tokens"] == 12
+        assert extract_reasoning_content(chunk) is None
 
-        fake_raw_chunk = self._make_fake_chunk(content="hello", reasoning_content="I am thinking")
 
-        with (
-            patch("src.components.llm_adapter._convert_chat_completion_chunk_to_streaming_chunk") as mock_convert,
-            patch("src.components.llm_adapter._convert_streaming_chunks_to_chat_message") as mock_finish,
-        ):
-            from haystack.dataclasses import StreamingChunk
+class _ModelServer(BaseHTTPRequestHandler):
+    events: list[dict] = []
+    requests: list[dict] = []
 
-            fake_sc = StreamingChunk(content="hello")
-            mock_convert.return_value = fake_sc
-            mock_finish.return_value = MagicMock()
+    def do_POST(self) -> None:
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        type(self).requests.append(json.loads(body))
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for event in type(self).events:
+            self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
+        self.wfile.write(b"data: [DONE]\n\n")
 
-            gen = ThinkingAwareChatGenerator.__new__(ThinkingAwareChatGenerator)
-            gen._handle_stream_response([fake_raw_chunk], callback)
-
-        assert len(received_chunks) == 1
-        sc = received_chunks[0]
-        assert sc.meta.get("reasoning_content") == "I am thinking"
-        # .reasoning typed field is intentionally NOT used (avoids Haystack mutation guard)
-        assert not getattr(sc, "reasoning", None)
-
-    def test_reasoning_falls_back_to_meta_when_typed_field_unavailable(self):
-        """When ReasoningContent is not available, meta['reasoning_content'] is set."""
-        from src.components.llm_adapter import ThinkingAwareChatGenerator
-
-        received_chunks = []
-
-        def callback(chunk):
-            received_chunks.append(chunk)
-
-        fake_raw_chunk = self._make_fake_chunk(content="hello", reasoning_content="fallback think")
-
-        with (
-            patch("src.components.llm_adapter._REASONING_CONTENT_AVAILABLE", False),
-            patch("src.components.llm_adapter._convert_chat_completion_chunk_to_streaming_chunk") as mock_convert,
-            patch("src.components.llm_adapter._convert_streaming_chunks_to_chat_message") as mock_finish,
-        ):
-            from haystack.dataclasses import StreamingChunk
-
-            fake_sc = StreamingChunk(content="hello")
-            mock_convert.return_value = fake_sc
-            mock_finish.return_value = MagicMock()
-
-            gen = ThinkingAwareChatGenerator.__new__(ThinkingAwareChatGenerator)
-            gen._handle_stream_response([fake_raw_chunk], callback)
-
-        assert len(received_chunks) == 1
-        assert received_chunks[0].meta.get("reasoning_content") == "fallback think"
-
-    def test_no_reasoning_content_produces_no_reasoning_field(self):
-        """Chunks without reasoning_content do not set chunk.reasoning."""
-        from src.components.llm_adapter import ThinkingAwareChatGenerator
-
-        received_chunks = []
-
-        def callback(chunk):
-            received_chunks.append(chunk)
-
-        fake_raw_chunk = self._make_fake_chunk(content="hello", reasoning_content=None)
-
-        with (
-            patch("src.components.llm_adapter._convert_chat_completion_chunk_to_streaming_chunk") as mock_convert,
-            patch("src.components.llm_adapter._convert_streaming_chunks_to_chat_message") as mock_finish,
-        ):
-            from haystack.dataclasses import StreamingChunk
-
-            fake_sc = StreamingChunk(content="hello")
-            mock_convert.return_value = fake_sc
-            mock_finish.return_value = MagicMock()
-
-            gen = ThinkingAwareChatGenerator.__new__(ThinkingAwareChatGenerator)
-            gen._handle_stream_response([fake_raw_chunk], callback)
-
-        assert len(received_chunks) == 1
-        sc = received_chunks[0]
-        assert not sc.meta.get("reasoning_content")
-        # reasoning field is either None or absent
-        assert not getattr(sc, "reasoning", None)
-
-    def test_reasoning_from_model_extra_when_no_direct_attribute(self):
-        """reasoning_content in model_extra is also picked up."""
-        from src.components.llm_adapter import ThinkingAwareChatGenerator
-
-        received_chunks = []
-
-        def callback(chunk):
-            received_chunks.append(chunk)
-
-        delta = MagicMock()
-        delta.content = "answer"
-        delta.reasoning_content = None  # direct attr not set
-        del delta.reasoning_content  # force AttributeError so getattr returns None
-        delta.model_extra = {"reasoning_content": "from_extra"}
-        choice = MagicMock()
-        choice.delta = delta
-        raw_chunk = MagicMock()
-        raw_chunk.choices = [choice]
-
-        with (
-            patch("src.components.llm_adapter._convert_chat_completion_chunk_to_streaming_chunk") as mock_convert,
-            patch("src.components.llm_adapter._convert_streaming_chunks_to_chat_message") as mock_finish,
-            patch("src.components.llm_adapter._REASONING_CONTENT_AVAILABLE", False),
-        ):
-            from haystack.dataclasses import StreamingChunk
-
-            fake_sc = StreamingChunk(content="answer")
-            mock_convert.return_value = fake_sc
-            mock_finish.return_value = MagicMock()
-
-            gen = ThinkingAwareChatGenerator.__new__(ThinkingAwareChatGenerator)
-            gen._handle_stream_response([raw_chunk], callback)
-
-        assert received_chunks[0].meta.get("reasoning_content") == "from_extra"
+    def log_message(self, *_: object) -> None:
+        pass
 
 
 @pytest.mark.unit
-class TestExtractReasoningContent:
-    """Tests for extract_reasoning_content helper."""
+def test_a_streamed_answer_keeps_thinking_content_and_usage_through_the_real_sdk():
+    """`run()` against a local HTTP server: the request we send and every field we read back."""
 
-    def test_meta_field_returns_text(self):
-        """extract_reasoning_content reads from meta['reasoning_content'].
+    def event(**fields) -> dict:
+        base = {"id": "c1", "object": "chat.completion.chunk", "created": 0, "model": "m"}
+        return {**base, "choices": [], **fields}
 
-        The typed chunk.reasoning field is not used — see ThinkingAwareChatGenerator
-        docstring for why we always write to meta.
-        """
-        from src.components.llm_adapter import extract_reasoning_content
-        from haystack.dataclasses import StreamingChunk
+    def delta(**fields) -> dict:
+        return event(choices=[{"index": 0, "delta": fields}])
 
-        chunk = StreamingChunk(content="hello")
-        chunk.meta["reasoning_content"] = "deep thought"
+    class Server(_ModelServer):
+        requests = []
+        events = [
+            delta(role="assistant", content=""),
+            delta(reasoning_content="hmm"),
+            delta(content="Thirty "),
+            delta(content="days."),
+            event(usage={"prompt_tokens": 5, "completion_tokens": 7, "total_tokens": 12}),
+        ]
 
-        result = extract_reasoning_content(chunk)
-        assert result == "deep thought"
+    server = HTTPServer(("127.0.0.1", 0), Server)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    received: list[StreamingChunk] = []
+    try:
+        result = build_streaming_generator(
+            model="m",
+            chat_url=f"http://127.0.0.1:{server.server_port}/v1",
+            api_key="none",
+            streaming_callback=received.append,
+            think=True,
+            max_tokens=100,
+            temperature=0.6,
+            timeout=10,
+            max_retries=0,
+        ).run(messages=[ChatMessage.from_user("How long?")])
+    finally:
+        server.shutdown()
+        server.server_close()
 
-    def test_meta_fallback_returns_text(self):
-        """chunk.meta['reasoning_content'] is returned as fallback."""
-        from src.components.llm_adapter import extract_reasoning_content
-        from haystack.dataclasses import StreamingChunk
-
-        chunk = StreamingChunk(content="hello")
-        chunk.meta["reasoning_content"] = "meta fallback"
-
-        with patch("src.components.llm_adapter._REASONING_CONTENT_AVAILABLE", False):
-            result = extract_reasoning_content(chunk)
-
-        assert result == "meta fallback"
-
-    def test_no_reasoning_returns_none(self):
-        """Returns None when neither field is set."""
-        from src.components.llm_adapter import extract_reasoning_content
-        from haystack.dataclasses import StreamingChunk
-
-        chunk = StreamingChunk(content="plain answer")
-        result = extract_reasoning_content(chunk)
-        assert result is None
-
-
-class TestExtractLmforgeStatus:
-    """Verify extract_lmforge_status and the ThinkingAwareChatGenerator lmforge field extraction."""
-
-    def _make_fake_chunk_with_lmforge(self, status: str):
-        """Build a fake openai ChatCompletionChunk with a top-level lmforge extension field."""
-        delta = MagicMock()
-        delta.content = None
-        delta.reasoning_content = None
-        delta.model_extra = {}
-        choice = MagicMock()
-        choice.delta = delta
-        chunk = MagicMock()
-        chunk.choices = [choice]
-        # LMForge puts the extension at the top level of the SSE event, not inside delta.
-        chunk.model_extra = {"lmforge": {"status": status, "reasoning_len": 16384}}
-        return chunk
-
-    def test_lmforge_status_written_to_meta(self):
-        """call2_prefill status event is extracted from raw chunk and stored in chunk.meta."""
-        from src.components.llm_adapter import ThinkingAwareChatGenerator
-        from haystack.dataclasses import StreamingChunk
-
-        received_chunks = []
-
-        def callback(chunk):
-            received_chunks.append(chunk)
-
-        fake_raw_chunk = self._make_fake_chunk_with_lmforge("call2_prefill")
-
-        with (
-            patch("src.components.llm_adapter._convert_chat_completion_chunk_to_streaming_chunk") as mock_convert,
-            patch("src.components.llm_adapter._convert_streaming_chunks_to_chat_message") as mock_finish,
-        ):
-            fake_sc = StreamingChunk(content="")
-            mock_convert.return_value = fake_sc
-            mock_finish.return_value = MagicMock()
-
-            gen = ThinkingAwareChatGenerator.__new__(ThinkingAwareChatGenerator)
-            gen._handle_stream_response([fake_raw_chunk], callback)
-
-        assert len(received_chunks) == 1
-        assert received_chunks[0].meta.get("lmforge_status") == "call2_prefill"
-
-    def test_unknown_lmforge_status_preserved(self):
-        """Future status values are forwarded as-is, not filtered."""
-        from src.components.llm_adapter import ThinkingAwareChatGenerator
-        from haystack.dataclasses import StreamingChunk
-
-        received_chunks = []
-
-        def callback(chunk):
-            received_chunks.append(chunk)
-
-        fake_raw_chunk = self._make_fake_chunk_with_lmforge("call3_future")
-
-        with (
-            patch("src.components.llm_adapter._convert_chat_completion_chunk_to_streaming_chunk") as mock_convert,
-            patch("src.components.llm_adapter._convert_streaming_chunks_to_chat_message") as mock_finish,
-        ):
-            fake_sc = StreamingChunk(content="")
-            mock_convert.return_value = fake_sc
-            mock_finish.return_value = MagicMock()
-
-            gen = ThinkingAwareChatGenerator.__new__(ThinkingAwareChatGenerator)
-            gen._handle_stream_response([fake_raw_chunk], callback)
-
-        assert received_chunks[0].meta.get("lmforge_status") == "call3_future"
-
-    def test_no_lmforge_field_returns_none(self):
-        """Regular chunks without lmforge extension return None from extract_lmforge_status."""
-        from src.components.llm_adapter import extract_lmforge_status
-        from haystack.dataclasses import StreamingChunk
-
-        chunk = StreamingChunk(content="hello")
-        assert extract_lmforge_status(chunk) is None
-
-    def test_lmforge_field_with_no_status_returns_none(self):
-        """lmforge dict present but no status key → returns None."""
-        from src.components.llm_adapter import extract_lmforge_status
-        from haystack.dataclasses import StreamingChunk
-
-        chunk = StreamingChunk(content="")
-        chunk.meta["lmforge_status"] = None  # simulate absent/null status
-        assert extract_lmforge_status(chunk) is None
-
-    def test_no_lmforge_field_does_not_set_lmforge_status_meta(self):
-        """Chunks from non-LMForge engines do not accidentally set lmforge_status in meta."""
-        from src.components.llm_adapter import ThinkingAwareChatGenerator
-        from haystack.dataclasses import StreamingChunk
-
-        received_chunks = []
-
-        def callback(chunk):
-            received_chunks.append(chunk)
-
-        delta = MagicMock()
-        delta.content = "word"
-        delta.reasoning_content = None
-        delta.model_extra = {}
-        choice = MagicMock()
-        choice.delta = delta
-        raw_chunk = MagicMock()
-        raw_chunk.choices = [choice]
-        raw_chunk.model_extra = {}  # no lmforge field
-
-        with (
-            patch("src.components.llm_adapter._convert_chat_completion_chunk_to_streaming_chunk") as mock_convert,
-            patch("src.components.llm_adapter._convert_streaming_chunks_to_chat_message") as mock_finish,
-        ):
-            fake_sc = StreamingChunk(content="word")
-            mock_convert.return_value = fake_sc
-            mock_finish.return_value = MagicMock()
-
-            gen = ThinkingAwareChatGenerator.__new__(ThinkingAwareChatGenerator)
-            gen._handle_stream_response([raw_chunk], callback)
-
-        assert "lmforge_status" not in received_chunks[0].meta
+    assert [r for r in map(extract_reasoning_content, received) if r] == ["hmm"]
+    assert "".join(c.content for c in received) == "Thirty days." == result["replies"][0].text
+    assert extract_usage(received[-1])["total_tokens"] == 12
+    (request,) = Server.requests
+    assert request["stream"] is True and request["think"] is True
+    assert request["stream_options"] == {"include_usage": True}
 
 
 @pytest.mark.unit
@@ -689,24 +523,17 @@ class TestBuildStreamingGeneratorNewParams:
 
 
 @pytest.mark.unit
-class TestSelfTestThinkingAdapter:
-    """Verify the boot-time self-test catches drift in Haystack internals."""
+class TestCheckThinkingAdapter:
+    def test_passes_with_the_installed_haystack(self):
+        check_thinking_adapter()
 
-    def test_passes_with_current_haystack(self):
-        """_selftest_thinking_adapter does not raise when Haystack is correctly pinned."""
-        from haystack.components.generators.chat.openai import OpenAIChatGenerator
+    def test_raises_when_haystack_no_longer_calls_the_overridden_method(self):
+        def without_the_hook(self, chat_completion, callback):
+            for _ in chat_completion:
+                callback(StreamingChunk(content=""))
 
-        assert hasattr(OpenAIChatGenerator, "_handle_stream_response"), (
-            "Haystack pin broken: _handle_stream_response missing. "
-            "Update pyproject.toml pin or fix llm_adapter.py."
-        )
-
-    def test_private_imports_are_available(self):
-        """The two private helper functions can be imported from Haystack."""
-        try:
-            from haystack.components.generators.chat.openai import (
-                _convert_chat_completion_chunk_to_streaming_chunk,
-                _convert_streaming_chunks_to_chat_message,
-            )
-        except ImportError as e:
-            pytest.fail(f"Haystack private import failed: {e}")
+        with (
+            patch.object(OpenAIChatGenerator, "_handle_stream_response", without_the_hook),
+            pytest.raises(RuntimeError, match="thinking tokens would be dropped"),
+        ):
+            check_thinking_adapter()

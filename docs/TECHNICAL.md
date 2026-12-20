@@ -95,7 +95,7 @@ DocIntel is an enterprise-grade document intelligence platform that enables sema
 | **Frontend** | SvelteKit 2.x, Tailwind CSS, TypeScript | Reactive UI with SSE streaming |
 | **API Gateway** | Spring WebFlux (Kotlin), Netty | Non-blocking routing, rate limiting |
 | **Document Service** | Spring Boot (Kotlin), R2DBC | File handling, text extraction |
-| **RAG Service** | FastAPI (Python), Haystack 2.x | Embeddings, retrieval, generation |
+| **RAG Service** | FastAPI (Python), Haystack 3 | Embeddings, retrieval, generation |
 | **Admin Service** | Spring Boot (Kotlin) | Cache management, health monitoring |
 | **Vector Store** | Qdrant | Semantic search, response caching |
 | **Database** | PostgreSQL 15 | Document metadata, chunk storage |

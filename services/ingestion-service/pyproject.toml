@@ -19,7 +19,7 @@ dependencies = [
     "httpx>=0.27.0",
 
     # Docling — structure-aware document parsing + chunking.
-    "docling-haystack>=0.1.1",
+    "docling-haystack>=3.0.0",
 
     # PDF probe + per-page router: numpy for bitmap coverage estimation.
     # pypdfium2 is already bundled as a docling transitive dependency.
@@ -35,8 +35,8 @@ dependencies = [
     "pyspellchecker>=0.8.0",
 
     # RAG Framework — Haystack ingestion pipeline
-    "haystack-ai>=2.9.0",
-    "qdrant-haystack>=6.0.0",
+    "haystack-ai>=3.6.0,<4",
+    "qdrant-haystack>=15.0.1",
     "qdrant-client>=1.20.1",
 
     # Embeddings via OpenAI-compatible endpoint (Infinity, LMForge, Ollama, etc.)
@@ -44,7 +44,7 @@ dependencies = [
 
     # Hybrid search — BM25 sparse vectors (query side uses same model in rag-service)
     # fastembed-haystack provides the Haystack component; fastembed is the underlying library
-    "fastembed-haystack>=1.1.0",
+    "fastembed-haystack>=3.0.1",
     "fastembed>=0.4.0",
 
     # Database (direct PG access for chunk persistence)

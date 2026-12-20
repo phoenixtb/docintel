@@ -361,11 +361,53 @@ class TestTenantCollectionIsOnlyRead:
 
         assert [d.content for d in found] == ["leave policy"]
 
+    @pytest.mark.parametrize(("prefetch_limit", "found"), [(10, 10), (25, 25)])
+    def test_a_hybrid_query_fuses_at_most_the_configured_candidates_of_each_branch(
+        self, qdrant_settings, prefetch_limit, found
+    ):
+        """30 chunks that match both branches alike, top_k 50: each branch hands on the same
+        `prefetch_limit` chunks, so the fusion has that many and not 30."""
+        from docintel_common.vector_store import ensure_tenant_collection
+        from haystack import Document
+        from haystack.dataclasses import SparseEmbedding
+
+        from src.components.retrieval import SecureRetriever
+        from src.stores import create_qdrant_client, open_tenant_store
+
+        settings = qdrant_settings.model_copy(update={"rag_hybrid_prefetch_limit": prefetch_limit})
+        tenant = self._tenant()
+        dim = settings.qdrant_embedding_dim
+        ensure_tenant_collection(create_qdrant_client(settings), tenant, dim)
+        open_tenant_store(tenant, settings).write_documents(
+            [
+                Document(
+                    content=f"chunk {i}",
+                    # Both scores fall with i, so both branches rank the chunks the same way.
+                    embedding=[1.0] + [i / 10] * (dim - 1),
+                    sparse_embedding=SparseEmbedding(indices=[1], values=[1.0 - i / 100]),
+                    meta={"document_id": str(i)},
+                )
+                for i in range(30)
+            ]
+        )
+
+        result = SecureRetriever(settings=settings, top_k=50, use_hybrid=True).run(
+            query_embedding=[1.0] + [0.0] * (dim - 1),
+            query_sparse_embedding=SparseEmbedding(indices=[1], values=[1.0]),
+            tenant_id=tenant,
+            user_context=_reader(),
+        )
+
+        assert result["retrieval_mode"] == "hybrid"
+        assert {d.content for d in result["documents"]} == {f"chunk {i}" for i in range(found)}
+
+    @pytest.mark.parametrize("hybrid", [False, True], ids=["dense", "hybrid"])
     def test_a_collection_deleted_after_a_query_means_no_documents_until_it_is_created_again(
-        self, qdrant_settings
+        self, qdrant_settings, hybrid
     ):
         from docintel_common.vector_store import ensure_tenant_collection
         from haystack import Document
+        from haystack.dataclasses import SparseEmbedding
 
         from src.components.retrieval import SecureRetriever
         from src.stores import create_qdrant_client, open_tenant_store
@@ -373,16 +415,25 @@ class TestTenantCollectionIsOnlyRead:
         tenant = self._tenant()
         dim = qdrant_settings.qdrant_embedding_dim
         client = create_qdrant_client(qdrant_settings)
-        retriever = SecureRetriever(settings=qdrant_settings)
+        retriever = SecureRetriever(settings=qdrant_settings, use_hybrid=hybrid)
+
+        sparse = SparseEmbedding(indices=[1], values=[1.0])
 
         def ingest(text: str) -> None:
             ensure_tenant_collection(client, tenant, dim)
             open_tenant_store(tenant, qdrant_settings).write_documents(
-                [Document(content=text, embedding=[0.1] * dim, meta={"document_id": text})]
+                [Document(content=text, embedding=[0.1] * dim, sparse_embedding=sparse, meta={"document_id": text})]
             )
 
         def query() -> list[str]:
-            return [d.content for d in retriever.run(query_embedding=[0.1] * dim, tenant_id=tenant, user_context=_reader())["documents"]]
+            result = retriever.run(
+                query_embedding=[0.1] * dim,
+                query_sparse_embedding=sparse if hybrid else None,
+                tenant_id=tenant,
+                user_context=_reader(),
+            )
+            assert result["retrieval_mode"] == ("hybrid" if hybrid else "dense")
+            return [d.content for d in result["documents"]]
 
         ingest("first")
         assert query() == ["first"]  # the store is cached from here on

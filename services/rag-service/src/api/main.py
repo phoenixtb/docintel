@@ -25,6 +25,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from ..components.llm_adapter import check_thinking_adapter
 from ..components.model_profile_resolver import ModelProfileResolver
 from ..components.model_resolver import TenantModelResolver
 from ..config import Settings
@@ -211,9 +212,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Probe LLM engines — log reachability and available models (non-fatal)
     await _probe_llm_engine(settings)
 
-    # Fail-fast guard: verify Haystack private symbols used by ThinkingAwareChatGenerator
-    # are still present. Catches silent breakage from a Haystack upgrade before any query.
-    _selftest_thinking_adapter()
+    # Fail fast: a Haystack upgrade that bypassed our override would drop thinking tokens
+    # without an error.
+    check_thinking_adapter()
 
     # Trigger chat model pre-load in LMForge/Ollama (fire-and-forget).
     # Local engines load models lazily on first request (can take 2-5 s).
@@ -279,27 +280,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     tracer.shutdown()
     await app.state.http.aclose()
     await app.state.analytics_bus.close()
-
-
-def _selftest_thinking_adapter() -> None:
-    """
-    Verify that Haystack's private symbols used by ThinkingAwareChatGenerator
-    still exist. Fails loudly at startup so broken Haystack upgrades are caught
-    before any user query rather than mid-stream.
-    """
-    # Imported for its side effect: llm_adapter's module-level import of Haystack
-    # private symbols raises here if they moved, which is what this self-test checks.
-    from haystack.components.generators.chat.openai import OpenAIChatGenerator
-
-    from ..components.llm_adapter import ThinkingAwareChatGenerator  # noqa: F401
-
-    if not hasattr(OpenAIChatGenerator, "_handle_stream_response"):
-        raise RuntimeError(
-            "Haystack OpenAIChatGenerator._handle_stream_response is missing. "
-            "ThinkingAwareChatGenerator's override will not fire — thinking tokens "
-            "will be silently dropped. Update llm_adapter.py or pin haystack-ai~=2.18."
-        )
-    logger.info("ThinkingAwareChatGenerator self-test passed")
 
 
 async def _probe_llm_engine(settings: Settings) -> None:

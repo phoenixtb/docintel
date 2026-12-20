@@ -1,6 +1,6 @@
 """
 Custom Haystack Components for DocIntel RAG Service.
-All components follow Haystack 2.x @component API.
+All components follow the Haystack @component API.
 """
 
 from .cache import SemanticCacheChecker, SemanticCacheWriter
