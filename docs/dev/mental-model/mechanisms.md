@@ -241,7 +241,7 @@ groups remain:
 |---|---|
 | Published ports through the host | On Docker Desktop and OrbStack every container reaches the host's loopback as `host.docker.internal`, so each port published on `DATA_PLANE_BIND` (Qdrant, ingestion-service, data-loader, the Zitadel API, Prometheus, Grafana, Langfuse, the object store) answers any container. On Linux this holds once `DATA_PLANE_BIND` is widened. What protects those ports is their own authentication; Prometheus has none |
 | PostgreSQL | on three networks, and Zitadel (for schema set-up), Langfuse and the exporter connect as the superuser: each can read every database and, as a superuser, run programs inside the Postgres container, which is on `backend` |
-| ClickHouse and the object store | Langfuse and Grafana use the same ClickHouse user as analytics-service, which can read `docintel_analytics` and fetch URLs from inside `backend`; Langfuse holds the object store's root keys, which open every tenant's bucket |
+| ClickHouse and the object store | Langfuse uses the same ClickHouse user as analytics-service, which can read `docintel_analytics` and fetch URLs from inside `backend` (Grafana has its own, `config/clickhouse/grafana-user.xml`: it reads the columns its dashboard uses and nothing else); Langfuse holds the object store's root keys, which open every tenant's bucket |
 
 Closing them means a database role and store credentials per consumer and no published
 development ports (§8 open decisions). `tests/scripts/test_compose_networks.py` pins the

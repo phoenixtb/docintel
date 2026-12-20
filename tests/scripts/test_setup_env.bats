@@ -221,6 +221,13 @@ public_of() {
     [ "$password" != "$(env_value LANGFUSE_REDIS_PASSWORD)" ]
 }
 
+@test "a fresh setup gives Grafana's ClickHouse user a password of its own" {
+    setup_common_env > /dev/null
+    local password; password=$(env_value CLICKHOUSE_GRAFANA_PASSWORD)
+    [[ "$password" =~ ^[0-9a-f]{64}$ ]]
+    [ "$password" != "$(env_value CLICKHOUSE_PASSWORD)" ]
+}
+
 @test "a fresh setup generates Langfuse project keys of the form Langfuse 4 accepts" {
     setup_common_env > /dev/null
 

@@ -37,7 +37,8 @@ def query():
     assert mounts, "the compose service mounts no configuration"
     # The client looks the host name up even for a local connection, and there is no network.
     started = _docker(
-        "run", "-d", "--name", name, "--network", "none", "--hostname", "localhost", *mounts, CLICKHOUSE["image"]
+        "run", "-d", "--name", name, "--network", "none", "--hostname", "localhost",
+        "-e", "CLICKHOUSE_GRAFANA_PASSWORD=unused", *mounts, CLICKHOUSE["image"],
     )  # fmt: skip
 
     def run(sql: str) -> list[str]:
