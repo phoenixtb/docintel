@@ -857,3 +857,6 @@ Open decisions:
   `<3.13` cap is gone. No dependency version changed. The new base images carry
   no setuptools, which ends two vulnerability-scan exceptions; their pip is uninstalled in
   the five Python images, because nothing uses it and its vendored-package list fails the scan.
+- **PR #78 — Qdrant 1.20 (2026-12-20):** server v1.16.3 → v1.20.4, `qdrant-client` 1.18.0 →
+  1.20.1. An existing volume cannot jump four minors: `scripts/upgrade-qdrant.sh` steps it
+  through each, and `start.sh` refuses to start Qdrant on storage more than one minor behind.

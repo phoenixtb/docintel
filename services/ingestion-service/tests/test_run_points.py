@@ -20,7 +20,7 @@ from src.pipeline import ChunkIdentity
 from src.stores import delete_points, delete_run_points, get_document_store, points_not_of_run
 
 # Keep in sync with the qdrant service in docker-compose.yml (scripts/check-image-pins.sh).
-QDRANT_IMAGE = "qdrant/qdrant:v1.16.3"
+QDRANT_IMAGE = "qdrant/qdrant:v1.20.4"
 DIM = 8
 
 

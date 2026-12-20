@@ -286,6 +286,9 @@ fi
 # =============================================================================
 
 phase "1/6" "Starting backing infrastructure services..."
+# Qdrant reads the storage of the previous minor only: a volume several minors behind the
+# pinned version is upgraded step by step, not started with the new version.
+"$SCRIPT_DIR/upgrade-qdrant.sh" --check || fail "Qdrant's storage is more than one minor version behind. Back up (./scripts/backup.sh), then run ./scripts/upgrade-qdrant.sh"
 # shellcheck disable=SC2086
 docker compose $COMPOSE_FILES up -d postgres redis object-store object-store-init qdrant clickhouse langfuse-web langfuse-worker
 

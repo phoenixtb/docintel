@@ -64,3 +64,46 @@ teardown() {
     [ "$status" -eq 1 ]
     [ ! -e "$CURL_ARGS_FILE" ]
 }
+
+# ---- upgrade path ------------------------------------------------------------
+
+@test "storage four minors behind passes through one release of every minor" {
+    run qdrant_upgrade_steps v1.16.3 v1.20.4
+    [ "$status" -eq 0 ]
+    [ "$output" = "$(printf 'v1.17.1\nv1.18.3\nv1.19.2\nv1.20.4')" ]
+}
+
+@test "storage one minor behind goes straight to the target" {
+    run qdrant_upgrade_steps v1.19.0 v1.20.4
+    [ "$status" -eq 0 ]
+    [ "$output" = "v1.20.4" ]
+}
+
+@test "a patch release of the same minor needs no steps" {
+    run qdrant_upgrade_steps v1.20.1 v1.20.4
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
+
+@test "storage newer than the target needs no steps" {
+    run qdrant_upgrade_steps v1.21.0 v1.20.4
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
+
+@test "storage older than the first listed release has no known path" {
+    run qdrant_upgrade_steps v1.12.4 v1.20.4
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"no upgrade path"* ]]
+}
+
+@test "a tag that is not a version is refused" {
+    run qdrant_upgrade_steps latest v1.20.4
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"not a Qdrant version tag"* ]]
+}
+
+@test "the last listed release is the one docker-compose.yml pins" {
+    pinned=$(grep -E '^\s+image: qdrant/qdrant:' "$REPO_ROOT/docker-compose.yml" | sed 's/.*qdrant\/qdrant://')
+    [ "${QDRANT_RELEASES##* }" = "$pinned" ]
+}

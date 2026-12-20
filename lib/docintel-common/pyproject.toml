@@ -43,7 +43,7 @@ s3 = [
 # The tenant vector collection's schema (docintel_common.vector_store): needed by the
 # service that creates it (ingestion-service) and the one that checks it (rag-service).
 qdrant = [
-    "qdrant-client>=1.16.0",
+    "qdrant-client>=1.20.1",
 ]
 # Request traces over OTLP (docintel_common.telemetry, docs/adr/0013-traces-to-tempo.md): the
 # SDK, the OTLP/HTTP exporter, and the instrumentation of FastAPI (spans for requests served)
@@ -64,7 +64,7 @@ dev = [
     # Real S3 server for docintel_common.object_store integration tests
     "testcontainers>=4.15.0",
     # docintel_common.vector_store and its tests against a real Qdrant
-    "qdrant-client>=1.16.0",
+    "qdrant-client>=1.20.1",
     "ruff>=0.8.0",
 ]
 

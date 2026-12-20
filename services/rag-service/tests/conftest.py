@@ -168,7 +168,7 @@ def test_document_id() -> str:
 
 # Keep in sync with the qdrant service in docker-compose.yml
 # (enforced by scripts/check-image-pins.sh).
-QDRANT_IMAGE = "qdrant/qdrant:v1.16.3"
+QDRANT_IMAGE = "qdrant/qdrant:v1.20.4"
 # The test Qdrant runs with an API key, as the compose stack does, so a client that
 # forgets the key fails here and not in a deployment.
 QDRANT_TEST_API_KEY = "test-qdrant-api-key"
