@@ -811,6 +811,7 @@ sequenceDiagram
   participant R as Redis
   participant G as gateway
   participant Q as rag-service
+  participant D as document-service
   A->>R: SET quota:{t}:limit:* EX 15 min (change, startup, every 5 min)
   G->>R: script: GET limit, INCR day count, EXPIREAT 00:00 UTC
   alt over the limit
@@ -820,6 +821,8 @@ sequenceDiagram
     Q-->>G: status
     G->>R: DECR day count unless a 2xx was sent
   end
+  D->>R: GET quota:{t}:limit:documents (upload adding a document)
+  D->>D: count before storing; in the transaction advisory lock, count, 403 DOCUMENT_QUOTA_EXCEEDED or insert
 ```
 
 | File | Role |
@@ -830,6 +833,9 @@ sequenceDiagram
 | `services/api-gateway/.../filter/QuotaEnforcementFilter.kt` | the counting script, refund, 429, metric `docintel_quota_checks_total` |
 | `services/api-gateway/src/main/resources/application.yml` | `quota: queries` in the metadata of the two query routes: the only requests counted |
 | `services/admin-service/.../db/migration/V10__tenant_quota_constraints.sql` | quota columns `NOT NULL` and `≥ 0` |
+| `services/document-service/.../service/DocumentQuota.kt` | reads the documents limit (missing, non-numeric or Redis failing → none), counts under the lock, metric `kind=documents` |
+| `services/document-service/.../service/DocumentService.kt` `uploadDocument` | which uploads are checked (adds a document) and where (before the PUT, then in the transaction) |
+| `services/document-service/.../repository/DocumentRepository.kt` | `countByTenantIdAndStatusNot`, `lockTenantDocumentQuota` (`pg_advisory_xact_lock`) |
 
 A unit is given back unless rag-service's 2xx headers reached the gateway: the backend
 answered 4xx/5xx, the connection failed (502), or the client went away before the answer began.

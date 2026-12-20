@@ -1,6 +1,6 @@
 # ADR-0017 — Quotas: limits from admin-service through Redis, each counted where it can be
 
-Status: accepted (queries); documents follow in the next change
+Status: accepted; in code (queries at the gateway, documents in document-service)
 
 ## Context
 
@@ -30,8 +30,13 @@ and answered with the rate limiter's code. Owner decision 2026-12-21: quotas mus
    refuses takes no unit. A refusal is 429 `QUOTA_EXCEEDED` with `Retry-After` until
    00:00 UTC, a code apart from the rate limiter's `TOO_MANY_REQUESTS`.
 4. **Documents are counted by document-service**, the only service that knows how many a
-   tenant has, at upload under a per-tenant lock (next change). The gateway's document check,
-   which read a count nothing maintained, is removed.
+   tenant has. An upload that adds a document reads the limit before its transaction (Redis is
+   a remote call), looks at the count before storing the file, and decides inside the
+   registering transaction under `pg_advisory_xact_lock` keyed on the tenant: uploads that add
+   a document to one tenant count and insert one after another, and the lock ends with the
+   transaction. A refusal is 403 `DOCUMENT_QUOTA_EXCEEDED`, not 429: waiting frees nothing,
+   deleting a document does. The gateway's document check, which read a count nothing
+   maintained, is removed.
 
 ## Consequences
 
@@ -45,3 +50,8 @@ and answered with the rate limiter's code. Owner decision 2026-12-21: quotas mus
   limit of use.
 - Limits are `NOT NULL` and `≥ 0` in the database (V10), so neither a missing value read as 0
   nor a negative one can lock a tenant out.
+- Uploads that add a document to one tenant are serialised for the length of their registering
+  transaction (milliseconds; no remote call inside it). A refusal decided under the lock leaves
+  the stored object at its content-addressed key, as any failed registration does; the look
+  before storing makes that rare.
+- Documents registered by data-loader from the object store (sample datasets) are not limited.

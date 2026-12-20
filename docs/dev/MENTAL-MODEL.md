@@ -117,7 +117,7 @@ later stages react to.** Every hop into an object (upload, ingest, delete) carri
 | A tenant's Qdrant collection has one schema, is created by ingestion-service only, and is checked by every service that opens it; one that differs is refused, never repaired in place | [ADR-0008](../adr/0008-one-vector-schema-one-creator.md), [contracts/vector-store.md](../contracts/vector-store.md), §3 Vector store |
 | A deleted tenant's id is retired, never reused | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#tenant-lifecycle-and-user-list), `V8__retire_deleted_tenant_ids.sql`, §3 Tenancy and internal auth |
 | A Redis outage costs a request a bounded wait at the gateway: rate limits and quotas let it through uncounted; access rules (token, OPA) still fail closed | [ADR-0012](../adr/0012-redis-outage-at-the-gateway.md) |
-| Quota limits are published by admin-service to Redis (on change, every 5 min, 15 min TTL); a missing limit is no limit; queries are counted per UTC day by the gateway in one script and refunded unless answered; documents are counted by document-service | [ADR-0017](../adr/0017-quotas.md), [contracts/quotas.md](../contracts/quotas.md) |
+| Quota limits are published by admin-service to Redis (on change, every 5 min, 15 min TTL); a missing limit is no limit; queries are counted per UTC day by the gateway in one script and refunded unless answered; documents are counted by document-service at upload under a per-tenant advisory lock, refused with 403 | [ADR-0017](../adr/0017-quotas.md), [contracts/quotas.md](../contracts/quotas.md) |
 | Every error response is an RFC 9457 problem document with `code` and `request_id`; `type` is the code as a URN; one switch, no period with both shapes | [ADR-0014](../adr/0014-problem-details.md) |
 | Langfuse query traces use their own tracer provider and an explicit trace id derived from the request id; nothing of them reaches Tempo; SDK major follows the Langfuse server's | [ADR-0015](../adr/0015-langfuse-apart-from-request-traces.md) |
 | Analytics keep what users typed and were answered for 90 days and the rows for 13 months (ClickHouse TTLs set at startup without waiting for the rewrite, retried and alerted when they cannot be set, both in `.env`); Langfuse, the stream and the answer cache are not covered | [ADR-0016](../adr/0016-analytics-retention.md) |
@@ -951,3 +951,6 @@ Open decisions:
   reason. The gateway's document check, which read a count nothing kept, is gone. Counted
   routes are marked by metadata, the count runs after the rate limiter, a query whose client
   received no 2xx gets its unit back, and quota columns are `NOT NULL`, `≥ 0` (admin V10).
+- **PR #96 — document quota works (2026-12-21):** document-service refuses an upload that would
+  add a document beyond the tenant's quota with 403 `DOCUMENT_QUOTA_EXCEEDED`, deciding under a
+  per-tenant advisory lock so concurrent uploads never exceed it.

@@ -33,10 +33,13 @@ sequenceDiagram
    FAILED or DELETING is returned as is (dedup) before anything is stored, or refused with 409
    `ACL_CONFLICT` if the upload asks for another ACL than it has or the uploader may not read
    it. A FAILED or DELETING one is refused here, too, for an uploader its ACL shuts out
-   (`refuseStartingOver`), so a refusal stores no object.
+   (`refuseStartingOver`), so a refusal stores no object. An upload that would add a document
+   (new, or DELETING) beyond the tenant's document quota is refused with 403
+   `DOCUMENT_QUOTA_EXCEEDED` (`DocumentQuota`; [Quotas](mechanisms.md#quotas)).
 2. `StorageService.storeFile` ensures the tenant bucket and PUTs at the content-addressable key,
    with no database transaction open.
-3. One transaction: lock the row (`findForUpdate`), decide again (both refusals of step 1), insert the document or reset a
+3. One transaction: lock the row (`findForUpdate`), decide again (both refusals of step 1; the
+   quota under the tenant's advisory lock), insert the document or reset a
    FAILED/DELETING one on the same row (a queued deletion is cancelled), move it to PROCESSING
    (a start from PENDING gets a new attempt id) and insert its `documents.ready` event, which
    names that attempt, into `document_outbox` (`processDocument`). If the move is refused nothing is queued.
