@@ -67,7 +67,7 @@ The specific codes are catalogued with the surface that emits them:
 |---|---|---|
 | an error event inside a stream that already answered `200` (`POST /query/stream`, job progress) | the stream's own event ([query-errors](query-errors.md), `docs/api/sse-contracts.md`) | it is not an HTTP error response |
 | gateway: firewall `400`, rate-limiter `429`, unrouted `404`, unexpected `500` | empty or Boot's default JSON ([gateway-errors](gateway-errors.md#responses-outside-the-problem-document)) | written by the framework before the gateway's own code runs |
-| document-service and admin-service: a `404` or `403` a controller answers with `ResponseEntity.notFound().build()` or `status(403).build()` (a document, tenant or profile that does not exist or is not the caller's) | empty | written before this contract; the status is the whole answer |
+| document-service and admin-service: a `404` or `403` a controller answers with `ResponseEntity.notFound().build()` or `status(403).build()` (a document, cleanup job, tenant or profile that does not exist or is not the caller's) | empty | written before this contract; the status is the whole answer |
 | document-service and admin-service: an exception thrown inside a servlet filter | Boot's default JSON | filters run outside the exception handlers; the filters' own refusals are problem documents |
 | an error of the model server or of Qdrant, read by a service | that server's own shape ([reranker](reranker.md)) | not a DocIntel surface |
 
@@ -87,7 +87,7 @@ The specific codes are catalogued with the surface that emits them:
 | The gateway body has exactly the six members and the media type | `ProblemsTest` "writes a problem document with its status, media type, code and request id" |
 | A gateway problem's `request_id` equals `X-Request-Id` | `GatewayTestInfra.assertProblemRequestIdMatchesHeader`, used by `GatewayIntegrationTest`, `BrowserSessionTest`, `UpstreamResilienceTest` |
 | document-service and admin-service filters and handlers build the members and the media type | `ProblemsTest` in each service |
-| Through Spring MVC a handler's answer has exactly the six members (no `instance`) and the media type | `DocumentControllerTest` (every `andExpectError`), `TenantLifecycleZitadelTest` "a tenant id that cannot be a bucket name is 400 and nothing is created anywhere" |
+| Through Spring MVC a handler's answer has exactly the six members (no `instance`) and the media type | `DocumentControllerTest` (every `andExpectError`: exception handlers, and the controller's own refusal in "POST cleanup preview for a target that is not a tenant id returns 400 TENANT_ID_INVALID"), `TenantLifecycleZitadelTest` "a tenant id that cannot be a bucket name is 400 and nothing is created anywhere" |
 | The API description's `422` and `default` responses are the problem schema | `tests/scripts/test_openapi_errors.py` |
 | rag-service `POST /query` failure | `tests/test_api.py` `test_a_failed_query_answers_with_a_code_and_never_the_exception_text` |
 | ingestion-service reads `code` of a 409 from document-service | `tests/test_document_client.py` |

@@ -716,8 +716,8 @@ class DocumentControllerTest : BaseIntegrationTest() {
                     .header("X-User-Id", "u-admin")
                     .header("X-User-Roles", "documents:delete_all")
             )
-                .andExpect(status().isBadRequest)
-                .andExpect(jsonPath("$.code").value("TENANT_ID_INVALID"))
+                // A refusal the controller itself returns, not an exception handler's.
+                .andExpectError(400, "TENANT_ID_INVALID")
         }
     }
 

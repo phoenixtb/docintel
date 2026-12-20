@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,6 +46,15 @@ def test_every_operation_answers_an_error_with_a_problem_document():
         if "422" in operation["responses"]:
             assert operation["responses"]["422"]["content"] == PROBLEM
     assert "HTTPValidationError" not in COPIES[0].read_text()
+
+
+def test_every_schema_reference_names_a_schema_that_exists():
+    text = COPIES[0].read_text()
+    schemas = set(json.loads(text)["components"]["schemas"])
+
+    referenced = set(re.findall(r'"#/components/schemas/([^"]+)"', text))
+
+    assert referenced - schemas == set()
 
 
 def test_the_generator_rewrites_the_422_fastapi_documents():
