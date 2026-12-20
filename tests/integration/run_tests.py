@@ -999,6 +999,7 @@ def write_markdown(report: dict, path: Path) -> None:
             f"| Faithfulness (avg) | {qs.get('faithfulness_avg', 'N/A')} |",
             f"| Answer Relevancy (avg) | {qs.get('answer_relevancy_avg', 'N/A')} |",
             f"| Citation Coverage (avg) | {qs.get('citation_coverage_avg', 'N/A')} |",
+            f"| Answered questions whose answer adds what the documents lack | {qs.get('gap_remark_rate', 'N/A')} |",
             f"| Abstention Correct | {qs.get('abstention_correct_rate', 'N/A')} |",
             f"| hit@{qs.get('k', 5)} (avg) | {qs.get('hit_at_k_avg', 'N/A')} |",
             f"| MRR (avg) | {qs.get('mrr_avg', 'N/A')} |",
@@ -1348,6 +1349,7 @@ def main() -> int:
     faithfulness_vals: list[float] = []
     relevancy_vals: list[float] = []
     citation_vals: list[float] = []
+    gap_remark_vals: list[float] = []
     abstention_correct_count = 0
     abstention_total = 0
     hit_at_k_vals: list[float] = []
@@ -1510,6 +1512,9 @@ def main() -> int:
                             answer=result["answer"],
                             num_sources=result["source_count"],
                         )
+                        # Only where a document answers the question; a follow-up is not labelled.
+                        if expect_abstention is False:
+                            gen_m["gap_remark"] = _metrics_mod.has_gap_remark(result["answer"])
                     quality_metrics = {"retrieval": ret_m, "generation": gen_m}
                     # Accumulate for summary
                     if gen_m.get("faithfulness") is not None:
@@ -1518,6 +1523,8 @@ def main() -> int:
                         relevancy_vals.append(gen_m["answer_relevancy"])
                     if gen_m.get("citation_coverage") is not None:
                         citation_vals.append(gen_m["citation_coverage"])
+                    if gen_m.get("gap_remark") is not None:
+                        gap_remark_vals.append(float(gen_m["gap_remark"]))
                     if expect_abstention is not None:
                         abstention_total += 1
                         if gen_m.get("abstention_correct"):
@@ -1598,6 +1605,7 @@ def main() -> int:
             "faithfulness_avg": _avg(faithfulness_vals),
             "answer_relevancy_avg": _avg(relevancy_vals),
             "citation_coverage_avg": _avg(citation_vals),
+            "gap_remark_rate": _avg(gap_remark_vals),
             "abstention_correct_rate": (
                 f"{abstention_correct_count}/{abstention_total}"
                 if abstention_total else None

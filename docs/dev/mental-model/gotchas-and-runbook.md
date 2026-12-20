@@ -93,10 +93,15 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   - With "say *I don't have that information* if not found", `qwen3.5:2b` refused when the
     context held a related but not literal answer (a blockchain-administrator fee for "crypto
     payment provisions").
-  - `SYSTEM_PROMPT_SECURE` therefore asks for the part the context answers plus one sentence on
-    what it does not cover. The refusal (`REFUSAL_SENTENCE` in `src/prompts.py`) is framed as
-    "the whole reply"; phrased as a rule ("say X only when…", "never after an answer") the
-    model appended it to answers more often.
+  - `SYSTEM_PROMPT_SECURE` therefore asks for every part the context answers, and for one
+    sentence on a missing part **only if the question asked for it**. Without that condition
+    `qwen3.5:4b` gave 28 of 79 answerable questions a "the documents do not cover…" about
+    something nobody asked, sometimes wrongly; with it, 8. The harness reports the share
+    ("Answered questions whose answer adds what the documents lack").
+  - "Do not add what the documents do not say" did not help further.
+  - The refusal (`REFUSAL_SENTENCE` in `src/prompts.py`) is framed as "the whole reply"; phrased
+    as a rule ("say X only when…", "never after an answer") the model appended it to answers
+    more often.
   - It still sometimes ends a cited answer with the refusal. `src/pipelines/answer_guard.py`
     holds back stream text that could start that sentence and drops it only when the stream
     ends on it after real content.

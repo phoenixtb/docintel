@@ -141,6 +141,34 @@ def abstention_correct(answer: str, expect_abstention: bool) -> bool:
     return is_abstention(answer) == expect_abstention
 
 
+_DOCUMENTS = r"(?:documents?|context|passages?|chunks?|excerpts?|sources?)"
+_GAP_REMARK = re.compile(
+    # "the retrieved documents do not explicitly specify …": the documents are the subject, so a
+    # rule such as "documents that do not carry a signature are returned" is none.
+    rf"\b{_DOCUMENTS}\b(?:\s+\w+){{0,2}}?\s+(?:(?:do|does|did)\s+not|(?:do|does|did)n['’]t)\s+(?:\w+ly\s+)?"
+    r"(?:contain|cover|specify|mention|state|provide|include|describe|detail|define|address|say|indicate|give|list)\b"
+    # "… is not covered in the documents"
+    r"|\bnot\s+(?:\w+ly\s+)?(?:covered|specified|mentioned|provided|stated|included|described|detailed|defined)"
+    rf"\s+(?:in|by)\s+(?:the|these|this)\s+(?:\w+\s+){{0,2}}{_DOCUMENTS}\b"
+    # "I don't have information on …"
+    r"|\bI\s+(?:do\s+not|don['’]t)\s+have\b"
+    # "there is no information about … in the documents"
+    rf"|\bno\s+(?:\w+\s+)?(?:information|mention|details?)\b[^.]{{0,80}}\b{_DOCUMENTS}\b",
+    re.IGNORECASE,
+)
+
+
+def has_gap_remark(answer: str) -> bool | None:
+    """Heuristic: does an answer say, after answering, what the documents do not contain?
+
+    Right for a question of which only a part can be answered, noise (and often false) for
+    one that was answered. None for an abstention.
+    """
+    if not answer or is_abstention(answer):
+        return None
+    return any(_GAP_REMARK.search(s) for s in _SENTENCE_SPLIT.split(answer))
+
+
 # ---------------------------------------------------------------------------
 # Citation coverage (G6 — heuristic, no LLM needed)
 # ---------------------------------------------------------------------------

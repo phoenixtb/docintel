@@ -16,6 +16,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent))
 
 import metrics  # noqa: E402
@@ -56,6 +58,35 @@ def test_incorrect_abstention_fails_even_with_keyword_hit():
     ev = evaluate(result, expect_keywords=["policy"], expect_abstention=False)
     assert ev["abstention_correct"] is False
     assert ev["passed"] is False
+
+
+# ---------------------------------------------------------------------------
+# has_gap_remark()
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("remark", [
+    "The documents do not specify how long the investigation takes.",
+    "The retrieved context doesn't explicitly mention a deadline.",
+    "The exact fee is not explicitly stated in the provided documents.",
+    "I don't have information regarding the renewal terms in the available documents.",
+    "There is no information about appeals in the documents.",
+])
+def test_an_answer_that_adds_what_the_documents_lack_has_a_gap_remark(remark):
+    assert metrics.has_gap_remark(f"Report it to HR [1]. {remark}")
+
+
+@pytest.mark.parametrize("statement", [
+    "The distributor does not sell outside the market [2].",
+    "Based on the retrieved documents, the Sponsor does not pay any expenses directly [1].",
+    "Documents that do not carry a signature are returned [1].",
+    "Any service not specified in the Order Form is billed separately [3].",
+])
+def test_a_rule_stated_in_the_negative_is_no_gap_remark(statement):
+    assert metrics.has_gap_remark(f"Report it to HR [1]. {statement}") is False
+
+
+def test_an_abstention_has_no_gap_remark():
+    assert metrics.has_gap_remark("The documents do not contain anything about Slurm.") is None
 
 
 # ---------------------------------------------------------------------------
