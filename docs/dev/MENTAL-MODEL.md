@@ -165,8 +165,29 @@ Open decisions:
 - **Conversation ownership is enforced in rag-service code only.** The row-level-security
   policies on `conversations` match the tenant, not the user; a user-level policy needs a
   migration path that rag-service does not have.
+- **Breaker scope: per backend, not per tenant** (accepted for now). A response timeout counts only
+  for requests without a body, so slow uploads cannot open a breaker; one tenant's stalling
+  GETs still open it for every tenant of that backend for 15 s. A per-tenant bulkhead or
+  tenant-keyed breaker would remove that and is undecided.
+- **Requests of a tenant being deleted.** For the 16-minute quiet period a `DELETING`
+  tenant's users with a valid token still read and write; the gateway holds no tenant state
+  to refuse them with. Refusing earlier needs a revocation list at the gateway.
+- **Reusing a tenant id.** A deleted tenant's id is retired for good (V8). Making it reusable needs
+  a supported clean-up that first removes what tokens may have written after the deletion
+  (documents, conversations, analytics, the Qdrant collection, the bucket) and the deactivated
+  org. Until then reuse is the manual procedure in §9, or a new id.
+- **Narrower writer role.** `IAM_ORG_MANAGER` reaches every user and org of the instance (§3
+  Tenancy). A custom instance role defined through Zitadel's
+  `InternalAuthZ.RolePermissionMappings` with only `org.read`, `org.write`, `user.read`,
+  `user.grant.read`, `user.grant.write`, `project.read`, `project.grant.read` and
+  `project.grant.write` would cover admin-service's calls. It needs Zitadel runtime configuration
+  rather than Terraform, and the role must stay in step with Zitadel upgrades.
 - **Service-account PAT lifetime.** Both Zitadel PATs expire in 2099 and nothing rotates them;
   rotation is by hand (`.env.example`, Secrets Rotation Runbook).
+- **A query string can still reach the gateway's log after the response has started.** An
+  error raised once headers are sent cannot be answered, and Spring's own last-resort line for
+  it names the request URI with its query string. On `/auth/callback` the answer is a redirect
+  without a body, so no such error is known to occur there.
 - **Log storage.** Compose keeps logs only in Docker's per-container buffers.
   analytics-service's lines carry no request id.
 - **Layering of the Kotlin backends.** The packages are `controller`, `service`, `repository`,
@@ -824,4 +845,5 @@ Open decisions:
   (`EmptyRefusalFilter`); an unknown path is a 404 problem and any unexpected error a 500
   `INTERNAL_ERROR` (`UnexpectedErrorHandler`, in place of Boot's handler, whose log line held
   the query string and so the authorization code on `/auth/callback`); a backend that resets
-  the connection before answering is 502 `UPSTREAM_CONNECTION_LOST`, was 500.
+  the connection before answering, or after its headers and before any body, is 502
+  `UPSTREAM_CONNECTION_LOST`, was 500. A rejected CORS request gets a 403 body too.

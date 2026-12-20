@@ -48,9 +48,8 @@ A status without a code of its own carries the generic code of its status:
 | 422 | `VALIDATION_ERROR` |
 | 429 | `TOO_MANY_REQUESTS` |
 | 500 | `INTERNAL_ERROR` |
-| 502 | (gateway only: `UPSTREAM_CONNECTION_LOST`) |
 | 503 | `SERVICE_UNAVAILABLE` |
-| other | `HTTP_<status>` (Python services) |
+| other | `HTTP_<status>` (Python services, api-gateway) |
 
 The specific codes are catalogued with the surface that emits them:
 
@@ -84,7 +83,7 @@ The specific codes are catalogued with the surface that emits them:
 |---|---|
 | The Python body has exactly the six members, the media type, the request id; an unhandled exception never shows its text | `lib/docintel-common/tests/test_errors.py` |
 | The gateway body has exactly the six members and the media type | `ProblemsTest` "writes a problem document with its status, media type, code and request id" |
-| What the framework would answer at the gateway (firewall 400, rate-limiter 429, unrouted 404, any unexpected error) is a problem document; a backend's bodiless answer stays bodiless | `EmptyRefusalFilterTest`, `UnexpectedErrorHandlerTest`, `GatewayIntegrationTest` "a path no route serves is a 404 problem", "rejects a non-normalised tenant path before OPA or any backend", "a backend's 404 without a body stays without one" |
+| What the framework would answer at the gateway (firewall 400, rate-limiter 429, unrouted 404, any unexpected error) is a problem document; a backend's bodiless answer stays bodiless | `EmptyRefusalFilterTest`, `RateLimitRefusalTest`, `UnexpectedErrorHandlerTest`, `GatewayIntegrationTest` "a path no route serves is a 404 problem", "rejects a non-normalised tenant path before OPA or any backend", "a backend's 404 without a body stays without one" |
 | A gateway problem's `request_id` equals `X-Request-Id` | `GatewayTestInfra.assertProblemRequestIdMatchesHeader`, used by `GatewayIntegrationTest`, `BrowserSessionTest`, `UpstreamResilienceTest` |
 | document-service and admin-service filters and handlers build the members and the media type | `ProblemsTest` in each service |
 | Through Spring MVC a handler's answer has exactly the six members (no `instance`) and the media type | `DocumentControllerTest` (every `andExpectError`: exception handlers, and the controller's own refusal in "POST cleanup preview for a target that is not a tenant id returns 400 TENANT_ID_INVALID"), `TenantLifecycleZitadelTest` "a tenant id that cannot be a bucket name is 400 and nothing is created anywhere" |

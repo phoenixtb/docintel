@@ -36,15 +36,16 @@ Every error the gateway emits on purpose is the problem document of [errors](err
 | 503 | `SERVICE_UNAVAILABLE` | `config/SecurityConfig.kt` (token failure handler) | the token's signing key is not cached and the IdP's JWKS could not be fetched, so the token could not be checked; clears once the JWKS answers. Also: a session's access token was due for renewal and the IdP's token endpoint could not be reached or gave no usable answer ([browser-session.md](browser-session.md)) |
 | 503 | `UPSTREAM_UNAVAILABLE` | `error/UpstreamErrorHandler.kt` | the proxied call failed to connect: the backend refused the connection, its host did not resolve, or the connect timeout passed; or the backend's circuit breaker is open (the request was not sent). SSE routes included |
 | 504 | `UPSTREAM_TIMEOUT` | `error/UpstreamErrorHandler.kt` | the backend sent no response headers within the route's response timeout |
-| 502 | `UPSTREAM_CONNECTION_LOST` | `error/UpstreamErrorHandler.kt` | the backend closed or reset the connection before sending response headers. The request may have been processed; the gateway does not retry |
+| 502 | `UPSTREAM_CONNECTION_LOST` | `error/UpstreamErrorHandler.kt`, `error/UnexpectedErrorHandler.kt` | the backend closed or reset the connection before sending response headers, or after them and before any of the body (the headers it sent are dropped). The request may have been processed; the gateway does not retry |
+| 403 | `FORBIDDEN` | `error/EmptyRefusalFilter.kt` | a cross-origin request from an origin or with a method the CORS configuration does not allow |
 | 400 | `BAD_REQUEST` | `error/EmptyRefusalFilter.kt` | Spring Security's firewall rejects the path (`//`, `/./`, `/../`, `;`, encoded `/` or `.`), before OPA or any backend |
 | 429 | `TOO_MANY_REQUESTS` | `error/EmptyRefusalFilter.kt` | the per-tenant rate limiter (`RequestRateLimiter`: 100 req/s, burst 150; queries 20 req/s, burst 30); `X-RateLimit-*` headers say what is left. The quota answer has the same code and `X-Quota-Exceeded` |
 | 404 | `NOT_FOUND` | `error/UnexpectedErrorHandler.kt` | no route matches the path |
 | 405 and others | `METHOD_NOT_ALLOWED`, or `HTTP_<status>` | `error/UnexpectedErrorHandler.kt` | an error of the gateway's own endpoints that names its status; headers such as `Allow` are kept |
-| 500 | `INTERNAL_ERROR` | `error/UnexpectedErrorHandler.kt` | anything else: a gateway dependency other than Redis fails before the request is routed (no backend is called), the JWT decoder fails for a reason other than the token or the JWKS fetch, the session store does not answer. The cause is in the log under the request id, with the path and never the query string |
+| 500 | `INTERNAL_ERROR` | `error/UnexpectedErrorHandler.kt` | anything else: a gateway dependency other than Redis fails before the request is routed (no backend is called), the JWT decoder fails for a reason other than the token or the JWKS fetch, the session store does not answer. The cause is in the log under the request id |
 
-A response that has started (headers sent) cannot be changed: a backend that breaks off
-mid-body ends the connection, with the status it had sent. A refused `HEAD` request has the
+A response that has started (the first bytes of the body sent) cannot be changed: a backend
+that breaks off mid-body ends the connection, with the status it had sent. A refused `HEAD` request has the
 status and no body.
 
 `UPSTREAM_*` codes describe the proxied call only: `filter/UpstreamCallFilter.kt` marks the errors

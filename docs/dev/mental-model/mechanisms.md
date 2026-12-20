@@ -335,7 +335,7 @@ or the trace context in Python) → the gateway forwards it as it is.
 | `services/*/.../error/GlobalExceptionHandler.kt` | exception → status, code, sentence; a constraint is mapped by its name, anything unknown is a 500 |
 | `services/api-gateway/.../error/Problems.kt` | `writeProblem`, the one way a gateway filter or handler ends a request with an error; `genericProblem`, the code and sentence of a status without a code of its own |
 | `services/api-gateway/.../error/EmptyRefusalFilter.kt` | a body for a refusal the framework ends without one (firewall 400, rate limiter 429); never touches a backend's response |
-| `services/api-gateway/.../error/UnexpectedErrorHandler.kt` | every error nothing else answered: its own status with the generic code, else 500; replaces Boot's handler and logs the path without the query string |
+| `services/api-gateway/.../error/UnexpectedErrorHandler.kt` | every error nothing else answered: its own status with the generic code, 502 for a backend lost after its headers, else 500; it is the `ErrorWebExceptionHandler`, so Boot's is not registered; logs the path without the query string and the exception through `loggable` |
 | `services/web-ui/src/lib/problem.ts` | `problemOf`: the `code` and `detail` of a response body |
 
 The three `Problems.kt` are copies ([open decisions](../MENTAL-MODEL.md#8-decisions-index)).
@@ -764,7 +764,7 @@ A proxied call, after the filters above:
    for every method; a response timeout only for GET, HEAD, DELETE and OPTIONS, because for a
    request with a body it also measures the client's upload. A backend's own 4xx/5xx never
    counts. Nothing is retried.
-4. `UpstreamErrorHandler` (the first `WebExceptionHandler`) answers only an
+4. `UpstreamErrorHandler` (the first of the gateway's own `WebExceptionHandler`s) answers only an
    `UpstreamCallException`: 504 `UPSTREAM_TIMEOUT`, 503 `UPSTREAM_UNAVAILABLE` for a refused or
    unresolvable backend or an open breaker, 502 `UPSTREAM_CONNECTION_LOST` for a connection
    closed or reset before the response headers. A failure raised before routing never passes

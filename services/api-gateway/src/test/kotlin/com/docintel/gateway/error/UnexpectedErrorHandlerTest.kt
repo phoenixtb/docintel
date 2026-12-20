@@ -11,6 +11,7 @@ import org.springframework.mock.http.server.reactive.MockServerHttpRequest
 import org.springframework.mock.web.server.MockServerWebExchange
 import org.springframework.web.server.MethodNotAllowedException
 import org.springframework.web.server.ResponseStatusException
+import reactor.core.publisher.Mono
 import reactor.test.StepVerifier
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -48,6 +49,64 @@ class UnexpectedErrorHandlerTest {
 
         assertTrue(output.out.contains("Unhandled error on GET /auth/callback"), output.out)
         assertFalse(output.all.contains("s3cret-code"), "the authorization code is in the log")
+    }
+
+    /**
+     * Through Spring's own exception-handling chain, which attaches the request line, query
+     * string included, to the error before any handler sees it.
+     */
+    @Test
+    fun `nothing the real handler chain adds to the error brings the query string into the log`(output: CapturedOutput) {
+        val http = org.springframework.web.server.adapter.WebHttpHandlerBuilder
+            .webHandler { Mono.error(IllegalStateException("the session store did not answer")) }
+            .exceptionHandler(handler)
+            .build()
+        val exchange = exchange()
+
+        http.handle(exchange.request, exchange.response).block()
+
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, exchange.response.statusCode)
+        assertTrue(output.all.contains("Unhandled error on GET /auth/callback"), output.all)
+        assertTrue(output.all.contains("the session store did not answer"), "the cause is in the log")
+        assertFalse(output.all.contains("s3cret-code"), "the authorization code is in the log")
+        assertFalse(output.all.contains("checkpoint"), "a checkpoint with the request line is in the log")
+    }
+
+    @Test
+    fun `what is logged keeps the error's type, message, frames and causes`() {
+        val error = IllegalStateException("outer", java.io.IOException("inner")).apply {
+            addSuppressed(RuntimeException("""HTTP GET "/auth/callback?code=s3cret-code""""))
+        }
+
+        val logged = UnexpectedErrorHandler.loggable(error)
+
+        assertEquals("java.lang.IllegalStateException: outer", logged.message)
+        assertEquals("java.io.IOException: inner", logged.cause?.message)
+        assertEquals(error.stackTrace.toList(), logged.stackTrace.toList())
+        assertEquals(0, logged.suppressed.size)
+    }
+
+    @Test
+    fun `a backend lost after its headers and before any body is a 502, without the headers it sent`() {
+        val exchange = exchange("/api/v1/documents/events")
+        exchange.attributes[org.springframework.cloud.gateway.support.ServerWebExchangeUtils.CLIENT_RESPONSE_ATTR] = Any()
+        exchange.response.headers.add("Set-Cookie", "backend=1")
+
+        handler.handle(exchange, IllegalStateException("wrapped", java.io.IOException("Connection reset by peer"))).block()
+
+        assertEquals(HttpStatus.BAD_GATEWAY, exchange.response.statusCode)
+        assertEquals("UPSTREAM_CONNECTION_LOST", body(exchange)["code"].asText())
+        assertEquals(null, exchange.response.headers.getFirst("Set-Cookie"))
+    }
+
+    @Test
+    fun `an I-O failure before any backend answered is not called an upstream one`() {
+        val exchange = exchange("/api/v1/documents")
+
+        handler.handle(exchange, java.io.IOException("redis: connection reset")).block()
+
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, exchange.response.statusCode)
+        assertEquals("INTERNAL_ERROR", body(exchange)["code"].asText())
     }
 
     @Test

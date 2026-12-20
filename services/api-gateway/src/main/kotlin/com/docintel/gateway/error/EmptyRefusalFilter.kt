@@ -20,6 +20,8 @@ import reactor.core.publisher.Mono
  * the chain (caught by the decorated response), the firewall only sets the status and lets the
  * server complete the response after the chain (caught when the chain ends).
  *
+ * So does any other refusal that ends this way, such as a rejected CORS request (403).
+ *
  * A backend's response is never touched: the routing filter writes it with `writeWith`, also
  * when it has no body, so by either point it is committed.
  *

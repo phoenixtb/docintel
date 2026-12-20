@@ -51,8 +51,14 @@ token contents. The gateway's access line leaves the query string out, because `
 carries the authorization code there.
 
 The gateway's line for an unexpected error (`UnexpectedErrorHandler`, ERROR, with the stack
-trace) names the method and the path, never the query string, for the same reason. Spring
-Boot's default handler, which logged the whole URI, no longer answers anything.
+trace) names the method and the path, not the query string, for the same reason, and logs the
+exception without what Spring attached to it: Spring adds the request line, query string
+included, to every error as a suppressed exception, which a logger prints. Spring Boot's
+default handler, which logged the whole URI, is not registered.
+
+One known exception remains: an error raised after the response has started cannot be
+answered, and Spring's last-resort line for it names the URI with its query string. It is
+listed in the open decisions of the [mental model](../dev/MENTAL-MODEL.md).
 
 uvicorn's access line (`log.logger` = `uvicorn.access`) is the exception to "no query string": its
 message is the request line as received. The Python services are reached only by the gateway and
