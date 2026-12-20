@@ -57,6 +57,10 @@ Gradle 8.11.1 does not start on JDK 25 or newer: run `./gradlew` with a JDK 21 `
 | `redis` | 7.4.0-alpine | compose, document-service tests |
 | `qdrant/qdrant` | v1.20.4 | compose and the Qdrant tests of docintel-common, rag-service and ingestion-service, kept equal by `scripts/check-image-pins.sh`. The tag appears twice in compose: the image and `QDRANT_VERSION`, which the storage check compares with the volume's record. An existing volume is upgraded one minor at a time: `scripts/upgrade-qdrant.sh` |
 | `qdrant-client` | ≥ 1.20.1 (lock: 1.20.1) | `docintel-common[qdrant]`, rag-service, ingestion-service |
+| `haystack-ai` | ≥ 3.6.0, < 4 (lock: 3.6.0) | rag-service, ingestion-service |
+| `qdrant-haystack` | ≥ 15.0.1 (lock: 15.0.1) | rag-service, ingestion-service |
+| `transformers-haystack` | ≥ 2.2.0 (lock: 2.2.0) | rag-service: the zero-shot domain router, which left `haystack-ai` in 3.0 |
+| `fastembed-haystack` / `docling-haystack` | ≥ 3.0.1 / ≥ 3.0.0 (locks: 3.0.1 / 3.0.0) | ingestion-service |
 | `openai` (Python SDK) | ≥ 3.74.1 (lock: 3.74.1) in rag-service and ingestion-service; 2.53.0 in `tests/integration` | Used through Haystack's OpenAI components and LiteLLM. The harness stays on 2.x: `ragas` 0.4.3 needs a `langchain-openai` that excludes SDK 3 |
 | `clickhouse/clickhouse-server` | 25.1.3.23 | compose and analytics-service-py tenant-data tests, kept equal by `scripts/check-image-pins.sh` |
 | `ghcr.io/zitadel/zitadel`, `zitadel-login` | v4.12.1 | compose |

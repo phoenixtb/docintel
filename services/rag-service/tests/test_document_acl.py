@@ -88,7 +88,6 @@ MALFORMED: list[dict[str, Any]] = [
 
 
 SPARSE = SparseEmbedding(indices=[7], values=[1.0])
-HYBRID_PREFETCH_DEFAULT = 10
 
 
 def chunk(index: int, acl: dict[str, Any], dim: int = 4) -> Document:
@@ -160,11 +159,11 @@ def test_retrieval_returns_exactly_the_chunks_the_rule_lets_the_reader_read(
     readable = expected(user)
     assert result["retrieval_mode"] == ("hybrid" if hybrid else "dense")
     if hybrid:
-        # qdrant-haystack sets no limit on the two prefetches of a hybrid query, so each
-        # yields Qdrant's default of 10 whatever top_k is: never an unreadable chunk, and
-        # every readable one only when there are no more than that.
+        # Each branch of a hybrid query hands on rag_hybrid_prefetch_limit chunks whatever
+        # top_k is: never an unreadable chunk, and every readable one only when there are no
+        # more than that.
         assert found <= readable
-        assert len(found) >= min(len(readable), HYBRID_PREFETCH_DEFAULT)
+        assert len(found) >= min(len(readable), qdrant_settings.rag_hybrid_prefetch_limit)
     else:
         assert found == readable
 

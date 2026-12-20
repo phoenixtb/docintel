@@ -36,8 +36,8 @@ from typing import TYPE_CHECKING, Any
 from docintel_common.domain import DOMAIN_LABELS
 from docintel_common.security import UserContext
 from haystack.components.embedders.openai_text_embedder import OpenAITextEmbedder
-from haystack.components.routers import TransformersZeroShotTextRouter
 from haystack.utils import Secret
+from haystack_integrations.components.routers.transformers import TransformersZeroShotTextRouter
 
 from ..components.cache import SemanticCacheChecker, SemanticCacheWriter
 from ..components.embedders import BM25SparseTextEmbedder
@@ -235,6 +235,8 @@ class RAGService:
                 timeout=cfg.llm_embed_timeout_s,
                 max_retries=cfg.llm_embed_max_retries,
             )
+            # Haystack 3 creates the OpenAI client here, not in the constructor.
+            self._dense_embedder.warm_up()
 
             self._sparse_embedder = BM25SparseTextEmbedder()
             self._sparse_embedder.warm_up()

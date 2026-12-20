@@ -26,6 +26,7 @@ from haystack_integrations.components.retrievers.qdrant import (
     QdrantEmbeddingRetriever,
     QdrantHybridRetriever,
 )
+from haystack_integrations.document_stores.qdrant.document_store import QdrantStoreError
 from qdrant_client import models
 from qdrant_client.http.exceptions import UnexpectedResponse
 
@@ -59,7 +60,9 @@ def _get_tenant_retrievers(
     if store is None:
         return None
     built = (
-        QdrantHybridRetriever(document_store=store, top_k=top_k),
+        QdrantHybridRetriever(
+            document_store=store, top_k=top_k, prefetch_limit=settings.rag_hybrid_prefetch_limit
+        ),
         QdrantEmbeddingRetriever(document_store=store, top_k=top_k),
     )
     with _cache_lock:
@@ -71,6 +74,12 @@ def _forget_tenant(tenant_id: str) -> None:
     with _cache_lock:
         for key in [k for k in _retriever_cache if k.startswith(f"{tenant_id}:")]:
             del _retriever_cache[key]
+
+
+def _collection_is_gone(error: Exception) -> bool:
+    """Qdrant's 404. The dense retriever lets it through, the hybrid one wraps it."""
+    response = error.__cause__ if isinstance(error, QdrantStoreError) else error
+    return isinstance(response, UnexpectedResponse) and response.status_code == 404
 
 
 def acl_filter(user: UserContext) -> models.Filter | None:
@@ -193,8 +202,8 @@ class SecureRetriever:
                     query_embedding=query_embedding,
                     filters=acl_filter,
                 )
-        except UnexpectedResponse as e:
-            if e.status_code != 404:
+        except (UnexpectedResponse, QdrantStoreError) as e:
+            if not _collection_is_gone(e):
                 raise
             # The collection was deleted since the store was opened (all documents or the
             # tenant deleted): no documents, and the next query checks again.

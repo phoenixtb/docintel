@@ -211,6 +211,7 @@ services:
       - USE_RERANKING=${USE_RERANKING:-true}
       # RAG Pipeline Configuration
       - RAG_RETRIEVER_TOP_K=50
+      - RAG_HYBRID_PREFETCH_LIMIT=10
       - RAG_RERANKER_TOP_K=10
       - RAG_DEFAULT_TOP_K=5
       # Abstention gate on reranker probabilities (docs/contracts/reranker.md):
@@ -237,9 +238,6 @@ services:
       - LANGFUSE_SECRET_KEY=${LANGFUSE_SECRET_KEY:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       # Disable Haystack's outbound telemetry ping (also avoids ~/.config write at startup)
       - HAYSTACK_TELEMETRY_ENABLED=false
-      # Spans come from docintel_common.telemetry only; Haystack would add its own per component
-      # if it were first imported after the tracer exists.
-      - HAYSTACK_AUTO_TRACE_ENABLED=false
       - POSTGRES_URL=postgresql://docintel_rag:${DOCINTEL_RAG_DB_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}@postgres:5432/docintel
       - OPA_URL=http://opa:8181
       # Caller accepted: admin-service (tenant deletion). Calls no backend.
@@ -365,9 +363,6 @@ services:
       - VLM_RENDER_DPI=${VLM_RENDER_DPI:-150}
       - INGESTION_USE_PAGE_ROUTING=${INGESTION_USE_PAGE_ROUTING:-true}
       - HAYSTACK_TELEMETRY_ENABLED=false
-      # Spans come from docintel_common.telemetry only; Haystack would add its own per component
-      # if it were first imported after the tracer exists.
-      - HAYSTACK_AUTO_TRACE_ENABLED=false
       # DOMAIN_CLASSIFIER_MODEL is consumed by docintel-common inside the container image
       # Caller accepted: document-service (vector deletes). Own key signs calls to document-service.
       - INTERNAL_SERVICE_PUBLIC_KEYS=document-service=${SERVICE_PUBKEYS_DOCUMENT:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}

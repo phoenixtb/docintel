@@ -876,3 +876,10 @@ Open decisions:
   characters), no longer the request id. `RAGService.stream` became a wrapper that owns the
   trace around `_stream`: a query that ends early is sent too, and one that ends in an error
   event carries the error code.
+- **PR #81 — Haystack 3 (2026-12-20):** `haystack-ai` 2.30.2 → 3.6.0, `qdrant-haystack` 10.3.0 →
+  15.0.1, `fastembed-haystack` 2.3.0 → 3.0.1, `docling-haystack` 1.1.0 → 3.0.0; the domain
+  router comes from `transformers-haystack`. The LLM adapter overrides a documented method
+  and imports no private symbol any more; ingestion's `SourcesToPaths` component is gone. The
+  candidates per branch of a hybrid query are now a setting, `RAG_HYBRID_PREFETCH_LIMIT`, at the
+  10 that applied before without being written anywhere. Fixed on the way: after a tenant's
+  collection was deleted, a hybrid query failed instead of finding nothing.

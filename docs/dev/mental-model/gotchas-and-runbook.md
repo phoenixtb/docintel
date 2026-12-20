@@ -230,6 +230,17 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   exporter and tracer provider included. Tests of `tracing.py` use a new key each.
 - **The Langfuse SDK's major is tied to the server's.** SDK 5 talks only to the server-4 API;
   raise the server first.
+- **A hybrid query has two limits.** `RAG_RETRIEVER_TOP_K` bounds the fused result;
+  `RAG_HYBRID_PREFETCH_LIMIT` bounds what each branch hands to the fusion, so at most twice
+  that many chunks reach the reranker (four times with `USE_QUERY_EXPANSION`, which retrieves
+  twice). Left out, the limit is the library's to choose:
+  `qdrant-haystack` 10 sent none (Qdrant then takes 10), 14 and later send 2 × top_k, which
+  would rerank 50 chunks per query.
+- **`qdrant-haystack` wraps errors in hybrid mode only.** The dense retriever raises Qdrant's
+  `UnexpectedResponse`, the hybrid one `QdrantStoreError` with it as the cause. Code that
+  reads the status handles both (`_collection_is_gone` in `components/retrieval.py`).
+- **Haystack hashes `Document.id` from content and `meta`, and the hash changed in 3.0.** Stored
+  points do not depend on it: `ChunkIdentity` in ingestion-service sets every id.
 - **Qdrant starts on any storage it is given.** It compares internal format versions that did
   not change between 1.16 and 1.20 and keeps no release version in its storage directory, so
   skipping a minor is not detected and ends in a crash or missing data. The repository keeps

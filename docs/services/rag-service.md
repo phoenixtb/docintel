@@ -1,6 +1,6 @@
 # RAG Service
 
-**Language/Framework:** Python · FastAPI · Haystack 2.x  
+**Language/Framework:** Python · FastAPI · Haystack 3  
 **Port:** `8000`  
 **Source:** `services/rag-service/`
 
@@ -33,7 +33,7 @@
 
 ## RAG Pipeline (`pipelines/query.py`)
 
-Built as a Haystack `AsyncPipeline`. Executed via `await pipeline.run_async()`.
+`RAGService.stream` runs Haystack components one after another and yields typed events; there is no Haystack `Pipeline` around them.
 
 ```
 Query
@@ -271,6 +271,7 @@ Payload indexes created on: `tenant_id`, `document_id`, `domain`, `allowed_roles
 | `RERANKER_MODEL` | `cross-encoder/ms-marco-MiniLM-L-6-v2` | Cross-encoder reranker |
 | `USE_RERANKING` | `true` | Enable/disable reranking |
 | `RAG_RETRIEVER_TOP_K` | `50` | Initial retrieval count |
+| `RAG_HYBRID_PREFETCH_LIMIT` | `10` | Candidates each branch (dense, BM25) of a hybrid query hands to the fusion; at most twice this many reach the reranker, four times with query expansion |
 | `RAG_RERANKER_TOP_K` | `10` | Reranker input count |
 | `RAG_DEFAULT_TOP_K` | `5` | Final context documents |
 | `RAG_CACHE_SIMILARITY_THRESHOLD` | `0.92` | Cache hit threshold |

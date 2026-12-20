@@ -60,9 +60,9 @@ def get_document_store(tenant_id: str, settings: Settings | None = None) -> Qdra
         use_sparse_embeddings=True,
         sparse_idf=True,
         recreate_index=False,
-        # gRPC must stay disabled: docling chunk metadata includes xxhash64 IDs
-        # (uint64) that exceed protobuf int64 range and crash the gRPC upsert
-        # with "Value out of range". HTTP/REST accepts arbitrary JSON ints.
+        # gRPC must stay disabled: chunks written before docling-haystack 3 hold docling's
+        # binary_hash as a uint64, beyond protobuf's int64 ("Value out of range"). HTTP/REST
+        # accepts arbitrary JSON ints.
         prefer_grpc=False,
     )
 
