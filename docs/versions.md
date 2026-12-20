@@ -65,7 +65,7 @@ Gradle 8.11.1 does not start on JDK 25 or newer: run `./gradlew` with a JDK 21 `
 | `clickhouse/clickhouse-server` | 26.3.80.13 (LTS) | compose and the ClickHouse tests of analytics-service-py, kept equal by `scripts/check-image-pins.sh`. Not 26.8 LTS: it reads the bare millisecond integers Langfuse 3 sends as seconds and stores the year 9999 (runbook, gotchas). Not checked with server 4, whose own compose file runs 26.3. An existing volume: back it up first, the upgrade cannot be undone |
 | `ghcr.io/zitadel/zitadel`, `zitadel-login` | v4.12.1 | compose |
 | `langfuse/langfuse` / `langfuse-worker` | 4.101.0 | compose; always one version, `tests/scripts/test_compose_langfuse_versions.py`. Needs ClickHouse ≥ 25.12 and project keys that begin with `pk-lf-` and `sk-lf-`. From server 3: runbook |
-| `langfuse` (Python SDK) | ≥ 4, < 5 (lock: 4.18.0) | rag-service. SDK 5 requires Langfuse server ≥ 4.59; SDK 4 requires ≥ 3.63 |
+| `langfuse` (Python SDK) | ≥ 5.3, < 6 (lock: 5.3.0) | rag-service. Requires Langfuse server ≥ 4.59 |
 | `openpolicyagent/opa` | 0.70.0-static | compose |
 | `traefik` | v3.6.8 | compose |
 | `prom/prometheus` / `grafana/grafana` | v3.2.1 / 11.4.0 | compose |

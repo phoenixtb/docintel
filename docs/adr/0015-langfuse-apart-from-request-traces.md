@@ -39,8 +39,9 @@ SDK 3 and 4 work with server 3.63 or later.
    stream ends; an error event sets level `ERROR` and the error code as the status message.
 5. **The query event stores the trace's id** (`trace_id`), not the request id; the two were
    equal before. The link in the feedback review is built from the stored value.
-6. **SDK 4 now.** SDK 5 follows the server's upgrade to version 4; `tracing.py` uses only the
-   API both majors have.
+6. **The SDK's major follows the server's**: the server is raised first, then the SDK (4 with
+   server 3, 5 with server 4). `tracing.py` uses only what both majors have, so the step from
+   4 to 5 changed no code.
 
 ## Consequences
 
