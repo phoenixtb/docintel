@@ -189,6 +189,20 @@ Open decisions:
   gateway's own handler for unexpected errors, which would also give them the error envelope.
 - **Log storage.** Compose keeps logs only in Docker's per-container buffers.
   analytics-service's lines carry no request id.
+- **Layering of the Kotlin backends.** The packages are `controller`, `service`, `repository`,
+  `entity`, `domain`, `dto`, `messaging`, `scheduler`, `sse`, `tenant`, `filter`, `error`,
+  `config`, not the `api → application → domain ← infrastructure` of the conventions.
+  `ArchitectureTest` asserts the directions the code holds and no more. Not held, and not
+  asserted:
+
+  | Where | What |
+  |---|---|
+  | document-service | cycles: `domain` ↔ `entity` (the status enum), `service` ↔ `messaging`, `service` ↔ `sse`, `config` ↔ `messaging` |
+  | document-service | `scheduler` and `messaging` use repositories and entities directly, past `service`; `dto` uses `entity`; a controller sees an entity type |
+  | admin-service | `repository` uses `dto` (HTTP request and response types); `scheduler` uses `repository`; `service` returns `dto` types |
+  | both | no rule that packages are free of cycles |
+
+  Moving to the conventional layout is a refactoring of its own.
 - **Where alerts are delivered.** The stack delivers to one generic webhook when
   `ALERT_WEBHOOK_URL` is set and to nobody otherwise. The channel (chat, pager, mail), who is
   on call, and a route by severity are undecided.
@@ -811,3 +825,6 @@ Open decisions:
   the six rules were wrong and are corrected: the gateway and RAG-latency rules read metrics
   that do not exist, and the RAG error-rate rule fired at any 5xx. Every rule now has a unit
   test (`scripts/check-alert-rules.sh`, CI job "Alert rules").
+- **PR #73 — architecture tests (2026-12-20):** each Kotlin service has an `ArchitectureTest`
+  (ArchUnit) that checks its package dependencies on the compiled classes, with no console
+  output, no `java.util.logging` and no field injection in all three. No production code changed.
