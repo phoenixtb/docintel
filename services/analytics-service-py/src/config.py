@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,6 +16,10 @@ class Settings(BaseSettings):
     clickhouse_user: str = "clickhouse"
     clickhouse_password: str = "clickhouse"
     clickhouse_database: str = "docintel_analytics"
+    # How long ClickHouse keeps what users typed and were answered (questions, answers,
+    # sources, feedback comments), and the events themselves. Applied at startup.
+    analytics_text_retention_days: int = Field(default=90, ge=1)
+    analytics_row_retention_months: int = Field(default=13, ge=1)
 
     service_version: str = "0.1.0"
 

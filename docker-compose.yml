@@ -421,6 +421,9 @@ services:
       - CLICKHOUSE_USER=${CLICKHOUSE_USER}
       - CLICKHOUSE_PASSWORD=${CLICKHOUSE_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - CLICKHOUSE_DATABASE=docintel_analytics
+      # Text of questions and answers expires first, the rows later (.env.example).
+      - ANALYTICS_TEXT_RETENTION_DAYS=${ANALYTICS_TEXT_RETENTION_DAYS:-90}
+      - ANALYTICS_ROW_RETENTION_MONTHS=${ANALYTICS_ROW_RETENTION_MONTHS:-13}
       # Caller accepted: admin-service. Calls no backend.
       - INTERNAL_SERVICE_PUBLIC_KEYS=admin-service=${SERVICE_PUBKEYS_ADMIN:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - INTERNAL_IDENTITY_PUBLIC_KEYS=${INTERNAL_IDENTITY_PUBLIC_KEYS:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}

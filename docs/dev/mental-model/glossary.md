@@ -9,6 +9,7 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 | Content hash | SHA-256 of tenant id + file bytes; names the object key and derives the document id |
 | ACL (document) | a document's `classification` plus `allowedRoles` and `allowedUsers`; who in the tenant may read it ([contract](../../contracts/document-acl.md)) |
 | Classification / clearance | the sensitivity level of a document (`public` < `internal` < `confidential` < `restricted`) and the highest level a caller may read, derived from their role |
+| TTL (ClickHouse) | an expiry on a column (the value is reset to the column's default) or on a table (the row is deleted), applied when ClickHouse merges the part holding it |
 | Path-style addressing | `http://host/bucket/key` rather than `http://bucket.host/key` |
 | Outbox (deletion task) | `deletion_tasks` row written with the state change and driven later by a worker |
 | Outbox (events) | `document_outbox`: an event stored in the transaction of the change it announces, published afterwards by `OutboxRelay`, at least once |

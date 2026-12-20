@@ -4,9 +4,13 @@ ClickHouse client and schema bootstrap.
 Two tables owned by this service:
   query_events    — one row per RAG query (latency, model, cache hit)
   feedback_events — one row per user like/dislike with optional comment
+
+Both expire: the text a user typed or was answered after `analytics_text_retention_days`,
+the rows after `analytics_row_retention_months` (ClickHouse TTL, applied at startup).
 """
 
 import logging
+import re
 
 import clickhouse_connect
 
@@ -88,6 +92,50 @@ ALTER TABLE {db}.feedback_events
 """
 
 
+# The columns that hold what a user typed or was answered, with their declared types: a
+# column's TTL is set by restating the column. When a TTL passes, ClickHouse replaces the
+# value with the column's default ('' or NULL) at its next merge of that part.
+TEXT_COLUMNS: dict[str, dict[str, str]] = {
+    "query_events": {"query_text": "String DEFAULT ''"},
+    "feedback_events": {
+        "comment": "Nullable(String)",
+        "query_text": "String DEFAULT ''",
+        "answer_text": "String DEFAULT ''",
+        "sources_json": "String DEFAULT ''",
+    },
+}
+
+
+def apply_retention(client, db: str, text_days: int, row_months: int) -> list[str]:
+    """Sets the text and row TTLs of both tables; returns the clauses it had to change.
+
+    A changed TTL makes ClickHouse rewrite every part of the table (in the background, as a
+    mutation), so a TTL already in place is left alone: a restart changes nothing.
+    The intervals are written as ClickHouse stores them, which is what makes them comparable.
+    """
+    text_ttl = f"created_at + toIntervalDay({int(text_days)})"
+    row_ttl = f"created_at + toIntervalMonth({int(row_months)})"
+    changed: list[str] = []
+    for table, columns in TEXT_COLUMNS.items():
+        ddl = client.query(
+            "SELECT create_table_query FROM system.tables WHERE database = {db:String} AND name = {t:String}",
+            parameters={"db": db, "t": table},
+        ).first_row[0]
+        clauses = [
+            f"MODIFY COLUMN {column} {declared} TTL {text_ttl}"
+            for column, declared in columns.items()
+            if not re.search(rf"`{column}` [^,`]* TTL {re.escape(text_ttl)}[,)]", ddl)
+        ]
+        engine = ddl.partition(" ENGINE = ")[2]
+        if not re.search(rf" TTL {re.escape(row_ttl)}( SETTINGS |$)", engine):
+            clauses.append(f"MODIFY TTL {row_ttl}")
+        if clauses:
+            client.command(f"ALTER TABLE {db}.{table} " + ", ".join(clauses))
+            logger.info("Retention of %s set: %s", table, "; ".join(clauses))
+            changed.extend(f"{table}: {clause}" for clause in clauses)
+    return changed
+
+
 def get_client(settings: Settings):
     return clickhouse_connect.get_client(
         host=settings.clickhouse_host,
@@ -108,4 +156,7 @@ def ensure_schema(settings: Settings) -> None:
     client.command(_ALTER_QUERY_EVENTS_TOKENS_COST.format(db=db))
     client.command(_ALTER_QUERY_EVENTS_INSIGHTS.format(db=db))
     client.command(_ALTER_FEEDBACK_EVENTS_REVIEW_FIELDS.format(db=db))
+    apply_retention(
+        client, db, settings.analytics_text_retention_days, settings.analytics_row_retention_months
+    )
     logger.info("ClickHouse schema ready (database=%s)", db)
