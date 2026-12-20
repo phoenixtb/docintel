@@ -7,6 +7,10 @@ FROM python:3.14-alpine
 ARG OS_PACKAGES_AS_OF=unset
 RUN apk upgrade --no-cache
 
+# The script uses the standard library only, so the base image's pip is taken out: one
+# tool less at run time, and no bundled copies of its own dependencies for a scanner to find.
+RUN python -m pip uninstall --yes --root-user-action=ignore pip
+
 WORKDIR /app
 COPY main.py .
 COPY docker-entrypoint.sh /docker-entrypoint.sh

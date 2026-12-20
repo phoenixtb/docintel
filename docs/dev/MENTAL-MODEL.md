@@ -854,5 +854,5 @@ Open decisions:
   the connection before answering is 502 `UPSTREAM_CONNECTION_LOST`, was 500. A rejected CORS request gets a 403 body too.
 - **PR #77 — Python 3.14 (2026-12-20):** the Python images ran 3.11 while CI and local runs
   used 3.12; images, CI, locks, ruff and mypy now all name 3.14, and ingestion-service's
-  `<3.13` cap is gone. No dependency version changed. The service images no longer contain
+  `<3.13` cap is gone. No dependency version changed. The Python images no longer contain
   pip (uv installs everything), which removes two vulnerability-scan exceptions.

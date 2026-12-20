@@ -209,7 +209,8 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   `NameError` where the annotations are read: FastAPI for a route handler's parameters and
   return type, pydantic for a model's fields, SQLAlchemy for `Mapped[...]`. Import such a name
   for real. `tests/test_imports.py` in rag-service catches the import-time cases.
-- **No pip in the Python service images.** The Dockerfiles uninstall the base image's pip:
+- **No pip in the Python images.** The Dockerfiles of the four services and of the Zitadel
+  actions target uninstall the base image's pip:
   nothing uses it, and its bundled list of vendored packages (an old setuptools) fails the
   image scan. Inside a container, install with `uv pip install --system`.
 - **One Python version everywhere.** Images, CI, `.python-version`, `requires-python`, ruff and
