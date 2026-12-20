@@ -883,3 +883,8 @@ Open decisions:
   candidates per branch of a hybrid query are now a setting, `RAG_HYBRID_PREFETCH_LIMIT`, at the
   10 that applied before without being written anywhere. Fixed on the way: after a tenant's
   collection was deleted, a hybrid query failed instead of finding nothing.
+- **PR #82 — ClickHouse 26.3 LTS (2026-12-20):** 25.1.3.23 → 26.3.80.13; 25.1 had no security
+  support left, and Langfuse server 4 needs at least 25.12. 26.3 instead of the newer 26.8 LTS,
+  which stores Langfuse 3's timestamps wrongly. An existing volume
+  cannot go back once 26.3 has started on it: copy it first (runbook, §9). The system log tables
+  that nobody reads are disabled again, and a test against the real image finds the next ones.

@@ -7,6 +7,9 @@
   queries failed with MEMORY_LIMIT_EXCEEDED (code 241). Neither Langfuse nor analytics-service
   reads these tables.
 
+  New releases add log tables. test_clickhouse_writes_only_the_system_logs_kept_here starts
+  the image with this file and fails when one appears that is neither removed nor kept.
+
   remove="1" drops the section from the merged config, which disables that log.
   Existing tables are not deleted by this file: see docs/dev/MENTAL-MODEL.md §9 runbook.
 -->
@@ -25,6 +28,14 @@
     <session_log remove="1"/>
     <query_views_log remove="1"/>
     <query_thread_log remove="1"/>
+    <background_schedule_pool_log remove="1"/>
+    <instrumentation_trace_log remove="1"/>
+    <iceberg_metadata_log remove="1"/>
+    <delta_lake_metadata_log remove="1"/>
+    <s3queue_log remove="1"/>
+    <zookeeper_log remove="1"/>
+    <aggregated_zookeeper_log remove="1"/>
+    <zookeeper_connection_log remove="1"/>
 
     <!-- Kept for debugging slow analytics queries and merges, with retention. -->
     <query_log replace="1">

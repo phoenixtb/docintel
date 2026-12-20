@@ -9,6 +9,7 @@ GATEWAY = TestGateway()
 # Stands in for the one backend that calls this service; tests configure its public key
 # as INTERNAL_SERVICE_PUBLIC_KEYS.
 ADMIN_SERVICE = TestService("admin-service")
+OTHER_SERVICE = TestService("rag-service")
 
 
 def gateway_headers(

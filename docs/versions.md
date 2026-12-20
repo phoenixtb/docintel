@@ -62,7 +62,7 @@ Gradle 8.11.1 does not start on JDK 25 or newer: run `./gradlew` with a JDK 21 `
 | `transformers-haystack` | ≥ 2.2.0 (lock: 2.2.0) | rag-service: the zero-shot domain router, which left `haystack-ai` in 3.0 |
 | `fastembed-haystack` / `docling-haystack` | ≥ 3.0.1 / ≥ 3.0.0 (locks: 3.0.1 / 3.0.0) | ingestion-service |
 | `openai` (Python SDK) | ≥ 3.74.1 (lock: 3.74.1) in rag-service and ingestion-service; 2.53.0 in `tests/integration` | Used through Haystack's OpenAI components and LiteLLM. The harness stays on 2.x: `ragas` 0.4.3 needs a `langchain-openai` that excludes SDK 3 |
-| `clickhouse/clickhouse-server` | 25.1.3.23 | compose and analytics-service-py tenant-data tests, kept equal by `scripts/check-image-pins.sh` |
+| `clickhouse/clickhouse-server` | 26.3.80.13 (LTS) | compose and the ClickHouse tests of analytics-service-py, kept equal by `scripts/check-image-pins.sh`. Not 26.8 LTS while the Langfuse server is 3.x: 26.8 stores its timestamps as the year 9999 (runbook, gotchas). An existing volume: back it up first, the upgrade cannot be undone |
 | `ghcr.io/zitadel/zitadel`, `zitadel-login` | v4.12.1 | compose |
 | `langfuse/langfuse` / `langfuse-worker` | 3 / pinned digest | compose |
 | `langfuse` (Python SDK) | ≥ 4, < 5 (lock: 4.18.0) | rag-service. SDK 5 requires Langfuse server ≥ 4.59; SDK 4 requires ≥ 3.63 |
