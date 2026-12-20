@@ -8,9 +8,7 @@ license = {text = "MIT"}
 
 dependencies = [
     # Shared DocIntel library. [db]: model_profile_resolver.py needs psycopg2.
-    # transformers/torch for the domain router come from this project's own
-    # deps below, not docintel-common[ml] — rag-service only reads
-    # docintel_common.domain's plain DOMAIN_LABELS/DOMAIN_DESCRIPTIONS constants.
+    # Not [ml]: models run in LMForge, and this image holds no torch.
     "docintel-common[db,qdrant,otel]",
 
     # Web Framework
@@ -24,16 +22,11 @@ dependencies = [
     # Below 4: src/components/llm_adapter.py overrides a hook of OpenAIChatGenerator.
     "haystack-ai>=3.6.0,<4",
     "qdrant-haystack>=15.0.1",
-    # The zero-shot domain router, which left haystack-ai in 3.0
-    "transformers-haystack>=2.2.0",
     "qdrant-client>=1.20.1",
     
     # LLM & Embeddings
     "litellm>=1.56.0",
     "openai>=3.74.1",
-    "transformers>=4.40.0",
-    "accelerate>=0.26.0",
-    "einops>=0.8.0",
     
     # Hybrid search (BM25 sparse vectors — query-side sparse query encoding)
     "fastembed>=0.4.0",

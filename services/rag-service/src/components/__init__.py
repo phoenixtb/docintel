@@ -11,7 +11,6 @@ from .observability import CostTracker
 from .prompt import PromptBuilder
 from .query_transform import QueryExpander
 from .retrieval import SecureRetriever
-from .routing import DomainFilterBuilder
 
 __all__ = [
     # Cache
@@ -33,5 +32,4 @@ __all__ = [
     # Retrieval
     "SecureRetriever",
     # Routing
-    "DomainFilterBuilder",
 ]

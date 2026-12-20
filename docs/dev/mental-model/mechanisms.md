@@ -735,6 +735,14 @@ found for 28 with the rewriting and for 11 without, at about 1.2 s per follow-up
 Mac. `rag_follow_up_questions_total{result}` counts rewritten, unchanged, failed and timed-out ones.
 Switch: `RAG_REWRITE_FOLLOW_UPS`.
 
+**What a question is not put through.** Both were measured with the golden set (130 questions, 715
+documents) and left out; measure again before adding either.
+
+| Left out | Result |
+|---|---|
+| classifying the question and searching only that document type | 4 of the 90 questions with a known document found nothing, because the guess hid it; without the guess every one was found again, as with the right type given, and the median question takes 2.1 s instead of 2.8 s. The cost: a question that names no subject ("can the contract be renewed?") can find nothing unless the request names a type. A type named in the request still limits the search |
+| the embedding model's query instruction (`Instruct: … Query: …`) | vector search alone, 61 questions: 1 ranked better and 1 worse with the general wording, 1 and 3 with one written for this product |
+
 **Who a query may read from.** A document's ACL is on each of its chunks
 ([contract](../../contracts/document-acl.md)); the tenant boundary is the collection, the ACL
 decides within it. The rule is applied three times, because each place can leak on its own:

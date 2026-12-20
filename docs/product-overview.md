@@ -109,11 +109,11 @@ Event-driven ingestion (Redis Streams), per-tenant Qdrant collections, Postgres 
 
 ---
 
-### 8. Domain routing
+### 8. Document types
 
-**What:** A zero-shot classifier routes each query to its document domain (HR policy / technical / contracts), narrowing retrieval before it starts.
+**What:** A document without a given type is classified when it is ingested (HR policy / technical / contracts). A question searches every type, unless the API request names one.
 
-**Why it matters:** Cross-domain noise is a precision killer — "termination" means different things in an HR handbook and a vendor contract.
+**Why it matters:** A caller that knows where to look can say so. The question itself is not classified: measured, a wrong guess hid the right document, and searching everything found as much as naming the right type.
 
 ---
 

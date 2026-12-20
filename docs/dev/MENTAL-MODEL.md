@@ -914,3 +914,8 @@ Open decisions:
   client that repeats it. A load counts the files it lost (`failed` in the final event) and fails
   when storing or queueing keeps failing. The final event also arrives for loads of more than
   about 2000 files.
+- **PR #89 — a question searches every document type (2026-12-20):** a classifier guessed the type
+  of each question and the search was limited to it, so a wrong guess answered "no relevant
+  documents". The harness always named the type, so no measurement showed it; its golden suites now
+  ask as the web UI does. rag-service no longer contains torch, and needs no GPU.
+  `RAG_USE_DOMAIN_ROUTING` and `DEFAULT_DOMAIN_CLASSIFIER_MODEL` are gone.

@@ -44,7 +44,7 @@ DocIntel is an enterprise-grade document intelligence platform that enables sema
 │  │ • File Upload    │  │ • Query Pipeline │  │ • Cache Mgmt     │          │
 │  │ • Text Extract   │  │ • Indexing       │  │ • Health Checks  │          │
 │  │ • Chunk Storage  │  │ • Semantic Cache │  │ • Statistics     │          │
-│  │ • Status Track   │  │ • Domain Routing │  │                  │          │
+│  │ • Status Track   │  │ • Hybrid Search  │  │                  │          │
 │  └────────┬─────────┘  └────────┬─────────┘  └────────┬─────────┘          │
 │           │                     │                     │                     │
 ├───────────┼─────────────────────┼─────────────────────┼─────────────────────┤
@@ -455,8 +455,7 @@ docintel/
 │   │       │   ├── cache.py        # Semantic cache
 │   │       │   ├── llm.py          # LiteLLM generator
 │   │       │   ├── prompt.py       # Prompt builder
-│   │       │   ├── retriever.py    # Secure retriever
-│   │       │   └── router.py       # Domain router
+│   │       │   └── retriever.py    # Secure retriever
 │   │       └── pipelines/
 │   │           ├── __init__.py
 │   │           ├── indexing.py     # Index pipeline

@@ -70,7 +70,7 @@ DocIntel is a multi-tenant document Q&A system built with a polyglot microservic
 
 **Responsibilities:**
 - Document indexing and embedding
-- Query processing with domain routing
+- Query processing, limited to a document type when the request names one
 - Hybrid search and reranking
 - Response generation via LLM
 
@@ -92,18 +92,6 @@ DocIntel is a multi-tenant document Q&A system built with a polyglot microservic
 
 ```
 Query
-  │
-  ▼
-┌─────────────────────────────────────────────────────────────┐
-│ TransformersZeroShotTextRouter (DeBERTa)                    │
-│ → Classifies: hr_policy | technical | contracts | general   │
-└─────────────────────────────────────────────────────────────┘
-  │
-  ▼
-┌─────────────────────────────────────────────────────────────┐
-│ DomainFilterBuilder                                          │
-│ → Converts classification to Qdrant filter                   │
-└─────────────────────────────────────────────────────────────┘
   │
   ▼
 ┌─────────────────────────────────────────────────────────────┐

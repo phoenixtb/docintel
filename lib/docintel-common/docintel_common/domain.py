@@ -1,11 +1,11 @@
 """
-Domain classification — shared between ingestion-service and rag-service.
+Domain classification of documents, used by ingestion-service.
 
 Ingestion-time:  classify document text → stored in Qdrant metadata
-Query-time:      classify query text → Qdrant filter for domain-scoped retrieval
+Query-time:      a request may name a type; the question itself is not classified
 
 Single source of truth for DOMAIN_LABELS, DOMAIN_DESCRIPTIONS, and the
-DeBERTa zero-shot classifier that both services use.
+DeBERTa zero-shot classifier.
 """
 
 import logging
