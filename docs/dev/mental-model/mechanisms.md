@@ -117,7 +117,7 @@ a command has a time limit and is repeated on a new connection when the old one 
 `RuntimeError` for a connection reset while idle, which redis-py does not count as a connection
 error. Python publishers have no outbox, so an event that still fails is the caller's to report:
 data-loader counts the file as `failed` in the load's result, rag-service drops the analytics
-event. The one exception is the page progress sent from the conversion process
+event. The one exception is the page progress sent from the conversion thread
 (`ingestion-service/src/pipeline.py`): its own synchronous client, and a failure is ignored.
 
 Life of an entry in document-service:

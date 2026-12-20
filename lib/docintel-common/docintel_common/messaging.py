@@ -272,7 +272,8 @@ def stream_client(
         password=password or None,
         db=db,
         decode_responses=True,
-        # Above the longest blocking read (block_ms), which redis-py's own limit of 5 s is not.
+        # Above the longest blocking read (block_ms); redis-py's own limit, 5 s, equals the
+        # default of consume().
         socket_timeout=socket_timeout_s,
         socket_connect_timeout=connect_timeout_s,
         health_check_interval=30,
