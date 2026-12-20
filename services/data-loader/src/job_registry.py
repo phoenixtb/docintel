@@ -20,7 +20,7 @@ from typing import AsyncIterator
 logger = logging.getLogger(__name__)
 
 _TTL_AFTER_DONE = 300    # seconds to keep a completed job in memory
-_MAX_EVENTS_KEPT = 2000  # per-job cap
+_MAX_EVENTS_KEPT = 2000  # per-job cap; the final event comes on top
 
 
 @dataclass
@@ -39,7 +39,8 @@ class _Job:
     _waiters: list[asyncio.Event] = field(default_factory=list)
 
     def push(self, event_type: str, data: dict) -> None:
-        if len(self._events) < _MAX_EVENTS_KEPT:
+        # The end is always kept: a reader of a long load would never learn how it went.
+        if len(self._events) < _MAX_EVENTS_KEPT or event_type in ("done", "error"):
             self._events.append({"type": event_type, "data": data})
         for w in self._waiters:
             w.set()
@@ -97,7 +98,7 @@ class JobRegistry:
             "deduplicated": deduplicated,
         })
 
-    def finish(self, job_id: str, registered: int, deduplicated: int) -> None:
+    def finish(self, job_id: str, registered: int, deduplicated: int, failed: int = 0) -> None:
         job = self._jobs.get(job_id)
         if not job:
             return
@@ -107,10 +108,11 @@ class JobRegistry:
             "processed": job.processed_files,
             "registered": registered,
             "deduplicated": deduplicated,
+            "failed": failed,
         })
         logger.info(
-            "Job %s finished: %d files, %d registered, %d deduplicated",
-            job_id, job.processed_files, registered, deduplicated,
+            "Job %s finished: %d files, %d registered, %d deduplicated, %d failed",
+            job_id, job.processed_files, registered, deduplicated, failed,
         )
 
     def fail(self, job_id: str, reason: str) -> None:

@@ -16,7 +16,7 @@ from the verified caller; a request without one is refused.
 import asyncio
 import logging
 from contextlib import asynccontextmanager
-from typing import Annotated
+from typing import Annotated, NamedTuple
 from uuid import UUID, uuid4
 
 from docintel_common.errors import install_error_handlers
@@ -237,6 +237,20 @@ _DOMAIN_HINTS: dict[str, str] = {d.key: d.domain for d in _AVAILABLE_DATASETS}
 # =============================================================================
 
 
+# One file can fail for a reason of its own. This many in a row mean that the object store or
+# Redis is unavailable: each further file would wait through the clients' retries as well.
+_MAX_FAILURES_IN_A_ROW = 3
+
+
+class LoadResult(NamedTuple):
+    published: int
+    failed: int
+
+
+class LoadStopped(Exception):
+    """A load that was given up. The message is shown to the user who started it."""
+
+
 async def _load_dataset_background(
     dataset_key: str,
     tenant_id: str,
@@ -246,13 +260,15 @@ async def _load_dataset_background(
     job_id: str,
     publisher: "StreamPublisher",
     store: ObjectStore,
-) -> int:
+) -> LoadResult:
     """
     Per-dataset load pipeline (async bus path):
       1. HuggingFaceAdapter.fetch() → LoadedFile iterator (sync, run in executor)
       2. For each file: compute SHA-256 → upload to the object store → publish to files.available
       3. Emit SSE progress events after each published file
-      4. Return published_count
+      4. Return how many files were published and how many were not
+
+    Raises LoadStopped when no file could be published or _MAX_FAILURES_IN_A_ROW failed.
     """
     adapter = HuggingFaceAdapter()
     domain_hint = _DOMAIN_HINTS.get(dataset_key, "auto")
@@ -264,12 +280,14 @@ async def _load_dataset_background(
     )
 
     if not files:
-        return 0
+        return LoadResult(0, 0)
 
     registry.set_total(job_id, len(files))
-    published = 0
+    published = failed = failed_in_a_row = 0
 
     for loaded_file in files:
+        if failed_in_a_row == _MAX_FAILURES_IN_A_ROW:
+            break
         content_hash = compute_content_hash(tenant_id, loaded_file.content)
 
         try:
@@ -286,9 +304,11 @@ async def _load_dataset_background(
             )
         except Exception as e:
             logger.warning(
-                "Object-store upload failed for %s (dataset=%s): %s — skipping",
+                "Object-store upload failed for %s (dataset=%s): %s",
                 loaded_file.filename, dataset_key, e,
             )
+            failed += 1
+            failed_in_a_row += 1
             continue
 
         try:
@@ -306,19 +326,27 @@ async def _load_dataset_background(
                     "source_dataset": dataset_key,
                 },
             })
-            published += 1
         except Exception as e:
             logger.warning(
-                "Stream publish failed for %s (dataset=%s): %s — skipping",
+                "Stream publish failed for %s (dataset=%s): %s",
                 loaded_file.filename, dataset_key, e,
             )
+            failed += 1
+            failed_in_a_row += 1
             continue
 
+        published += 1
+        failed_in_a_row = 0
         registry.file_done(
             job_id, loaded_file.filename, domain_hint, deduplicated=False
         )
 
-    return published
+    if failed_in_a_row == _MAX_FAILURES_IN_A_ROW or published == 0:
+        raise LoadStopped(
+            f"Loading '{dataset_key}' was stopped: files could not be stored or queued. "
+            f"{published} of {len(files)} were queued; loading it again adds the rest."
+        )
+    return LoadResult(published, failed)
 
 
 async def _run_bulk_load(
@@ -338,7 +366,7 @@ async def _run_bulk_load(
     synchronous dedup result here. The data source document_count reflects
     the number of files published (not final registered count after dedup).
     """
-    total_published = 0
+    total_published = total_failed = 0
 
     for dataset_key in datasets:
         data_source: dict = {}
@@ -353,7 +381,7 @@ async def _run_bulk_load(
             )
             data_source_id = UUID(data_source["id"])
 
-            published = await _load_dataset_background(
+            published, failed = await _load_dataset_background(
                 dataset_key=dataset_key,
                 tenant_id=tenant_id,
                 samples=samples_per_dataset,
@@ -364,6 +392,7 @@ async def _run_bulk_load(
                 store=store,
             )
             total_published += published
+            total_failed += failed
 
             await complete_data_source(
                 tenant_id=tenant_id,
@@ -371,11 +400,11 @@ async def _run_bulk_load(
                 document_count=published,
             )
             logger.info(
-                "Dataset load complete: key=%s tenant=%s published=%d",
-                dataset_key, tenant_id, published,
+                "Dataset load complete: key=%s tenant=%s published=%d failed=%d",
+                dataset_key, tenant_id, published, failed,
             )
 
-        except Exception:
+        except Exception as e:
             logger.exception("Dataset load failed for %s (tenant=%s)", dataset_key, tenant_id)
             if data_source.get("id"):
                 try:
@@ -385,10 +414,11 @@ async def _run_bulk_load(
                     )
                 except Exception:
                     pass
-            registry.fail(job_id, f"Failed to load dataset '{dataset_key}'")
+            reason = str(e) if isinstance(e, LoadStopped) else f"Failed to load dataset '{dataset_key}'"
+            registry.fail(job_id, reason)
             return
 
-    registry.finish(job_id, registered=total_published, deduplicated=0)
+    registry.finish(job_id, registered=total_published, deduplicated=0, failed=total_failed)
 
 
 # =============================================================================

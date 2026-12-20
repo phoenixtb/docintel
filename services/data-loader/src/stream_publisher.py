@@ -11,8 +11,7 @@ import logging
 from collections.abc import Callable
 from datetime import datetime, timezone
 
-import redis.asyncio as aioredis
-from docintel_common.messaging import DEFAULT_MAXLEN, envelope_fields, new_traceparent
+from docintel_common.messaging import DEFAULT_MAXLEN, envelope_fields, new_traceparent, stream_client
 
 logger = logging.getLogger(__name__)
 
@@ -31,13 +30,7 @@ class StreamPublisher:
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._clock = clock or (lambda: datetime.now(timezone.utc))
-        self._redis = aioredis.Redis(
-            host=host,
-            port=port,
-            password=password,
-            db=0,
-            decode_responses=True,
-        )
+        self._redis = stream_client(host, port, password)
 
     async def ensure_consumer_group(self) -> None:
         """

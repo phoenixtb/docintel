@@ -257,7 +257,7 @@
    * or throws a network/HTTP error when the connection drops.
    * Throws a PermanentSseError (non-retriable) on HTTP 404 or other 4xx.
    */
-  async function consumeSSE(jobId: string): Promise<{ status: 'done'; processed: number; totalChunks: number } | { status: 'error'; reason: string }> {
+  async function consumeSSE(jobId: string): Promise<{ status: 'done'; processed: number; failed: number } | { status: 'error'; reason: string }> {
     sseAbort = new AbortController();
     const sseRes = await apiFetch(`/api/v1/datasets/load/${jobId}/progress`, {
       signal: sseAbort.signal,
@@ -308,7 +308,7 @@
           };
 
         } else if (eventType === 'done') {
-          return { status: 'done', processed: payload.processed, totalChunks: payload.total_chunks };
+          return { status: 'done', processed: payload.processed, failed: payload.failed ?? 0 };
 
         } else if (eventType === 'error') {
           return { status: 'error', reason: payload.reason ?? 'Server error during ingestion' };
@@ -325,13 +325,14 @@
    * Throws when max retries are exhausted or the server sends an error event.
    * Returns silently when the job completed successfully.
    */
-  async function runSSEWithRetry(jobId: string, maxRetries = 6): Promise<{ processed: number; totalChunks: number }> {
+  async function runSSEWithRetry(jobId: string, maxRetries = 6): Promise<{ processed: number; failed: number }> {
     let attempt = 0;
     while (true) {
       try {
         const result = await consumeSSE(jobId);
-        if (result.status === 'error') throw new Error(result.reason);
-        return { processed: result.processed, totalChunks: result.totalChunks };
+        // The job itself failed: connecting again would replay the same end.
+        if (result.status === 'error') throw Object.assign(new Error(result.reason), { permanent: true });
+        return { processed: result.processed, failed: result.failed };
       } catch (netErr: unknown) {
         // Permanent errors: user abort or job-not-found (404) — never retry.
         if (netErr instanceof DOMException && netErr.name === 'AbortError') throw netErr;
@@ -346,6 +347,12 @@
         await new Promise(r => setTimeout(r, delayMs));
         loadingProgress = { phase: 'downloading', message: `Reconnecting… (${attempt}/${maxRetries})` };
       }
+    }
+  }
+
+  function reportMissingFiles(failed: number) {
+    if (failed > 0) {
+      error = `${failed} file(s) could not be queued. Load the dataset again to add them.`;
     }
   }
 
@@ -388,6 +395,7 @@
       const result = await runSSEWithRetry(jobId);
       sessionStorage.removeItem(INGEST_JOB_KEY);
       loadingProgress = { phase: 'done', message: `${result.processed} files queued` };
+      reportMissingFiles(result.failed);
       await refreshAll();
 
     } catch (e: unknown) {
@@ -728,6 +736,7 @@
       const result = await runSSEWithRetry(jobId);
       loadingProgress = { phase: 'done', message: `${result.processed} files queued` };
       sessionStorage.removeItem(INGEST_JOB_KEY);
+      reportMissingFiles(result.failed);
       await refreshAll();
     } catch (e: unknown) {
       if (e instanceof DOMException && e.name === 'AbortError') return;

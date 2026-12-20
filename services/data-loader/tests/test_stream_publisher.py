@@ -19,8 +19,8 @@ async def publisher(monkeypatch):
     """StreamPublisher backed by a fakeredis instance."""
     fake_client = fakeredis.FakeRedis(decode_responses=True)
     monkeypatch.setattr(
-        "src.stream_publisher.aioredis.Redis",
-        lambda **kwargs: fake_client,
+        "src.stream_publisher.stream_client",
+        lambda *args: fake_client,
     )
     pub = StreamPublisher(host="localhost", port=6379)
     yield pub, fake_client
@@ -145,7 +145,7 @@ async def test_files_available_starts_the_pipeline_with_an_event_id_a_time_and_a
     from docintel_common.messaging import trace_id_of
 
     fake_client = fakeredis.FakeRedis(decode_responses=True)
-    monkeypatch.setattr("src.stream_publisher.aioredis.Redis", lambda **kwargs: fake_client)
+    monkeypatch.setattr("src.stream_publisher.stream_client", lambda *args: fake_client)
     pub = StreamPublisher(
         host="localhost", port=6379, clock=lambda: datetime(2026, 12, 17, 9, 30, tzinfo=timezone.utc)
     )

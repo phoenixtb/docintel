@@ -163,8 +163,8 @@ no `retry:`), JSON `data:`.
 |---|---|---|
 | `total` | `{"total": <int>}` | Once, when the file count for the job is known. |
 | `progress` | `{"processed", "total", "filename", "domain", "deduplicated"}` | Once per file processed. |
-| `done` | `{"processed", "registered", "deduplicated"}` | Terminal success event. |
-| `error` | `{"reason": "..."}` | Terminal failure event, or immediately if `jobId` is invalid/inaccessible. |
+| `done` | `{"processed", "registered", "deduplicated", "failed"}` | Terminal success event. `failed` counts the files that could not be stored or queued and are missing; loading the dataset again adds them. |
+| `error` | `{"reason": "..."}` | Terminal failure event (also when three files in a row, or every file, could not be stored or queued), or immediately if `jobId` is invalid/inaccessible. |
 
 ### Keepalive
 
@@ -174,7 +174,7 @@ was already in place before this pass (the audit's "~25s keepalives").
 ### Reconnection
 
 The stream **replays every buffered event from the beginning** on each new
-connection (`snapshot_from(0)` — up to 2000 events kept per job), then
+connection (`snapshot_from(0)` — up to 2000 events kept per job, and always the final one), then
 switches to live tail. This means, unlike the other three endpoints, a
 disconnect-and-reconnect here is safe and self-healing: the client will see
 the full event history again and can simply re-render from scratch. Events

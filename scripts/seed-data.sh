@@ -78,7 +78,7 @@ JOB_ID=$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("message", 
 ok "Load job started (job_id=${JOB_ID})"
 echo ""
 
-# SSE events: total {total} · progress {processed,total,filename,…} · done {registered,…} · error {reason}
+# SSE events: total {total} · progress {processed,total,filename,…} · done {registered,failed,…} · error {reason}
 curl -sN "${DATA_LOADER_URL}/datasets/load/${JOB_ID}/progress" \
     -H @<(service_token_header) | \
 python3 -c '
@@ -102,6 +102,9 @@ for raw in sys.stdin:
     elif event == "done":
         registered = data.get("registered", 0)
         print(f"\n  ✓ {registered} file(s) published for ingestion.", flush=True)
+        failed = data.get("failed", 0)
+        if failed:
+            sys.exit(f"  ✗ {failed} file(s) could not be stored or queued; run this again to add them.")
         sys.exit(0)
     elif event == "error":
         reason = data.get("reason", "unknown error")
