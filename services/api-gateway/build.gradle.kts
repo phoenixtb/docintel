@@ -77,6 +77,8 @@ dependencies {
     testImplementation("io.projectreactor:reactor-test")
     testImplementation("org.jetbrains.kotlin:kotlin-test-junit5")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    // Dependency rules checked on the compiled classes (ArchitectureTest).
+    testImplementation("com.tngtech.archunit:archunit-junit5:1.4.1")
     
     // MockK for Kotlin mocking
     testImplementation("io.mockk:mockk:1.13.13")

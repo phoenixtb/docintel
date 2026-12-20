@@ -189,6 +189,12 @@ Open decisions:
   gateway's own handler for unexpected errors, which would also give them the error envelope.
 - **Log storage.** Compose keeps logs only in Docker's per-container buffers.
   analytics-service's lines carry no request id.
+- **Layering of the Kotlin backends.** The packages are `controller`, `service`, `repository`,
+  `entity`, `domain`, `messaging`, `scheduler`, not the `api → application → domain ←
+  infrastructure` of the conventions. `ArchitectureTest` asserts the directions the code holds.
+  Not held, and not asserted: in document-service `domain` and `entity` import each other, as
+  do `service` and `messaging`, and a controller sees an entity type. Moving to the
+  conventional layout is a refactoring of its own.
 - **Where alerts are delivered.** The stack delivers to one generic webhook when
   `ALERT_WEBHOOK_URL` is set and to nobody otherwise. The channel (chat, pager, mail), who is
   on call, and a route by severity are undecided.
@@ -811,3 +817,6 @@ Open decisions:
   the six rules were wrong and are corrected: the gateway and RAG-latency rules read metrics
   that do not exist, and the RAG error-rate rule fired at any 5xx. Every rule now has a unit
   test (`scripts/check-alert-rules.sh`, CI job "Alert rules").
+- **PR #73 — architecture tests (2026-12-20):** each Kotlin service has an `ArchitectureTest`
+  (ArchUnit) that checks its package dependencies on the compiled classes, with no console
+  output, no `java.util.logging` and no field injection in all three. No production code changed.

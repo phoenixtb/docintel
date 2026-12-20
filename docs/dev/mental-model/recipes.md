@@ -182,6 +182,12 @@ on a worker thread, the service's lifespan must call `carry_trace_into_executor_
 (rag-service and ingestion-service do), and the work must go through `loop.run_in_executor(None, …)`; a thread or
 pool of its own starts outside the trace.
 
+**Add or change a package rule in a Kotlin service:** `ArchitectureTest` in the service's test
+root, one `@ArchTest @JvmField val` per rule, named as the sentence it enforces. Add a rule
+only when the code holds it; prove it bites by breaking it once locally. A new top-level
+package needs a look at the lists in "the domain does not reach outward" and "repositories
+depend on nothing above them".
+
 **Add an alert:** add the rule to `config/prometheus/rules/docintel.yml` and, in the same
 change, a firing and a non-firing case (and a low-traffic case for a ratio) to `config/prometheus/tests/docintel_test.yml` with
 series named and labelled as the service exports them (copy them from Prometheus, not from
