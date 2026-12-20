@@ -15,6 +15,7 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 | Retired MinIO entries are dropped from OpenTofu state, nothing else | `tests/scripts/test_start_helpers_minio_state.bats` |
 | Every long-running service has a memory limit, reservations stay below limits (with the GPU overlay), JVM heaps follow the limit | `tests/scripts/test_compose_memory_limits.py` |
 | ClickHouse mounts the config that bounds its system log tables | `test_clickhouse_bounds_its_own_system_logs` in `tests/scripts/test_compose_memory_limits.py` |
+| Langfuse web and worker are pinned to one exact version | `tests/scripts/test_compose_langfuse_versions.py` |
 | The ClickHouse image the stack runs, with that config, creates no system log table but `query_log`, `part_log` and `crash_log`; the first two keep seven days | `tests/scripts/test_clickhouse_system_logs.py` |
 | When the consumer's insert returns, the events are readable; equal batches are all kept; an insert the server refuses raises | `services/analytics-service-py/tests/test_stream_storage.py` |
 | The gateway verifies JWT signatures against the JWKS; no token or a forged one gets 401 | `GatewayIntegrationTest` "rejects a request without a bearer token with 401", "rejects a token whose signature does not match the published key with 401" |

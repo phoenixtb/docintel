@@ -241,6 +241,11 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 - **The Langfuse SDK keeps one client per public key for the process.** A second
   `Langfuse(public_key=…)` with the same key returns the first and ignores its arguments,
   exporter and tracer provider included. Tests of `tracing.py` use a new key each.
+- **Langfuse web and worker must be one version.** Web registers the background migrations of
+  its release in PostgreSQL and the worker has their code. An older worker stops at the first
+  migration it does not know ("Cannot find module") and runs none after it, while traces keep
+  arriving. In 3.227 the five `20260701_v4_step_*` rows of `background_migrations` stay
+  unfinished on purpose: they wait for a switch that belongs to server 4.
 - **The Langfuse SDK's major is tied to the server's.** SDK 5 talks only to the server-4 API;
   raise the server first.
 - **A hybrid query has two limits.** `RAG_RETRIEVER_TOP_K` bounds the fused result;

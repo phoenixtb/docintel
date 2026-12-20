@@ -836,10 +836,10 @@ services:
           # Peaked at 1.0 GB against the old 1G limit (2026-10-11).
           memory: 1536M
 
-  # Langfuse Worker - processes background jobs
-  # Using :3 tag as recommended by Langfuse (rolling v3.x updates)
+  # Langfuse Worker - processes background jobs.
+  # Same version as langfuse-web: web registers background migrations, the worker has their code.
   langfuse-worker:
-    image: langfuse/langfuse-worker@sha256:867e0c6c5b894288dd2e7a0f41399d6386a490761578bece97ab92df2cec40a0
+    image: langfuse/langfuse-worker:3.227.1
     restart: always
     depends_on:
       postgres:
@@ -889,9 +889,8 @@ services:
       - langfuse
 
   # Langfuse Web - UI and API
-  # Using :3 tag as recommended by Langfuse (rolling v3.x updates)
   langfuse-web:
-    image: langfuse/langfuse:3
+    image: langfuse/langfuse:3.227.1
     restart: always
     ports:
       - "${DATA_PLANE_BIND:-127.0.0.1}:3000:3000"
