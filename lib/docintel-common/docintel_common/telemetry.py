@@ -42,7 +42,10 @@ UNTRACED_URLS = r"/health$,/metrics$"
 
 # Attributes the HTTP instrumentation puts a URL in. A query string can hold what a user typed.
 _URL_ATTRIBUTES = ("http.url", "http.target", "url.full")
-_QUERY_ATTRIBUTES = ("url.query",)
+# Removed whole: the query, the end user's browser (the gateway forwards User-Agent), and any
+# header an operator switched on with OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_*.
+_DROPPED_ATTRIBUTES = ("url.query", "http.user_agent", "user_agent.original")
+_DROPPED_PREFIXES = ("http.request.header.", "http.response.header.")
 _EXCEPTION_TYPE = "exception.type"
 
 
@@ -66,9 +69,9 @@ def sampling_probability() -> float:
 
 def scrubbed(span: ReadableSpan) -> ReadableSpan:
     """
-    The span as it may leave the service: a URL without its query string, an exception as its
-    type without message or stack trace, a status as its code without the description (which
-    is the same message). The full exception is in the log, on a line with the span's ids.
+    The span as it may leave the service: a URL without its query string, no user agent and no
+    captured header, an event as its name (an exception: its type, without message or stack
+    trace), a status as its code without the description (which is the same message). The full exception is in the log, on a line with the span's ids.
     """
     from opentelemetry.sdk.trace import Event, ReadableSpan
     from opentelemetry.trace import Status
@@ -77,8 +80,8 @@ def scrubbed(span: ReadableSpan) -> ReadableSpan:
     for key in _URL_ATTRIBUTES:
         if isinstance(attributes.get(key), str):
             attributes[key] = attributes[key].split("?", 1)[0]
-    for key in _QUERY_ATTRIBUTES:
-        attributes.pop(key, None)
+    for key in [k for k in attributes if k in _DROPPED_ATTRIBUTES or k.startswith(_DROPPED_PREFIXES)]:
+        del attributes[key]
     events = [
         Event(
             event.name,

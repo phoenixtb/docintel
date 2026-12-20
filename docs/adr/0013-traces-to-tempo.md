@@ -58,8 +58,12 @@ each, or move its dashboards, alert rules and scrape configuration into the bund
   start-up, a client library's background flush, the stream worker's calls); it goes out marked
   not sampled, so the callee stores nothing either. A Kotlin service's scheduled job does start
   a trace with its first outbound call. The difference goes when stream hops are traced.
-- rag-service's default thread pool carries the trace context into its worker threads, and only
-  that context, when tracing is on.
+- The default thread pool of rag-service and ingestion-service carries the trace context into
+  its worker threads, and only that context, when tracing is on.
+- A Python span holds no user agent: the gateway forwards the browser's.
+- A Python service stopped while Tempo is down tries to send what it still holds, for up to
+  5 s a batch; with more than one batch queued Docker's 10 s grace ends first and the
+  container is killed. Nothing but those spans is lost.
 - Each service holds up to 2048 finished spans in memory until they are sent. With Tempo down
   the spans of that time are dropped, the exporter logs its failures, and requests are
   unaffected; services do not wait for Tempo at start-up.

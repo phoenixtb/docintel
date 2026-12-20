@@ -375,7 +375,7 @@ sequenceDiagram
 | `traceId` and `spanId` reach the MDC, and so every log line of the request | Micrometer Tracing; in the gateway through the same Reactor context propagation as §Logging |
 | Python: one call sets up the provider, the exporter behind the scrubber, and the FastAPI and httpx instrumentation; `/health` and `/metrics` are not traced | `configure_tracing(app, service=…)` in `docintel_common/telemetry.py`, called beside `configure_trace_logging` in each service's `main.py` |
 | Python: a call made outside any request starts no trace and is sent marked not sampled | `_requests_only` (the sampler) in `telemetry.py` |
-| Python: work handed to `run_in_executor(None, …)` stays in the request's trace | `carry_trace_into_executor_threads()`, called in rag-service's lifespan |
+| Python: work handed to `run_in_executor(None, …)` stays in the request's trace | `carry_trace_into_executor_threads()`, called in the lifespan of rag-service and ingestion-service |
 | Python: `traceId` and `spanId` of the current span on each JSON line | `EcsJsonFormatter` via `current_trace_ids()` |
 | The store: one Tempo container, 72 h on a volume, read through Grafana's `Tempo` data source | `config/tempo/tempo.yaml`, `config/grafana/provisioning/datasources/tempo.yml` |
 

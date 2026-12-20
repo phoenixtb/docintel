@@ -35,7 +35,7 @@ from docintel_common.internal_auth import (
     load_service_private_key,
     load_service_public_keys,
 )
-from docintel_common.telemetry import configure_tracing
+from docintel_common.telemetry import carry_trace_into_executor_threads, configure_tracing
 from docintel_common.tracing import TraceContext, configure_trace_logging
 from docintel_common.errors import ApiError, install_error_handlers
 
@@ -69,6 +69,9 @@ def _log_stream_worker_end(task: asyncio.Task) -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Ingestion service starting up")
+    # Vector deletes run on the loop's default executor; the executor carries the request's
+    # trace into the thread, so the vector-store call is a span of that request.
+    carry_trace_into_executor_threads()
     # Fail at startup, not on the first request, when the gateway's key is missing or unusable.
     load_identity_public_keys(get_settings().internal_identity_public_keys)
     load_service_public_keys(get_settings().internal_service_public_keys)

@@ -6,7 +6,7 @@ WORKDIR /app
 # (not on PyPI; pip has no way to install it without a local checkout).
 COPY --from=ghcr.io/astral-sh/uv:0.12.22 /uv /usr/local/bin/uv
 
-# This service depends on docintel-common without extras, so its lock (and image)
+# This service takes only the `otel` extra of docintel-common, so its lock (and image)
 # carries no torch/transformers/psycopg2.
 
 # ── Layer 2: locked service deps (reruns only when pyproject.toml / uv.lock change) ─

@@ -178,7 +178,7 @@ service's `OutboundTraceTest`.
 **Make an outbound call from a Python service:** use httpx; every httpx client of the process
 is instrumented once `configure_tracing` ran, so there is nothing to pass. If the call runs
 on a worker thread, the service's lifespan must call `carry_trace_into_executor_threads()`
-(rag-service does), and the work must go through `loop.run_in_executor(None, …)`; a thread or
+(rag-service and ingestion-service do), and the work must go through `loop.run_in_executor(None, …)`; a thread or
 pool of its own starts outside the trace.
 
 **Find a request's trace:** take `traceId` from any of its log lines, then Grafana

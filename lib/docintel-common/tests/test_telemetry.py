@@ -201,6 +201,20 @@ def test_no_span_holds_a_query_string(traced: Traced) -> None:
     assert client.attributes["http.url"] == f"{traced.callee.url}/vectors/7"
 
 
+def test_no_span_holds_the_callers_user_agent_or_a_captured_header(traced: Traced) -> None:
+    from opentelemetry.sdk.trace import ReadableSpan
+
+    traced.client.get("/documents/7", headers={"User-Agent": "Browser/1 (someone's laptop)"})
+    for span in traced.spans():
+        assert not [k for k, v in span.attributes.items() if "laptop" in str(v)], span.attributes
+
+    captured = ReadableSpan(
+        name="GET",
+        attributes={"http.request.header.authorization": ("Bearer x",), "http.response.header.set_cookie": ("s=1",), "http.method": "GET"},
+    )
+    assert dict(telemetry.scrubbed(captured).attributes) == {"http.method": "GET"}
+
+
 def test_a_failed_request_is_stored_with_the_exceptions_type_and_without_its_message(traced: Traced) -> None:
     assert traced.client.get("/documents/7?q=boom").status_code == 500
 
@@ -236,10 +250,11 @@ def test_a_line_written_outside_a_request_has_no_trace_id(traced: Traced) -> Non
 def test_the_executor_is_left_alone_with_tracing_off(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("TRACING_ENABLED", raising=False)
 
-    async def call() -> bool:
-        return telemetry.carry_trace_into_executor_threads()
+    async def call() -> tuple[bool, object]:
+        changed = telemetry.carry_trace_into_executor_threads()
+        return changed, getattr(asyncio.get_running_loop(), "_default_executor", None)
 
-    assert asyncio.run(call()) is False
+    assert asyncio.run(call()) == (False, None)
 
 
 def test_tracing_is_off_unless_switched_on(monkeypatch: pytest.MonkeyPatch) -> None:
