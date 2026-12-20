@@ -8,7 +8,7 @@ bug — the menu dying on the first ↓ — only showed on 5.x):
 
     uv run --no-project --with pytest pytest tests/scripts/test_menus.py
     # bash 5 on macOS:
-    docker run --rm -v "$PWD":/r -w /r python:3.12-slim \
+    docker run --rm -v "$PWD":/r -w /r python:3.14-slim \
         sh -c "pip -q install pytest && pytest -q tests/scripts/test_menus.py"
 """
 
