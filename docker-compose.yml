@@ -814,10 +814,12 @@ services:
       # Disables or bounds the server's own system.*_log tables; without it they grow
       # until merges exceed the memory limit below.
       - ./config/clickhouse/system-logs.xml:/etc/clickhouse-server/config.d/system-logs.xml:ro
+      - ./config/clickhouse/grafana-user.xml:/etc/clickhouse-server/users.d/grafana-user.xml:ro
     environment:
       CLICKHOUSE_DB: default
       CLICKHOUSE_USER: "${CLICKHOUSE_USER}"
       CLICKHOUSE_PASSWORD: "${CLICKHOUSE_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}"
+      CLICKHOUSE_GRAFANA_PASSWORD: "${CLICKHOUSE_GRAFANA_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}"
     healthcheck:
       # clickhouse-client takes the user and password from the container's own
       # CLICKHOUSE_USER / CLICKHOUSE_PASSWORD, so neither is written into the healthcheck.
@@ -1307,8 +1309,9 @@ services:
       - GF_SECURITY_ADMIN_USER=admin
       - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - GF_USERS_ALLOW_SIGN_UP=false
+      - CLICKHOUSE_GRAFANA_PASSWORD=${CLICKHOUSE_GRAFANA_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - GF_ANALYTICS_REPORTING_ENABLED=false
-      - GF_INSTALL_PLUGINS=grafana-clickhouse-datasource
+      - GF_INSTALL_PLUGINS=grafana-clickhouse-datasource 4.26.0
       - GF_ANALYTICS_CHECK_FOR_UPDATES=false
       - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/var/lib/grafana/dashboards/00-overview.json
     volumes:

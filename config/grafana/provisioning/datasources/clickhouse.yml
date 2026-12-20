@@ -8,9 +8,10 @@ datasources:
     jsonData:
       host: clickhouse
       port: 9000
-      username: ${CLICKHOUSE_USER:-clickhouse}
+      username: grafana_reader  # config/clickhouse/grafana-user.xml
       defaultDatabase: docintel_analytics
       tlsSkipVerify: true
       protocol: native
     secureJsonData:
-      password: ${CLICKHOUSE_PASSWORD:-clickhouse}
+      # Grafana does not know the ${NAME:-default} form: it reads it as an empty value.
+      password: ${CLICKHOUSE_GRAFANA_PASSWORD}

@@ -3,6 +3,7 @@ A real ClickHouse (the image the compose stack runs) with the schema this servic
 for the tests that ask for it. Requires Docker; Testcontainers starts and removes it.
 """
 
+import pathlib
 import uuid
 from collections.abc import Iterator
 
@@ -18,6 +19,9 @@ from tests.auth_headers import ADMIN_SERVICE, GATEWAY, OTHER_SERVICE
 CLICKHOUSE_IMAGE = "clickhouse/clickhouse-server:26.3.80.13"
 USER = "analytics"
 PASSWORD = "analytics-test"
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
+GRAFANA_USER = "grafana_reader"
+GRAFANA_PASSWORD = "grafana-test"
 
 
 @pytest.fixture(scope="session")
@@ -27,6 +31,11 @@ def clickhouse() -> Iterator[dict[str, str]]:
         .with_exposed_ports(8123)
         .with_env("CLICKHOUSE_USER", USER)
         .with_env("CLICKHOUSE_PASSWORD", PASSWORD)
+        .with_env("CLICKHOUSE_GRAFANA_PASSWORD", GRAFANA_PASSWORD)
+        .with_volume_mapping(
+            str(REPO_ROOT / "config/clickhouse/grafana-user.xml"),
+            "/etc/clickhouse-server/users.d/grafana-user.xml",
+        )
         .waiting_for(HttpWaitStrategy(8123, "/ping").for_status_code(200))
     )
     with container:

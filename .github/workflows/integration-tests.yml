@@ -101,6 +101,7 @@ jobs:
           sed -i "s/^QDRANT_API_KEY=.*/QDRANT_API_KEY=$(openssl rand -hex 32)/" .env
           sed -i "s/^LANGFUSE_REDIS_PASSWORD=.*/LANGFUSE_REDIS_PASSWORD=$(openssl rand -hex 32)/" .env
           sed -i "s/^SESSION_REDIS_PASSWORD=.*/SESSION_REDIS_PASSWORD=$(openssl rand -hex 32)/" .env
+          sed -i "s/^CLICKHOUSE_GRAFANA_PASSWORD=.*/CLICKHOUSE_GRAFANA_PASSWORD=$(openssl rand -hex 32)/" .env
           bash -c 'PROJECT_DIR="$PWD"; source scripts/lib/setup-common.sh; ensure_langfuse_project_keys .env && ensure_identity_key_pair .env && ensure_service_key_pairs .env'
 
       - name: Start infrastructure

@@ -1,0 +1,40 @@
+<!--
+  The user Grafana reads the analytics tables with. Not the one of analytics-service and
+  Langfuse: whoever edits a dashboard can send any SQL as this user.
+
+  readonly 2: no writes, but the data source plugin may send query settings (1 refuses them).
+  The grants are all the data it can read: the columns the dashboard uses, so no question, answer,
+  comment or user id, none of Langfuse's tables, no url() or s3(). A panel that needs another
+  column needs it added here.
+
+  With an empty CLICKHOUSE_GRAFANA_PASSWORD the server starts and lets this user in without a
+  password; compose refuses to start without one.
+-->
+<clickhouse>
+    <profiles>
+        <grafana_reader>
+            <readonly>2</readonly>
+            <max_execution_time>30</max_execution_time>
+            <!-- A third of the server's limit for all of this user's queries together: the
+                 panels of a dashboard run side by side, and inserts need the rest. -->
+            <max_memory_usage_for_user>500000000</max_memory_usage_for_user>
+            <constraints>
+                <!-- 0 would mean no limit. -->
+                <max_execution_time><min>1</min><max>60</max></max_execution_time>
+                <max_memory_usage_for_user><readonly/></max_memory_usage_for_user>
+            </constraints>
+        </grafana_reader>
+    </profiles>
+    <users>
+        <grafana_reader>
+            <password from_env="CLICKHOUSE_GRAFANA_PASSWORD"/>
+            <networks><ip>::/0</ip></networks>
+            <profile>grafana_reader</profile>
+            <quota>default</quota>
+            <grants>
+                <query>GRANT SELECT(tenant_id, latency_ms, model_used, cache_hit, created_at) ON docintel_analytics.query_events</query>
+                <query>GRANT SELECT(tenant_id, liked, created_at) ON docintel_analytics.feedback_events</query>
+            </grants>
+        </grafana_reader>
+    </users>
+</clickhouse>
