@@ -13,7 +13,8 @@ unique to the run:
   the last section or page and, where the format has one, a table cell) a question
   is answered, not from the cache, with a passage of this document that holds the
   fact's marker among its sources, and with the marker in the answer -> delete, and
-  it is gone.
+  it is gone. The plain-text sample is also reprocessed through the gateway before it
+  is deleted: it completes again with the same chunk count and still answers.
 
 The verdict rests on sources and literal markers, which are unique to the run, not on
 how the model words an answer. The table check shows the cell's text was indexed with
@@ -109,6 +110,35 @@ def check_ingested(gateway: Gateway, sample: sample_documents.Sample, subject: S
             print(f"        answer: {result['answer'][:160]!r}")
 
 
+REPROCESSED = "plain text"
+
+
+def check_reprocessed(gateway: Gateway, sample: sample_documents.Sample, subject: Subject, report: Report) -> None:
+    """A finished document is ingested again from its stored file, as the web UI's Reprocess does."""
+    before = httpx.get(f"{gateway.base}/api/v1/documents/{subject.document_id}", headers=gateway.headers, timeout=30).json()
+    resp = httpx.post(
+        f"{gateway.base}/api/v1/documents/{subject.document_id}/reprocess",
+        headers=gateway.headers,
+        params={"domain": DOMAIN},
+        timeout=30,
+    )
+    if not report.check(resp.status_code == 200, f"{sample.name}: reprocess accepted ({resp.status_code})"):
+        return
+    gateway.wait_completed(subject)
+    after = httpx.get(f"{gateway.base}/api/v1/documents/{subject.document_id}", headers=gateway.headers, timeout=30).json()
+    report.check(
+        after.get("chunkCount") == before.get("chunkCount"),
+        f"{sample.name}: reprocessed, same chunk count ({before.get('chunkCount')} -> {after.get('chunkCount')})",
+    )
+    gateway.clear_cache()
+    fact = sample.facts[0]
+    result = gateway.ask(fact.question)
+    report.check(
+        passage_holds(result, subject.document_id, fact.marker) and answered(result["answer"], fact.marker),
+        f"{sample.name}: answered from the reprocessed document",
+    )
+
+
 def check_sample(gateway: Gateway, sample: sample_documents.Sample, report: Report) -> None:
     print(f"\n{sample.name} ({sample.filename}, {len(sample.content)} bytes)")
     try:
@@ -118,6 +148,8 @@ def check_sample(gateway: Gateway, sample: sample_documents.Sample, report: Repo
         return
     try:
         check_ingested(gateway, sample, subject, report)
+        if sample.name == REPROCESSED:
+            check_reprocessed(gateway, sample, subject, report)
     except (RuntimeError, httpx.HTTPError, ValueError, KeyError) as failure:
         report.check(False, f"{sample.name}: checked without an error ({type(failure).__name__}: {failure})")
     finally:

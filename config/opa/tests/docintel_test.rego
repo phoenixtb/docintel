@@ -56,6 +56,30 @@ test_tenant_user_cannot_delete_all_documents if {
     }
 }
 
+test_tenant_admin_can_reprocess_a_document if {
+    authz.allow with input as {
+        "user": {
+            "roles":     ["documents:r", "documents:rw", "documents:delete", "query:execute"],
+            "clearance": "confidential",
+            "tenant_id": "alpha",
+            "user_id":   "u1",
+        },
+        "request": {"method": "POST", "path": "/api/v1/documents/6f1c0d0e-0000-4000-8000-000000000001/reprocess"},
+    }
+}
+
+test_tenant_user_cannot_reprocess_a_document if {
+    not authz.allow with input as {
+        "user": {
+            "roles":     ["documents:r", "query:execute", "conversations:rw"],
+            "clearance": "internal",
+            "tenant_id": "alpha",
+            "user_id":   "u2",
+        },
+        "request": {"method": "POST", "path": "/api/v1/documents/6f1c0d0e-0000-4000-8000-000000000001/reprocess"},
+    }
+}
+
 test_tenant_admin_can_read_settings if {
     authz.allow with input as {
         "user": {

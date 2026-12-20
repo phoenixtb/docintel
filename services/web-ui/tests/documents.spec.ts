@@ -68,8 +68,57 @@ test.describe('Documents', () => {
     await expect(page.getByRole('checkbox', { name: 'Admins only' })).toHaveCount(0);
   });
 
+  test('offers a tenant user no reprocessing', async ({ page, api, signIn }) => {
+    api.documents = [storedDocument({ status: 'FAILED', metadata: { source: 'upload' } })];
+    await signIn('/documents');
+
+    await expect(page.getByRole('row', { name: /leave-policy\.pdf/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Reprocess/ })).toHaveCount(0);
+  });
+
   test.describe('as a tenant admin', () => {
     test.use({ user: userWithRole('tenant_admin') });
+
+    test('reprocesses a document with the domain its upload was given', async ({ page, api, signIn }) => {
+      api.documents = [
+        storedDocument({ id: 'doc-1', filename: 'broken-scan.pdf', status: 'FAILED', metadata: { source: 'upload', domain_hint: 'hr_policy' } }),
+      ];
+      api.on('POST', '/api/v1/documents/doc-1/reprocess', () => {
+        api.documents = [{ ...api.documents[0], status: 'PENDING' }];
+        return { json: { documentId: 'doc-1', status: 'PENDING', message: 'queued' } };
+      });
+      await signIn('/documents');
+
+      await page.getByRole('button', { name: 'Reprocess broken-scan.pdf' }).click();
+
+      await expect(page.getByText('Reprocessing "broken-scan.pdf"')).toBeVisible();
+      const calls = api.requests.filter((r) => r.method === 'POST' && r.path === '/api/v1/documents/doc-1/reprocess');
+      expect(calls).toHaveLength(1);
+      expect(calls[0].query).toBe('?domain=hr_policy');
+      await expect(page.getByRole('row', { name: /broken-scan\.pdf/ })).toContainText('PENDING');
+      await expect(page.getByRole('button', { name: 'Reprocess broken-scan.pdf' })).toHaveCount(0);
+    });
+
+    test('offers no reprocessing of a document that is still being ingested', async ({ page, api, signIn }) => {
+      api.documents = [
+        storedDocument({ id: 'doc-1', filename: 'done.pdf', status: 'COMPLETED' }),
+        storedDocument({ id: 'doc-2', filename: 'busy.pdf', status: 'PROCESSING' }),
+      ];
+      await signIn('/documents');
+
+      await expect(page.getByRole('button', { name: 'Reprocess done.pdf' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Reprocess busy.pdf' })).toHaveCount(0);
+    });
+
+    test('shows why a reprocess was refused', async ({ page, api, signIn }) => {
+      api.documents = [storedDocument({ id: 'doc-1', filename: 'gone.pdf', status: 'COMPLETED' })];
+      api.on('POST', '/api/v1/documents/doc-1/reprocess', () => ({ status: 404, json: { code: 'DOCUMENT_NOT_FOUND' } }));
+      await signIn('/documents');
+
+      await page.getByRole('button', { name: 'Reprocess gone.pdf' }).click();
+
+      await expect(page.getByText('Reprocess failed: HTTP 404').first()).toBeVisible();
+    });
 
     test('uploads with the chosen classification and admins-only list', async ({ page, api, signIn }) => {
       await signIn('/documents');

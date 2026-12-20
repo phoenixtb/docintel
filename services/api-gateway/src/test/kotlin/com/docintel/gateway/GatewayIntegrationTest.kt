@@ -139,6 +139,32 @@ class GatewayIntegrationTest {
     }
 
     @Test
+    fun `routes a reprocess to document-service with the domain hint`() {
+        val docId = "123e4567-e89b-12d3-a456-426614174000"
+        wireMock.stubFor(
+            post(urlPathEqualTo("/internal/documents/$docId/reprocess")).willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withHeader("Content-Type", "application/json")
+                    .withBody("""{"documentId": "$docId", "status": "PENDING"}""")
+            )
+        )
+
+        webTestClient.post()
+            .uri("/api/v1/documents/$docId/reprocess?domain=hr_policy")
+            .headers { it.setBearerAuth(GatewayTestInfra.token()) }
+            .exchange()
+            .expectStatus().isOk
+            .expectBody()
+            .jsonPath("$.status").isEqualTo("PENDING")
+        wireMock.verify(
+            1,
+            postRequestedFor(urlPathEqualTo("/internal/documents/$docId/reprocess"))
+                .withQueryParam("domain", equalTo("hr_policy")),
+        )
+    }
+
+    @Test
     fun `routes a query to rag-service`() {
         wireMock.stubFor(
             post(urlPathEqualTo("/query")).willReturn(

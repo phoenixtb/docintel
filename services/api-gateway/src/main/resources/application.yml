@@ -163,6 +163,18 @@ spring:
           filters:
             - RewritePath=/api/v1/documents/(?<id>[^/]+), /internal/documents/${id}
 
+        # Reprocess (POST): ingestion runs again from the stored file. The query string
+        # (`domain`, the hint) passes through. documents:rw in docintel.rego.
+        - id: document-service-reprocess
+          uri: ${DOCUMENT_SERVICE_URL:http://localhost:8081}
+          metadata:
+            audience: document-service
+          predicates:
+            - Path=/api/v1/documents/*/reprocess
+            - Method=POST
+          filters:
+            - RewritePath=/api/v1/documents/(?<id>[^/]+)/reprocess, /internal/documents/${id}/reprocess
+
         - id: rag-service-settings-cache
           uri: ${RAG_SERVICE_URL:http://localhost:8000}
           metadata:

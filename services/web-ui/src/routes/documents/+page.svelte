@@ -411,6 +411,37 @@
     }
   }
 
+  // Reprocessing runs ingestion again from the stored file: after a failure, or to pick up a
+  // better ingestion. Uploading is the tenant admin's (documents:rw), so is this.
+  const canReprocess = getRole() === 'tenant_admin' || getRole() === 'platform_admin';
+  let reprocessing = $state<Record<string, boolean>>({});
+
+  function isReprocessable(doc: Document): boolean {
+    return canReprocess && (doc.status === 'COMPLETED' || doc.status === 'FAILED');
+  }
+
+  async function reprocessDocument(doc: Document) {
+    reprocessing[doc.id] = true;
+    try {
+      // Without the hint the upload was given, the run would classify the document itself.
+      const hint = doc.metadata?.domain_hint;
+      const query = typeof hint === 'string' && hint ? `?domain=${encodeURIComponent(hint)}` : '';
+      const response = await apiFetch(`/api/v1/documents/${doc.id}/reprocess${query}`, { method: 'POST' });
+      if (!response.ok) throw new Error(`Reprocess failed: HTTP ${response.status}`);
+      if (expandedDocId === doc.id) expandedDocId = null;
+      delete chunkCache[doc.id];
+      await refreshAll();
+      openStatusSse();
+      toast.success(`Reprocessing "${doc.filename}"`);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Reprocess failed';
+      error = msg;
+      toast.error(msg);
+    } finally {
+      delete reprocessing[doc.id];
+    }
+  }
+
   function deleteDocument(id: string) {
     confirmDocId = id;
     confirmOpen = true;
@@ -1199,7 +1230,17 @@
                     <span class="px-2 py-1 text-xs rounded-full {getStatusColor(doc.status)}">{doc.status}</span>
                   </td>
                   <td class="py-3 px-4 text-sm text-gray-600 dark:text-gray-400">{formatDate(doc.createdAt)}</td>
-                  <td class="py-3 px-4 text-right">
+                  <td class="py-3 px-4 text-right whitespace-nowrap">
+                    {#if isReprocessable(doc)}
+                      <button
+                        onclick={(e) => { e.stopPropagation(); reprocessDocument(doc); }}
+                        disabled={reprocessing[doc.id]}
+                        aria-label={`Reprocess ${doc.filename}`}
+                        class="mr-3 text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 text-sm disabled:opacity-50"
+                      >
+                        Reprocess
+                      </button>
+                    {/if}
                     <button
                       onclick={(e) => { e.stopPropagation(); deleteDocument(doc.id); }}
                       class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 text-sm"
@@ -1339,7 +1380,17 @@
                   </td>
                   <td class="py-3 px-4 text-sm text-gray-600 dark:text-gray-400">{doc.chunkCount}</td>
                   <td class="py-3 px-4 text-sm text-gray-600 dark:text-gray-400">{formatDate(doc.createdAt)}</td>
-                  <td class="py-3 px-4 text-right">
+                  <td class="py-3 px-4 text-right whitespace-nowrap">
+                    {#if isReprocessable(doc)}
+                      <button
+                        onclick={(e) => { e.stopPropagation(); reprocessDocument(doc); }}
+                        disabled={reprocessing[doc.id]}
+                        aria-label={`Reprocess ${doc.filename}`}
+                        class="mr-3 text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 text-sm disabled:opacity-50"
+                      >
+                        Reprocess
+                      </button>
+                    {/if}
                     <button
                       onclick={(e) => { e.stopPropagation(); deleteDocument(doc.id); }}
                       class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 text-sm"
