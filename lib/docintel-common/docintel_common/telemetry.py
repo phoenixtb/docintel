@@ -20,6 +20,7 @@ off, or a consumer of another submodule, does not load the SDK.
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import logging
 import os
 import re
@@ -129,8 +130,8 @@ def scrubbing(exporter: SpanExporter) -> SpanExporter:
 
 def configure_tracing(app: Any, *, service: str, exporter: SpanExporter | None = None) -> bool:
     """
-    Trace the requests `app` (a FastAPI application) serves and the httpx calls the process
-    makes. Call once, at import or start-up, before the first request. Returns whether tracing
+    Trace the requests `app` (a FastAPI application) serves and the httpx and httpx2 calls the
+    process makes. Call once, at import or start-up, before the first request. Returns whether tracing
     was switched on. `exporter` replaces the OTLP exporter (tests); it is scrubbed all the same.
     """
     if not tracing_enabled():
@@ -166,6 +167,11 @@ def configure_tracing(app: Any, *, service: str, exporter: SpanExporter | None =
         exclude_spans=["receive", "send"],
     )
     HTTPXClientInstrumentor().instrument(tracer_provider=provider)
+    # The OpenAI SDK sends through httpx2, a separate package with its own client classes.
+    if importlib.util.find_spec("httpx2") is not None:
+        from opentelemetry.instrumentation.httpx import HTTPX2ClientInstrumentor
+
+        HTTPX2ClientInstrumentor().instrument(tracer_provider=provider)
     logger.info("Tracing on: service=%s sampling=%s", service, probability)
     return True
 

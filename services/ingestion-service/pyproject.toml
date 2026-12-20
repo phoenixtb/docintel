@@ -40,7 +40,7 @@ dependencies = [
     "qdrant-client>=1.20.1",
 
     # Embeddings via OpenAI-compatible endpoint (Infinity, LMForge, Ollama, etc.)
-    "openai>=1.0.0",
+    "openai>=3.74.1",
 
     # Hybrid search — BM25 sparse vectors (query side uses same model in rag-service)
     # fastembed-haystack provides the Haystack component; fastembed is the underlying library

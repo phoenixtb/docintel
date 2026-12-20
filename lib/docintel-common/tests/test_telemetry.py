@@ -20,6 +20,7 @@ from contextlib import asynccontextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -111,6 +112,13 @@ def traced_module() -> Traced:
             raise ValueError(f"cannot search for {q}")
         return {}
 
+    @app.get("/sdk/{document_id}")
+    async def sdk(document_id: str) -> dict:
+        # As the OpenAI SDK calls a model server: through httpx2, not httpx.
+        async with httpx2.AsyncClient() as client:
+            await client.get(f"{callee.url}/embeddings/{document_id}?q=salary-of-jane")
+        return {}
+
     @app.post("/uploads")
     async def upload() -> dict:
         return {"traceparent": envelope_fields(datetime.now(timezone.utc))["traceparent"]}
@@ -156,6 +164,17 @@ def test_a_request_continues_the_callers_trace_and_its_outbound_call_carries_it_
     assert (version, trace_id, flags) == ("00", CALLER_TRACE, "01")
     assert span_id == format(client.context.span_id, "016x")
     assert client.parent.span_id == server.context.span_id
+
+
+def test_a_call_made_through_httpx2_carries_the_trace_on_and_its_span_holds_no_query_string(traced: Traced) -> None:
+    traced.client.get("/sdk/7", headers={"traceparent": TRACEPARENT})
+
+    server, client = (next(s for s in traced.spans() if s.kind is kind) for kind in (SpanKind.SERVER, SpanKind.CLIENT))
+    version, trace_id, span_id, flags = traced.callee.received[0].split("-")
+    assert (version, trace_id, flags) == ("00", CALLER_TRACE, "01")
+    assert span_id == format(client.context.span_id, "016x")
+    assert client.parent.span_id == server.context.span_id
+    assert "salary-of-jane" not in json.dumps(dict(client.attributes), default=str)
 
 
 def test_a_request_without_a_trace_starts_one(traced: Traced) -> None:
