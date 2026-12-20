@@ -16,7 +16,7 @@ the project's own. It worked, with three costs:
 
 ## Decision
 
-Every error response of every service and of the gateway is a problem document with the members
+Every error response that a service or the gateway writes a body for is a problem document with the members
 `type`, `title`, `status`, `detail` and two extensions, `code` and `request_id`
 ([contract](../contracts/errors.md)).
 
@@ -33,7 +33,8 @@ Every error response of every service and of the gateway is a problem document w
   second change to remove the old one, and nothing outside depends on it.
 - **Kotlin uses Spring's `ProblemDetail`**, serialised with Spring's mix-in by a mapper the error
   file owns, so that a servlet filter's answer and a handler's are the same bytes whichever
-  `ObjectMapper` is in the context.
+  `ObjectMapper` is in the context. Spring MVC adds `instance` (the request path) to a problem a
+  handler returns; behind the gateway that is an internal path, so it is taken out again.
 
 ## Not done here
 
@@ -41,6 +42,8 @@ Every error response of every service and of the gateway is a problem document w
   rate-limiter 429, unrouted 404, unexpected 500) keep their bodies; an open decision in the
   mental model.
 - Error events inside a stream keep their shape: they are not HTTP error responses.
+- Seventeen controller branches in the two Kotlin backends answer `404` or `403` with no body;
+  they stay so here and are listed in the contract.
 - The three `Problems.kt` files are copies, as the three `ErrorEnvelope.kt` were. A shared
   Kotlin error module is the next step, with the per-code catalogue as data.
 

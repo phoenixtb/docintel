@@ -224,6 +224,8 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
                 .andExpect(content().contentType("application/problem+json"))
                 .andExpect(jsonPath("$.type").value("urn:docintel:problem:validation-failed"))
                 .andExpect(jsonPath("$.status").value(400))
+                // Exactly the contract's members: Spring MVC would add `instance`, the internal path.
+                .andExpect(jsonPath("$.keys()").value(org.hamcrest.Matchers.containsInAnyOrder("type", "title", "status", "detail", "code", "request_id")))
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
                 .andExpect(jsonPath("$.request_id").isNotEmpty)
                 .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.startsWith("id: id must be 2 to 53 characters")))

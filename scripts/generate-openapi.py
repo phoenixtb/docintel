@@ -270,6 +270,13 @@ def annotate_error_responses(paths: dict) -> None:
             if key not in ("get", "post", "put", "patch", "delete", "options", "head"):
                 continue
             responses = operation.setdefault("responses", {})
+            # FastAPI documents its own 422 body; the services answer a problem document
+            # (docintel_common.errors), whose `detail` is a string, not FastAPI's list.
+            if "422" in responses:
+                responses["422"] = {
+                    "description": "Validation error (a problem document)",
+                    "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Error"}}},
+                }
             responses.setdefault("default", {
                 "description": "Error (a problem document)",
                 "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Error"}}},
@@ -311,6 +318,9 @@ def main() -> int:
 
     merged_schemas = merge_schemas(all_specs)
     merged_schemas["Error"] = ERROR_SCHEMA
+    # FastAPI's 422 schemas, referenced by nothing once the 422 responses are rewritten.
+    merged_schemas.pop("HTTPValidationError", None)
+    merged_schemas.pop("ValidationError", None)
     annotate_error_responses(merged_paths)
 
     merged = {

@@ -7,7 +7,13 @@ import org.springframework.http.HttpStatusCode
 import org.springframework.http.MediaType
 import org.springframework.http.ProblemDetail
 import org.springframework.http.ResponseEntity
+import org.springframework.core.MethodParameter
+import org.springframework.http.converter.HttpMessageConverter
 import org.springframework.http.converter.json.ProblemDetailJacksonMixin
+import org.springframework.http.server.ServerHttpRequest
+import org.springframework.http.server.ServerHttpResponse
+import org.springframework.web.bind.annotation.RestControllerAdvice
+import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice
 import java.net.URI
 
 /**
@@ -52,4 +58,28 @@ fun writeProblem(response: HttpServletResponse, status: Int, code: String, detai
     response.contentType = MediaType.APPLICATION_PROBLEM_JSON_VALUE
     response.characterEncoding = "UTF-8"
     response.writer.write(problemMapper.writeValueAsString(problem(HttpStatusCode.valueOf(status), code, detail)))
+}
+
+/**
+ * Spring MVC fills a problem's `instance` with the request path when a handler returns one.
+ * Here that is the path behind the gateway's rewrite, which a client never asked for and the
+ * contract does not send; a filter's answer has none. This takes it out again before the body
+ * is written.
+ */
+@RestControllerAdvice
+class NoProblemInstance : ResponseBodyAdvice<Any> {
+
+    override fun supports(returnType: MethodParameter, converterType: Class<out HttpMessageConverter<*>>) = true
+
+    override fun beforeBodyWrite(
+        body: Any?,
+        returnType: MethodParameter,
+        selectedContentType: MediaType,
+        selectedConverterType: Class<out HttpMessageConverter<*>>,
+        request: ServerHttpRequest,
+        response: ServerHttpResponse,
+    ): Any? {
+        if (body is ProblemDetail) body.instance = null
+        return body
+    }
 }

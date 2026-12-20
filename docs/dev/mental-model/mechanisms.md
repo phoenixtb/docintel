@@ -330,6 +330,7 @@ or the trace context in Python) → the gateway forwards it as it is.
 |---|---|
 | `lib/docintel-common/docintel_common/errors.py` | Python: `install_error_handlers` (HTTP errors, 422, anything unhandled → 500), `ApiError` for a specific code, `problem` |
 | `services/document-service/.../error/Problems.kt`, `services/admin-service/.../error/Problems.kt` | `problemResponse` for handlers, `refused` for controllers, `writeProblem` for filters, which run outside the advice |
+| `NoProblemInstance` (same files) | removes the `instance` Spring MVC adds to a handler's problem: the path behind the gateway's rewrite |
 | `services/*/.../error/GlobalExceptionHandler.kt` | exception → status, code, sentence; a constraint is mapped by its name, anything unknown is a 500 |
 | `services/api-gateway/.../error/Problems.kt` | `writeProblem`, the one way a gateway filter or handler ends a request with an error |
 | `services/web-ui/src/lib/problem.ts` | `problemOf`: the `code` and `detail` of a response body |

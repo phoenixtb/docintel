@@ -266,7 +266,7 @@ callers → `403` with a problem document ([errors](errors.md)):
 {"type": "urn:docintel:problem:forbidden", "title": "Forbidden", "status": 403, "detail": "Invalid X-Internal-Identity", "code": "FORBIDDEN", "request_id": "…"}
 ```
 
-The `message` varies by cause and service and never says why a token failed; the reason
+The `detail` varies by cause and service and never says why a token failed; the reason
 (`expired`, `audience is not rag-service`, …) is logged at WARN. Clients branch on the status
 and `code` only.
 

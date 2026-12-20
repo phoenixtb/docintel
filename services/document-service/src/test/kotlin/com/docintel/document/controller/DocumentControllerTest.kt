@@ -76,6 +76,8 @@ class DocumentControllerTest : BaseIntegrationTest() {
         andExpect(status().`is`(status))
             .andExpect(content().contentType("application/problem+json"))
             .andExpect(jsonPath("$.status").value(status))
+            // Exactly the contract's members: Spring MVC would add `instance`, the internal path.
+            .andExpect(jsonPath("$.keys()").value(org.hamcrest.Matchers.containsInAnyOrder("type", "title", "status", "detail", "code", "request_id")))
             .andExpect(jsonPath("$.type").value("urn:docintel:problem:" + code.lowercase().replace('_', '-')))
             .andExpect(jsonPath("$.code").value(code))
 
