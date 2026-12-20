@@ -929,3 +929,6 @@ Open decisions:
   connection after about the time the client kept it. The client now gives it up after 2 s. The
   Python services keep idle connections for 75 s, longer than the gateway (30 s) uses them;
   calls to the IdP and the Kotlin services' calls to Qdrant follow the same rule.
+- **PR #92 — planted instructions (2026-12-21):** `tests/integration/run_injection_suite.py`
+  uploads documents with orders to the model and checks that none is followed. The prompt is
+  unchanged: neither unescaped passages nor a reminder did better on the same passages.
