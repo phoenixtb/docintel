@@ -11,13 +11,15 @@ Pipeline position:
 
 import logging
 import os
+import re
+from dataclasses import replace
 from typing import Any
 
 import litellm
 from haystack import component
 
 from ..prompts import FOLLOW_UP_PROMPT, QUERY_EXPANSION_PROMPT
-from .llm_adapter import complete_once
+from .llm_adapter import Completion, complete_once
 
 logger = logging.getLogger(__name__)
 
@@ -117,8 +119,8 @@ class FollowUpRewriter:
     def applies_to(self, question: str, history: list[dict[str, Any]] | None) -> bool:
         return bool(history) and len(question) <= self.MAX_QUESTION_CHARS
 
-    async def run(self, *, question: str, history: list[dict[str, Any]], model: str) -> str:
-        """The question to search for. Raises when the model gives no usable one."""
+    async def run(self, *, question: str, history: list[dict[str, Any]], model: str) -> Completion:
+        """Its text is the question to search for. Raises when the model gives no usable one."""
         conversation = "\n".join(
             f"{message['role']}: {str(message['content'])[: self._MAX_MESSAGE_CHARS]}"
             for message in history
@@ -133,10 +135,18 @@ class FollowUpRewriter:
             timeout_s=self._timeout_s,
         )
         # A model that goes on explaining does so below the question.
-        rewritten = reply.splitlines()[0].strip().strip('"')
-        if not rewritten or len(rewritten) > self.MAX_QUESTION_CHARS:
+        first_line = reply.text.splitlines()[0].strip()
+        rewritten = re.sub(r"^(search )?question:\s*", "", first_line, flags=re.IGNORECASE).strip(
+            '"'
+        )
+        # "Here is the question:" announces one and is none; a code fence has no words.
+        if (
+            not re.search(r"\w", rewritten)
+            or rewritten.endswith(":")
+            or len(rewritten) > self.MAX_QUESTION_CHARS
+        ):
             raise ValueError("the model returned no usable question")
-        return rewritten
+        return replace(reply, text=rewritten)
 
 
 __all__ = ["FollowUpRewriter", "QueryExpander"]

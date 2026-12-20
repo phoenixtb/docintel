@@ -38,12 +38,12 @@
 ```
 Query
   │
+  ├─ FollowUpRewriter (inside a conversation only)
+  │    Rewrites the question to stand alone; used for search, not for the prompt
+  │
   ├─ [optional] TransformersZeroShotTextRouter (DeBERTa)
   │    Classifies into: hr_policy | technical | contracts | general
   │    Disabled by default (RAG_USE_DOMAIN_ROUTING=false)
-  │
-  ├─ FollowUpRewriter (inside a conversation only)
-  │    Rewrites the question to stand alone; used for search, not for the prompt
   │
   ├─ [optional] QueryExpander (Ollama qwen3:1.7b)
   │    Generates synonym expansions to bridge vocabulary gap

@@ -16,6 +16,7 @@ def api():
     class Api(HTTPServer):
         looks = 0
         stored_after = 2
+        refuses = ""
         deleted: list = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -28,15 +29,20 @@ def api():
 
         def do_POST(self):
             self.rfile.read(int(self.headers["Content-Length"]))
+            if self.server.refuses == "POST":
+                return self.send_error(503)
             self._json({"id": "c-1"})
 
         def do_GET(self):
             self.server.looks += 1
+            if self.server.refuses == "GET":
+                return self.send_error(401)
             self._json({"messages": [{}, {}] if self.server.looks >= self.server.stored_after else []})
 
         def do_DELETE(self):
             self.server.deleted.append(self.path)
-            self._json({})
+            if self.server.refuses != "DELETE":  # else the connection just closes
+                self._json({})
 
         def log_message(self, *_):
             pass
@@ -86,3 +92,16 @@ def test_an_exchange_that_is_never_stored_is_an_error(api):
     result = _run(api, lambda question, extra: _result(), stored_within_s=2)
     assert result["error"] == "first exchange was not stored"
     assert result["source_count"] == 0
+
+
+@pytest.mark.parametrize(("refused", "error"), [("POST", "conversation not created"), ("GET", "conversation not read")])
+def test_a_failing_conversation_api_is_an_error_of_this_question_only(api, refused, error):
+    api.refuses = refused
+    result = _run(api, lambda question, extra: _result())
+    assert result["error"].startswith(error)
+    assert result["sources"] == []
+
+
+def test_a_conversation_that_cannot_be_deleted_costs_nothing(api):
+    api.refuses = "DELETE"
+    assert _run(api, lambda question, extra: _result())["error"] is None

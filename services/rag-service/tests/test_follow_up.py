@@ -14,8 +14,10 @@ import httpx
 import pytest
 
 from src.components.query_transform import FollowUpRewriter
+from src.components.llm_adapter import Completion
+from src.components.observability import FOLLOW_UPS
 from src.components.summarizer import AnchoredSummarizer
-from src.events import SourcesEvent, TokenEvent
+from src.events import QueryOutcome, SourcesEvent, TokenEvent
 from tests.test_rag_service_stream import _collect, _make_service, _make_settings, _make_stream_kwargs, _patch_llm
 
 HISTORY = [
@@ -37,7 +39,8 @@ class ModelStub:
             def do_POST(self) -> None:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 stub.requests.append({"path": self.path, "key": self.headers["Authorization"], **body})
-                answer = json.dumps({"choices": [{"message": {"content": stub.reply}}]}).encode()
+                usage = {"prompt_tokens": 90, "completion_tokens": 12}
+                answer = json.dumps({"choices": [{"message": {"content": stub.reply}}], "usage": usage}).encode()
                 self.send_response(stub.status)
                 self.send_header("Content-Length", str(len(answer)))
                 self.end_headers()
@@ -67,7 +70,8 @@ def _rewriter(model: ModelStub) -> FollowUpRewriter:
 
 
 async def _rewrite(model: ModelStub, question: str = TYPED, history=HISTORY) -> str:
-    return await _rewriter(model).run(question=question, history=history, model="answering-model")
+    reply = await _rewriter(model).run(question=question, history=history, model="answering-model")
+    return reply.text
 
 
 # ── The call ────────────────────────────────────────────────────────────────
@@ -91,7 +95,27 @@ async def test_keeps_only_the_first_line_and_drops_quotes(model):
     assert await _rewrite(model) == REWRITTEN
 
 
-@pytest.mark.parametrize("reply", ["", "  \n ", '""', "x" * 501])
+@pytest.mark.parametrize(
+    "reply",
+    [
+        f"<think>\nIt is about Kiromic.\n</think>\n\n{REWRITTEN}",
+        f"<think>\n\n</think>\n\n{REWRITTEN}",
+        f"Search question: {REWRITTEN}",
+        f"Question: {REWRITTEN}",
+    ],
+)
+async def test_reasoning_and_a_label_are_not_part_of_the_question(model, reply):
+    model.reply = reply
+    assert await _rewrite(model) == REWRITTEN
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "", "  \n ", '""', "x" * 501, "Question:", "```\nWhat does it say?\n```",
+        f"Here is the search question:\n\n{REWRITTEN}", "<think>\nstill thinking",
+    ],
+)
 async def test_a_reply_that_is_no_question_is_an_error(model, reply):
     model.reply = reply
     with pytest.raises(ValueError):
@@ -132,7 +156,7 @@ def _service(rewritten=REWRITTEN, **settings):
     svc._domain_filter_builder.run.return_value = {"detected_domain": None, "domain_filter": None}
     svc._domain_router.run.return_value = {}
     svc._follow_up_rewriter.run = AsyncMock(
-        **({"side_effect": rewritten} if not isinstance(rewritten, str) else {"return_value": rewritten})
+        **({"side_effect": rewritten} if not isinstance(rewritten, str) else {"return_value": Completion(rewritten, prompt_tokens=90, completion_tokens=12)})
     )
     return svc
 
@@ -213,23 +237,78 @@ async def test_the_rewritten_question_is_not_logged(caplog):
         await _ask(_service())
     assert "changed=True" in caplog.text
     assert "Kiromic" not in caplog.text
+    assert TYPED not in caplog.text
 
 
 async def test_waits_for_a_free_model_slot_only_until_the_timeout():
     svc = _service(rag_follow_up_timeout_s="0.05")
     slots = asyncio.Semaphore(1)
     await slots.acquire()
-    found = await svc._search_question(TYPED, HISTORY, "m", slots, "req")
+    found = await svc._search_question(TYPED, HISTORY, "m", slots, "req", QueryOutcome())
     assert found == TYPED
     svc._follow_up_rewriter.run.assert_not_called()
 
 
 async def test_a_rewriting_that_hangs_is_given_up_and_frees_its_slot():
-    async def hang(**_: object) -> str:
+    async def hang(**_: object) -> Completion:
         await asyncio.Event().wait()
-        return REWRITTEN
+        return Completion(REWRITTEN)
 
     svc = _service(rewritten=hang, rag_follow_up_timeout_s="0.05")
     slots = asyncio.Semaphore(1)
-    assert await svc._search_question(TYPED, HISTORY, "m", slots, "req") == TYPED
+    assert await svc._search_question(TYPED, HISTORY, "m", slots, "req", QueryOutcome()) == TYPED
     assert not slots.locked()
+
+
+async def test_the_tokens_of_the_rewriting_count_for_the_query():
+    svc = _service()
+    outcome = QueryOutcome()
+    with _patch_llm(svc, ["Delaware."], usage={"prompt_tokens": 1000, "completion_tokens": 100}):
+        await _collect(svc.stream(**_make_stream_kwargs(svc, question=TYPED, history=HISTORY, outcome=outcome)))
+    assert outcome.tokens_used == {"prompt": 1090, "completion": 112}
+
+
+@pytest.mark.parametrize(
+    ("rewritten", "result"),
+    [(REWRITTEN, "rewritten"), (TYPED, "unchanged"), (RuntimeError(), "failed"), (TimeoutError(), "timeout")],
+)
+async def test_what_became_of_a_follow_up_is_counted(rewritten, result):
+    count = FOLLOW_UPS.labels(result)._value
+    before = count.get()
+    await _ask(_service(rewritten=rewritten))
+    assert count.get() == before + 1
+
+
+# ── The summary of a long conversation ──────────────────────────────────────
+
+
+async def test_a_long_backlog_is_summarised_in_bounded_steps_and_in_a_model_slot(model, monkeypatch):
+    stored = [{"role": ("user", "assistant")[i % 2], "content": f"m{i} " + "x" * 5000} for i in range(60)]
+    state = {"session_summary": None, "summary_upto_count": 0, "total_message_count": 60}
+
+    def update(_id, *, summary, upto_count, **_):
+        state.update(session_summary=summary, summary_upto_count=upto_count)
+
+    monkeypatch.setattr("src.db.get_conversation_summary_state", lambda *_, **__: dict(state))
+    monkeypatch.setattr("src.db.get_messages_slice", lambda *_, offset, limit, **__: stored[offset : offset + limit])
+    monkeypatch.setattr("src.db.update_conversation_summary", update)
+    monkeypatch.setattr("src.db.add_message", lambda *_, **__: None)
+    model.reply = "A summary."
+    svc, slots = _service(), asyncio.Semaphore(1)
+
+    def compress():
+        return svc._maybe_compress_history("c", "t", "u", AnchoredSummarizer(model.url), "m", slots)
+
+    await slots.acquire()
+    waiting = asyncio.create_task(compress())
+    await asyncio.sleep(0)
+    assert model.requests == []
+    slots.release()
+    await waiting
+    await compress()
+
+    assert state["summary_upto_count"] == 20
+    first, second = (r["messages"][0]["content"] for r in model.requests)
+    assert "m9 " in first and "m10 " not in first
+    assert "m10 " in second and "A summary." in second
+    assert max(len(first), len(second)) < 17_000

@@ -694,8 +694,8 @@ suites:
         question: "Who looks into it?"
         relevant_text: ["Review Panel", "investigat"]
       - after: "What is the work from home policy?"
-        question: "How often is the company policy looked at again?"
-        relevant_text: ["annually"]
+        question: "Who can let me accept a gift that the gift policy would not allow?"
+        relevant_text: ["Compliance Officer"]
       - after: "What is the work from home policy?"
         question: "How many days of annual leave am I entitled to?"
         expect_abstention: true

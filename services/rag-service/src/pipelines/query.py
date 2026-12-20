@@ -48,7 +48,7 @@ from ..components.llm_adapter import (
     extract_usage,
 )
 from ..components.model_profile_resolver import ModelProfileResolver
-from ..components.observability import CostTracker
+from ..components.observability import FOLLOW_UPS, CostTracker
 from ..components.opa import OpaChunkValidator
 from ..components.prompt import PromptBuilder
 from ..components.query_transform import FollowUpRewriter, QueryExpander
@@ -107,29 +107,9 @@ def _parse_json_answer(raw: str) -> str:
     return raw
 
 
-def _extract_think(raw: str) -> tuple[str, str]:
-    """
-    Split <think>...</think> reasoning from the answer text.
-
-    Returns (thinking, answer). The thinking block is stripped from the
-    answer so the two can be rendered separately in the UI.
-
-    Handles three cases:
-      1. Complete block: <think>...</think>remainder → (thinking, remainder)
-      2. Unclosed block: <think>...EOF (generation truncated) → (tail, "")
-         Prevents thinking tokens from leaking into the displayed answer.
-      3. No block at all → ("", raw)
-    """
-    import re
-
-    m = re.search(r"<think>(.*?)</think>(.*)", raw, re.DOTALL)
-    if m:
-        return m.group(1).strip(), m.group(2).strip()
-    m_open = re.search(r"<think>(.*)$", raw, re.DOTALL)
-    if m_open:
-        return m_open.group(1).strip(), ""
-    return "", raw.strip()
-
+# Messages one summary call absorbs. The prompt has to fit a small local model's context and
+# its answer the call's timeout, also for a conversation that was never summarised.
+_SUMMARY_MAX_MESSAGES = 10
 
 _SOURCE_META_HIDDEN = frozenset({"content", "classification", "allowed_roles", "allowed_users"})
 
@@ -366,12 +346,14 @@ class RAGService:
         user_id: str,
         summarizer: AnchoredSummarizer,
         model: str,
+        llm_semaphore: asyncio.Semaphore,
     ) -> None:
         """
         Anchored iterative compression (fire-and-forget).
 
         Triggers when total user/assistant messages exceed the threshold.
-        Compresses only the newly-evictable span into the existing summary anchor.
+        Compresses only the newly-evictable span into the existing summary anchor, at most
+        _SUMMARY_MAX_MESSAGES at a time: a longer backlog is worked off turn by turn.
         """
         cfg = self._settings
         threshold = cfg.conversation_summary_threshold
@@ -408,17 +390,18 @@ class RAGService:
                 tenant_id=tenant_id,
                 user_id=user_id,
                 offset=summary_upto,
-                limit=evictable_count,
+                limit=min(evictable_count, _SUMMARY_MAX_MESSAGES),
             )
 
             if not new_span:
                 return
 
-            new_summary = await summarizer.compress(
-                existing_summary=state["session_summary"],
-                new_span=new_span,
-                model=model,
-            )
+            async with llm_semaphore:
+                new_summary = await summarizer.compress(
+                    existing_summary=state["session_summary"],
+                    new_span=new_span,
+                    model=model,
+                )
 
             new_upto = summary_upto + len(new_span)
             update_conversation_summary(
@@ -451,7 +434,8 @@ class RAGService:
             )
 
         except Exception as e:
-            logger.warning("History compression failed (non-fatal): %s", e)
+            # The type only: the text can hold the conversation.
+            logger.warning("History compression failed (non-fatal): %s", type(e).__name__)
 
     # ── Follow-up helper ─────────────────────────────────────────────────────
 
@@ -462,6 +446,7 @@ class RAGService:
         model: str,
         llm_semaphore: asyncio.Semaphore,
         request_id: str,
+        outcome: QueryOutcome,
     ) -> str:
         """
         The question to search for: the user's own, or, inside a conversation, one that can be
@@ -477,10 +462,11 @@ class RAGService:
         started = time.monotonic()
         try:
             async with asyncio.timeout(self._settings.rag_follow_up_timeout_s), llm_semaphore:
-                rewritten = await self._follow_up_rewriter.run(
+                reply = await self._follow_up_rewriter.run(
                     question=question, history=history, model=model
                 )
         except Exception as e:
+            FOLLOW_UPS.labels("timeout" if isinstance(e, TimeoutError) else "failed").inc()
             # The type only: an engine's error text can quote the prompt.
             logger.warning(
                 "Follow-up not rewritten, searching for it as typed: query_id=%s %s",
@@ -488,6 +474,12 @@ class RAGService:
                 type(e).__name__,
             )
             return question
+        rewritten = reply.text
+        outcome.tokens_used = {
+            "prompt": reply.prompt_tokens,
+            "completion": reply.completion_tokens,
+        }
+        FOLLOW_UPS.labels("unchanged" if rewritten == question else "rewritten").inc()
         logger.info(
             "Follow-up rewritten: query_id=%s changed=%s seconds=%.2f",
             request_id,
@@ -675,7 +667,7 @@ class RAGService:
         # Everything that finds and judges documents uses search_question. The prompt, the
         # stored conversation and the texts shown keep the user's own words.
         search_question = await self._search_question(
-            question, history, effective_model, llm_semaphore, request_id
+            question, history, effective_model, llm_semaphore, request_id, outcome
         )
         if search_question != question:
             trace.update(output={"search_question": search_question})
@@ -1221,9 +1213,12 @@ class RAGService:
         # (see extract_usage) leave usage_holder empty; CostTracker degrades to zero
         # cost/tokens in that case rather than failing the request.
         litellm_response = None
-        if usage_holder:
-            _prompt_tok = usage_holder.get("prompt_tokens", 0)
-            _completion_tok = usage_holder.get("completion_tokens", 0)
+        # What rewriting a follow-up used belongs to this query as well.
+        _prompt_tok = usage_holder.get("prompt_tokens", 0) + outcome.tokens_used["prompt"]
+        _completion_tok = (
+            usage_holder.get("completion_tokens", 0) + outcome.tokens_used["completion"]
+        )
+        if _prompt_tok or _completion_tok:
             litellm_response = {
                 "model": effective_model,
                 "usage": {
@@ -1289,7 +1284,9 @@ class RAGService:
                         )
                     )
                     if _summ:
-                        await self._maybe_compress_history(_cid, _tid, _uid, _summ, effective_model)
+                        await self._maybe_compress_history(
+                            _cid, _tid, _uid, _summ, effective_model, llm_semaphore
+                        )
                 except Exception as e:
                     logger.warning("Failed to persist conversation: %s", e)
 

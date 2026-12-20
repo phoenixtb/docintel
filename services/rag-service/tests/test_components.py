@@ -754,16 +754,16 @@ class TestRerankerImports:
 
 
 # ---------------------------------------------------------------------------
-# T12 verification: _extract_think handles unclosed <think> blocks
+# T12 verification: split_thinking handles unclosed <think> blocks
 # ---------------------------------------------------------------------------
 
 @pytest.mark.unit
 class TestExtractThink:
-    """Tests for _extract_think in pipelines/query.py."""
+    """Tests for split_thinking in components/llm_adapter.py."""
 
     def _call(self, raw: str):
-        from src.pipelines.query import _extract_think
-        return _extract_think(raw)
+        from src.components.llm_adapter import split_thinking
+        return split_thinking(raw)
 
     def test_complete_block(self):
         thinking, answer = self._call("<think>I am reasoning</think>The final answer")

@@ -792,15 +792,24 @@ def ask_follow_up(
         headers["Authorization"] = f"Bearer {bearer_token}"
     conversations = f"{base_url}/api/v1/conversations"
 
+    def failed(message: str) -> dict:
+        return {
+            "answer": "", "thinking_length": 0, "sources": [], "source_count": 0, "latency_seconds": 0.0,
+            "error": message, "error_code": None, "cache_hit": False, "reranker_degraded": False,
+        }
+
     with httpx.Client(timeout=30, headers=headers) as client:
-        created = client.post(conversations, json={"title": "harness follow-up"})
-        created.raise_for_status()
+        try:
+            created = client.post(conversations, json={"title": "harness follow-up"})
+            created.raise_for_status()
+        except httpx.HTTPError as exc:
+            return failed(f"conversation not created: {exc}")
         conversation = f"{conversations}/{created.json()['id']}"
         in_conversation = {"conversation_id": created.json()["id"]}
         try:
             first = ask(first_question, {**in_conversation, "retrieve_only": False})
             if first["error"]:
-                return {**first, "error": f"first question failed: {first['error']}"}
+                return failed(f"first question failed: {first['error']}")
             for _ in range(int(stored_within_s / 0.5)):
                 stored = client.get(conversation)
                 stored.raise_for_status()
@@ -808,10 +817,15 @@ def ask_follow_up(
                     break
                 sleep(0.5)
             else:
-                return {**first, "sources": [], "source_count": 0, "error": "first exchange was not stored"}
+                return failed("first exchange was not stored")
             return ask(follow_up, in_conversation)
+        except httpx.HTTPError as exc:
+            return failed(f"conversation not read: {exc}")
         finally:
-            client.delete(conversation)
+            try:
+                client.delete(conversation)
+            except httpx.HTTPError as exc:
+                print(f"\n   conversation left behind: {exc}")
 
 
 # =============================================================================
@@ -1388,7 +1402,9 @@ def main() -> int:
                 # because individual LLM responses can take 2-4 minutes each)
                 if bearer_token is not None and auth_cfg:
                     elapsed = time.time() - _token_acquired_at
-                    if elapsed > (_token_expires_in - 120):
+                    # A follow-up has a whole answer to wait for before it is asked.
+                    margin = 120 + (timeout if first_question else 0)
+                    if elapsed > (_token_expires_in - margin):
                         print("\n⟳  Refreshing bearer token (expiry approaching) …")
                         bearer_token, _token_expires_in = acquire_token(auth_cfg, None, None)
                         _token_acquired_at = time.time()
@@ -1463,7 +1479,7 @@ def main() -> int:
                         }
                     else:
                         gen_m = _metrics_mod.generation_judge(
-                            question=question,
+                            question=typed,
                             answer=result["answer"],
                             sources=result["sources"],
                             expect_abstention=bool(expect_abstention),
