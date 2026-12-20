@@ -183,7 +183,7 @@ on a worker thread, the service's lifespan must call `carry_trace_into_executor_
 pool of its own starts outside the trace.
 
 **Add an alert:** add the rule to `config/prometheus/rules/docintel.yml` and, in the same
-change, a firing and a non-firing case to `config/prometheus/tests/docintel_test.yml` with
+change, a firing and a non-firing case (and a low-traffic case for a ratio) to `config/prometheus/tests/docintel_test.yml` with
 series named and labelled as the service exports them (copy them from Prometheus, not from
 the code); run `scripts/check-alert-rules.sh`; add the row to §3 Alerting.
 

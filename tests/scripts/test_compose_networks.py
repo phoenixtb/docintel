@@ -89,6 +89,18 @@ def test_prometheus_shares_a_network_with_every_scrape_target():
     assert sorted(h for h in hosts if not _reachable("prometheus", h)) == []
 
 
+def test_prometheus_shares_a_network_with_the_alertmanager_it_sends_to():
+    alerting = yaml.safe_load((REPO_ROOT / "config/prometheus/prometheus.yml").read_text())["alerting"]
+    hosts = {
+        target.split(":")[0]
+        for manager in alerting["alertmanagers"]
+        for static in manager.get("static_configs", [])
+        for target in static["targets"]
+    }
+    assert hosts == {"alertmanager"}
+    assert sorted(h for h in hosts if not _reachable("prometheus", h)) == []
+
+
 def test_grafana_shares_a_network_with_every_provisioned_data_source():
     hosts = set()
     for source_file in (REPO_ROOT / "config/grafana/provisioning/datasources").glob("*.yml"):

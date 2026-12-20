@@ -702,14 +702,14 @@ flowchart LR
 | Their unit tests, and the validity of the Alertmanager configuration | `config/prometheus/tests/docintel_test.yml`, `scripts/check-alert-rules.sh` (CI job "Alert rules") |
 | Prometheus sends firing alerts on | `alerting` in `config/prometheus/prometheus.yml` |
 | One notification per alert name and service after 30 s, repeated every 4 h while firing, and one when it resolves; a `ServiceDown` silences the same service's warnings | `config/alertmanager/alertmanager.yml` |
-| The destination is optional and comes from the environment; the container writes it to the file the receiver reads | `ALERT_WEBHOOK_URL` (`.env.example`), the `alertmanager` entrypoint in `docker-compose.yml` |
+| The destination is optional and comes from the environment; the container writes it to the file the receiver reads, and with none starts the receiver without its webhook | `ALERT_WEBHOOK_URL` (`.env.example`), the `alertmanager` entrypoint in `docker-compose.yml` |
 
 | Alert | Fires when | Severity |
 |---|---|---|
-| `ServiceDown` | a scrape target has not answered for 1 min | critical |
-| `GatewayHighErrorRate` | more than 5 % of gateway responses are 5xx for 2 min | warning |
-| `RagHighErrorRate` | more than 5 % of rag-service responses are 5xx for 2 min | warning |
-| `RagHighLatency` | rag-service's p99 request time is above 30 s for 5 min | warning |
+| `ServiceDown` | a scrape target has not answered for 1 min. For `redis` and `postgres` the target is the exporter, not the store: a stopped Redis behind a running exporter does not fire it | critical |
+| `GatewayHighErrorRate` | more than 5 % of gateway responses are 5xx for 2 min, at 0.1 requests a second or more | warning |
+| `RagHighErrorRate` | more than 5 % of rag-service responses are 5xx for 2 min, at 0.1 requests a second or more | warning |
+| `RagHighLatency` | rag-service's p99 request time (a streamed answer to its last byte) is above 30 s for 5 min, at 0.1 requests a second or more | warning |
 | `RagLLMQueueFull` | more than 5 requests wait for a model slot for 1 min | warning |
 | `RedisMemoryHigh` | Redis is above 70 % of `maxmemory` for 5 min | warning |
 

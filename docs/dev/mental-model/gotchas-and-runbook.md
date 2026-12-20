@@ -22,6 +22,12 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 - **The request counters have different names per stack.** Kotlin services export
   `http_server_requests_seconds_count` with `status="503"`; Python services
   `http_requests_total` with grouped `status="5xx"`. A rule written for one is silent on the other.
+- **An Alertmanager webhook with an empty URL fails every notification**, logs an error for
+  each firing group every `group_interval`, and never reaches `repeat_interval`. With
+  `ALERT_WEBHOOK_URL` unset the entrypoint therefore cuts `alertmanager.yml` at
+  `webhook_configs:`; that block must stay the last thing in the file.
+- **A rate of errors needs a floor of traffic.** One 5xx among five requests is 20 %; the
+  error-rate and latency rules also require 0.1 requests a second.
 - **A compose secret from an environment variable must be set.** `secrets: x: environment: VAR`
   stops `docker compose up` when `VAR` is unset, so an optional value cannot be a compose
   secret; Alertmanager's webhook URL is written to a file by the container's entrypoint.

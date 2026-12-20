@@ -1,5 +1,5 @@
 # Unit tests of the alert rules: `promtool test rules` feeds each rule the series the services
-# export (names and labels as scraped) and checks when it fires. A rule that reads a metric no
+# export (metric names and the labels the rules read, as scraped) and checks when it fires. A rule that reads a metric no
 # service exports cannot pass here. Run by `scripts/check-alert-rules.sh`, locally and in CI.
 
 rule_files:
@@ -94,6 +94,8 @@ tests:
         values: '0+10x10'
       - series: 'http_request_duration_highr_seconds_bucket{job="rag-service",le="+Inf"}'
         values: '0+10x10'
+      - series: 'http_request_duration_highr_seconds_count{job="rag-service"}'
+        values: '0+10x10'
     alert_rule_test:
       - eval_time: 10m
         alertname: RagHighLatency
@@ -112,9 +114,72 @@ tests:
         values: '0+10x10'
       - series: 'http_request_duration_highr_seconds_bucket{job="rag-service",le="+Inf"}'
         values: '0+10x10'
+      - series: 'http_request_duration_highr_seconds_count{job="rag-service"}'
+        values: '0+10x10'
     alert_rule_test:
       - eval_time: 10m
         alertname: RagHighLatency
+        exp_alerts: []
+
+  # A handful of requests: one failure in five, or one slow answer, is not a rate. No alert.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{job="api-gateway",status="200"}'
+        values: '0+4x10'
+      - series: 'http_server_requests_seconds_count{job="api-gateway",status="503"}'
+        values: '0+1x10'
+      - series: 'http_requests_total{job="rag-service",status="2xx"}'
+        values: '0+4x10'
+      - series: 'http_requests_total{job="rag-service",status="5xx"}'
+        values: '0+1x10'
+      - series: 'http_request_duration_highr_seconds_bucket{job="rag-service",le="30.0"}'
+        values: '0+0x10'
+      - series: 'http_request_duration_highr_seconds_bucket{job="rag-service",le="60.0"}'
+        values: '0+1x10'
+      - series: 'http_request_duration_highr_seconds_bucket{job="rag-service",le="+Inf"}'
+        values: '0+1x10'
+      - series: 'http_request_duration_highr_seconds_count{job="rag-service"}'
+        values: '0+1x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: GatewayHighErrorRate
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: RagHighErrorRate
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: RagHighLatency
+        exp_alerts: []
+
+  # No traffic at all: the ratio has no value, and nothing fires.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{job="api-gateway",status="200"}'
+        values: '7+0x10'
+      - series: 'http_requests_total{job="rag-service",status="2xx"}'
+        values: '7+0x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: GatewayHighErrorRate
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: RagHighErrorRate
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'rag_llm_queue_waiting{job="rag-service"}'
+        values: '5 5 5 5'
+      - series: 'redis_memory_used_bytes{job="redis"}'
+        values: '600 600 600 600 600 600 600 600'
+      - series: 'redis_memory_max_bytes{job="redis"}'
+        values: '1000 1000 1000 1000 1000 1000 1000 1000'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: RagLLMQueueFull
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: RedisMemoryHigh
         exp_alerts: []
 
   - interval: 1m

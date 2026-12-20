@@ -1221,14 +1221,23 @@ services:
       - ALERT_WEBHOOK_URL=${ALERT_WEBHOOK_URL:-}
     # Alertmanager does not read environment variables, and a compose secret must be set: the
     # URL is optional, so it is written at start to the file the receiver names (url_file).
+    # With no URL the receiver is started without its webhook (the last lines of the
+    # configuration are left out): a webhook with an empty URL fails every notification and
+    # logs an error for each firing alert every few minutes.
     # --cluster.listen-address= : one instance, no gossip port.
     entrypoint:
       - /bin/sh
       - -c
       - |
         umask 077
-        printf '%s' "$$ALERT_WEBHOOK_URL" > /tmp/alert_webhook_url
-        exec /bin/alertmanager --config.file=/etc/alertmanager/alertmanager.yml --storage.path=/alertmanager --cluster.listen-address=
+        if [ -n "$$ALERT_WEBHOOK_URL" ]; then
+          printf '%s' "$$ALERT_WEBHOOK_URL" > /tmp/alert_webhook_url
+          cp /etc/alertmanager/alertmanager.yml /tmp/alertmanager.yml
+        else
+          sed '/^ *webhook_configs:/,$$d' /etc/alertmanager/alertmanager.yml > /tmp/alertmanager.yml
+        fi
+        unset ALERT_WEBHOOK_URL
+        exec /bin/alertmanager --config.file=/tmp/alertmanager.yml --storage.path=/alertmanager --cluster.listen-address=
     networks:
       - monitoring
     healthcheck:

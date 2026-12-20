@@ -1,7 +1,9 @@
 # Alertmanager: takes the alerts Prometheus fires (config/prometheus/rules/), groups them and
 # delivers them to one webhook. Where they go is a deployment's choice: the URL is read from a
-# file the container writes at start from ALERT_WEBHOOK_URL (.env). With no URL set nothing is delivered;
-# the alerts are still listed in the Alertmanager UI and in Grafana.
+# file the container writes at start from ALERT_WEBHOOK_URL (.env). With no URL set the container starts
+# without the webhook (docker-compose.yml drops this file from `webhook_configs:` to its end,
+# so that block stays last): nothing is delivered, and the alerts are listed in the
+# Alertmanager UI and in Grafana.
 
 route:
   receiver: operators

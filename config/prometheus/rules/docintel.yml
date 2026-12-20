@@ -7,6 +7,9 @@ groups:
         expr: |
           sum by (job) (rate(http_requests_total{job="rag-service",status=~"5.."}[5m]))
           / sum by (job) (rate(http_requests_total{job="rag-service"}[5m])) > 0.05
+          # Not on a handful of requests: one failure in ten is not an error rate. 0.1/s is
+          # 30 requests in the 5 minutes.
+          and sum by (job) (rate(http_requests_total{job="rag-service"}[5m])) > 0.1
         for: 2m
         labels:
           severity: warning
@@ -19,6 +22,7 @@ groups:
         expr: |
           histogram_quantile(0.99,
             sum by (job, le) (rate(http_request_duration_highr_seconds_bucket{job="rag-service"}[5m]))) > 30
+          and sum by (job) (rate(http_request_duration_highr_seconds_count{job="rag-service"}[5m])) > 0.1
         for: 5m
         labels:
           severity: warning
@@ -48,6 +52,7 @@ groups:
         expr: |
           sum by (job) (rate(http_server_requests_seconds_count{job="api-gateway",status=~"5.."}[5m]))
           / sum by (job) (rate(http_server_requests_seconds_count{job="api-gateway"}[5m])) > 0.05
+          and sum by (job) (rate(http_server_requests_seconds_count{job="api-gateway"}[5m])) > 0.1
         for: 2m
         labels:
           severity: warning
