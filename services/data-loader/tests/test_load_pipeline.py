@@ -63,17 +63,17 @@ async def load(publisher, store=None) -> LoadResult:
     )
 
 
-async def run_job(publisher) -> tuple[list[dict], AsyncMock, AsyncMock]:
+async def run_job(publisher, datasets=("hr_policies",)) -> tuple[list[dict], AsyncMock, AsyncMock]:
     """The whole job: its events, and the calls that complete and fail the data source."""
     registry = JobRegistry()
-    job_id = registry.create("alpha", ["hr_policies"])
+    job_id = registry.create("alpha", list(datasets))
     with (
         patch("src.api.main.create_data_source", AsyncMock(return_value={"id": str(uuid4())})),
         patch("src.api.main.complete_data_source", AsyncMock()) as complete,
         patch("src.api.main.fail_data_source", AsyncMock()) as fail,
     ):
         store = RecordingStore()
-        await _run_bulk_load(["hr_policies"], "alpha", 1, registry, job_id, publisher, store)
+        await _run_bulk_load(list(datasets), "alpha", 1, registry, job_id, publisher, store)
     events, _ = registry.get_validated(job_id, "alpha").snapshot_from(0)
     return events, complete, fail
 
@@ -122,9 +122,26 @@ async def test_a_load_stops_after_three_failures_in_a_row_and_is_failed():
 
     assert publisher.attempts == ["a", "b", "c", "d"]
     assert events[-1]["type"] == "error"
-    assert "1 of 5 were queued" in events[-1]["data"]["reason"]
+    assert "Files queued: 1." in events[-1]["data"]["reason"]
     complete.assert_not_awaited()
     fail.assert_awaited_once()
+
+
+async def test_a_load_of_several_datasets_that_stops_speaks_for_all_of_them():
+    class Publisher(RecordingPublisher):
+        async def publish_file_available(self, payload: dict) -> str:
+            if payload["metadata"]["source_dataset"] == "cuad" or payload["filename"] == "b":
+                raise ConnectionError("no Redis")
+            return await super().publish_file_available(payload)
+
+    with files("a", "b", "c"):
+        events, _, _ = await run_job(Publisher(), ["hr_policies", "cuad", "techqa"])
+
+    reason = events[-1]["data"]["reason"]
+    assert "stopped at 'cuad'" in reason
+    assert "Files queued: 2." in reason
+    # hr_policies lost a file and techqa was not tried, so all three are named.
+    assert reason.endswith("hr_policies, cuad, techqa.")
 
 
 async def test_the_last_three_files_failing_is_a_failed_load_too():

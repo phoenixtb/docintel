@@ -30,7 +30,9 @@ class StreamPublisher:
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._clock = clock or (lambda: datetime.now(timezone.utc))
-        self._redis = stream_client(host, port, password)
+        # It never reads with a wait, so it need not allow for one: with a silent Redis every
+        # attempt of every file takes this long.
+        self._redis = stream_client(host, port, password, socket_timeout_s=5.0)
 
     async def ensure_consumer_group(self) -> None:
         """

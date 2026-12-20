@@ -255,8 +255,8 @@ def stream_client(
     connect_timeout_s: float = 5.0,
 ):
     """
-    The asyncio Redis client for streams: every command is bounded and survives a connection
-    that died while it was idle.
+    The asyncio Redis client for streams: every attempt of a command is bounded, and a command
+    survives a connection that died while it was idle.
 
     The client repeats a command after a connection error or a timeout, on a new connection.
     uvloop (uvicorn's event loop) reports a write to a connection the other side has reset as a
@@ -272,8 +272,7 @@ def stream_client(
         password=password or None,
         db=db,
         decode_responses=True,
-        # Without it a half-open connection holds a heartbeat or an acknowledgement for ever.
-        # Above the longest blocking read (block_ms).
+        # Above the longest blocking read (block_ms), which redis-py's own limit of 5 s is not.
         socket_timeout=socket_timeout_s,
         socket_connect_timeout=connect_timeout_s,
         health_check_interval=30,

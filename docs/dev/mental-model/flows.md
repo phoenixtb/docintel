@@ -83,7 +83,7 @@ sequenceDiagram
 | the sweeper queues a document again while its entry still waits or runs | both entries are ingested; the first result finishes the document, the second changes nothing |
 | more than 50 000 documents wait for ingestion | Redis drops the oldest `documents.ready` entries; their documents are queued again after the stale window, at the cost of an attempt |
 | `files.available` without `objectPath` | moved to `files.available.dlq`, nothing registered |
-| data-loader cannot store or queue a file | the load goes on and its result counts the file under `failed`; after three in a row, or when no file got through, the load ends as failed and says how many were queued. Loading the dataset again adds the missing files; the others are recognised by their content |
+| data-loader cannot store or queue a file | the load goes on and its result counts the file under `failed`; after three in a row, or when no file got through, the whole job ends as failed and says how many files were queued and which datasets to load again. Loading a dataset again adds the missing files; the others are recognised by their content |
 | document-service stops between commit and publish | the outbox row survives; the relay publishes it on the next poll after restart |
 | the relay stops between publish and delete | the event is published twice; ingestion overwrites its own result (at least once) |
 | ingestion worker dies mid-document | no progress events, so the sweeper queues it again; third time → `FAILED` |

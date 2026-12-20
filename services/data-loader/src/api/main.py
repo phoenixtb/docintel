@@ -248,7 +248,11 @@ class LoadResult(NamedTuple):
 
 
 class LoadStopped(Exception):
-    """A load that was given up. The message is shown to the user who started it."""
+    """A dataset that was given up after `published` of its files."""
+
+    def __init__(self, published: int) -> None:
+        super().__init__(f"{published} files were queued before the load was stopped")
+        self.published = published
 
 
 async def _load_dataset_background(
@@ -342,10 +346,7 @@ async def _load_dataset_background(
         )
 
     if failed_in_a_row == _MAX_FAILURES_IN_A_ROW or published == 0:
-        raise LoadStopped(
-            f"Loading '{dataset_key}' was stopped: files could not be stored or queued. "
-            f"{published} of {len(files)} were queued; loading it again adds the rest."
-        )
+        raise LoadStopped(published)
     return LoadResult(published, failed)
 
 
@@ -414,8 +415,16 @@ async def _run_bulk_load(
                     )
                 except Exception:
                     pass
-            reason = str(e) if isinstance(e, LoadStopped) else f"Failed to load dataset '{dataset_key}'"
-            registry.fail(job_id, reason)
+            reason = f"Failed to load dataset '{dataset_key}'."
+            if isinstance(e, LoadStopped):
+                total_published += e.published
+                reason = f"Loading stopped at '{dataset_key}': files could not be stored or queued."
+            # About the whole job: an earlier dataset may miss files, a later one was not tried.
+            registry.fail(
+                job_id,
+                f"{reason} Files queued: {total_published}. "
+                f"Load again to add the rest: {', '.join(datasets)}.",
+            )
             return
 
     registry.finish(job_id, registered=total_published, deduplicated=0, failed=total_failed)

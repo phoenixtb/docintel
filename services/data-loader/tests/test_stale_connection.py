@@ -7,7 +7,7 @@ RuntimeError, which redis-py does not repeat by itself.
 import asyncio
 import socket
 import struct
-from threading import Thread
+from threading import Event, Thread
 
 import pytest
 import uvloop
@@ -29,6 +29,8 @@ class ResettingProxy:
         self._listener = socket.create_server(("127.0.0.1", 0))
         self.port: int = self._listener.getsockname()[1]
         self._pairs: list[tuple[socket.socket, socket.socket]] = []
+        self._pumps: list[Thread] = []
+        self._stopping = Event()
         Thread(target=self._accept, daemon=True).start()
 
     def _accept(self) -> None:
@@ -40,27 +42,41 @@ class ResettingProxy:
             server = socket.create_connection(self._upstream)
             self._pairs.append((client, server))
             for source, target in ((client, server), (server, client)):
-                Thread(target=_pump, args=(source, target), daemon=True).start()
+                source.settimeout(0.02)
+                pump = Thread(target=self._pump, args=(source, target), daemon=True)
+                self._pumps.append(pump)
+                pump.start()
+
+    def _pump(self, source: socket.socket, target: socket.socket) -> None:
+        while not self._stopping.is_set():
+            try:
+                data = source.recv(65536)
+                if not data:
+                    return
+                target.sendall(data)
+            except TimeoutError:
+                continue
+            except OSError:
+                return
 
     def reset(self) -> None:
+        # No thread may be reading a socket when it is closed: what is sent then depends on the
+        # operating system.
+        self._stopping.set()
+        for pump in self._pumps:
+            pump.join()
         for client, server in self._pairs:
             # Closing with a zero linger time sends RST instead of FIN.
             client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
             client.close()
             server.close()
         self._pairs.clear()
+        self._pumps.clear()
+        self._stopping.clear()
 
     def close(self) -> None:
         self._listener.close()
         self.reset()
-
-
-def _pump(source: socket.socket, target: socket.socket) -> None:
-    try:
-        while data := source.recv(65536):
-            target.sendall(data)
-    except OSError:
-        pass
 
 
 @pytest.fixture

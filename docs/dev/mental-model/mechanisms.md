@@ -112,11 +112,13 @@ consumer handles the entry as a span under it (`EventSpans.handling`, `handling_
 Without a tracer the same field is carried by hand (`EventTrace`), as it was before traces
 were stored (§Tracing).
 
-Python services reach the streams through one client, `stream_client`: every command has a time
-limit and is repeated on a new connection when the old one is dead. That includes uvloop's
+Python services reach the streams through one asyncio client, `stream_client`: every attempt of
+a command has a time limit and is repeated on a new connection when the old one is dead. That includes uvloop's
 `RuntimeError` for a connection reset while idle, which redis-py does not count as a connection
 error. Python publishers have no outbox, so an event that still fails is the caller's to report:
-data-loader counts the file as `failed` in the load's result, rag-service drops the analytics event.
+data-loader counts the file as `failed` in the load's result, rag-service drops the analytics
+event. The one exception is the page progress sent from the conversion process
+(`ingestion-service/src/pipeline.py`): its own synchronous client, and a failure is ignored.
 
 Life of an entry in document-service:
 1. `StreamConsumerStarter` creates the group (at the end of the stream) and subscribes the

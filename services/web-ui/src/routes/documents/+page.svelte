@@ -401,6 +401,8 @@
     } catch (e: unknown) {
       if (e instanceof DOMException && e.name === 'AbortError') return;
       sessionStorage.removeItem(INGEST_JOB_KEY);
+      // Files queued before the failure are being ingested.
+      await refreshAll();
       error = e instanceof Error ? e.message : 'Failed to load sample datasets';
     } finally {
       isLoadingDatasets = false;
@@ -746,6 +748,7 @@
         loadingProgress = { phase: 'done', message: 'Job completed (status unavailable after navigation)' };
         await refreshAll();
       } else {
+        await refreshAll();
         error = e instanceof Error ? e.message : 'Failed to reconnect to running job';
       }
     } finally {
