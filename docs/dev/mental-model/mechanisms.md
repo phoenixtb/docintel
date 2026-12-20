@@ -910,7 +910,7 @@ clicked, which is why a link always shows its destination.
 
 | Layer | What it does | Where |
 |---|---|---|
-| sanitiser | `marked` output through DOMPurify with an allow-list of text elements; the only attribute kept is `href` (https without credentials, or mailto reduced to the address); a link shows its host after its text; one whose target was refused or is empty becomes text; citation badges are built from the sanitised DOM, not taken from the answer | `services/web-ui/src/lib/markdown.ts` |
+| sanitiser | `marked` output through DOMPurify with an allow-list of text elements; the only attribute kept is `href` (https without credentials, or mailto reduced to the address); a link shows its host after its text; one whose target was refused or is empty becomes text; citation badges are built from the sanitised DOM, not taken from the answer, and only for a number the answer has a source for | `services/web-ui/src/lib/markdown.ts` |
 | policy | `script-src 'self'` plus the hash of the one inline script SvelteKit's static build needs; `connect-src` the gateway's origin (the IdP is only navigated to); no objects, no `<base>`, no framing of the app, frames and form targets same-origin only | `services/web-ui/csp.mjs` |
 | serving it | the image build runs `csp.mjs` on the built page and nginx includes the result in every location; `docker-entrypoint.sh` fills `connect-src` from `PUBLIC_API_URL` and refuses to start on a value that is not an http(s) URL | `services/web-ui/Dockerfile`, `nginx.conf`, `docker-entrypoint.sh` |
 | tests | run against the build output with the same headers; a fixture fails any test in which the app trips the policy | `services/web-ui/tests/support/serveBuild.mjs`, `tests/support/fixtures.ts` (`csp`) |
