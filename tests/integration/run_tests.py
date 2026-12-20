@@ -29,6 +29,7 @@ import json
 import os
 import sys
 import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -775,6 +776,66 @@ def call_streaming(
     }
 
 
+def ask_follow_up(
+    *,
+    base_url: str,
+    first_questions: list[str],
+    follow_up: str,
+    tenant_id: str,
+    bearer_token: str | None,
+    ask: Callable[[str, dict], dict],
+    stored_within_s: float = 15.0,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict:
+    """
+    Ask `first_questions` in a new conversation, then `follow_up`, and return the result of the
+    follow-up. `ask(question, extra payload)` sends a question.
+
+    The first questions are answered in full, also in a retrieval-only run: the follow-up is
+    understood from the stored exchanges. Each is stored after its stream ends, hence the wait.
+    """
+    headers = {"X-Tenant-Id": tenant_id}
+    if bearer_token:
+        headers["Authorization"] = f"Bearer {bearer_token}"
+    conversations = f"{base_url}/api/v1/conversations"
+
+    def failed(message: str) -> dict:
+        return {
+            "answer": "", "thinking_length": 0, "sources": [], "source_count": 0, "latency_seconds": 0.0,
+            "error": message, "error_code": None, "cache_hit": False, "reranker_degraded": False,
+        }
+
+    with httpx.Client(timeout=30, headers=headers) as client:
+        try:
+            created = client.post(conversations, json={"title": "harness follow-up"})
+            created.raise_for_status()
+        except httpx.HTTPError as exc:
+            return failed(f"conversation not created: {exc}")
+        conversation = f"{conversations}/{created.json()['id']}"
+        in_conversation = {"conversation_id": created.json()["id"]}
+        try:
+            for asked, question in enumerate(first_questions, start=1):
+                first = ask(question, {**in_conversation, "retrieve_only": False})
+                if first["error"]:
+                    return failed(f"first question failed: {first['error']}")
+                for _ in range(int(stored_within_s / 0.5)):
+                    stored = client.get(conversation)
+                    stored.raise_for_status()
+                    if len(stored.json().get("messages", [])) >= 2 * asked:
+                        break
+                    sleep(0.5)
+                else:
+                    return failed("first exchange was not stored")
+            return ask(follow_up, in_conversation)
+        except httpx.HTTPError as exc:
+            return failed(f"conversation not read: {exc}")
+        finally:
+            try:
+                client.delete(conversation)
+            except httpx.HTTPError as exc:
+                print(f"\n   conversation left behind: {exc}")
+
+
 # =============================================================================
 # Evaluation
 # =============================================================================
@@ -1332,7 +1393,12 @@ def main() -> int:
             }
 
             for qdef in suite_def["queries"]:
-                question = qdef["question"]
+                typed = qdef["question"]
+                after = qdef.get("after") or []
+                first_questions = [after] if isinstance(after, str) else after
+                # The name in reports and the baseline: the same follow-up can be asked
+                # after two different questions.
+                question = " → ".join([*first_questions, typed])
                 expect_kw = qdef.get("expect_keywords", [])
                 expect_no_sources = bool(qdef.get("expect_no_sources", False))
                 expect_thinking_min = qdef.get("expect_thinking_length_min")
@@ -1345,7 +1411,9 @@ def main() -> int:
                 # because individual LLM responses can take 2-4 minutes each)
                 if bearer_token is not None and auth_cfg:
                     elapsed = time.time() - _token_acquired_at
-                    if elapsed > (_token_expires_in - 120):
+                    # A follow-up has a whole answer to wait for before it is asked.
+                    margin = 120 + timeout * len(first_questions)
+                    if elapsed > (_token_expires_in - margin):
                         print("\n⟳  Refreshing bearer token (expiry approaching) …")
                         bearer_token, _token_expires_in = acquire_token(auth_cfg, None, None)
                         _token_acquired_at = time.time()
@@ -1361,18 +1429,32 @@ def main() -> int:
                     )
 
                 print(f"   ⋯  {question[:65]}", end="", flush=True)
-                result = call_streaming(
-                    base_url=base_url,
-                    rag_path=rag_path,
-                    question=question,
-                    document_type=doc_type,
-                    tenant_id=tenant_id,
-                    use_reranking=use_reranking,
-                    use_cache=suite_use_cache,
-                    timeout=timeout,
-                    bearer_token=bearer_token,
-                    extra_payload=extra_payload or None,
-                )
+
+                def ask(text: str, extra: dict) -> dict:
+                    return call_streaming(
+                        base_url=base_url,
+                        rag_path=rag_path,
+                        question=text,
+                        document_type=doc_type,
+                        tenant_id=tenant_id,
+                        use_reranking=use_reranking,
+                        use_cache=suite_use_cache,
+                        timeout=timeout,
+                        bearer_token=bearer_token,
+                        extra_payload={**extra_payload, **extra} or None,
+                    )
+
+                if first_questions:
+                    result = ask_follow_up(
+                        base_url=base_url,
+                        first_questions=first_questions,
+                        follow_up=typed,
+                        tenant_id=tenant_id,
+                        bearer_token=bearer_token,
+                        ask=ask,
+                    )
+                else:
+                    result = ask(typed, {})
                 ev = evaluate(
                     result, expect_kw,
                     min_answer_length=min_answer_length,
@@ -1406,7 +1488,7 @@ def main() -> int:
                         }
                     else:
                         gen_m = _metrics_mod.generation_judge(
-                            question=question,
+                            question=typed,
                             answer=result["answer"],
                             sources=result["sources"],
                             expect_abstention=bool(expect_abstention),

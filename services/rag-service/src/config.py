@@ -88,9 +88,8 @@ class Settings(BaseSettings):
     llm_thinking_stream_timeout_s: float = 360.0  # thinking mode (6 min for complex reasoning)
     llm_stream_max_retries: int = 1  # retries for normal mode
     llm_thinking_stream_max_retries: int = 0  # no retry for thinking — already waited long
-    # Fast model used for async conversation summarization AND query expansion
-    # (G2). Must be a chat model actually served by the engine — "qwen3:1.7b"
-    # (no quant suffix) 404s against LMForge, which serves "qwen3:1.7b:4bit".
+    # Model for query expansion (G2, off by default). Setup does not install it: pull it
+    # before switching expansion on. LMForge serves "qwen3:1.7b:4bit", not "qwen3:1.7b".
     llm_expansion_model: str = "qwen3:1.7b:4bit"
 
     # ── Conversation context compression ──────────────────────────────────────
@@ -199,6 +198,14 @@ class Settings(BaseSettings):
     rag_use_domain_routing: bool = True
     rag_domain_router_model: str = "MoritzLaurer/deberta-v3-base-zeroshot-v1.1-all-33"
     rag_domain_routing_confidence: float = 0.6
+
+    # ── Follow-up questions ───────────────────────────────────────────────────
+    # A question in a conversation is rewritten to stand alone before it is searched for
+    # ("What about part-timers?"), by the model that answers it. Measured with the "Follow-ups"
+    # golden suites, which is also the reason for the switch.
+    rag_rewrite_follow_ups: bool = True
+    # Waiting for a free LLM slot included. Past it the question is searched for as typed.
+    rag_follow_up_timeout_s: float = Field(default=5.0, gt=0)
 
     # ── Query expansion (G2, optional, disabled by default pending A/B) ──────
     use_query_expansion: bool = False

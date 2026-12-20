@@ -179,6 +179,9 @@ services:
       - LLM_FALLBACK_MODEL=${LLM_FALLBACK_MODEL:-phi3:mini}
       - LLM_API_KEY=${LLM_API_KEY:-none}
       - LLM_EXPANSION_MODEL=${LLM_EXPANSION_MODEL:-qwen3:1.7b:4bit}
+      # Follow-up questions are rewritten to stand alone before retrieval, by the answering model.
+      - RAG_REWRITE_FOLLOW_UPS=${RAG_REWRITE_FOLLOW_UPS:-true}
+      - RAG_FOLLOW_UP_TIMEOUT_S=${RAG_FOLLOW_UP_TIMEOUT_S:-5}
       # G2 — query rewriting before retrieval. Off by default pending A/B verification.
       - USE_QUERY_EXPANSION=${USE_QUERY_EXPANSION:-false}
       # G5 — skip reranking when the top fused hybrid score clears this margin.

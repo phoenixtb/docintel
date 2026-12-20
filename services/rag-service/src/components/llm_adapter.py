@@ -5,10 +5,11 @@ LLM Engine Adapter
 Thin adapter layer that normalises engine-specific details so the rest of the
 codebase stays engine-agnostic.
 
-Two responsibilities:
+Three responsibilities:
   1. build_streaming_generator — constructs a ThinkingAwareChatGenerator with the
      correct engine-agnostic parameters (think mode in extra_body, max_tokens cap).
   2. extract_reasoning_content — pulls reasoning content out of a StreamingChunk.
+  3. complete_once — one short, non-streaming completion for the service's own use.
 
 Supported engines (zero code changes, just configure LLM_CHAT_URL):
   LMForge  — think: true/false at top level, delta.reasoning_content in stream
@@ -31,9 +32,12 @@ check_thinking_adapter() runs a chunk through the generator at start-up for that
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
+import httpx
 from haystack.components.generators.chat.openai import OpenAIChatGenerator
 from haystack.dataclasses import ComponentInfo, StreamingChunk
 from haystack.utils import Secret
@@ -187,6 +191,65 @@ def build_streaming_generator(
     )
 
 
+def split_thinking(raw: str) -> tuple[str, str]:
+    """
+    (thinking, answer) of a reply whose reasoning stands in the text as <think>…</think>: an
+    engine that ignores `think` and has no reasoning parser sends it so. An unclosed block was
+    cut off while thinking: there is no answer.
+    """
+    closed = re.search(r"<think>(.*?)</think>(.*)", raw, re.DOTALL)
+    if closed:
+        return closed.group(1).strip(), closed.group(2).strip()
+    opened = re.search(r"<think>(.*)$", raw, re.DOTALL)
+    if opened:
+        return opened.group(1).strip(), ""
+    return "", raw.strip()
+
+
+@dataclass(frozen=True)
+class Completion:
+    text: str
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+
+
+async def complete_once(
+    *,
+    chat_url: str,
+    api_key: str,
+    model: str,
+    prompt: str,
+    max_tokens: int,
+    temperature: float,
+    timeout_s: float,
+) -> Completion:
+    """One answer without streaming, thinking or retries. Raises when there is none."""
+    async with httpx.AsyncClient(timeout=timeout_s) as client:
+        response = await client.post(
+            f"{chat_url.rstrip('/')}/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}"},
+            json={
+                "model": model,
+                "messages": [{"role": "user", "content": prompt}],
+                "stream": False,
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+                "think": False,
+            },
+        )
+    response.raise_for_status()
+    body = response.json()
+    _, text = split_thinking(body["choices"][0]["message"]["content"] or "")
+    if not text:
+        raise ValueError("the model returned no text")
+    usage = body.get("usage") or {}
+    return Completion(
+        text=text,
+        prompt_tokens=usage.get("prompt_tokens") or 0,
+        completion_tokens=usage.get("completion_tokens") or 0,
+    )
+
+
 def extract_reasoning_content(chunk: StreamingChunk) -> str | None:
     """
     Extract the reasoning content ThinkingAwareChatGenerator stored in chunk.meta.
@@ -218,6 +281,9 @@ def extract_usage(chunk: StreamingChunk) -> dict[str, Any] | None:
 __all__ = [
     "build_streaming_generator",
     "check_thinking_adapter",
+    "complete_once",
+    "Completion",
+    "split_thinking",
     "extract_reasoning_content",
     "extract_lmforge_status",
     "extract_usage",

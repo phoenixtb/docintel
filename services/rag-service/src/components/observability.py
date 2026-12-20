@@ -12,6 +12,15 @@ from typing import Any
 
 import litellm
 from haystack import component
+from prometheus_client import Counter
+
+# rewritten | unchanged | failed (model error, no usable reply) | timeout (of the call or of
+# the wait for a model slot). The last two are searched for as typed.
+FOLLOW_UPS = Counter(
+    "rag_follow_up_questions_total",
+    "Questions asked inside a conversation, by what became of the rewriting",
+    ["result"],
+)
 
 logger = logging.getLogger(__name__)
 
@@ -62,4 +71,4 @@ class CostTracker:
         return self._costs.get(tenant_id, {"total_cost": 0.0, "query_count": 0})
 
 
-__all__ = ["CostTracker"]
+__all__ = ["FOLLOW_UPS", "CostTracker"]

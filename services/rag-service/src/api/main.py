@@ -242,16 +242,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         postgres_url=settings.postgres_url,
     )
 
-    # Anchored iterative summarizer — compresses evicted conversation turns using the
-    # fast expansion model. Runs async fire-and-forget after each conversation persist.
+    # Anchored iterative summarizer — compresses evicted conversation turns.
+    # Runs async fire-and-forget after each conversation persist.
     from ..components.summarizer import AnchoredSummarizer
 
     app.state.summarizer = AnchoredSummarizer(
         llm_chat_url=settings.llm_chat_url,
-        model=settings.llm_expansion_model,
         api_key=settings.llm_api_key,
     )
-    logger.info("AnchoredSummarizer ready (model=%s)", settings.llm_expansion_model)
 
     # LLM concurrency gate — configurable via LLM_CONCURRENCY_LIMIT env var.
     # Local serial engines (LMForge, Ollama): 2-4. Hosted APIs: 20-50+. vLLM: gpu_count * 4.

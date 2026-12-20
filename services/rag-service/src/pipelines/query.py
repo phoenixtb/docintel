@@ -7,7 +7,7 @@ the legacy dict shape consumed by /query.
 
 Flow (stream):
   1. MetadataEvent(cache_hit=False)
-  2. Dense + sparse embed
+  2. Follow-up rewrite (conversations only), then dense + sparse embed
   3. Cache check → on hit: typewriter TokenEvents → SourcesEvent → return
   4. Route (domain filter) → RoutingEvent
   5. SecureRetriever
@@ -48,10 +48,10 @@ from ..components.llm_adapter import (
     extract_usage,
 )
 from ..components.model_profile_resolver import ModelProfileResolver
-from ..components.observability import CostTracker
+from ..components.observability import FOLLOW_UPS, CostTracker
 from ..components.opa import OpaChunkValidator
 from ..components.prompt import PromptBuilder
-from ..components.query_transform import QueryExpander
+from ..components.query_transform import FollowUpRewriter, QueryExpander
 from ..components.reranker import LmforgeReranker
 from ..components.retrieval import SecureRetriever
 from ..components.routing import DomainFilterBuilder
@@ -107,29 +107,9 @@ def _parse_json_answer(raw: str) -> str:
     return raw
 
 
-def _extract_think(raw: str) -> tuple[str, str]:
-    """
-    Split <think>...</think> reasoning from the answer text.
-
-    Returns (thinking, answer). The thinking block is stripped from the
-    answer so the two can be rendered separately in the UI.
-
-    Handles three cases:
-      1. Complete block: <think>...</think>remainder → (thinking, remainder)
-      2. Unclosed block: <think>...EOF (generation truncated) → (tail, "")
-         Prevents thinking tokens from leaking into the displayed answer.
-      3. No block at all → ("", raw)
-    """
-    import re
-
-    m = re.search(r"<think>(.*?)</think>(.*)", raw, re.DOTALL)
-    if m:
-        return m.group(1).strip(), m.group(2).strip()
-    m_open = re.search(r"<think>(.*)$", raw, re.DOTALL)
-    if m_open:
-        return m_open.group(1).strip(), ""
-    return "", raw.strip()
-
+# Messages one summary call absorbs. The prompt has to fit a small local model's context and
+# its answer the call's timeout, also for a conversation that was never summarised.
+_SUMMARY_MAX_MESSAGES = 10
 
 _SOURCE_META_HIDDEN = frozenset({"content", "classification", "allowed_roles", "allowed_users"})
 
@@ -205,8 +185,17 @@ class RAGService:
         self._reranker: LmforgeReranker | None = None
         self._prompt_builder: PromptBuilder | None = None
 
+        self._follow_up_rewriter = FollowUpRewriter(
+            chat_url=self._settings.llm_chat_url,
+            api_key=self._settings.llm_api_key,
+            timeout_s=self._settings.rag_follow_up_timeout_s,
+        )
+
         # G2 — query expansion (optional, disabled by default)
         self._query_expander: QueryExpander | None = None
+
+        # Conversations being summarised by this process (_maybe_compress_history).
+        self._summarising: set[str] = set()
 
         # Cost/token accounting — per-tenant in-memory accumulator
         self._cost_tracker = CostTracker()
@@ -353,56 +342,28 @@ class RAGService:
             logger.warning("Could not load conversation history: %s", e)
         return [], empty_state
 
-    def _persist_conversation(
-        self,
-        conversation_id: str,
-        question: str,
-        answer: str,
-        sources: list[dict[str, Any]],
-        *,
-        tenant_id: str,
-        user_id: str,
-        summarizer: AnchoredSummarizer | None = None,
-    ) -> None:
-        try:
-            from ..db import add_message
-
-            add_message(conversation_id, "user", question, tenant_id=tenant_id, user_id=user_id)
-            add_message(
-                conversation_id,
-                "assistant",
-                answer,
-                tenant_id=tenant_id,
-                user_id=user_id,
-                sources=sources,
-            )
-        except Exception as e:
-            logger.warning("Failed to persist conversation messages: %s", e)
-            return
-
-        if summarizer is not None:
-            try:
-                loop = asyncio.get_running_loop()
-                asyncio.ensure_future(
-                    self._maybe_compress_history(conversation_id, tenant_id, user_id, summarizer),
-                    loop=loop,
-                )
-            except Exception as e:
-                logger.warning("Failed to schedule history compression: %s", e)
-
     async def _maybe_compress_history(
         self,
         conversation_id: str,
         tenant_id: str,
         user_id: str,
         summarizer: AnchoredSummarizer,
+        model: str,
+        llm_semaphore: asyncio.Semaphore,
     ) -> None:
         """
         Anchored iterative compression (fire-and-forget).
 
         Triggers when total user/assistant messages exceed the threshold.
-        Compresses only the newly-evictable span into the existing summary anchor.
+        Compresses only the newly-evictable span into the existing summary anchor, at most
+        _SUMMARY_MAX_MESSAGES at a time: a longer backlog is worked off turn by turn.
+
+        One at a time per conversation: a turn that ends while the summary of the turn before
+        is being written leaves its messages to the next turn, instead of summarising both again.
         """
+        if conversation_id in self._summarising:
+            return
+        self._summarising.add(conversation_id)
         cfg = self._settings
         threshold = cfg.conversation_summary_threshold
         verbatim = cfg.conversation_verbatim_recent
@@ -438,16 +399,18 @@ class RAGService:
                 tenant_id=tenant_id,
                 user_id=user_id,
                 offset=summary_upto,
-                limit=evictable_count,
+                limit=min(evictable_count, _SUMMARY_MAX_MESSAGES),
             )
 
             if not new_span:
                 return
 
-            new_summary = await summarizer.compress(
-                existing_summary=state["session_summary"],
-                new_span=new_span,
-            )
+            async with llm_semaphore:
+                new_summary = await summarizer.compress(
+                    existing_summary=state["session_summary"],
+                    new_span=new_span,
+                    model=model,
+                )
 
             new_upto = summary_upto + len(new_span)
             update_conversation_summary(
@@ -480,7 +443,61 @@ class RAGService:
             )
 
         except Exception as e:
-            logger.warning("History compression failed (non-fatal): %s", e)
+            # The type only: the text can hold the conversation.
+            logger.warning("History compression failed (non-fatal): %s", type(e).__name__)
+        finally:
+            self._summarising.discard(conversation_id)
+
+    # ── Follow-up helper ─────────────────────────────────────────────────────
+
+    async def _search_question(
+        self,
+        question: str,
+        history: list[dict[str, Any]] | None,
+        model: str,
+        llm_semaphore: asyncio.Semaphore,
+        request_id: str,
+        outcome: QueryOutcome,
+    ) -> str:
+        """
+        The question to search for: the user's own, or, inside a conversation, one that can be
+        understood without it. Falls back to the user's own on any failure, so a slow or
+        missing model costs a follow-up its context and never its answer.
+        """
+        if (
+            not self._settings.rag_rewrite_follow_ups
+            or not history
+            or not self._follow_up_rewriter.applies_to(question, history)
+        ):
+            return question
+        started = time.monotonic()
+        try:
+            async with asyncio.timeout(self._settings.rag_follow_up_timeout_s), llm_semaphore:
+                reply = await self._follow_up_rewriter.run(
+                    question=question, history=history, model=model
+                )
+        except Exception as e:
+            FOLLOW_UPS.labels("timeout" if isinstance(e, TimeoutError) else "failed").inc()
+            # The type only: an engine's error text can quote the prompt.
+            logger.warning(
+                "Follow-up not rewritten, searching for it as typed: query_id=%s %s",
+                request_id,
+                type(e).__name__,
+            )
+            return question
+        rewritten = reply.text
+        outcome.tokens_used = {
+            "prompt": reply.prompt_tokens,
+            "completion": reply.completion_tokens,
+        }
+        FOLLOW_UPS.labels("unchanged" if rewritten == question else "rewritten").inc()
+        logger.info(
+            "Follow-up rewritten: query_id=%s changed=%s seconds=%.2f",
+            request_id,
+            rewritten != question,
+            time.monotonic() - started,
+        )
+        return rewritten
 
     # ── Domain routing helper ────────────────────────────────────────────────
 
@@ -658,16 +675,23 @@ class RAGService:
         )
 
         # ── 2. Embed ──────────────────────────────────────────────────────────
+        # Everything that finds and judges documents uses search_question. The prompt, the
+        # stored conversation and the texts shown keep the user's own words.
+        search_question = await self._search_question(
+            question, history, effective_model, llm_semaphore, request_id, outcome
+        )
+        if search_question != question:
+            trace.update(output={"search_question": search_question})
         try:
             embed_result = await loop.run_in_executor(
                 None,
-                lambda: self._dense_embedder.run(text=question),  # type: ignore[union-attr]
+                lambda: self._dense_embedder.run(text=search_question),  # type: ignore[union-attr]
             )
             query_embedding: list[float] = embed_result["embedding"]
 
             sparse_result = await loop.run_in_executor(
                 None,
-                lambda: self._sparse_embedder.run(text=question),  # type: ignore[union-attr]
+                lambda: self._sparse_embedder.run(text=search_question),  # type: ignore[union-attr]
             )
             query_sparse_embedding = sparse_result.get("sparse_embedding")
         except Exception as e:
@@ -720,17 +744,20 @@ class RAGService:
         expanded_embedding: list[float] | None = None
         expanded_sparse_embedding = None
         if cfg.use_query_expansion and self._query_expander is not None:
-            expanded_query = question
+            expanded_query = search_question
             try:
                 expand_result = await asyncio.wait_for(
-                    loop.run_in_executor(None, lambda: self._query_expander.run(query=question)),  # type: ignore[union-attr]
+                    loop.run_in_executor(
+                        None,
+                        lambda: self._query_expander.run(query=search_question),  # type: ignore[union-attr]
+                    ),
                     timeout=cfg.rag_query_expansion_timeout_s,
                 )
-                expanded_query = expand_result.get("expanded_query", question)
+                expanded_query = expand_result.get("expanded_query", search_question)
             except Exception as e:
                 logger.warning("Query expansion failed/timed out, using original query only: %s", e)
 
-            if expanded_query and expanded_query.strip() != question.strip():
+            if expanded_query and expanded_query.strip() != search_question.strip():
                 try:
                     exp_embed_result = await loop.run_in_executor(
                         None,
@@ -753,7 +780,7 @@ class RAGService:
         try:
             detected_domain, domain_filter = await loop.run_in_executor(
                 None,
-                lambda: self._resolve_domain_filter(question, document_type),
+                lambda: self._resolve_domain_filter(search_question, document_type),
             )
         except Exception as e:
             logger.warning("Domain routing failed (fallback to all): %s", e)
@@ -881,7 +908,7 @@ class RAGService:
                     rerank_result = await loop.run_in_executor(
                         None,
                         lambda: self._reranker.run(  # type: ignore[union-attr]
-                            query=question,
+                            query=search_question,
                             documents=documents,
                         ),
                     )
@@ -1197,9 +1224,12 @@ class RAGService:
         # (see extract_usage) leave usage_holder empty; CostTracker degrades to zero
         # cost/tokens in that case rather than failing the request.
         litellm_response = None
-        if usage_holder:
-            _prompt_tok = usage_holder.get("prompt_tokens", 0)
-            _completion_tok = usage_holder.get("completion_tokens", 0)
+        # What rewriting a follow-up used belongs to this query as well.
+        _prompt_tok = usage_holder.get("prompt_tokens", 0) + outcome.tokens_used["prompt"]
+        _completion_tok = (
+            usage_holder.get("completion_tokens", 0) + outcome.tokens_used["completion"]
+        )
+        if _prompt_tok or _completion_tok:
             litellm_response = {
                 "model": effective_model,
                 "usage": {
@@ -1217,7 +1247,10 @@ class RAGService:
         # ── 13. Build sources ─────────────────────────────────────────────────
         sources = _build_sources(documents)
 
-        trace.update(output={"answer": answer, "source_count": len(sources)})
+        trace_output = {"answer": answer, "source_count": len(sources)}
+        if search_question != question:
+            trace_output["search_question"] = search_question
+        trace.update(output=trace_output)
 
         # ── 14. Cache write (fire-and-forget) ─────────────────────────────────
         if cacheable and self._cache_writer and answer:
@@ -1262,7 +1295,9 @@ class RAGService:
                         )
                     )
                     if _summ:
-                        await self._maybe_compress_history(_cid, _tid, _uid, _summ)
+                        await self._maybe_compress_history(
+                            _cid, _tid, _uid, _summ, effective_model, llm_semaphore
+                        )
                 except Exception as e:
                     logger.warning("Failed to persist conversation: %s", e)
 

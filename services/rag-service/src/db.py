@@ -54,6 +54,8 @@ engine = create_engine(
     pool_size=5,
     max_overflow=10,
     pool_pre_ping=True,
+    # Questions, answers and summaries are parameters; error texts reach the log.
+    hide_parameters=True,
 )
 SessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False)
 
