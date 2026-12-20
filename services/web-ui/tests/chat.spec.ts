@@ -136,11 +136,22 @@ test.describe('Chat', () => {
     await expect(page.getByText('Sorry, an error occurred. Please try again.')).toBeVisible();
   });
 
-  test('shows an error message when the gateway rejects the query', async ({ page, api, signIn }) => {
+  test('says why the gateway refused the query when it gives a reason', async ({ page, api, signIn }) => {
     api.on('POST', '/api/v1/query/stream', () => ({
-      status: 403,
-      json: { code: 'TENANT_CLAIM_MISSING', detail: 'Access token has no tenant.' },
+      status: 429,
+      headers: { 'Retry-After': '3600' },
+      json: { code: 'QUOTA_EXCEEDED', detail: "The tenant's daily query quota is used up; it renews at 00:00 UTC." },
     }));
+    await signIn('/chat');
+
+    await page.getByRole('textbox', { name: 'Question' }).fill('Anything?');
+    await page.getByRole('button', { name: 'Send question' }).click();
+
+    await expect(page.getByText("The tenant's daily query quota is used up; it renews at 00:00 UTC.")).toBeVisible();
+  });
+
+  test('shows a general error message when the gateway refuses the query without a reason', async ({ page, api, signIn }) => {
+    api.on('POST', '/api/v1/query/stream', () => ({ status: 502, json: {} }));
     await signIn('/chat');
 
     await page.getByRole('textbox', { name: 'Question' }).fill('Anything?');

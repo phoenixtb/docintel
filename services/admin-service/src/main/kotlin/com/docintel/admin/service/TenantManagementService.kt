@@ -20,7 +20,6 @@ import org.springframework.dao.DuplicateKeyException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Service
 import org.springframework.transaction.PlatformTransactionManager
-import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionTemplate
 import java.sql.Timestamp
 import java.time.Clock
@@ -35,6 +34,7 @@ class TenantManagementService(
     private val tenantOrganisations: TenantOrganisationRepository,
     private val deletionTasks: TenantDeletionTaskRepository,
     private val clock: Clock,
+    private val quotaLimits: QuotaLimitPublisher,
     transactionManager: PlatformTransactionManager,
     @Value("\${docintel.default-llm-model:qwen3.5:4b}") private val defaultLlmModel: String,
 ) {
@@ -85,6 +85,7 @@ class TenantManagementService(
             modelProfileService.seedTenantProfiles(req.id)
         }
         provisioningService.createTenantBucket(req.id)
+        quotaLimits.publish(req.id)
         log.info("Created tenant ${req.id}")
         return TenantSummary(
             tenantId = req.id, name = req.name, documentCount = 0, queryCount = 0,
@@ -92,7 +93,7 @@ class TenantManagementService(
         )
     }
 
-    @Transactional
+    /** One statement, committed before the new limits are published (a remote call). */
     fun updateTenant(tenantId: String, req: UpdateTenantRequest): TenantSummary? {
         val updates = mutableListOf<String>()
         val params = mutableListOf<Any>()
@@ -108,7 +109,9 @@ class TenantManagementService(
             "UPDATE tenants SET ${updates.joinToString(", ")}, updated_at = NOW() WHERE id = ?",
             *params.toTypedArray()
         )
-        return if (affected > 0) getTenantSummary(tenantId) else null
+        if (affected == 0) return null
+        if (req.quotaDocuments != null || req.quotaQueriesPerDay != null) quotaLimits.publish(tenantId)
+        return getTenantSummary(tenantId)
     }
 
     /**

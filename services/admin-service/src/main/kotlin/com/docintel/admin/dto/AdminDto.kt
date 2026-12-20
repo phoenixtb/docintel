@@ -3,6 +3,7 @@ package com.docintel.admin.dto
 import com.docintel.identity.TenantId
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Pattern
+import jakarta.validation.constraints.PositiveOrZero
 import jakarta.validation.constraints.Size
 import java.time.Instant
 
@@ -85,14 +86,14 @@ data class CreateTenantRequest(
     val id: String,
     @field:NotBlank @field:Size(min = 1, max = 200)
     val name: String,
-    val quotaDocuments: Int = 1000,
-    val quotaQueriesPerDay: Int = 10000
+    @field:PositiveOrZero val quotaDocuments: Int = 1000,
+    @field:PositiveOrZero val quotaQueriesPerDay: Int = 10000
 )
 
 data class UpdateTenantRequest(
     val name: String?,
-    val quotaDocuments: Int?,
-    val quotaQueriesPerDay: Int?
+    @field:PositiveOrZero val quotaDocuments: Int?,
+    @field:PositiveOrZero val quotaQueriesPerDay: Int?
 )
 
 /**

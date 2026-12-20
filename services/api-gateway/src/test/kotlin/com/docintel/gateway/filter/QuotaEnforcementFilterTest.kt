@@ -1,5 +1,6 @@
 package com.docintel.gateway.filter
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -12,90 +13,136 @@ import org.springframework.cloud.gateway.filter.GatewayFilterChain
 import org.springframework.data.redis.RedisConnectionFailureException
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate
 import org.springframework.data.redis.core.ReactiveValueOperations
+import org.springframework.data.redis.core.script.RedisScript
 import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest
 import org.springframework.mock.web.server.MockServerWebExchange
+import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
 import reactor.test.StepVerifier
+import java.time.Clock
 import java.time.Duration
+import java.time.Instant
+import java.time.ZoneOffset
 
 /**
- * The quota decision alone, with Redis replaced by what it answers: a quota limits use, so a
- * Redis that fails or stays silent lets the request through, and only Redis's failure is
- * treated that way.
+ * The query quota decision with Redis replaced by what the counting script answers: the count,
+ * -1 without a limit, -2 when the quota is used up. The script itself runs against a real
+ * Redis in QueryQuotaIntegrationTest.
  */
 class QuotaEnforcementFilterTest {
 
     private val values = mockk<ReactiveValueOperations<String, String>>()
     private val redis = mockk<ReactiveStringRedisTemplate> { every { opsForValue() } returns values }
-    private val filter = QuotaEnforcementFilter(redis, Duration.ofMillis(200))
+    private val meters = SimpleMeterRegistry()
+    // 22:00 UTC: the day's quota renews in two hours.
+    private val clock = Clock.fixed(Instant.parse("2026-12-21T22:00:00Z"), ZoneOffset.UTC)
+    private val filter = QuotaEnforcementFilter(redis, clock, meters, Duration.ofMillis(200))
 
     private var passedOn = false
-    private val chain = GatewayFilterChain { passedOn = true; Mono.empty() }
-
-    private fun exchange(method: HttpMethod, path: String, tenant: String? = "acme") = MockServerWebExchange.from(
-        MockServerHttpRequest.method(method, path).apply { tenant?.let { header(TenantFilter.TENANT_HEADER, it) } },
-    )
-
-    private fun upload() = exchange(HttpMethod.POST, "/api/v1/documents")
-
-    private fun documents(limit: String?, count: String?) {
-        every { values.get("quota:acme:limit:documents") } returns Mono.justOrEmpty(limit)
-        every { values.get("quota:acme:doc_count") } returns Mono.justOrEmpty(count)
+    private val answered = GatewayFilterChain { exchange ->
+        passedOn = true
+        exchange.response.statusCode = HttpStatus.OK
+        Mono.empty()
     }
 
-    @Test
-    fun `an upload under the tenant's document limit is passed on`() {
-        documents(limit = "10", count = "9")
-        val exchange = upload()
+    private fun exchange(method: HttpMethod = HttpMethod.POST, path: String = "/api/v1/query", tenant: String? = "acme") =
+        MockServerWebExchange.from(
+            MockServerHttpRequest.method(method, path).apply { tenant?.let { header(TenantFilter.TENANT_HEADER, it) } },
+        )
 
-        StepVerifier.create(filter.filter(exchange, chain)).verifyComplete()
+    private fun scriptAnswers(result: Flux<Long>) {
+        every { redis.execute(any<RedisScript<Long>>(), any<List<String>>(), any<List<String>>()) } returns result
+    }
+
+    private fun checks(outcome: String) =
+        meters.find(QuotaEnforcementFilter.CHECKS_METRIC).tag("kind", "queries").tag("outcome", outcome).counter()?.count() ?: 0.0
+
+    @Test
+    fun `a query within the quota is counted for the UTC day and passed on`() {
+        scriptAnswers(Flux.just(3L))
+
+        StepVerifier.create(filter.filter(exchange(), answered)).verifyComplete()
 
         assertTrue(passedOn)
+        assertEquals(1.0, checks("counted"))
+        verify {
+            redis.execute(
+                any<RedisScript<Long>>(),
+                listOf("quota:acme:limit:queries_per_day", "quota:acme:queries:2026-12-21"),
+                listOf(Instant.parse("2026-12-22T00:00:00Z").epochSecond.toString()),
+            )
+        }
+        verify(exactly = 0) { values.decrement(any()) }
     }
 
     @Test
-    fun `an upload at the tenant's document limit is refused with 429 and not passed on`() {
-        documents(limit = "10", count = "10")
-        val exchange = upload()
+    fun `a query over the quota is refused with when it renews and not passed on`() {
+        scriptAnswers(Flux.just(-2L))
+        val exchange = exchange(path = "/api/v1/query/stream")
 
-        StepVerifier.create(filter.filter(exchange, chain)).verifyComplete()
+        StepVerifier.create(filter.filter(exchange, answered)).verifyComplete()
 
         assertFalse(passedOn)
         assertEquals(HttpStatus.TOO_MANY_REQUESTS, exchange.response.statusCode)
-        assertEquals("Document quota exceeded", exchange.response.headers.getFirst("X-Quota-Exceeded"))
+        assertEquals("7200", exchange.response.headers.getFirst("Retry-After"))
+        assertTrue(exchange.response.bodyAsString.block()!!.contains("\"code\":\"QUOTA_EXCEEDED\""))
+        assertEquals(1.0, checks("refused"))
     }
 
     @Test
-    fun `a tenant without a limit, or with a limit and no count yet, is passed on`() {
-        documents(limit = null, count = null)
-        StepVerifier.create(filter.filter(upload(), chain)).verifyComplete()
-        assertTrue(passedOn)
+    fun `a counted query that is not answered gets its unit back`() {
+        scriptAnswers(Flux.just(3L))
+        every { values.decrement("quota:acme:queries:2026-12-21") } returns Mono.just(2L)
+        val refusedByBackend = GatewayFilterChain { exchange ->
+            exchange.response.statusCode = HttpStatus.UNPROCESSABLE_ENTITY
+            Mono.empty()
+        }
 
-        passedOn = false
-        documents(limit = "10", count = null)
-        StepVerifier.create(filter.filter(upload(), chain)).verifyComplete()
-        assertTrue(passedOn)
+        StepVerifier.create(filter.filter(exchange(), refusedByBackend)).verifyComplete()
+
+        verify(exactly = 1) { values.decrement("quota:acme:queries:2026-12-21") }
     }
 
     @Test
-    fun `an upload is passed on when Redis fails`() {
-        every { values.get("quota:acme:limit:documents") } returns Mono.error(RedisConnectionFailureException("down"))
-        val exchange = upload()
+    fun `a counted query whose backend fails gets its unit back and the failure is not taken for Redis's`() {
+        scriptAnswers(Flux.just(3L))
+        every { values.decrement(any()) } returns Mono.just(2L)
+        val failing = GatewayFilterChain { Mono.error(IllegalStateException("backend")) }
 
-        StepVerifier.create(filter.filter(exchange, chain)).verifyComplete()
+        StepVerifier.create(filter.filter(exchange(), failing)).verifyError(IllegalStateException::class.java)
 
-        assertTrue(passedOn)
-        assertEquals(null, exchange.response.statusCode)
+        verify(exactly = 1) { values.decrement("quota:acme:queries:2026-12-21") }
+        assertEquals(0.0, checks("unchecked"))
     }
 
     @Test
-    fun `an upload is passed on after the time limit when Redis never answers`() {
-        every { values.get("quota:acme:limit:documents") } returns Mono.never()
+    fun `a tenant without a published limit is passed on uncounted`() {
+        scriptAnswers(Flux.just(-1L))
+
+        StepVerifier.create(filter.filter(exchange(), answered)).verifyComplete()
+
+        assertTrue(passedOn)
+        assertEquals(1.0, checks("no_limit"))
+    }
+
+    @Test
+    fun `a query is passed on uncounted when Redis fails`() {
+        scriptAnswers(Flux.error(RedisConnectionFailureException("down")))
+
+        StepVerifier.create(filter.filter(exchange(), answered)).verifyComplete()
+
+        assertTrue(passedOn)
+        assertEquals(1.0, checks("unchecked"))
+    }
+
+    @Test
+    fun `a query is passed on after the time limit when Redis never answers`() {
+        scriptAnswers(Flux.never())
 
         // Virtual time: the filter's time limit is 200 ms; a lost limit fails here, it does not hang.
-        StepVerifier.withVirtualTime { filter.filter(upload(), chain) }
+        StepVerifier.withVirtualTime { filter.filter(exchange(), answered) }
             .expectSubscription()
             .expectNoEvent(Duration.ofMillis(199))
             .then { assertFalse(passedOn) }
@@ -108,49 +155,17 @@ class QuotaEnforcementFilterTest {
 
     @Test
     fun `a time limit of zero, which would switch every check off, is refused at startup`() {
-        assertThrows(IllegalArgumentException::class.java) { QuotaEnforcementFilter(redis, Duration.ZERO) }
-    }
-
-    @Test
-    fun `a query is passed on when Redis fails while counting it`() {
-        every { values.get("quota:acme:limit:queries_per_day") } returns Mono.just("100")
-        every { values.increment(any()) } returns Mono.error(RedisConnectionFailureException("down"))
-
-        StepVerifier.create(filter.filter(exchange(HttpMethod.POST, "/api/v1/query"), chain)).verifyComplete()
-
-        assertTrue(passedOn)
-    }
-
-    @Test
-    fun `a query over the daily limit is refused and its count taken back`() {
-        every { values.get("quota:acme:limit:queries_per_day") } returns Mono.just("5")
-        every { values.increment(any()) } returns Mono.just(6L)
-        every { values.decrement(any()) } returns Mono.just(5L)
-        val exchange = exchange(HttpMethod.POST, "/api/v1/query/stream")
-
-        StepVerifier.create(filter.filter(exchange, chain)).verifyComplete()
-
-        assertFalse(passedOn)
-        assertEquals(HttpStatus.TOO_MANY_REQUESTS, exchange.response.statusCode)
-        verify(exactly = 1) { values.decrement(any()) }
-    }
-
-    @Test
-    fun `a failure of the request itself is not taken for a Redis failure`() {
-        documents(limit = "10", count = "1")
-        val failing = GatewayFilterChain { Mono.error(IllegalStateException("backend")) }
-
-        StepVerifier.create(filter.filter(upload(), failing)).verifyError(IllegalStateException::class.java)
+        assertThrows(IllegalArgumentException::class.java) { QuotaEnforcementFilter(redis, clock, meters, Duration.ZERO) }
     }
 
     @Test
     fun `requests that carry no quota do not ask Redis`() {
-        StepVerifier.create(filter.filter(exchange(HttpMethod.GET, "/api/v1/documents"), chain)).verifyComplete()
-        StepVerifier.create(filter.filter(exchange(HttpMethod.POST, "/api/v1/documents/d1/reprocess"), chain)).verifyComplete()
-        StepVerifier.create(filter.filter(exchange(HttpMethod.POST, "/api/v1/documents/cleanup/preview"), chain)).verifyComplete()
-        StepVerifier.create(filter.filter(exchange(HttpMethod.POST, "/api/v1/documents", tenant = null), chain)).verifyComplete()
+        StepVerifier.create(filter.filter(exchange(HttpMethod.GET, "/api/v1/query"), answered)).verifyComplete()
+        StepVerifier.create(filter.filter(exchange(path = "/api/v1/documents"), answered)).verifyComplete()
+        StepVerifier.create(filter.filter(exchange(path = "/api/v1/documents/d1/reprocess"), answered)).verifyComplete()
+        StepVerifier.create(filter.filter(exchange(tenant = null), answered)).verifyComplete()
 
         assertTrue(passedOn)
-        verify(exactly = 0) { redis.opsForValue() }
+        verify(exactly = 0) { redis.execute(any<RedisScript<Long>>(), any<List<String>>(), any<List<String>>()) }
     }
 }

@@ -13,10 +13,15 @@ spring:
     # migrated on every start by TenantDataSourceConfig.adminSchemaMigration, whatever this says.
     enabled: false
 
+  # The shared Redis: quota limits are published there (QuotaLimitPublisher). Lettuce's own
+  # default is 60 s a command; a Redis that stops answering must not hold a request that long.
   data:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      connect-timeout: ${REDIS_CONNECT_TIMEOUT:2s}
+      timeout: ${REDIS_TIMEOUT:2s}
 
 server:
   port: 8082
@@ -117,3 +122,8 @@ docintel:
     lease: PT10M
     first-backoff: PT30S
     max-backoff: PT15M
+  # Tenants' quota limits are copied to the shared Redis at startup, on every change and every
+  # publish-interval, each with limit-ttl (at least two intervals): QuotaLimitPublisher.
+  quotas:
+    publish-interval: ${QUOTA_PUBLISH_INTERVAL:PT5M}
+    limit-ttl: ${QUOTA_LIMIT_TTL:PT15M}

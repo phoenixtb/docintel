@@ -6,14 +6,15 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
+import org.testcontainers.containers.GenericContainer
 import org.testcontainers.containers.PostgreSQLContainer
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.utility.DockerImageName
 
 /**
- * Base class for integration tests that require a real PostgreSQL database.
- * Uses Testcontainers to spin up a temporary container for each test run.
+ * Base class for integration tests that require a real PostgreSQL database and Redis.
+ * Uses Testcontainers to spin up temporary containers for each test run.
  * Docker must be running.
  */
 @Testcontainers
@@ -31,6 +32,12 @@ abstract class BaseIntegrationTest {
                 .withPassword("test")
                 .withInitScript("schema.sql")
 
+        /** The shared Redis, where tenants' quota limits are published (QuotaLimitPublisher). */
+        @Container
+        @JvmStatic
+        val redisContainer: GenericContainer<*> =
+            GenericContainer(DockerImageName.parse("redis:7.4.0-alpine")).withExposedPorts(6379)
+
         @DynamicPropertySource
         @JvmStatic
         fun configureProperties(registry: DynamicPropertyRegistry) {
@@ -38,6 +45,8 @@ abstract class BaseIntegrationTest {
             registry.add("spring.datasource.username")         { postgresContainer.username }
             registry.add("spring.datasource.password")         { postgresContainer.password }
             registry.add("spring.datasource.driver-class-name") { "org.postgresql.Driver" }
+            registry.add("spring.data.redis.host")             { redisContainer.host }
+            registry.add("spring.data.redis.port")             { redisContainer.getMappedPort(6379) }
             registry.add("flyway.ddl.username")                { postgresContainer.username }
             registry.add("flyway.ddl.password")                { postgresContainer.password }
             // The gateway's public key: tests sign identity tokens with TestIdentity.gatewayKey.

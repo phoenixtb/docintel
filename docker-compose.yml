@@ -485,7 +485,10 @@ services:
       - FLYWAY_DDL_PASSWORD=${POSTGRES_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - QDRANT_URL=http://qdrant:6333
       - QDRANT_API_KEY=${QDRANT_API_KEY:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
-      - REDIS_URL=redis://redis:6379
+      # The shared Redis: tenants' quota limits are published there (docs/contracts/quotas.md).
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - ZITADEL_URL=http://zitadel-oidc
       - OBJECT_STORE_ENDPOINT=${OBJECT_STORE_ENDPOINT:-http://object-store:7070}
       - OBJECT_STORE_REGION=${OBJECT_STORE_REGION:-us-east-1}

@@ -135,7 +135,7 @@ class TracePropagationTest {
         assertTrue(traceId.matches(Regex("[0-9a-f]{32}")), traceId)
 
         // Written by QuotaEnforcementFilter when Redis gives no answer, on a Lettuce or timer thread.
-        val line = lines.seen.firstOrNull { it.first.startsWith("Quota not checked") }
+        val line = lines.seen.firstOrNull { it.first.startsWith("Query quota not checked") }
         assertNotNull(line, "the quota filter's line was not written: ${lines.seen.map { it.first }}")
         assertEquals(traceId, line.second["traceId"])
     }

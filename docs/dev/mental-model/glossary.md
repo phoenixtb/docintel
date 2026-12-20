@@ -9,6 +9,7 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 | Content hash | SHA-256 of tenant id + file bytes; names the object key and derives the document id |
 | ACL (document) | a document's `classification` plus `allowedRoles` and `allowedUsers`; who in the tenant may read it ([contract](../../contracts/document-acl.md)) |
 | Classification / clearance | the sensitivity level of a document (`public` < `internal` < `confidential` < `restricted`) and the highest level a caller may read, derived from their role |
+| Quota | a tenant's limit on documents held or queries per UTC day, set by a platform admin; refused with 429 `QUOTA_EXCEEDED` when used up ([contract](../../contracts/quotas.md)) |
 | TTL (ClickHouse) | an expiry on a column (the value is reset to the column's default) or on a table (the row is deleted), applied when ClickHouse merges the part holding it |
 | Path-style addressing | `http://host/bucket/key` rather than `http://bucket.host/key` |
 | Outbox (deletion task) | `deletion_tasks` row written with the state change and driven later by a worker |
