@@ -313,7 +313,7 @@ for i in $(seq 1 20); do
     if curl -sf http://localhost:6333/healthz > /dev/null 2>&1; then
         ok "Qdrant ready"; break
     fi
-    [ $i -eq 20 ] && fail "Qdrant timed out. Check: docker compose logs qdrant"
+    [ $i -eq 20 ] && fail "Qdrant timed out. Check: docker compose logs qdrant (a line from qdrant-storage-guard there means the volume needs ./scripts/upgrade-qdrant.sh)"
     sleep 3
 done
 

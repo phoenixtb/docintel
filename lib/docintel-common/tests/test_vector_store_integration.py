@@ -28,7 +28,7 @@ from docintel_common.vector_store import (
 
 # Keep in sync with the qdrant service in docker-compose.yml
 # (enforced by scripts/check-image-pins.sh).
-QDRANT_IMAGE = "qdrant/qdrant:v1.16.3"
+QDRANT_IMAGE = "qdrant/qdrant:v1.20.4"
 DIM = 8
 
 

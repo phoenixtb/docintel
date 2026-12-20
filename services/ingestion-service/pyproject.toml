@@ -37,7 +37,7 @@ dependencies = [
     # RAG Framework — Haystack ingestion pipeline
     "haystack-ai>=2.9.0",
     "qdrant-haystack>=6.0.0",
-    "qdrant-client>=1.16.0",
+    "qdrant-client>=1.20.1",
 
     # Embeddings via OpenAI-compatible endpoint (Infinity, LMForge, Ollama, etc.)
     "openai>=1.0.0",

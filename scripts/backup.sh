@@ -132,7 +132,9 @@ fi
 # =============================================================================
 echo ""
 echo "[Cleanup] Removing backups older than ${RETENTION_DAYS} days..."
-find "$(dirname "${BACKUP_DIR}")" -maxdepth 1 -type d -mtime "+${RETENTION_DAYS}" -exec rm -rf {} + 2>/dev/null || true
+# Not the snapshots upgrade-qdrant.sh took before an upgrade: they are the only way back
+# from it and are removed by hand.
+find "$(dirname "${BACKUP_DIR}")" -maxdepth 1 -type d -mtime "+${RETENTION_DAYS}" ! -name 'qdrant-upgrade-*' -exec rm -rf {} + 2>/dev/null || true
 
 echo ""
 echo "==> Backup complete: ${BACKUP_DIR}"
