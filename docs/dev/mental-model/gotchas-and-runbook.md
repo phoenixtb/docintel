@@ -218,6 +218,14 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   Tracing needs one instrumentor per stack: `configure_tracing` in `docintel_common/telemetry.py` adds
   `HTTPX2ClientInstrumentor` when `httpx2` is installed; without it an embedding or chat
   call has no client span and carries no `traceparent`.
+- **A Langfuse observation that is never ended is never sent.** `start_observation` returns an
+  object the caller must `end()`; a code path that returns without it loses the trace
+  silently. `RAGService.stream` ends it in a `finally` for that reason.
+- **The Langfuse SDK keeps one client per public key for the process.** A second
+  `Langfuse(public_key=…)` with the same key returns the first and ignores its arguments,
+  exporter and tracer provider included. Tests of `tracing.py` use a new key each.
+- **The Langfuse SDK's major is tied to the server's.** SDK 5 talks only to the server-4 API;
+  raise the server first.
 - **Qdrant starts on any storage it is given.** It compares internal format versions that did
   not change between 1.16 and 1.20 and keeps no release version in its storage directory, so
   skipping a minor is not detected and ends in a crash or missing data. The repository keeps

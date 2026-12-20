@@ -418,6 +418,20 @@ Qdrant, OPA and the model runtime are spans); and the consumers that only store 
 read (analytics-service's query events, the progress stream): their events carry the trace id,
 no span is made for handling them.
 
+### Query traces in Langfuse
+
+The idea to own: Langfuse and Tempo are both fed through OpenTelemetry and must not see each
+other's spans. A Langfuse observation holds the question and the answer, which a request span
+may never hold ([ADR-0015](../../adr/0015-langfuse-apart-from-request-traces.md)).
+
+| Step | Where |
+|---|---|
+| One Langfuse client per process, with a tracer provider that is not the process-wide one; off without `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` | `LangfuseTracer` in `services/rag-service/src/tracing.py`, created in the lifespan of `src/api/main.py` |
+| A query opens one root observation `rag_query` with the question, the user, the conversation as session and the tenant as tag; its trace id is derived from the request id | `LangfuseTracer.start_trace` |
+| The id is stored in the query event and is what the feedback review links to | `RAGService.stream` (`outcome.trace_id`), `trace_url` in analytics-service-py `src/main.py` |
+| The answer and the source count are set when generation ends; an error event sets level `ERROR` and its code | `RAGService._stream`, `RAGService.stream` in `src/pipelines/query.py` |
+| The observation is ended on every exit of the stream (completion, early return, error, client gone); it is sent in batches from a background thread and flushed at shutdown | `RAGService.stream` (`finally`), `LangfuseTracer.shutdown` |
+
 ### Tenancy and internal auth
 
 The idea to own: **identity is decided once, at the gateway, from the validated JWT, and signed;

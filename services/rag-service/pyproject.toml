@@ -42,7 +42,7 @@ dependencies = [
     # tracing.py wraps the v2 API (client.trace/span/generation) — v3+ removed
     # it (OTEL-based rewrite). Unpinned, uv resolves 4.x and every traced query
     # dies with AttributeError. Bump only together with a tracing.py rewrite.
-    "langfuse>=2.57.0,<3",
+    "langfuse>=4,<5",
     "prometheus-fastapi-instrumentator>=7.0.0",
     "prometheus-client>=0.21.0",
     
