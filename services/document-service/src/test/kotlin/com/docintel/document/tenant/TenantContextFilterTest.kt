@@ -18,7 +18,7 @@ import kotlin.test.assertTrue
 
 class TenantContextFilterTest {
 
-    private val filter = TenantContextFilter(ObjectMapper())
+    private val filter = TenantContextFilter()
 
     /** Runs the filter; returns the response and the context the next filter saw (null if not called). */
     private fun run(request: MockHttpServletRequest): Pair<MockHttpServletResponse, TenantContext?> {

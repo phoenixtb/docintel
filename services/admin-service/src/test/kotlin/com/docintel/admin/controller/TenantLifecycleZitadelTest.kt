@@ -55,6 +55,7 @@ import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.ResultActions
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.content
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.springframework.web.client.HttpServerErrorException
@@ -177,7 +178,7 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
 
         createGamma()
             .andExpect(status().isBadGateway)
-            .andExpect(jsonPath("$.error.code").value("IDENTITY_PROVIDER_ERROR"))
+            .andExpect(jsonPath("$.code").value("IDENTITY_PROVIDER_ERROR"))
         assertEquals(0, tenantRows("gamma"))
         val reserved = assertNotNull(reservedOrgId("gamma"))
 
@@ -220,8 +221,14 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
                 .contentType("application/json")
                 .content("""{"id": "$id", "name": "Gamma"}"""))
                 .andExpect(status().isBadRequest)
-                .andExpect(jsonPath("$.error.code").value("VALIDATION_FAILED"))
-                .andExpect(jsonPath("$.error.message").value(org.hamcrest.Matchers.startsWith("id: id must be 2 to 53 characters")))
+                .andExpect(content().contentType("application/problem+json"))
+                .andExpect(jsonPath("$.type").value("urn:docintel:problem:validation-failed"))
+                .andExpect(jsonPath("$.status").value(400))
+                // Exactly the contract's members: Spring MVC would add `instance`, the internal path.
+                .andExpect(jsonPath("$.keys()").value(org.hamcrest.Matchers.containsInAnyOrder("type", "title", "status", "detail", "code", "request_id")))
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.request_id").isNotEmpty)
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.startsWith("id: id must be 2 to 53 characters")))
 
             assertEquals(0, tenantRows(id), id)
         }
@@ -235,7 +242,7 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
 
         createGamma()
             .andExpect(status().isConflict)
-            .andExpect(jsonPath("$.error.code").value("TENANT_ORG_CONFLICT"))
+            .andExpect(jsonPath("$.code").value("TENANT_ORG_CONFLICT"))
 
         zitadel.verify(0, postRequestedFor(urlPathEqualTo("/v2/organizations")))
         zitadel.verify(0, postRequestedFor(urlPathEqualTo("/management/v1/granted_projects/_search")))
@@ -252,8 +259,8 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
 
         createGamma()
             .andExpect(status().isConflict)
-            .andExpect(jsonPath("$.error.code").value("TENANT_ORG_CONFLICT"))
-            .andExpect(jsonPath("$.error.message").value(not(containsString("remove"))))
+            .andExpect(jsonPath("$.code").value("TENANT_ORG_CONFLICT"))
+            .andExpect(jsonPath("$.detail").value(not(containsString("remove"))))
 
         zitadel.verify(0, postRequestedFor(urlPathEqualTo("/v2/organizations")))
         zitadel.verify(0, postRequestedFor(urlPathEqualTo("/management/v1/projects/$PROJECT/grants")))
@@ -267,7 +274,7 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
 
         createGamma()
             .andExpect(status().isConflict)
-            .andExpect(jsonPath("$.error.code").value("TENANT_ORG_CONFLICT"))
+            .andExpect(jsonPath("$.code").value("TENANT_ORG_CONFLICT"))
 
         zitadel.verify(0, postRequestedFor(urlPathEqualTo("/management/v1/projects/$PROJECT/grants")))
         assertEquals(0, tenantRows("gamma"))
@@ -291,7 +298,7 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
 
         createGamma()
             .andExpect(status().isConflict)
-            .andExpect(jsonPath("$.error.code").value("TENANT_ALREADY_EXISTS"))
+            .andExpect(jsonPath("$.code").value("TENANT_ALREADY_EXISTS"))
 
         zitadel.verify(0, anyRequestedFor(anyUrl()))
         assertNull(reservedOrgId("gamma"))
@@ -304,7 +311,7 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
 
         createGamma()
             .andExpect(status().isBadGateway)
-            .andExpect(jsonPath("$.error.code").value("IDENTITY_PROVIDER_ERROR"))
+            .andExpect(jsonPath("$.code").value("IDENTITY_PROVIDER_ERROR"))
 
         assertEquals(0, tenantRows("gamma"))
         zitadel.verify(0, postRequestedFor(urlPathEqualTo("/management/v1/projects/$PROJECT/grants")))
@@ -318,7 +325,7 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
 
         createGamma()
             .andExpect(status().isBadGateway)
-            .andExpect(jsonPath("$.error.code").value("IDENTITY_PROVIDER_ERROR"))
+            .andExpect(jsonPath("$.code").value("IDENTITY_PROVIDER_ERROR"))
 
         assertEquals(0, tenantRows("gamma"))
         zitadel.verify(0, postRequestedFor(urlPathEqualTo("/management/v1/projects/$PROJECT/grants")))
@@ -566,7 +573,7 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
             if (++calls == 1) {
                 throw HttpServerErrorException.create(
                     HttpStatus.SERVICE_UNAVAILABLE, "Service Unavailable", HttpHeaders(),
-                    """{"error":{"code":"TENANT_REMOVAL_PENDING","message":"x"}}""".toByteArray(), Charsets.UTF_8,
+                    """{"status":503,"code":"TENANT_REMOVAL_PENDING","detail":"x"}""".toByteArray(), Charsets.UTF_8,
                 )
             }
         }
@@ -629,7 +636,7 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
 
         createGamma()
             .andExpect(status().isConflict)
-            .andExpect(jsonPath("$.error.code").value("TENANT_ID_RETIRED"))
+            .andExpect(jsonPath("$.code").value("TENANT_ID_RETIRED"))
 
         zitadel.verify(0, anyRequestedFor(anyUrl()))
         assertEquals(0, tenantRows("gamma"))
@@ -643,7 +650,7 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
 
         createGamma()
             .andExpect(status().isConflict)
-            .andExpect(jsonPath("$.error.code").value("TENANT_ALREADY_EXISTS"))
+            .andExpect(jsonPath("$.code").value("TENANT_ALREADY_EXISTS"))
     }
 
     @Test
@@ -656,7 +663,7 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
         assertTrue(retired("gamma"))
         createGamma()
             .andExpect(status().isConflict)
-            .andExpect(jsonPath("$.error.code").value("TENANT_ID_RETIRED"))
+            .andExpect(jsonPath("$.code").value("TENANT_ID_RETIRED"))
     }
 
     @Test
@@ -681,7 +688,7 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
     fun `deleting an unknown tenant is 404 and records nothing`() {
         deleteGamma()
             .andExpect(status().isNotFound)
-            .andExpect(jsonPath("$.error.code").value("TENANT_NOT_FOUND"))
+            .andExpect(jsonPath("$.code").value("TENANT_NOT_FOUND"))
 
         assertEquals(0, worker.runDue())
         mockMvc.perform(asPlatformAdmin(MockMvcRequestBuilders.get("/internal/tenants/gamma/deletion")))
@@ -694,7 +701,7 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
 
         mockMvc.perform(asPlatformAdmin(MockMvcRequestBuilders.delete("/internal/tenants/default")))
             .andExpect(status().isConflict)
-            .andExpect(jsonPath("$.error.code").value("TENANT_PROTECTED"))
+            .andExpect(jsonPath("$.code").value("TENANT_PROTECTED"))
 
         assertEquals("ACTIVE", tenantStatus("default"))
         assertEquals(0, worker.runDue())
@@ -826,7 +833,7 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
 
         listGammaUsers()
             .andExpect(status().isBadGateway)
-            .andExpect(jsonPath("$.error.code").value("IDENTITY_PROVIDER_ERROR"))
+            .andExpect(jsonPath("$.code").value("IDENTITY_PROVIDER_ERROR"))
     }
 
     @Test
@@ -836,7 +843,7 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
 
         listGammaUsers()
             .andExpect(status().isBadGateway)
-            .andExpect(jsonPath("$.error.code").value("IDENTITY_PROVIDER_ERROR"))
+            .andExpect(jsonPath("$.code").value("IDENTITY_PROVIDER_ERROR"))
     }
 
     @Test
@@ -847,7 +854,7 @@ class TenantLifecycleZitadelTest : BaseIntegrationTest() {
 
         listGammaUsers()
             .andExpect(status().isBadGateway)
-            .andExpect(jsonPath("$.error.code").value("IDENTITY_PROVIDER_ERROR"))
+            .andExpect(jsonPath("$.code").value("IDENTITY_PROVIDER_ERROR"))
     }
 
     // ---- helpers -----------------------------------------------------------------------------

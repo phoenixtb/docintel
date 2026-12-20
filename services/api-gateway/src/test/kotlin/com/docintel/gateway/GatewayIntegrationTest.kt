@@ -367,7 +367,7 @@ class GatewayIntegrationTest {
             .exchange()
             .expectStatus().isUnauthorized
             .expectBody()
-            .jsonPath("$.error.code").isEqualTo("UNAUTHORIZED")
+            .jsonPath("$.code").isEqualTo("UNAUTHORIZED")
 
         wireMock.verify(0, anyRequestedFor(urlPathMatching("/internal/.*")))
     }
@@ -384,39 +384,39 @@ class GatewayIntegrationTest {
     }
 
     @Test
-    fun `writes the request id it returns into the 401 envelope of a request without a token`() {
+    fun `writes the request id it returns into the 401 problem of a request without a token`() {
         val response = webTestClient.get().uri("/api/v1/documents").exchange().expectStatus().isUnauthorized
 
-        val requestId = GatewayTestInfra.assertEnvelopeRequestIdMatchesHeader(response)
+        val requestId = GatewayTestInfra.assertProblemRequestIdMatchesHeader(response)
         assertEquals(requestId, UUID.fromString(requestId).toString())
     }
 
     @Test
-    fun `writes the request id it returns into the 401 envelope of a refused token`() {
+    fun `writes the request id it returns into the 401 problem of a refused token`() {
         val response = webTestClient.get()
             .uri("/api/v1/documents")
             .headers { it.setBearerAuth(GatewayTestInfra.token(signedBy = GatewayTestInfra.foreignKey)) }
             .exchange()
             .expectStatus().isUnauthorized
 
-        GatewayTestInfra.assertEnvelopeRequestIdMatchesHeader(response)
+        GatewayTestInfra.assertProblemRequestIdMatchesHeader(response)
     }
 
     @Test
-    fun `keeps a well-formed client request id in a 401 envelope and replaces a malformed one`() {
+    fun `keeps a well-formed client request id in a 401 problem and replaces a malformed one`() {
         val kept = webTestClient.get()
             .uri("/api/v1/documents")
             .header("X-Request-Id", "req-401")
             .exchange()
             .expectStatus().isUnauthorized
-        assertEquals("req-401", GatewayTestInfra.assertEnvelopeRequestIdMatchesHeader(kept))
+        assertEquals("req-401", GatewayTestInfra.assertProblemRequestIdMatchesHeader(kept))
 
         val replaced = webTestClient.get()
             .uri("/api/v1/documents")
             .header("X-Request-Id", "x:victim")
             .exchange()
             .expectStatus().isUnauthorized
-        val requestId = GatewayTestInfra.assertEnvelopeRequestIdMatchesHeader(replaced)
+        val requestId = GatewayTestInfra.assertProblemRequestIdMatchesHeader(replaced)
         assertEquals(requestId, UUID.fromString(requestId).toString())
     }
 
@@ -473,7 +473,7 @@ class GatewayIntegrationTest {
             .exchange()
             .expectStatus().isForbidden
             .expectBody()
-            .jsonPath("$.error.code").isEqualTo("TENANT_CLAIM_MISSING")
+            .jsonPath("$.code").isEqualTo("TENANT_CLAIM_MISSING")
 
         wireMock.verify(0, anyRequestedFor(urlPathMatching("/internal/.*")))
     }
@@ -490,7 +490,7 @@ class GatewayIntegrationTest {
             .exchange()
             .expectStatus().isForbidden
             .expectBody()
-            .jsonPath("$.error.code").isEqualTo("FORBIDDEN")
+            .jsonPath("$.code").isEqualTo("FORBIDDEN")
 
         wireMock.verify(0, anyRequestedFor(urlPathMatching("/internal/.*")))
     }

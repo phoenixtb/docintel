@@ -47,7 +47,7 @@ def test_metrics_stay_open_for_prometheus(client: TestClient) -> None:
 def test_rejects_a_request_without_a_token(client: TestClient) -> None:
     response = client.get("/datasets")
     assert response.status_code == 403
-    assert response.json()["error"]["code"] == "FORBIDDEN"
+    assert response.json()["code"] == "FORBIDDEN"
 
 
 def test_rejects_a_forged_user_id_without_a_token(client: TestClient) -> None:
@@ -107,7 +107,7 @@ def test_rejects_an_identity_token_issued_for_another_service(client: TestClient
     headers = GATEWAY.headers(audience="document-service", tenant_id="tenant-1")
     response = client.get("/datasets", headers=headers)
     assert response.status_code == 403
-    assert response.json()["error"]["code"] == "FORBIDDEN"
+    assert response.json()["code"] == "FORBIDDEN"
 
 
 def test_rejects_an_expired_identity_token(client: TestClient) -> None:
@@ -210,7 +210,7 @@ def test_start_load_unknown_dataset_returns_400(client: TestClient) -> None:
         headers=gateway_headers("tenant-1"),
     )
     assert response.status_code == 400
-    assert "nonexistent_dataset" in response.json()["error"]["message"]
+    assert "nonexistent_dataset" in response.json()["detail"]
 
 
 def test_start_load_returns_202_with_job_id(client: TestClient) -> None:

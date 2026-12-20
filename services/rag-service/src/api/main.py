@@ -964,7 +964,7 @@ async def query_documents(
             routed_domain=result.get("detected_domain"),
         )
     except Exception as e:
-        # The cause goes to the log; the client gets a code in the shared envelope.
+        # The cause goes to the log; the client gets a code in the problem document.
         logger.exception("Query failed: query_id=%s", request_id)
         code = e.code if isinstance(e, PipelineError) else ErrorCode.INTERNAL_ERROR
         raise ApiError(500, code.value, ERROR_MESSAGES[code]) from None

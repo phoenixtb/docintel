@@ -274,7 +274,7 @@ class TestConversationRoutes:
         response = client.request(method, path, json={"title": "t"}, headers=headers)
 
         assert response.status_code == 403
-        assert response.json()["error"]["code"] == "USER_IDENTITY_MISSING"
+        assert response.json()["code"] == "USER_IDENTITY_MISSING"
 
     def test_the_tenant_wide_service_delete_removes_every_users_conversations(
         self, client: TestClient, admin_engine: Engine
@@ -322,7 +322,7 @@ class TestQueryNamingAnotherUsersConversation:
         response = client.post("/query", json=body, headers=as_service())
 
         assert response.status_code == 403
-        assert response.json()["error"]["code"] == "USER_IDENTITY_MISSING"
+        assert response.json()["code"] == "USER_IDENTITY_MISSING"
 
     @pytest.mark.asyncio
     async def test_a_streamed_answer_is_not_written_into_another_users_conversation(

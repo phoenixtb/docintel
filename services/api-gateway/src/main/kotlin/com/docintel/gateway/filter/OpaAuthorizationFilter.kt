@@ -1,6 +1,6 @@
 package com.docintel.gateway.filter
 
-import com.docintel.gateway.error.writeErrorEnvelope
+import com.docintel.gateway.error.writeProblem
 import com.github.benmanes.caffeine.cache.Cache
 import com.github.benmanes.caffeine.cache.Caffeine
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry
@@ -148,7 +148,7 @@ class OpaAuthorizationFilter(
     }
 
     private fun forbidden(exchange: ServerWebExchange): Mono<Void> =
-        writeErrorEnvelope(exchange, HttpStatus.FORBIDDEN, "FORBIDDEN", "Access denied by policy.")
+        writeProblem(exchange, HttpStatus.FORBIDDEN, "FORBIDDEN", "Access denied by policy.")
 
     override fun getOrder(): Int = -98
 

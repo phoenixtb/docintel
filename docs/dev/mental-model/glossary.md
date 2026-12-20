@@ -15,6 +15,7 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 | Pending list (PEL) | per consumer group: entries delivered and not yet acknowledged, with owner, idle time and delivery count |
 | Reclaim | claim a pending entry for another consumer (`XCLAIM`/`XAUTOCLAIM`) so it is processed again |
 | Heartbeat (stream) | `XCLAIM … JUSTID` on the entries a worker is processing: resets their idle time without counting a delivery |
+| Problem document | the body of every error response: RFC 9457 `application/problem+json` with `type`, `title`, `status`, `detail` and the extensions `code` (what clients branch on) and `request_id` ([contract](../../contracts/errors.md)) |
 | Inbox | `stream_inbox`: ids of events whose effect committed (the envelope `id`, or the stream entry id for an entry without one), written in that effect's transaction, so a repeat is skipped |
 | Tenant collection | `documents_{tenant}` in Qdrant: a tenant's chunks as points with a dense (`text-dense`) and a sparse (`text-sparse`) vector |
 | IDF modifier | a Qdrant sparse-vector setting that weights terms by rarity at query time; without it a BM25 query ranks by term frequency |

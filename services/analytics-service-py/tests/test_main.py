@@ -192,7 +192,7 @@ class TestFeedbackEventIngestion:
         resp = client.post("/events/feedback", json=payload, headers=credential())
 
         assert resp.status_code == 403
-        assert resp.json()["error"]["code"] == "USER_IDENTITY_MISSING"
+        assert resp.json()["code"] == "USER_IDENTITY_MISSING"
         mock_clickhouse.insert.assert_not_called()
 
     def test_a_service_callers_unsigned_user_header_is_not_used(self, client, mock_clickhouse):
@@ -210,7 +210,7 @@ class TestFeedbackEventIngestion:
         resp = client.post(path, json={"query_id": "q1"}, headers=service_headers(""))
 
         assert resp.status_code == 403
-        assert resp.json()["error"]["code"] == "TENANT_IDENTITY_MISSING"
+        assert resp.json()["code"] == "TENANT_IDENTITY_MISSING"
         mock_clickhouse.insert.assert_not_called()
 
 
@@ -606,7 +606,7 @@ class TestInternalToken:
     def test_rejects_a_forged_user_id_without_a_token(self, client, mock_clickhouse):
         resp = client.get("/analytics/usage", headers={"X-User-Id": "u1", "X-Tenant-Id": "alpha"})
         assert resp.status_code == 403
-        assert resp.json()["error"]["code"] == "FORBIDDEN"
+        assert resp.json()["code"] == "FORBIDDEN"
 
     def test_rejects_a_tampered_service_token(self, client, mock_clickhouse):
         headers = service_headers("alpha")
@@ -651,7 +651,7 @@ class TestInternalToken:
         headers = GATEWAY.headers(audience="rag-service", tenant_id="alpha", role="platform_admin")
         resp = client.get("/analytics/usage", headers=headers)
         assert resp.status_code == 403
-        assert resp.json()["error"]["code"] == "FORBIDDEN"
+        assert resp.json()["code"] == "FORBIDDEN"
         mock_clickhouse.query.assert_not_called()
 
     def test_rejects_an_expired_identity_token(self, client, mock_clickhouse):

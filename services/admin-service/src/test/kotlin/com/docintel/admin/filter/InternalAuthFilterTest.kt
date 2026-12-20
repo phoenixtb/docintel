@@ -22,7 +22,7 @@ class InternalAuthFilterTest {
 
     private val verifier =
         InternalIdentityVerifier(listOf(TestIdentity.gatewayKey.toECPublicKey()), TestIdentity.AUDIENCE, Clock.systemUTC())
-    private val filter = InternalAuthFilter(verifier, trusting("document-service", "data-loader"), ObjectMapper())
+    private val filter = InternalAuthFilter(verifier, trusting("document-service", "data-loader"))
 
     /** A service-token verifier that was given the keys of exactly these backends. */
     private fun trusting(vararg services: String) =
@@ -178,7 +178,7 @@ class InternalAuthFilterTest {
 
     @Test
     fun `accepts an identity token when no backend may call this service`() {
-        val gatewayOnly = InternalAuthFilter(verifier, trusting(), ObjectMapper())
+        val gatewayOnly = InternalAuthFilter(verifier, trusting())
 
         val (response, chain) = run(fromGateway(), gatewayOnly)
 
@@ -289,7 +289,7 @@ class InternalAuthFilterTest {
 
     @Test
     fun `rejects every service token when no backend is trusted`() {
-        val gatewayOnly = InternalAuthFilter(verifier, trusting(), ObjectMapper())
+        val gatewayOnly = InternalAuthFilter(verifier, trusting())
 
         val (response, chain) = run(fromService(), gatewayOnly)
 

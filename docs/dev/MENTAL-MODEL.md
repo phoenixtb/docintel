@@ -117,6 +117,7 @@ later stages react to.** Every hop into an object (upload, ingest, delete) carri
 | A tenant's Qdrant collection has one schema, is created by ingestion-service only, and is checked by every service that opens it; one that differs is refused, never repaired in place | [ADR-0008](../adr/0008-one-vector-schema-one-creator.md), [contracts/vector-store.md](../contracts/vector-store.md), §3 Vector store |
 | A deleted tenant's id is retired, never reused | [contracts/admin-authorisation.md](../contracts/admin-authorisation.md#tenant-lifecycle-and-user-list), `V8__retire_deleted_tenant_ids.sql`, §3 Tenancy and internal auth |
 | A Redis outage costs a request a bounded wait at the gateway: rate limits and quotas let it through uncounted; access rules (token, OPA) still fail closed | [ADR-0012](../adr/0012-redis-outage-at-the-gateway.md) |
+| Every error response is an RFC 9457 problem document with `code` and `request_id`; `type` is the code as a URN; one switch, no period with both shapes | [ADR-0014](../adr/0014-problem-details.md) |
 | Traces: OTLP over HTTP straight to one Tempo container shown in the existing Grafana; Micrometer Tracing in the Kotlin services; off unless switched on; no query strings in spans | [ADR-0013](../adr/0013-traces-to-tempo.md), §3 Tracing |
 | A tenant's deletion is a recorded task with ordered, repeatable steps, retried without limit; nothing is removed until issued tokens have expired; the tenant row goes last. Creation stays one synchronous request | [ADR-0009](../adr/0009-tenant-deletion-task.md) |
 | The gateway holds the browser's session: it is the OIDC client, tokens stay in a session store only it reaches (`gateway-redis`), the browser gets an HttpOnly cookie; a request is authenticated by a bearer token or by the session's token, through the same checks | [ADR-0011](../adr/0011-browser-session-at-the-gateway.md), [contracts/browser-session.md](../contracts/browser-session.md), §3 Browser session at the gateway |
@@ -163,7 +164,7 @@ Open decisions:
   policies on `conversations` match the tenant, not the user; a user-level policy needs a
   migration path that rag-service does not have.
 - **Upstream failures without a gateway code.** A backend that resets the connection or closes it
-  before answering gets Boot's default 500 JSON, not the envelope; it does count against the
+  before answering gets Boot's default 500 JSON, not a problem document; it does count against the
   breaker. A 502 code for these, or leaving them to the default, is undecided.
 - **Breaker scope: per backend, not per tenant** (accepted for now). A response timeout counts only
   for requests without a body, so slow uploads cannot open a breaker; one tenant's stalling
@@ -186,7 +187,7 @@ Open decisions:
   rotation is by hand (`.env.example`, Secrets Rotation Runbook).
 - **A 500 on the sign-in callback logs the authorization code.** Boot's default error handler
   logs the URI with its query string (`docs/contracts/log-fields.md`). Closing it needs the
-  gateway's own handler for unexpected errors, which would also give them the error envelope.
+  gateway's own handler for unexpected errors, which would also make them problem documents.
 - **Log storage.** Compose keeps logs only in Docker's per-container buffers.
   analytics-service's lines carry no request id.
 - **Layering of the Kotlin backends.** The packages are `controller`, `service`, `repository`,
@@ -828,3 +829,9 @@ Open decisions:
 - **PR #73 — architecture tests (2026-12-20):** each Kotlin service has an `ArchitectureTest`
   (ArchUnit) that checks its package dependencies on the compiled classes, with no console
   output, no `java.util.logging` and no field injection in all three. No production code changed.
+- **PR #74 — problem details (2026-12-20):** every error response of the gateway and the six
+  services is an RFC 9457 problem document (`application/problem+json`: `type`, `title`,
+  `status`, `detail`, `code`, `request_id`) instead of `{"error": {…}}`
+  ([ADR-0014](../adr/0014-problem-details.md), [contract](../contracts/errors.md)). Codes are
+  unchanged; `message` became `detail`; the two Kotlin backends wrote `requestId`, now
+  `request_id` like the rest. The web UI, ingestion-service and the harness read the new body.

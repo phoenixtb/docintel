@@ -40,7 +40,7 @@ class GlobalExceptionHandlerTest {
         val response = handler.handleIntegrityViolation(violation(constraint))
 
         assertEquals(status, response.statusCode.value())
-        assertEquals(code, response.body!!.error.code)
+        assertEquals(code, response.body!!.properties!!["code"])
     }
 
     @Test
@@ -49,7 +49,7 @@ class GlobalExceptionHandlerTest {
             val response = handler.handleIntegrityViolation(violation(unmapped))
 
             assertEquals(500, response.statusCode.value())
-            assertEquals("INTERNAL_ERROR", response.body!!.error.code)
+            assertEquals("INTERNAL_ERROR", response.body!!.properties!!["code"])
         }
         assertEquals(500, handler.handleIntegrityViolation(DataIntegrityViolationException("no cause")).statusCode.value())
     }
@@ -59,7 +59,7 @@ class GlobalExceptionHandlerTest {
         val response = handler.handleConcurrentChange(ObjectOptimisticLockingFailureException("Document", "id"))
 
         assertEquals(409, response.statusCode.value())
-        assertEquals("DOCUMENT_CONFLICT", response.body!!.error.code)
+        assertEquals("DOCUMENT_CONFLICT", response.body!!.properties!!["code"])
     }
 
     @Test

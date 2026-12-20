@@ -43,7 +43,7 @@ class DevProfileSecurityTest {
             .exchange()
             .expectStatus().isUnauthorized
             .expectBody()
-            .jsonPath("$.error.code").isEqualTo("UNAUTHORIZED")
+            .jsonPath("$.code").isEqualTo("UNAUTHORIZED")
 
         GatewayTestInfra.wireMock.verify(0, anyRequestedFor(urlPathMatching("/internal/.*")))
     }

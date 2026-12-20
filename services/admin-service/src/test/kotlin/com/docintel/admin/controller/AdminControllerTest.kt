@@ -77,7 +77,7 @@ class AdminControllerTest : BaseIntegrationTest() {
     fun `refuses a controller request that carries no internal token`() {
         mockMvc.perform(MockMvcRequestBuilders.post("/internal/cache/clear"))
             .andExpect(status().isForbidden)
-            .andExpect(jsonPath("$.error.code").value("FORBIDDEN"))
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"))
 
         verify(exactly = 0) { cacheService.clearAllCache() }
     }
@@ -86,7 +86,7 @@ class AdminControllerTest : BaseIntegrationTest() {
     fun `refuses a controller request that carries only a user id`() {
         mockMvc.perform(MockMvcRequestBuilders.get("/internal/tenants").header("X-User-Id", "user-1"))
             .andExpect(status().isForbidden)
-            .andExpect(jsonPath("$.error.code").value("FORBIDDEN"))
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"))
     }
 
     @Test

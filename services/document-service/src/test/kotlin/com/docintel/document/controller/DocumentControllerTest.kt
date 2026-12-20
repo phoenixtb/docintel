@@ -73,7 +73,13 @@ class DocumentControllerTest : BaseIntegrationTest() {
     // ─── Malformed requests ──────────────────────────────────────────────────
 
     private fun org.springframework.test.web.servlet.ResultActions.andExpectError(status: Int, code: String) =
-        andExpect(status().`is`(status)).andExpect(jsonPath("$.error.code").value(code))
+        andExpect(status().`is`(status))
+            .andExpect(content().contentType("application/problem+json"))
+            .andExpect(jsonPath("$.status").value(status))
+            // Exactly the contract's members: Spring MVC would add `instance`, the internal path.
+            .andExpect(jsonPath("$.keys()").value(org.hamcrest.Matchers.containsInAnyOrder("type", "title", "status", "detail", "code", "request_id")))
+            .andExpect(jsonPath("$.type").value("urn:docintel:problem:" + code.lowercase().replace('_', '-')))
+            .andExpect(jsonPath("$.code").value(code))
 
     @Test
     fun `an id that is not a UUID is a malformed request and the value is not repeated`() {
@@ -81,7 +87,7 @@ class DocumentControllerTest : BaseIntegrationTest() {
             delete("/internal/documents/cleanup/jobs/not-a-uuid"))) {
             mockMvc.perform(request.header("X-Tenant-Id", testTenantId))
                 .andExpectError(400, "MALFORMED_REQUEST")
-                .andExpect(jsonPath("$.error.message").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("not-a-uuid"))))
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("not-a-uuid"))))
         }
     }
 
@@ -89,14 +95,14 @@ class DocumentControllerTest : BaseIntegrationTest() {
     fun `an unknown status filter is a malformed request that names the parameter`() {
         mockMvc.perform(get("/internal/documents").param("status", "NOPE").header("X-Tenant-Id", testTenantId))
             .andExpectError(400, "MALFORMED_REQUEST")
-            .andExpect(jsonPath("$.error.message").value("Parameter 'status' has a value of the wrong form."))
+            .andExpect(jsonPath("$.detail").value("Parameter 'status' has a value of the wrong form."))
     }
 
     @Test
     fun `an upload without a file part is a malformed request that names the part`() {
         mockMvc.perform(multipart("/internal/documents").param("domain", "auto").header("X-Tenant-Id", testTenantId))
             .andExpectError(400, "MALFORMED_REQUEST")
-            .andExpect(jsonPath("$.error.message").value("Required part 'file' is missing."))
+            .andExpect(jsonPath("$.detail").value("Required part 'file' is missing."))
     }
 
     @Test
@@ -113,7 +119,7 @@ class DocumentControllerTest : BaseIntegrationTest() {
                 .header("X-Tenant-Id", testTenantId).header("X-User-Roles", "documents:r")
             mockMvc.perform(if (body == null) request else request.content(body))
                 .andExpectError(400, "MALFORMED_REQUEST")
-                .andExpect(jsonPath("$.error.message").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("NOPE"))))
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("NOPE"))))
         }
     }
 
@@ -136,7 +142,7 @@ class DocumentControllerTest : BaseIntegrationTest() {
         for (field in listOf("nope", "allowedUsers", "filePath", "errorMessage")) {
             mockMvc.perform(get("/internal/documents").param("sort", "$field,desc").header("X-Tenant-Id", testTenantId))
                 .andExpectError(400, "MALFORMED_REQUEST")
-                .andExpect(jsonPath("$.error.message")
+                .andExpect(jsonPath("$.detail")
                     .value("Sorting is supported by: chunkCount, classification, contentType, createdAt, fileSize, filename, status, updatedAt."))
         }
     }
@@ -155,7 +161,7 @@ class DocumentControllerTest : BaseIntegrationTest() {
         mockMvc.perform(post("/internal/documents/${UUID.randomUUID()}/chunks/bulk")
             .contentType(MediaType.APPLICATION_JSON).content("[]").header("X-Tenant-Id", testTenantId))
             .andExpectError(400, "MALFORMED_REQUEST")
-            .andExpect(jsonPath("$.error.message").value("Required parameter 'attemptId' is missing."))
+            .andExpect(jsonPath("$.detail").value("Required parameter 'attemptId' is missing."))
     }
 
     // ─── Upload ───────────────────────────────────────────────────────────────
@@ -501,7 +507,7 @@ class DocumentControllerTest : BaseIntegrationTest() {
                 .header("X-User-Id", "u-admin")
         )
             .andExpect(status().isConflict)
-            .andExpect(jsonPath("$.error.code").value("DOCUMENT_CONFLICT"))
+            .andExpect(jsonPath("$.code").value("DOCUMENT_CONFLICT"))
 
         val owner = documentRepository.findById(DocumentService.uuidFromContentHash(contentHash)).orElseThrow()
         org.junit.jupiter.api.Assertions.assertEquals("tenant-alpha", owner.tenantId)
@@ -710,8 +716,8 @@ class DocumentControllerTest : BaseIntegrationTest() {
                     .header("X-User-Id", "u-admin")
                     .header("X-User-Roles", "documents:delete_all")
             )
-                .andExpect(status().isBadRequest)
-                .andExpect(jsonPath("$.error.code").value("TENANT_ID_INVALID"))
+                // A refusal the controller itself returns, not an exception handler's.
+                .andExpectError(400, "TENANT_ID_INVALID")
         }
     }
 
@@ -853,11 +859,11 @@ class DocumentControllerTest : BaseIntegrationTest() {
                     .header("X-User-Id", "u-admin")
             )
                 .andExpect(status().isConflict)
-                .andExpect(jsonPath("$.error.code").value("INGEST_RUN_SUPERSEDED"))
+                .andExpect(jsonPath("$.code").value("INGEST_RUN_SUPERSEDED"))
         }
         mockMvc.perform(get("/internal/documents/${doc.id}/ingest-runs/$earlier").header("X-Tenant-Id", testTenantId))
             .andExpect(status().isConflict)
-            .andExpect(jsonPath("$.error.code").value("INGEST_RUN_SUPERSEDED"))
+            .andExpect(jsonPath("$.code").value("INGEST_RUN_SUPERSEDED"))
         mockMvc.perform(get("/internal/documents/${UUID.randomUUID()}/ingest-runs/$earlier").header("X-Tenant-Id", testTenantId))
             .andExpect(status().isConflict)
         kotlin.test.assertEquals(0, chunkRepository.count())

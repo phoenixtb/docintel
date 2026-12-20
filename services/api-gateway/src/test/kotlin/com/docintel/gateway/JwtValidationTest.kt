@@ -69,7 +69,7 @@ class JwtValidationTest {
         listDocuments(token)
             .expectStatus().isUnauthorized
             .expectBody()
-            .jsonPath("$.error.code").isEqualTo("UNAUTHORIZED")
+            .jsonPath("$.code").isEqualTo("UNAUTHORIZED")
 
         wireMock.verify(0, anyRequestedFor(urlPathMatching("/internal/.*")))
     }
@@ -125,7 +125,7 @@ class JwtValidationTest {
         listDocuments(token)
             .expectStatus().isEqualTo(503)
             .expectBody()
-            .jsonPath("$.error.code").isEqualTo("SERVICE_UNAVAILABLE")
+            .jsonPath("$.code").isEqualTo("SERVICE_UNAVAILABLE")
         wireMock.verify(0, getRequestedFor(urlPathEqualTo("/internal/documents")))
 
         GatewayTestInfra.publishKeys(GatewayTestInfra.rotatedKey)

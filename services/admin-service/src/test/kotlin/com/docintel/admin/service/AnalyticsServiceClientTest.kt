@@ -59,7 +59,7 @@ class AnalyticsServiceClientTest {
     @Test
     fun `stats are zero when analytics-service fails`() {
         status = 503
-        body = """{"error": {"code": "ANALYTICS_STORE_UNAVAILABLE", "message": "x"}}"""
+        body = """{"status": 503, "code": "ANALYTICS_STORE_UNAVAILABLE", "detail": "x"}"""
 
         assertEquals(TenantQueryStats(), client.getTenantStats("tenant-a"))
     }
@@ -67,7 +67,7 @@ class AnalyticsServiceClientTest {
     @Test
     fun `a removal analytics-service did not confirm is thrown, so the deletion step is retried`() {
         status = 503
-        body = """{"error": {"code": "TENANT_REMOVAL_PENDING", "message": "x"}}"""
+        body = """{"status": 503, "code": "TENANT_REMOVAL_PENDING", "detail": "x"}"""
 
         assertThrows(HttpServerErrorException.ServiceUnavailable::class.java) { client.deleteTenantData("tenant-a") }
     }

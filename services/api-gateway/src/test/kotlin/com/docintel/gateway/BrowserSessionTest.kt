@@ -397,7 +397,7 @@ class BrowserSessionTest {
         stubToken("refresh_token", status = 503, body = "")
 
         val refused = listDocuments(cookie).expectStatus().isEqualTo(503)
-        GatewayTestInfra.assertEnvelopeRequestIdMatchesHeader(refused, "SERVICE_UNAVAILABLE")
+        GatewayTestInfra.assertProblemRequestIdMatchesHeader(refused, "SERVICE_UNAVAILABLE")
 
         stubToken("refresh_token", body = tokenResponse("refresh-2"))
         listDocuments(cookie).expectStatus().isOk
@@ -475,7 +475,7 @@ class BrowserSessionTest {
         val path = "/api/v1/documents/6f1c0d0e-0000-4000-8000-000000000001"
 
         val refused = webTestClient.delete().uri(path).cookie(COOKIE, cookie).exchange().expectStatus().isForbidden
-        GatewayTestInfra.assertEnvelopeRequestIdMatchesHeader(refused, "CSRF_TOKEN_INVALID")
+        GatewayTestInfra.assertProblemRequestIdMatchesHeader(refused, "CSRF_TOKEN_INVALID")
         webTestClient.delete().uri(path).cookie(COOKIE, cookie).header("X-CSRF-Token", "guessed")
             .exchange().expectStatus().isForbidden
         wireMock.verify(0, deleteRequestedFor(urlPathEqualTo(DOCUMENT)))

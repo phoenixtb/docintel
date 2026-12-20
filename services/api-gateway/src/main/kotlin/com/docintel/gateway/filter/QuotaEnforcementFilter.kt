@@ -1,6 +1,6 @@
 package com.docintel.gateway.filter
 
-import com.docintel.gateway.error.writeErrorEnvelope
+import com.docintel.gateway.error.writeProblem
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.cloud.gateway.filter.GatewayFilterChain
@@ -124,7 +124,7 @@ class QuotaEnforcementFilter(
 
     private fun tooManyRequests(exchange: ServerWebExchange, message: String): Mono<Void> {
         exchange.response.headers.add("X-Quota-Exceeded", message)
-        return writeErrorEnvelope(exchange, HttpStatus.TOO_MANY_REQUESTS, "TOO_MANY_REQUESTS", message)
+        return writeProblem(exchange, HttpStatus.TOO_MANY_REQUESTS, "TOO_MANY_REQUESTS", message)
     }
 
     override fun getOrder(): Int = -97

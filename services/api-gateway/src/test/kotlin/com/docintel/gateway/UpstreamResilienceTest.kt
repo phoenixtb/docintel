@@ -94,17 +94,17 @@ class UpstreamResilienceTest {
         getStats()
             .expectStatus().isEqualTo(504)
             .expectBody()
-            .jsonPath("$.error.code").isEqualTo("UPSTREAM_TIMEOUT")
+            .jsonPath("$.code").isEqualTo("UPSTREAM_TIMEOUT")
         val elapsedMs = Duration.ofNanos(System.nanoTime() - startedAt).toMillis()
 
         assertTrue(elapsedMs in RESPONSE_TIMEOUT_MS until STALL_MS, "answered after $elapsedMs ms")
     }
 
     @Test
-    fun `writes into a 504 envelope the request id it forwarded and signed for the backend`() {
+    fun `writes into a 504 problem the request id it forwarded and signed for the backend`() {
         stallStats()
 
-        val requestId = GatewayTestInfra.assertEnvelopeRequestIdMatchesHeader(
+        val requestId = GatewayTestInfra.assertProblemRequestIdMatchesHeader(
             getStats().expectStatus().isEqualTo(504),
             code = "UPSTREAM_TIMEOUT",
         )
@@ -126,7 +126,7 @@ class UpstreamResilienceTest {
             postCleanupPreview()
                 .expectStatus().isEqualTo(504)
                 .expectBody()
-                .jsonPath("$.error.code").isEqualTo("UPSTREAM_TIMEOUT")
+                .jsonPath("$.code").isEqualTo("UPSTREAM_TIMEOUT")
         }
 
         wireMock.verify(4, postRequestedFor(urlPathEqualTo("/internal/documents/cleanup/preview")))
@@ -141,7 +141,7 @@ class UpstreamResilienceTest {
         getStats()
             .expectStatus().isEqualTo(503)
             .expectBody()
-            .jsonPath("$.error.code").isEqualTo("UPSTREAM_UNAVAILABLE")
+            .jsonPath("$.code").isEqualTo("UPSTREAM_UNAVAILABLE")
 
         assertEquals(callsBeforeOpen, statsCalls())
     }
@@ -184,12 +184,12 @@ class UpstreamResilienceTest {
         postFeedback()
             .expectStatus().isEqualTo(503)
             .expectBody()
-            .jsonPath("$.error.code").isEqualTo("UPSTREAM_UNAVAILABLE")
+            .jsonPath("$.code").isEqualTo("UPSTREAM_UNAVAILABLE")
     }
 
     @Test
-    fun `writes the request id it returns into a 503 envelope`() {
-        GatewayTestInfra.assertEnvelopeRequestIdMatchesHeader(
+    fun `writes the request id it returns into a 503 problem`() {
+        GatewayTestInfra.assertProblemRequestIdMatchesHeader(
             postFeedback().expectStatus().isEqualTo(503),
             code = "UPSTREAM_UNAVAILABLE",
         )
@@ -227,7 +227,7 @@ class UpstreamResilienceTest {
         openDocumentServiceBreaker()
         val callsBeforeOpen = statsCalls()
 
-        GatewayTestInfra.assertEnvelopeRequestIdMatchesHeader(
+        GatewayTestInfra.assertProblemRequestIdMatchesHeader(
             getStats().expectStatus().isEqualTo(503),
             code = "UPSTREAM_UNAVAILABLE",
         )

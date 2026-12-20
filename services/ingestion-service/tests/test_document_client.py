@@ -7,7 +7,7 @@ import pytest
 
 from src.document_client import ChunkPayload, DocumentServiceClient, SupersededRunError
 
-SUPERSEDED = httpx.Response(409, json={"error": {"code": "INGEST_RUN_SUPERSEDED", "message": "…", "requestId": "-"}})
+SUPERSEDED = httpx.Response(409, json={"code": "INGEST_RUN_SUPERSEDED"})
 CHUNK = ChunkPayload(chunk_id="c-0", chunk_index=0, content="text")
 
 
@@ -61,10 +61,10 @@ def test_a_refused_run_is_told_apart_from_a_failure(client, write) -> None:
 @pytest.mark.parametrize(
     "response",
     [
-        httpx.Response(409, json={"error": {"code": "DOCUMENT_CONFLICT", "message": "…"}}),
+        httpx.Response(409, json={"code": "DOCUMENT_CONFLICT"}),
         httpx.Response(409, text="conflict"),
         httpx.Response(409, json=["INGEST_RUN_SUPERSEDED"]),
-        httpx.Response(500, json={"error": {"code": "INGEST_RUN_SUPERSEDED"}}),
+        httpx.Response(500, json={"code": "INGEST_RUN_SUPERSEDED"}),
         httpx.Response(404),
     ],
 )

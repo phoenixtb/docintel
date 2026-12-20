@@ -198,9 +198,9 @@ clearance `public` in that token.
 
 ## Error codes
 
-Envelope: `{"error": {"code", "message", "request_id"}}`.
+The body is the problem document of [errors](errors.md).
 
-| Status | `error.code` | Emitted by | Cause |
+| Status | `code` | Emitted by | Cause |
 |---|---|---|---|
 | 400 | (Spring Security default) | api-gateway | the path is rejected by the firewall (see Tenant scope) |
 | 403 | `FORBIDDEN` | api-gateway | OPA denied the request (any rule, including tenant scope) |

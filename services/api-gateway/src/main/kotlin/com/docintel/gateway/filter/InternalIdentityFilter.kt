@@ -1,7 +1,7 @@
 package com.docintel.gateway.filter
 
 import com.docintel.gateway.config.InternalIdentityProperties
-import com.docintel.gateway.error.writeErrorEnvelope
+import com.docintel.gateway.error.writeProblem
 import org.slf4j.LoggerFactory
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.cloud.gateway.filter.GatewayFilterChain
@@ -45,7 +45,7 @@ class InternalIdentityFilter(
         val audience = audienceOf(exchange.getAttribute<Route>(GATEWAY_ROUTE_ATTR))
         if (audience == null) {
             log.error("Route of '{}' names no audience; refusing to forward", exchange.request.path)
-            return writeErrorEnvelope(
+            return writeProblem(
                 exchange, HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "Gateway misconfigured."
             )
         }

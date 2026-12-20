@@ -260,13 +260,13 @@ records which request the token was issued for and is not compared with the head
 ## Rejection
 
 No credentials, credentials that do not verify, or a service token at a backend that lists no
-callers → `403` with the common error envelope:
+callers → `403` with a problem document ([errors](errors.md)):
 
 ```json
-{"error": {"code": "FORBIDDEN", "message": "Invalid X-Internal-Identity", "request_id": "…"}}
+{"type": "urn:docintel:problem:forbidden", "title": "Forbidden", "status": 403, "detail": "Invalid X-Internal-Identity", "code": "FORBIDDEN", "request_id": "…"}
 ```
 
-The `message` varies by cause and service and never says why a token failed; the reason
+The `detail` varies by cause and service and never says why a token failed; the reason
 (`expired`, `audience is not rag-service`, …) is logged at WARN. Clients branch on the status
 and `code` only.
 

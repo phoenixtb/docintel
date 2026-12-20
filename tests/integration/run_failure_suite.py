@@ -241,7 +241,7 @@ def subject_of(response: httpx.Response, name: str) -> Subject:
 
 def error_code(response: httpx.Response) -> str:
     try:
-        return response.json().get("error", {}).get("code", "")
+        return response.json().get("code", "")
     except (ValueError, AttributeError):
         return ""
 
@@ -418,7 +418,7 @@ def object_store_down(gateway: Gateway, report: Report) -> None:
     with stopped("object-store"):
         response = upload(gateway, sample, timeout=120)
         report.check(500 <= response.status_code < 600, f"an upload fails with a server error: {response.status_code} {error_code(response)}")
-        report.check(error_code(response) != "", "in the error envelope, with a code")
+        report.check(error_code(response) != "", "as a problem document, with a code")
         left = id_of_file(gateway, sample.filename)
         report.check(left is None, "and no document is registered")
     retry = upload(gateway, sample)

@@ -2,11 +2,9 @@ package com.docintel.admin.tenant
 
 import com.docintel.admin.domain.CallerKind
 import com.docintel.admin.domain.CoarseRole
-import com.docintel.admin.error.writeErrorEnvelope
 import com.docintel.admin.filter.FilterOrder
 import com.docintel.admin.filter.InternalAuthFilter
 import com.docintel.identity.PublicPaths
-import com.fasterxml.jackson.databind.ObjectMapper
 import jakarta.servlet.FilterChain
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
@@ -14,6 +12,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.core.annotation.Order
 import org.springframework.stereotype.Component
 import org.springframework.web.filter.OncePerRequestFilter
+import com.docintel.admin.error.writeProblem
 
 /**
  * Builds the [TenantContext] of an authenticated request. The identity headers it reads are the
@@ -30,7 +29,7 @@ import org.springframework.web.filter.OncePerRequestFilter
  */
 @Component
 @Order(FilterOrder.TENANT_CONTEXT)
-class TenantContextFilter(private val objectMapper: ObjectMapper) : OncePerRequestFilter() {
+class TenantContextFilter : OncePerRequestFilter() {
 
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -48,18 +47,16 @@ class TenantContextFilter(private val objectMapper: ObjectMapper) : OncePerReque
         if (callerKind == null) {
             // Reachable only if the filter order is broken: never build a context for an unauthenticated request.
             log.error("Request to '{}' reached the tenant context unauthenticated — refusing", request.requestURI)
-            writeErrorEnvelope(
-                response, HttpServletResponse.SC_FORBIDDEN, "FORBIDDEN", "Request is not authenticated.", objectMapper,
-            )
+            writeProblem(response, HttpServletResponse.SC_FORBIDDEN, "FORBIDDEN", "Request is not authenticated.")
             return
         }
 
         val tenantId = request.getHeader(TENANT_HEADER)
         if (tenantId.isNullOrBlank()) {
             log.warn("Request to '{}' refused: no tenant identity (caller={})", request.requestURI, callerKind)
-            writeErrorEnvelope(
+            writeProblem(
                 response, HttpServletResponse.SC_FORBIDDEN, TENANT_IDENTITY_MISSING,
-                "The request carries no tenant identity.", objectMapper,
+                "The request carries no tenant identity.",
             )
             return
         }

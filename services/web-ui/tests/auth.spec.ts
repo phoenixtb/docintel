@@ -152,7 +152,7 @@ test.describe('A session that changes under an open page', () => {
     let refusals = 1;
     api.on('POST', '/api/v1/query/stream', () =>
       refusals-- > 0
-        ? { status: 401, json: { error: { code: 'UNAUTHORIZED' } } }
+        ? { status: 401, json: { code: 'UNAUTHORIZED' } }
         : { contentType: 'text/event-stream', body: sseBody(api.queryEvents) },
     );
 
