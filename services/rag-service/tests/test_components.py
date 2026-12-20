@@ -171,7 +171,9 @@ class TestPromptBuilderMessages:
         The all-or-nothing rule made small models refuse when the context held
         a related clause (Arca's blockchain-administrator fee for a question
         about crypto payment provisions). The refusal is framed as the whole
-        reply so models do not append it to an answer they just gave.
+        reply so models do not append it to an answer they just gave. The gap
+        is named only when the question asked for it: without that condition
+        two of five full answers ended with one nobody asked about.
         """
         from src.components.prompt import PromptBuilder
         Document = get_document_class()
@@ -180,7 +182,8 @@ class TestPromptBuilderMessages:
             documents=[Document(content="Clause.", meta={})], query="q"
         )["messages"][0].text
 
-        assert "answers only part of the question, answer that part" in system
+        assert "Answer every part of the question, then stop." in system
+        assert "Only if the question itself asks for something that is not in the context" in system
         assert "If no retrieved chunk is relevant to the question, the whole reply is" in system
 
 
