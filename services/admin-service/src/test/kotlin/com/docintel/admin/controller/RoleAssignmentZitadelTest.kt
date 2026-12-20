@@ -135,7 +135,7 @@ class RoleAssignmentZitadelTest : BaseIntegrationTest() {
 
         assignAsAdminOfAlpha("tenant_user")
             .andExpect(status().isForbidden)
-            .andExpect(jsonPath("$.error.code").value("ROLE_ASSIGNMENT_FORBIDDEN"))
+            .andExpect(jsonPath("$.code").value("ROLE_ASSIGNMENT_FORBIDDEN"))
 
         assertNothingWritten()
     }
@@ -146,8 +146,8 @@ class RoleAssignmentZitadelTest : BaseIntegrationTest() {
 
         assignAsAdminOfAlpha("tenant_admin")
             .andExpect(status().isConflict)
-            .andExpect(jsonPath("$.error.code").value("ROLE_GRANT_INACTIVE"))
-            .andExpect(jsonPath("$.error.message").value(containsString("Reactivate it")))
+            .andExpect(jsonPath("$.code").value("ROLE_GRANT_INACTIVE"))
+            .andExpect(jsonPath("$.detail").value(containsString("Reactivate it")))
 
         assertNothingWritten()
     }
@@ -158,7 +158,7 @@ class RoleAssignmentZitadelTest : BaseIntegrationTest() {
 
         assign(callerTenant = "platform", callerRole = "platform_admin", targetTenant = "alpha", role = "tenant_admin")
             .andExpect(status().isConflict)
-            .andExpect(jsonPath("$.error.code").value("ROLE_GRANT_INACTIVE"))
+            .andExpect(jsonPath("$.code").value("ROLE_GRANT_INACTIVE"))
 
         assertNothingWritten()
     }
@@ -184,7 +184,7 @@ class RoleAssignmentZitadelTest : BaseIntegrationTest() {
 
         assignAsAdminOfAlpha("tenant_user")
             .andExpect(status().isNotFound)
-            .andExpect(jsonPath("$.error.code").value("TENANT_USER_NOT_FOUND"))
+            .andExpect(jsonPath("$.code").value("TENANT_USER_NOT_FOUND"))
 
         zitadel.verify(0, postRequestedFor(urlPathEqualTo("/management/v1/users/grants/_search")))
         assertNothingWritten()
@@ -196,7 +196,7 @@ class RoleAssignmentZitadelTest : BaseIntegrationTest() {
 
         assignAsAdminOfAlpha("tenant_user")
             .andExpect(status().isNotFound)
-            .andExpect(jsonPath("$.error.code").value("TENANT_USER_NOT_FOUND"))
+            .andExpect(jsonPath("$.code").value("TENANT_USER_NOT_FOUND"))
 
         assertNothingWritten()
     }
@@ -207,7 +207,7 @@ class RoleAssignmentZitadelTest : BaseIntegrationTest() {
 
         assignAsAdminOfAlpha("tenant_user")
             .andExpect(status().isNotFound)
-            .andExpect(jsonPath("$.error.code").value("TENANT_ORG_NOT_FOUND"))
+            .andExpect(jsonPath("$.code").value("TENANT_ORG_NOT_FOUND"))
 
         assertNothingWritten()
     }
@@ -218,7 +218,7 @@ class RoleAssignmentZitadelTest : BaseIntegrationTest() {
 
         assignAsAdminOfAlpha("tenant_user")
             .andExpect(status().isNotFound)
-            .andExpect(jsonPath("$.error.code").value("TENANT_ORG_NOT_FOUND"))
+            .andExpect(jsonPath("$.code").value("TENANT_ORG_NOT_FOUND"))
     }
 
     // ---- Zitadel failures -------------------------------------------------------------------
@@ -229,7 +229,7 @@ class RoleAssignmentZitadelTest : BaseIntegrationTest() {
 
         assignAsAdminOfAlpha("tenant_user")
             .andExpect(status().isBadGateway)
-            .andExpect(jsonPath("$.error.code").value("IDENTITY_PROVIDER_ERROR"))
+            .andExpect(jsonPath("$.code").value("IDENTITY_PROVIDER_ERROR"))
 
         assertNothingWritten()
     }
@@ -243,7 +243,7 @@ class RoleAssignmentZitadelTest : BaseIntegrationTest() {
 
         assignAsAdminOfAlpha("tenant_user")
             .andExpect(status().isBadGateway)
-            .andExpect(jsonPath("$.error.code").value("IDENTITY_PROVIDER_ERROR"))
+            .andExpect(jsonPath("$.code").value("IDENTITY_PROVIDER_ERROR"))
 
         assertNothingWritten()
     }
@@ -256,7 +256,7 @@ class RoleAssignmentZitadelTest : BaseIntegrationTest() {
 
         assignAsAdminOfAlpha("tenant_user")
             .andExpect(status().isBadGateway)
-            .andExpect(jsonPath("$.error.code").value("IDENTITY_PROVIDER_ERROR"))
+            .andExpect(jsonPath("$.code").value("IDENTITY_PROVIDER_ERROR"))
 
         assertNothingWritten()
     }
@@ -267,7 +267,7 @@ class RoleAssignmentZitadelTest : BaseIntegrationTest() {
 
         assignAsAdminOfAlpha("tenant_user")
             .andExpect(status().isBadGateway)
-            .andExpect(jsonPath("$.error.code").value("IDENTITY_PROVIDER_ERROR"))
+            .andExpect(jsonPath("$.code").value("IDENTITY_PROVIDER_ERROR"))
 
         assertNothingWritten()
     }
@@ -278,7 +278,7 @@ class RoleAssignmentZitadelTest : BaseIntegrationTest() {
 
         assignAsAdminOfAlpha("tenant_user")
             .andExpect(status().isBadGateway)
-            .andExpect(jsonPath("$.error.code").value("IDENTITY_PROVIDER_ERROR"))
+            .andExpect(jsonPath("$.code").value("IDENTITY_PROVIDER_ERROR"))
     }
 
     // ---- helpers ---------------------------------------------------------------------------

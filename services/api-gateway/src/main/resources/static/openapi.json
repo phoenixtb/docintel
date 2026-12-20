@@ -40,9 +40,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -70,9 +70,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -110,9 +110,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -140,9 +140,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -173,9 +173,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -211,9 +211,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -309,9 +309,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -359,9 +359,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -390,9 +390,9 @@
             "description": "OK"
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -420,9 +420,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -458,9 +458,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -488,9 +488,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -643,9 +643,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -762,9 +762,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -901,9 +901,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1030,9 +1030,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1159,9 +1159,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1278,9 +1278,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1417,9 +1417,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1556,9 +1556,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1685,9 +1685,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1877,9 +1877,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -2077,9 +2077,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -2268,9 +2268,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -2467,9 +2467,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -2656,9 +2656,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -2763,9 +2763,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -2878,9 +2878,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -2990,9 +2990,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -3071,9 +3071,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -3153,9 +3153,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -3195,9 +3195,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -3255,9 +3255,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -3305,9 +3305,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -3353,9 +3353,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -3403,9 +3403,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -3463,9 +3463,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -3503,9 +3503,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -3561,9 +3561,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -3637,9 +3637,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -3678,9 +3678,9 @@
             "description": "OK"
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -3791,9 +3791,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -3922,9 +3922,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -3979,9 +3979,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -4174,9 +4174,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -4367,9 +4367,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -4400,9 +4400,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -4438,9 +4438,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -4488,9 +4488,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -4526,9 +4526,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -4569,9 +4569,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -4617,9 +4617,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -4660,9 +4660,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -4718,9 +4718,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -4757,9 +4757,9 @@
             "description": "OK"
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -4797,9 +4797,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -4845,9 +4845,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -4885,9 +4885,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -4928,9 +4928,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -4979,9 +4979,9 @@
             "description": "OK"
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -5086,9 +5086,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -5207,9 +5207,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -5314,9 +5314,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -5362,9 +5362,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -5418,9 +5418,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -5516,9 +5516,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -5700,9 +5700,9 @@
             }
           },
           "default": {
-            "description": "Error (see the DocIntel error envelope)",
+            "description": "Error (a problem document)",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -7693,32 +7693,41 @@
       },
       "Error": {
         "type": "object",
-        "description": "Standard DocIntel error envelope (G7.3), returned by every service and by the gateway itself (401/403/429/503) for any non-2xx response.",
+        "description": "The RFC 9457 problem document every service and the gateway answer an error with (docs/contracts/errors.md). Clients branch on `code`.",
         "properties": {
-          "error": {
-            "type": "object",
-            "properties": {
-              "code": {
-                "type": "string",
-                "example": "NOT_FOUND"
-              },
-              "message": {
-                "type": "string",
-                "example": "Document not found."
-              },
-              "request_id": {
-                "type": "string",
-                "example": "b3f1c2..."
-              }
-            },
-            "required": [
-              "code",
-              "message"
-            ]
+          "type": {
+            "type": "string",
+            "format": "uri",
+            "example": "urn:docintel:problem:not-found"
+          },
+          "title": {
+            "type": "string",
+            "example": "Not Found"
+          },
+          "status": {
+            "type": "integer",
+            "example": 404
+          },
+          "detail": {
+            "type": "string",
+            "example": "Document not found."
+          },
+          "code": {
+            "type": "string",
+            "example": "NOT_FOUND"
+          },
+          "request_id": {
+            "type": "string",
+            "example": "b3f1c2..."
           }
         },
         "required": [
-          "error"
+          "type",
+          "title",
+          "status",
+          "detail",
+          "code",
+          "request_id"
         ]
       }
     },

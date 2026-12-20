@@ -117,9 +117,9 @@ export class FakeSession {
 }
 
 export function csrfRefusal(): Fulfilment {
-  return { status: 403, json: { error: { code: 'CSRF_TOKEN_INVALID', message: 'The request needs the session CSRF token.' } } };
+  return { status: 403, json: { code: 'CSRF_TOKEN_INVALID', detail: 'The request needs the session CSRF token.' } };
 }
 
 export function unauthorized(): Fulfilment {
-  return { status: 401, json: { error: { code: 'UNAUTHORIZED', message: 'Missing or invalid access token.' } } };
+  return { status: 401, json: { code: 'UNAUTHORIZED', detail: 'Missing or invalid access token.' } };
 }

@@ -155,7 +155,7 @@ class DocumentAclUploadTest : BaseIntegrationTest() {
         for ((i, acl) in notAnAcl.withIndex()) {
             upload("invalid acl $i", acl)
                 .andExpect(status().isBadRequest)
-                .andExpect(jsonPath("$.error.code").value("ACL_INVALID"))
+                .andExpect(jsonPath("$.code").value("ACL_INVALID"))
         }
         assertEquals(0, documentRepository.count())
         assertEquals(0, outboxRepository.count())
@@ -165,7 +165,7 @@ class DocumentAclUploadTest : BaseIntegrationTest() {
     fun `a classification above the uploader's clearance is 403 CLASSIFICATION_ABOVE_CLEARANCE`() {
         upload("too high", """{"classification":"restricted"}""")
             .andExpect(status().isForbidden)
-            .andExpect(jsonPath("$.error.code").value("CLASSIFICATION_ABOVE_CLEARANCE"))
+            .andExpect(jsonPath("$.code").value("CLASSIFICATION_ABOVE_CLEARANCE"))
 
         assertEquals(0, documentRepository.count())
     }
@@ -174,14 +174,14 @@ class DocumentAclUploadTest : BaseIntegrationTest() {
     fun `an ACL that shuts out the uploader is 400 ACL_EXCLUDES_UPLOADER`() {
         upload("not for me", """{"allowedRoles":["tenant_user"]}""")
             .andExpect(status().isBadRequest)
-            .andExpect(jsonPath("$.error.code").value("ACL_EXCLUDES_UPLOADER"))
+            .andExpect(jsonPath("$.code").value("ACL_EXCLUDES_UPLOADER"))
     }
 
     @Test
     fun `a caller without a user identity cannot set an ACL but can upload without one`() {
         upload("service with acl", """{"classification":"public"}""", role = null, clearance = null, userId = null)
             .andExpect(status().isForbidden)
-            .andExpect(jsonPath("$.error.code").value("ACL_REQUIRES_USER"))
+            .andExpect(jsonPath("$.code").value("ACL_REQUIRES_USER"))
 
         upload("service without acl", role = null, clearance = null, userId = null)
             .andExpect(status().isCreated)
@@ -198,7 +198,7 @@ class DocumentAclUploadTest : BaseIntegrationTest() {
             .andExpect(jsonPath("$.acl.classification").value("confidential"))
         upload("same bytes", """{"classification":"internal"}""")
             .andExpect(status().isConflict)
-            .andExpect(jsonPath("$.error.code").value("ACL_CONFLICT"))
+            .andExpect(jsonPath("$.code").value("ACL_CONFLICT"))
 
         val row = documentRepository.findByIdAndTenantId(id, tenant)!!
         assertEquals("confidential", row.classification)
@@ -234,7 +234,7 @@ class DocumentAclUploadTest : BaseIntegrationTest() {
 
         upload("restricted and failed", """{"classification":"internal"}""")
             .andExpect(status().isConflict)
-            .andExpect(jsonPath("$.error.code").value("ACL_CONFLICT"))
+            .andExpect(jsonPath("$.code").value("ACL_CONFLICT"))
 
         val row = documentRepository.findByIdAndTenantId(id, tenant)!!
         assertEquals("restricted", row.classification)

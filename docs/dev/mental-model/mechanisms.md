@@ -313,6 +313,31 @@ into one file per secret holder, because a container that loads a file gets ever
   and Phase 6's `up -d` recreates the rest.
 - `tests/scripts/test_compose_env_files.py` pins which service loads which file.
 
+### Errors
+
+The idea to own: **a client branches on `code` and nothing else**, and gets the same body from
+every service, so the gateway can pass a backend's error through untouched. The body is an RFC
+9457 problem document ([contract](../../contracts/errors.md),
+[ADR-0014](../../adr/0014-problem-details.md)); `type` is derived from `code`, never written by
+hand, and `detail` never carries an exception's text.
+
+Life of an error: the code that refuses names a status, a code and a sentence → the service's
+one writer builds the document and takes the request id from where the request filter put it
+(MDC in the servlet services, an exchange attribute in the gateway, the `X-Request-Id` header
+or the trace context in Python) → the gateway forwards it as it is.
+
+| File | Role |
+|---|---|
+| `lib/docintel-common/docintel_common/errors.py` | Python: `install_error_handlers` (HTTP errors, 422, anything unhandled → 500), `ApiError` for a specific code, `problem` |
+| `services/document-service/.../error/Problems.kt`, `services/admin-service/.../error/Problems.kt` | `problemResponse` for handlers, `refused` for controllers, `writeProblem` for filters, which run outside the advice |
+| `services/*/.../error/GlobalExceptionHandler.kt` | exception → status, code, sentence; a constraint is mapped by its name, anything unknown is a 500 |
+| `services/api-gateway/.../error/Problems.kt` | `writeProblem`, the one way a gateway filter or handler ends a request with an error |
+| `services/web-ui/src/lib/problem.ts` | `problemOf`: the `code` and `detail` of a response body |
+
+The three `Problems.kt` are copies; the framework-written gateway responses (firewall 400,
+rate-limiter 429, unrouted 404, unexpected 500) are not problem documents yet
+([open decisions](../MENTAL-MODEL.md#8-decisions-index)).
+
 ### Logging
 
 The idea to own: a line is found by a field, never by its text. In compose every service
@@ -407,7 +432,7 @@ Gateway filter chain for a routed request (order values in brackets):
    -100] keeps a client `X-Request-Id` only if it is 1–64 characters of `[A-Za-z0-9._-]`, else
    sets a UUID, so only that shape reaches logs, backends and the identity token. It runs
    first so that every error, a 401 from security included, carries the same id: it is stored in
-   the exchange attribute `REQUEST_ID_ATTRIBUTE`, which `writeErrorEnvelope` reads, and set as the
+   the exchange attribute `REQUEST_ID_ATTRIBUTE`, which `writeProblem` reads, and set as the
    response header at commit.
 2. Spring Security takes the access token from the `Authorization` header or, without one,
    from the browser session the cookie names (`SessionAccessTokens`; "Browser session at the
@@ -596,16 +621,16 @@ collection.
 
 | File | Role |
 |---|---|
-| `services/api-gateway/.../config/SecurityConfig.kt` | the one security chain: JWT everywhere on 8080 but `/health` and `/openapi.json`; actuator only on the management port; 401/403 envelopes, 503 when the JWKS is unreachable; CORS |
+| `services/api-gateway/.../config/SecurityConfig.kt` | the one security chain: JWT everywhere on 8080 but `/health` and `/openapi.json`; actuator only on the management port; 401/403 problems, 503 when the JWKS is unreachable; CORS |
 | `services/api-gateway/.../config/JwtDecoderConfig.kt` | the one `ReactiveJwtDecoder`: Nimbus with `exp`-required, timestamp, issuer and audience validators; JWKS fetch failure → `KeySetUnavailableException` |
 | `services/api-gateway/.../config/JwtProperties.kt` | `docintel.security.jwt.{issuer,audience,jwk-set-uri}`; blank → startup failure |
 | `services/api-gateway/.../config/CachingReactiveJwtDecoder.kt` | Caffeine cache of verified tokens keyed by hash; never serves one past `exp` |
-| `services/api-gateway/.../filter/RequestCorrelationFilter.kt` | `X-Request-Id` shape check or a fresh UUID; the one id for forwarding, the `rid` claim, response header and envelopes |
+| `services/api-gateway/.../filter/RequestCorrelationFilter.kt` | `X-Request-Id` shape check or a fresh UUID; the one id for forwarding, the `rid` claim, response header and problem documents |
 | `services/api-gateway/.../filter/TenantFilter.kt` | header stripping by prefix; claims → identity headers; `TENANT_CLAIM_MISSING` |
 | `services/api-gateway/.../filter/CoarseRole.kt` | `role` claim → the three values forwarded as `X-User-Role` |
 | `services/api-gateway/.../filter/InternalIdentityFilter.kt`, `InternalIdentity.kt` | per-request identity token: claims from `TenantFilter`'s headers, audience from the route, `InternalIdentitySigner` |
 | `services/api-gateway/.../config/InternalIdentityProperties.kt`, `RouteAudienceCheck.kt` | private key parsed and checked at startup (P-256, never echoed); every route must name a known audience |
-| `services/api-gateway/.../error/ErrorEnvelope.kt` | `{"error":{"code","message","request_id"}}` for every gateway-emitted error |
+| `services/api-gateway/.../error/Problems.kt` | the problem document of every gateway-emitted error |
 | `services/{document,admin}-service/.../filter/InternalAuthFilter.kt` | identity token or service token required on every non-actuator, non-docs path; caller kind; verified log context |
 | `lib/docintel-identity-kotlin/.../InternalIdentityVerifier.kt` | the checks of the identity token, each with a logged reason |
 | `lib/docintel-identity-kotlin/.../SignedTokenChecks.kt` | what both tokens share: size, shape, `alg`, `typ`, `crit`, signature against a key list, whole-second times, `iss`/`aud`/lifetime |
@@ -761,7 +786,7 @@ unnoticed.
 Accepted trade-off: the breaker is per backend, not per tenant. One tenant's bodiless requests
 that stall a backend open its breaker for every tenant for 15 s; slow uploads cannot.
 
-Codes, values and the responses outside the envelope:
+Codes, values and the responses outside the problem document:
 [contracts/gateway-errors.md](../../contracts/gateway-errors.md).
 
 Actuator is on the management port 9080, which compose does not publish: Prometheus scrapes
@@ -774,7 +799,7 @@ The public health check is `GET /health` on 8080 (OPA and Redis status, no token
 | `services/api-gateway/src/main/resources/application.yml` | the one route table (every profile), timeouts, `resilience4j.circuitbreaker.configs.upstream`, management port |
 | `services/api-gateway/.../filter/UpstreamCallFilter.kt` | marks errors of the proxied call; per-backend breaker around it (SSE routes excluded); breaker name |
 | `services/api-gateway/.../error/UpstreamFailure.kt` | which error is a timeout, an unreachable backend, a lost connection or an open breaker; which counts against the breaker, by method; `UpstreamCallException` |
-| `services/api-gateway/.../error/UpstreamErrorHandler.kt` | 504/503 envelopes for `UpstreamCallException` only |
+| `services/api-gateway/.../error/UpstreamErrorHandler.kt` | 504/503 problems for `UpstreamCallException` only |
 | `services/api-gateway/.../config/BackendAddresses.kt` | the bound on a resolved address, on the route client (`HttpClientCustomizer`); `client()` makes the OPA client (`GatewayConfig`), the key-set client (`JwtDecoderConfig`, connect 2 s, response 5 s) and the token-endpoint client (`SessionConfig`) |
 | `services/api-gateway/Dockerfile`, `config/prometheus/prometheus.yml` | healthcheck and scrape on 9080 |
 

@@ -82,9 +82,9 @@ Not used anywhere in DocIntel today.
 
 Document upload (`POST /api/v1/documents`, multipart) is capped at
 **100MB** by document-service (`spring.servlet.multipart.max-file-size` /
-`max-request-size` in `application.yml`; exceeding it now returns the
-standard error envelope with `code: "PAYLOAD_TOO_LARGE"` — see
-`GlobalExceptionHandler`, G7.3).
+`max-request-size` in `application.yml`; exceeding it returns a problem
+document ([contracts/errors.md](../contracts/errors.md)) with
+`code: "PAYLOAD_TOO_LARGE"` — see `GlobalExceptionHandler`).
 
 The gateway itself imposes **no additional, smaller limit**: no filter in
 the request path reads or buffers the request body (multipart bytes are

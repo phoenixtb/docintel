@@ -73,8 +73,7 @@ def _is_superseded(resp: httpx.Response) -> bool:
         body = resp.json()
     except ValueError:
         return False
-    error = body.get("error") if isinstance(body, dict) else None
-    return isinstance(error, dict) and error.get("code") == _SUPERSEDED_CODE
+    return isinstance(body, dict) and body.get("code") == _SUPERSEDED_CODE
 
 
 # The names the service token carries: who signs it and the one service it is for.

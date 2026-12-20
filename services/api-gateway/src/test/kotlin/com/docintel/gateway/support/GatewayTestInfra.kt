@@ -163,14 +163,15 @@ object GatewayTestInfra {
     }
 
     /**
-     * Asserts that a gateway error envelope carries the same request id as the response's
+     * Asserts that a gateway problem document carries the same request id as the response's
      * X-Request-Id header, and that it is a real id ("-" means none was found); with [code],
-     * also the envelope's code. Returns the id.
+     * also the document's code. Returns the id.
      */
-    fun assertEnvelopeRequestIdMatchesHeader(response: WebTestClient.ResponseSpec, code: String? = null): String {
+    fun assertProblemRequestIdMatchesHeader(response: WebTestClient.ResponseSpec, code: String? = null): String {
         val result = response.expectBody().returnResult()
         val header = result.responseHeaders.getFirst("X-Request-Id")
-        val error = ObjectMapper().readTree(result.responseBody)["error"]
+        val error = ObjectMapper().readTree(result.responseBody)
+        assertEquals("application/problem+json", result.responseHeaders.contentType?.toString())
         if (code != null) assertEquals(code, error["code"].asText())
         val body = error["request_id"].asText()
         assertNotNull(header, "X-Request-Id response header")

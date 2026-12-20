@@ -13,7 +13,7 @@ import java.util.UUID
 /**
  * Gives every inbound request one X-Request-Id: the id forwarded to backends, carried in the
  * identity token ([InternalIdentityFilter], claim `rid`), echoed in the response header and
- * written into every error envelope, and put in the Reactor context so log lines carry it
+ * written into every problem document, and put in the Reactor context so log lines carry it
  * ([LogContext]).
  *
  * A WebFilter ahead of everything else, including the security chain (order -100), so a 401
@@ -22,7 +22,7 @@ import java.util.UUID
  * [REQUEST_ID_ATTRIBUTE], which survives exchange mutation and reaches the exception handlers.
  *
  * A client-supplied id is kept only if it matches [REQUEST_ID_SHAPE]; anything else is
- * replaced with a UUID. The shape bounds what reaches downstream logs and error envelopes.
+ * replaced with a UUID. The shape bounds what reaches downstream logs and problem documents.
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
@@ -50,7 +50,7 @@ class RequestCorrelationFilter : WebFilter {
             .build()
 
         // Set at commit time, after any handler that reset the headers, and replacing a value a
-        // backend echoed, so the header always equals the id in an error envelope.
+        // backend echoed, so the header always equals the id in a problem document.
         mutatedExchange.response.beforeCommit {
             mutatedExchange.response.headers.set(REQUEST_ID_HEADER, requestId)
             Mono.empty()

@@ -251,7 +251,7 @@ class DocumentAclReadTest : BaseIntegrationTest() {
 
         val refused = upload("board minutes", null, user)
             .andExpect(status().isConflict)
-            .andExpect(jsonPath("$.error.code").value("ACL_CONFLICT"))
+            .andExpect(jsonPath("$.code").value("ACL_CONFLICT"))
             .andReturn().response.contentAsString
 
         assertFalse(refused.contains(id.toString()))

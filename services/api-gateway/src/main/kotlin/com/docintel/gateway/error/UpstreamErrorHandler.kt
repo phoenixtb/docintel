@@ -12,7 +12,7 @@ import reactor.core.publisher.Mono
 
 /**
  * Answers a proxied call whose backend timed out (504 `UPSTREAM_TIMEOUT`), could not be reached
- * or has an open circuit breaker (503 `UPSTREAM_UNAVAILABLE`) with the gateway's error envelope.
+ * or has an open circuit breaker (503 `UPSTREAM_UNAVAILABLE`) with a problem document.
  *
  * Only [UpstreamCallException] is handled; `UpstreamCallFilter` raises it for errors of the
  * proxied call alone, so a failure of the gateway's own dependencies (Redis, OPA) is never
@@ -42,6 +42,6 @@ class UpstreamErrorHandler : WebExceptionHandler {
         LogContext.withIds(exchange) {
             log.warn("Upstream failure on route {}: {} ({})", routeId, failure, original.toString())
         }
-        return writeErrorEnvelope(exchange, status, code, message)
+        return writeProblem(exchange, status, code, message)
     }
 }

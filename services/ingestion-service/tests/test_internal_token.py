@@ -128,7 +128,7 @@ def test_a_gateway_user_cannot_become_platform_admin_with_a_header(
     response = client.delete("/vectors/victim", headers=headers)
 
     assert response.status_code == 403
-    assert response.json()["error"]["code"] == "TENANT_SCOPE_VIOLATION"
+    assert response.json()["code"] == "TENANT_SCOPE_VIOLATION"
     stores["tenant"].assert_not_called()
 
 
@@ -205,7 +205,7 @@ def test_a_verified_request_without_a_tenant_is_refused(
     response = client.delete(path, headers=headers)
 
     assert response.status_code == 403
-    assert response.json()["error"]["code"] == "TENANT_IDENTITY_MISSING"
+    assert response.json()["code"] == "TENANT_IDENTITY_MISSING"
     stores["tenant"].assert_not_called()
     stores["document"].assert_not_called()
 
@@ -226,7 +226,7 @@ def test_a_caller_of_tenant_default_cannot_delete_another_tenants_vectors(
     response = client.delete(path, headers=credential())
 
     assert response.status_code == 403
-    assert response.json()["error"]["code"] == "TENANT_SCOPE_VIOLATION"
+    assert response.json()["code"] == "TENANT_SCOPE_VIOLATION"
     stores["tenant"].assert_not_called()
     stores["document"].assert_not_called()
 

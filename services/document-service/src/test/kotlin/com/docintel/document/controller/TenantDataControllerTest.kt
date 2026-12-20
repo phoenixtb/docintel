@@ -103,7 +103,7 @@ class TenantDataControllerTest : BaseIntegrationTest() {
 
         mockMvc.perform(delete("/internal/tenant-data").asGatewayUser(tenantId = tenant, role = "platform_admin"))
             .andExpect(status().isForbidden)
-            .andExpect(jsonPath("$.error.code").value("SERVICE_CALLER_REQUIRED"))
+            .andExpect(jsonPath("$.code").value("SERVICE_CALLER_REQUIRED"))
 
         assertEquals(ProcessingStatus.COMPLETED, documentRepository.findByTenantId(tenant).single().status)
     }
@@ -114,7 +114,7 @@ class TenantDataControllerTest : BaseIntegrationTest() {
 
         mockMvc.perform(delete("/internal/tenant-data").asService(tenant, service = "data-loader"))
             .andExpect(status().isForbidden)
-            .andExpect(jsonPath("$.error.code").value("SERVICE_CALLER_REQUIRED"))
+            .andExpect(jsonPath("$.code").value("SERVICE_CALLER_REQUIRED"))
 
         assertEquals(ProcessingStatus.COMPLETED, documentRepository.findByTenantId(tenant).single().status)
     }

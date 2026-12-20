@@ -170,7 +170,7 @@ class TestDeleteTenantConversations:
             )
 
         assert response.status_code == 403
-        assert response.json()["error"]["code"] == "SERVICE_CALLER_REQUIRED"
+        assert response.json()["code"] == "SERVICE_CALLER_REQUIRED"
         session_factory.assert_not_called()
 
     @pytest.mark.parametrize("role", ["tenant_user", "tenant_admin", "platform_admin"])
@@ -184,7 +184,7 @@ class TestDeleteTenantConversations:
             )
 
         assert response.status_code == 403
-        assert response.json()["error"]["code"] == "SERVICE_CALLER_REQUIRED"
+        assert response.json()["code"] == "SERVICE_CALLER_REQUIRED"
         session_factory.assert_not_called()
 
 
@@ -241,7 +241,7 @@ class TestPathTenantScope:
         )
 
         assert response.status_code == 403
-        assert response.json()["error"]["code"] == "TENANT_SCOPE_VIOLATION"
+        assert response.json()["code"] == "TENANT_SCOPE_VIOLATION"
         app.state.model_resolver.invalidate.assert_not_called()
         app.state.model_profile_resolver.invalidate.assert_not_called()
         app.state.model_profile_resolver.resolve.assert_not_called()
@@ -278,7 +278,7 @@ class TestGlobalModelProfilesCache:
         )
 
         assert response.status_code == 403
-        assert response.json()["error"]["code"] == "PLATFORM_ADMIN_REQUIRED"
+        assert response.json()["code"] == "PLATFORM_ADMIN_REQUIRED"
         app.state.model_profile_resolver.invalidate.assert_not_called()
 
     def test_a_platform_admin_flushes_every_tenant(self, client: TestClient) -> None:
@@ -329,7 +329,7 @@ class TestNoTenantNoDefault:
             )
 
         assert response.status_code == 403
-        assert response.json()["error"]["code"] == "TENANT_IDENTITY_MISSING"
+        assert response.json()["code"] == "TENANT_IDENTITY_MISSING"
         session_factory.assert_not_called()
 
     def test_a_gateway_request_signed_without_a_tenant_is_refused(
@@ -338,7 +338,7 @@ class TestNoTenantNoDefault:
         response = client.get("/conversations", headers=_gateway_headers(tenant=""))
 
         assert response.status_code == 403
-        assert response.json()["error"]["code"] == "TENANT_IDENTITY_MISSING"
+        assert response.json()["code"] == "TENANT_IDENTITY_MISSING"
 
     @pytest.mark.parametrize("tenant", ["acme", "default"])
     def test_database_code_runs_under_exactly_the_signed_tenant(
@@ -403,7 +403,7 @@ class TestNoTenantNoDefault:
         response = client.get("/conversations", headers=headers)
 
         assert response.status_code == 403
-        assert response.json()["error"]["code"] == "FORBIDDEN"
+        assert response.json()["code"] == "FORBIDDEN"
 
     def test_refuses_an_expired_identity_token(self, client: TestClient) -> None:
         stale = GATEWAY.claims(audience=AUDIENCE, tenant_id="acme", issued_at=time.time() - 600)
@@ -456,5 +456,5 @@ class TestUserSettingsCache:
         response = client.delete("/internal/user-settings-cache", headers=headers)
 
         assert response.status_code == 403
-        assert response.json()["error"]["code"] == "USER_IDENTITY_MISSING"
+        assert response.json()["code"] == "USER_IDENTITY_MISSING"
         app.state.model_resolver.invalidate.assert_not_called()

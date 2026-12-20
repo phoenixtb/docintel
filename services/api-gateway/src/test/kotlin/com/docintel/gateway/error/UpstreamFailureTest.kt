@@ -39,7 +39,7 @@ class UpstreamFailureTest {
     }
 
     @Test
-    fun `classifies any other I-O failure as CONNECTION_LOST, which has no envelope of its own`() {
+    fun `classifies any other I-O failure as CONNECTION_LOST, which has no code of its own`() {
         assertEquals(UpstreamFailure.CONNECTION_LOST, UpstreamFailure.classify(IOException("Connection reset by peer")))
         assertNull(UpstreamFailure.CONNECTION_LOST.status)
     }

@@ -10,7 +10,6 @@ import com.docintel.identity.TenantId
 import com.docintel.document.dto.*
 import com.docintel.document.entity.ProcessingStatus
 import com.docintel.document.error.UnsupportedSortException
-import com.docintel.document.error.errorEnvelope
 import com.docintel.document.service.AclConflictException
 import com.docintel.document.service.DocumentService
 import com.docintel.document.service.cleanup.CleanupJobService
@@ -32,6 +31,7 @@ import org.springframework.web.bind.annotation.*
 import org.springframework.web.multipart.MultipartFile
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
 import java.util.UUID
+import com.docintel.document.error.refused
 
 /** Error code of a chunk write or run check for a run the document no longer waits for. */
 const val INGEST_RUN_SUPERSEDED = "INGEST_RUN_SUPERSEDED"
@@ -110,11 +110,9 @@ class DocumentController(
         val (document, deduplicated) = try {
             documentService.uploadDocument(file, tenantId, metadata, domain, acl, uploader)
         } catch (e: AclConflictException) {
-            return ResponseEntity.status(HttpStatus.CONFLICT).body(
-                errorEnvelope(
-                    ACL_CONFLICT,
-                    "This content is already stored with an access list that differs from the one asked for or does not include you; it was kept.",
-                )
+            return refused(
+                HttpStatus.CONFLICT, ACL_CONFLICT,
+                "This content is already stored with an access list that differs from the one asked for or does not include you; it was kept.",
             )
         }
 
@@ -146,7 +144,7 @@ class DocumentController(
             AclRefusal.REQUIRES_USER -> HttpStatus.FORBIDDEN to ACL_REQUIRES_USER
             AclRefusal.ABOVE_CLEARANCE -> HttpStatus.FORBIDDEN to CLASSIFICATION_ABOVE_CLEARANCE
         }
-        return ResponseEntity.status(status).body(errorEnvelope(code, refusal.message))
+        return refused(status, code, refusal.message)
     }
 
     /**
@@ -214,8 +212,7 @@ class DocumentController(
         @RequestParam("tenant_id", required = false) tenantOverride: String?,
     ): ResponseEntity<Any> {
         val effectiveTenant = resolveAdminTenantOverride(tenantId, tenantOverride, rolesHeader)
-            ?: return ResponseEntity.status(403)
-                .body(errorEnvelope("FORBIDDEN", "Cross-tenant stats requires documents:delete_all role"))
+            ?: return refused(HttpStatus.FORBIDDEN, "FORBIDDEN", "Cross-tenant stats requires documents:delete_all role")
         return ResponseEntity.ok(documentService.getStats(effectiveTenant))
     }
 
@@ -303,9 +300,7 @@ class DocumentController(
     }
 
     private fun superseded(): ResponseEntity<Any> =
-        ResponseEntity.status(HttpStatus.CONFLICT).body(
-            errorEnvelope(INGEST_RUN_SUPERSEDED, "The document no longer waits for this ingestion run.")
-        )
+        refused(HttpStatus.CONFLICT, INGEST_RUN_SUPERSEDED, "The document no longer waits for this ingestion run.")
 
     @DeleteMapping("/all")
     fun deleteAllDocuments(
@@ -385,14 +380,13 @@ class DocumentController(
             if ("documents:delete_all" !in roles) {
                 return Pair(
                     tenantId,
-                    ResponseEntity.status(HttpStatus.FORBIDDEN)
-                        .body(errorEnvelope("FORBIDDEN", "Cross-tenant cleanup requires the documents:delete_all role")),
+                    refused(HttpStatus.FORBIDDEN, "FORBIDDEN", "Cross-tenant cleanup requires the documents:delete_all role"),
                 )
             }
             if (!TenantId.isValid(target)) {
                 return Pair(
                     tenantId,
-                    ResponseEntity.badRequest().body(errorEnvelope("TENANT_ID_INVALID", "targetTenantId is not a tenant id.")),
+                    refused(HttpStatus.BAD_REQUEST, "TENANT_ID_INVALID", "targetTenantId is not a tenant id."),
                 )
             }
             return Pair(target, null)
@@ -439,7 +433,7 @@ class DocumentController(
             val response = cleanupJobService.startJob(effectiveTenant, filters, subject(role, clearance, userId))
             ResponseEntity.status(HttpStatus.ACCEPTED).body(response)
         } catch (e: IllegalStateException) {
-            ResponseEntity.status(HttpStatus.CONFLICT).body(errorEnvelope("CONFLICT", e.message ?: "Conflict."))
+            refused(HttpStatus.CONFLICT, "CONFLICT", e.message ?: "Conflict.")
         }
     }
 

@@ -5,6 +5,8 @@
  * offering what the server would refuse.
  */
 
+import { problemOf } from './problem';
+
 export type Classification = 'public' | 'internal' | 'confidential' | 'restricted';
 
 export interface DocumentAcl {
@@ -71,7 +73,6 @@ export function aclLabel(acl: DocumentAcl | null | undefined): string | null {
 
 /** The sentence to show for a refused upload: the server's own when it sent one. */
 export function uploadError(status: number, body: unknown): string {
-  const error = (body as { error?: { message?: unknown } } | null)?.error;
-  const message = typeof error?.message === 'string' ? error.message.trim() : '';
-  return message ? `Upload failed: ${message}` : `Upload failed: HTTP ${status}`;
+  const { detail } = problemOf(body);
+  return detail ? `Upload failed: ${detail}` : `Upload failed: HTTP ${status}`;
 }

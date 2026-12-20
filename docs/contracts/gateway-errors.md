@@ -4,19 +4,20 @@ What a client of the gateway (`:8080`) receives when the gateway itself refuses 
 a request. Errors a backend returns are passed through unchanged, status and body; their codes are
 catalogued with the backend (for admin-service, [admin-authorisation](admin-authorisation.md)).
 
-## Envelope
+## Body
 
-Every error the gateway emits on purpose has this body, `Content-Type: application/json`
-(`services/api-gateway/.../error/ErrorEnvelope.kt`, `writeErrorEnvelope`):
+Every error the gateway emits on purpose is the problem document of [errors](errors.md),
+`Content-Type: application/problem+json`
+(`services/api-gateway/.../error/Problems.kt`, `writeProblem`):
 
 ```json
-{"error": {"code": "UPSTREAM_TIMEOUT", "message": "The upstream service did not respond in time.", "request_id": "3f0c…"}}
+{"type": "urn:docintel:problem:upstream-timeout", "title": "Gateway Timeout", "status": 504, "detail": "The upstream service did not respond in time.", "code": "UPSTREAM_TIMEOUT", "request_id": "3f0c…"}
 ```
 
-| Field | Meaning |
+| Member | Meaning |
 |---|---|
 | `code` | stable, upper snake case; clients branch on it |
-| `message` | for humans; may change |
+| `detail` | for humans; may change |
 | `request_id` | equal to the response's `X-Request-Id` header: the client's `X-Request-Id` if it matches `^[A-Za-z0-9._-]{1,64}$`, otherwise a UUID the gateway generated. It is also the id forwarded to (and signed for) the backend |
 
 ## Codes
@@ -70,7 +71,7 @@ SSE routes are not behind a breaker. **Residual risk:** the breaker is per backe
 tenant. Requests without a body that stall the backend (for example one tenant's expensive
 `GET`s) still open it for every tenant of that backend for 15 s.
 
-## Responses outside the envelope
+## Responses outside the problem document
 
 | Status | When | Body |
 |---|---|---|

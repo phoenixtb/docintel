@@ -56,7 +56,7 @@ class TenantIdentityTest : BaseIntegrationTest() {
     fun `a service request whose token names no tenant is refused and does not list tenant default's documents`() {
         mockMvc.perform(get("/internal/documents").asService(tenantId = null))
             .andExpect(status().isForbidden)
-            .andExpect(jsonPath("$.error.code").value("TENANT_IDENTITY_MISSING"))
+            .andExpect(jsonPath("$.code").value("TENANT_IDENTITY_MISSING"))
             .andExpect(content().string(not(containsString(defaultTenantFile))))
     }
 
@@ -64,7 +64,7 @@ class TenantIdentityTest : BaseIntegrationTest() {
     fun `a gateway request whose token names no tenant is refused and does not list tenant default's documents`() {
         mockMvc.perform(get("/internal/documents").asGatewayUser(tenantId = null))
             .andExpect(status().isForbidden)
-            .andExpect(jsonPath("$.error.code").value("TENANT_IDENTITY_MISSING"))
+            .andExpect(jsonPath("$.code").value("TENANT_IDENTITY_MISSING"))
             .andExpect(content().string(not(containsString(defaultTenantFile))))
     }
 
@@ -73,14 +73,14 @@ class TenantIdentityTest : BaseIntegrationTest() {
     fun `a service request signed for a blank tenant is refused`(blank: String) {
         mockMvc.perform(get("/internal/documents/stats").asService(tenantId = blank))
             .andExpect(status().isForbidden)
-            .andExpect(jsonPath("$.error.code").value("TENANT_IDENTITY_MISSING"))
+            .andExpect(jsonPath("$.code").value("TENANT_IDENTITY_MISSING"))
     }
 
     @Test
     fun `an unauthenticated request without a tenant is refused as unauthenticated, so authentication runs first`() {
         mockMvc.perform(get("/internal/documents"))
             .andExpect(status().isForbidden)
-            .andExpect(jsonPath("$.error.code").value("FORBIDDEN"))
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"))
     }
 
     @Test
@@ -89,7 +89,7 @@ class TenantIdentityTest : BaseIntegrationTest() {
             get("/internal/documents").asGatewayUser(tenantId = null).header("X-Tenant-Id", "default")
         )
             .andExpect(status().isForbidden)
-            .andExpect(jsonPath("$.error.code").value("TENANT_IDENTITY_MISSING"))
+            .andExpect(jsonPath("$.code").value("TENANT_IDENTITY_MISSING"))
             .andExpect(content().string(not(containsString(defaultTenantFile))))
     }
 
@@ -97,7 +97,7 @@ class TenantIdentityTest : BaseIntegrationTest() {
     fun `a service request without a tenant in its token cannot name one in a header`() {
         mockMvc.perform(get("/internal/documents").asService(tenantId = null).header("X-Tenant-Id", "default"))
             .andExpect(status().isForbidden)
-            .andExpect(jsonPath("$.error.code").value("TENANT_IDENTITY_MISSING"))
+            .andExpect(jsonPath("$.code").value("TENANT_IDENTITY_MISSING"))
             .andExpect(content().string(not(containsString(defaultTenantFile))))
     }
 

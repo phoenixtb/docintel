@@ -23,7 +23,7 @@ Filters run in priority order before any route handler (orders as in the code):
 
 | Order | Filter | Purpose |
 |-------|--------|---------|
-| WebFilter, `HIGHEST_PRECEDENCE` | `RequestCorrelationFilter` | Chooses the request's `X-Request-Id` (client's if well-formed, else a UUID) before the security chain, so every error envelope carries it |
+| WebFilter, `HIGHEST_PRECEDENCE` | `RequestCorrelationFilter` | Chooses the request's `X-Request-Id` (client's if well-formed, else a UUID) before the security chain, so every problem document carries it |
 | WebFilter, `-100` | Spring Security | Verifies the JWT (see Security) |
 | `HIGHEST_PRECEDENCE + 10` | `SecurityHeadersFilter` | Adds HSTS, CSP and related response headers to routed responses |
 | `-100` | `TenantFilter` | Extracts `tenant_id`/`role`/user fields from the verified JWT, injects them as `X-*` headers |
@@ -31,7 +31,7 @@ Filters run in priority order before any route handler (orders as in the code):
 | `-98` | `OpaAuthorizationFilter` | Calls OPA `/v1/data/docintel/authz/allow` — fails closed (403 if OPA is down) |
 | `-97` | `QuotaEnforcementFilter` | Enforces Redis-backed per-tenant document and daily query quotas |
 | route filters (`1`…) | Rate limiter | Token bucket per tenant via `RedisRateLimiter` |
-| `10001` | `UpstreamCallFilter` | Per-backend circuit breaker around the proxied call; marks its failures for the 503/504 envelopes |
+| `10001` | `UpstreamCallFilter` | Per-backend circuit breaker around the proxied call; marks its failures for the 503/504 problems |
 
 ---
 
@@ -154,7 +154,7 @@ Key resolver: `X-Tenant-Id` header (tenant-scoped).
 | `filter/OpaAuthorizationFilter.kt` | OPA RBAC enforcement (order -98) |
 | `filter/QuotaEnforcementFilter.kt` | Redis-backed quota enforcement (order -97) |
 | `filter/UpstreamCallFilter.kt` | per-backend circuit breaker; marks proxied-call failures (order 10001) |
-| `error/UpstreamErrorHandler.kt` | 503/504 envelopes for proxied-call failures |
+| `error/UpstreamErrorHandler.kt` | 503/504 problem documents for proxied-call failures |
 | `controller/HealthController.kt` | `GET /health` (public, reports OPA and Redis) |
 | `application.yml` | the one route table, rate limiters, timeouts, JWT checks, management port, breaker settings |
 | `application-docker.yml` | Redis host and password inside compose |

@@ -100,7 +100,7 @@ test.describe('Documents', () => {
     test('shows the reason the server gives for a refused upload', async ({ page, api, signIn }) => {
       api.on('POST', '/api/v1/documents', () => ({
         status: 409,
-        json: { error: { code: 'ACL_CONFLICT', message: 'This content is already stored with another access list.' } },
+        json: { code: 'ACL_CONFLICT', detail: 'This content is already stored with another access list.' },
       }));
       await signIn('/documents');
 
@@ -137,7 +137,7 @@ test.describe('Documents', () => {
   });
 
   test('shows an error when the upload fails', async ({ page, api, signIn }) => {
-    api.on('POST', '/api/v1/documents', () => ({ status: 500, json: { error: { code: 'INTERNAL' } } }));
+    api.on('POST', '/api/v1/documents', () => ({ status: 500, json: { code: 'INTERNAL' } }));
     await signIn('/documents');
 
     await page.getByLabel('Document file to upload').setInputFiles(HANDBOOK);

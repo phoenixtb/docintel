@@ -18,8 +18,10 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   token's two forms, open paths, rejection, limitations.
 - [contracts/document-lifecycle.md](../../contracts/document-lifecycle.md): document statuses,
   the moves between them, document-service error codes, V7 columns.
-- [contracts/gateway-errors.md](../../contracts/gateway-errors.md): every code the gateway's error
-  envelope carries, timeouts and breakers, responses outside the envelope.
+- [contracts/errors.md](../../contracts/errors.md): the problem document every error response
+  is, its members, the generic codes, what is not one, where each catalogue of codes lives.
+- [contracts/gateway-errors.md](../../contracts/gateway-errors.md): every code the gateway's
+  problem documents carry, timeouts and breakers, responses outside the problem document.
 - [contracts/document-acl.md](../../contracts/document-acl.md): a document's classification and
   allowed roles and users, who may set them, how they reach the chunks, where they are enforced.
 - [contracts/query-errors.md](../../contracts/query-errors.md): the codes `/query` and

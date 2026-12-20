@@ -7,8 +7,6 @@ import com.docintel.identity.ServiceVerification
 import com.docintel.identity.ServiceTokenVerifier
 import com.docintel.identity.PublicPaths
 import com.docintel.admin.domain.CallerKind
-import com.docintel.admin.error.writeErrorEnvelope
-import com.fasterxml.jackson.databind.ObjectMapper
 import jakarta.servlet.FilterChain
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
@@ -17,6 +15,7 @@ import org.slf4j.MDC
 import org.springframework.core.annotation.Order
 import org.springframework.stereotype.Component
 import org.springframework.web.filter.OncePerRequestFilter
+import com.docintel.admin.error.writeProblem
 
 /**
  * Authenticates every request to admin-service (docs/contracts/internal-auth.md).
@@ -42,7 +41,6 @@ import org.springframework.web.filter.OncePerRequestFilter
 class InternalAuthFilter(
     private val identityVerifier: InternalIdentityVerifier,
     private val serviceVerifier: ServiceTokenVerifier,
-    private val objectMapper: ObjectMapper,
 ) : OncePerRequestFilter() {
 
     private val log = LoggerFactory.getLogger(javaClass)
@@ -126,6 +124,6 @@ class InternalAuthFilter(
     }
 
     private fun forbidden(response: HttpServletResponse, message: String) {
-        writeErrorEnvelope(response, HttpServletResponse.SC_FORBIDDEN, "FORBIDDEN", message, objectMapper)
+        writeProblem(response, HttpServletResponse.SC_FORBIDDEN, "FORBIDDEN", message)
     }
 }

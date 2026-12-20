@@ -23,7 +23,7 @@ server and model.
 
 ## Errors
 
-| Status / `error.code` | Cause | rag-service |
+| Status / `error.code` (the model server's own error shape, not a DocIntel problem document) | Cause | rag-service |
 |---|---|---|
 | 400 `query_too_long` | the query alone fills the model window | degraded, reason `query_too_long` |
 | 400 `input_too_long` | an input exceeds what the model can hold | degraded, reason `input_too_long` |

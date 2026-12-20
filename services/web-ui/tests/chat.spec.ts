@@ -126,7 +126,7 @@ test.describe('Chat', () => {
   test('shows an error message when the gateway rejects the query', async ({ page, api, signIn }) => {
     api.on('POST', '/api/v1/query/stream', () => ({
       status: 403,
-      json: { error: { code: 'TENANT_CLAIM_MISSING', message: 'Access token has no tenant.' } },
+      json: { code: 'TENANT_CLAIM_MISSING', detail: 'Access token has no tenant.' },
     }));
     await signIn('/chat');
 

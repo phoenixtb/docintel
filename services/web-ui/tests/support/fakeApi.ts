@@ -118,7 +118,7 @@ export class FakeApi {
       const handler = this.overrides.get(`${request.method()} ${url.pathname}`) ?? this.defaultHandler(request, url);
       if (!handler) {
         this.unhandled.push(`${request.method()} ${url.pathname}`);
-        return route.fulfill({ status: 404, headers: CORS_HEADERS, json: { error: { code: 'NOT_FOUND' } } });
+        return route.fulfill({ status: 404, headers: CORS_HEADERS, json: { code: 'NOT_FOUND' } });
       }
       return withCors(await handler(request, url));
     });

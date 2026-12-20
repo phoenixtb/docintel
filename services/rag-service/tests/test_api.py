@@ -109,9 +109,12 @@ class TestQueryEndpoint:
         response = client.post("/query", json={"question": "What is the leave policy?"})
 
         assert response.status_code == 500
-        error = response.json()["error"]
+        assert response.headers["content-type"] == "application/problem+json"
+        error = response.json()
         assert error["code"] == "INTERNAL_ERROR"
-        assert error["message"] == "The request failed. Please try again."
+        assert error["type"] == "urn:docintel:problem:internal-error"
+        assert error["status"] == 500
+        assert error["detail"] == "The request failed. Please try again."
         assert error["request_id"] == response.headers["X-Request-Id"]
         assert "LLM not available" not in response.text
 
@@ -127,7 +130,7 @@ class TestQueryEndpoint:
         response = client.post("/query", json={"question": "What is the leave policy?"})
 
         assert response.status_code == 500
-        assert response.json()["error"]["code"] == "RETRIEVAL_FAILED"
+        assert response.json()["code"] == "RETRIEVAL_FAILED"
 
     def test_query_requires_question(self, client: TestClient):
         """Query requires non-empty question."""

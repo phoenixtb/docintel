@@ -1,6 +1,6 @@
 package com.docintel.gateway.config
 
-import com.docintel.gateway.error.writeErrorEnvelope
+import com.docintel.gateway.error.writeProblem
 import com.docintel.gateway.session.IdentityProviderUnavailableException
 import com.docintel.gateway.session.SessionAccessTokens
 import com.docintel.gateway.session.SessionTokenStore
@@ -45,7 +45,7 @@ import org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource
  *   are open, anything else is denied.
  *
  * Both 401 paths, no token (exception handling) and a token the decoder refuses (resource
- * server), answer with the gateway's error envelope; so does the 503 when the IdP's keys are
+ * server), answer with a problem document; so does the 503 when the IdP's keys are
  * unavailable.
  */
 @Configuration
@@ -64,7 +64,7 @@ class SecurityConfig {
         csrfTokens: ServerCsrfTokenRepository,
     ): SecurityWebFilterChain {
         val unauthorized = ServerAuthenticationEntryPoint { exchange, _ ->
-            writeErrorEnvelope(
+            writeProblem(
                 exchange, HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Missing or invalid access token."
             )
         }
@@ -98,7 +98,7 @@ class SecurityConfig {
                         }
                     }
                     .accessDeniedHandler { exchange, _ ->
-                        writeErrorEnvelope(
+                        writeProblem(
                             exchange, HttpStatus.FORBIDDEN, "CSRF_TOKEN_INVALID",
                             "The request needs the session's CSRF token in $CSRF_HEADER.",
                         )
@@ -124,7 +124,7 @@ class SecurityConfig {
                 handling
                     .authenticationEntryPoint(unauthorized)
                     .accessDeniedHandler { exchange, _ ->
-                        writeErrorEnvelope(
+                        writeProblem(
                             exchange, HttpStatus.FORBIDDEN, "FORBIDDEN", "Access denied."
                         )
                     }
@@ -164,7 +164,7 @@ class SecurityConfig {
                 .any { it is KeySetUnavailableException || it is IdentityProviderUnavailableException }
             if (idpUnavailable) {
                 log.error("Token not checked: the identity provider is unavailable", exception)
-                writeErrorEnvelope(
+                writeProblem(
                     webFilterExchange.exchange,
                     HttpStatus.SERVICE_UNAVAILABLE,
                     "SERVICE_UNAVAILABLE",

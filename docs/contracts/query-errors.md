@@ -3,8 +3,8 @@
 What a client of `POST /api/v1/query` and `POST /api/v1/query/stream` receives when rag-service
 cannot answer. The gateway passes both through unchanged; errors the gateway emits itself are in
 [gateway-errors](gateway-errors.md). Refusals before the pipeline runs (422 `VALIDATION_ERROR`,
-the 403 identity codes of [internal-auth](internal-auth.md)) use the same envelope and are not
-listed here.
+the 403 identity codes of [internal-auth](internal-auth.md)) are problem documents too and are
+not listed here.
 
 The rule: **the client gets a code and a fixed sentence; the cause (exception text, hostnames,
 collection names) is written to the rag-service log under the request id and nowhere else.**
@@ -12,17 +12,17 @@ collection names) is written to the rag-service log under the request id and now
 ## `POST /query` — 500
 
 ```json
-{"error": {"code": "RETRIEVAL_FAILED", "message": "The document search failed. Please try again.", "request_id": "5b1e…"}}
+{"type": "urn:docintel:problem:retrieval-failed", "title": "Internal Server Error", "status": 500, "detail": "The document search failed. Please try again.", "code": "RETRIEVAL_FAILED", "request_id": "5b1e…"}
 ```
 
-The envelope is the one every Python service uses (`docintel_common/errors.py`). `request_id`
+The body is the problem document of [errors](errors.md), written by `docintel_common/errors.py`. `request_id`
 equals the response's `X-Request-Id` header and the `requestId` field of the log lines of that
 request ([log-fields](log-fields.md)). A failed `/query` publishes no analytics event.
 
 ## `POST /query/stream` — error event
 
 The response is `200 text/event-stream` once it has started, so a failure is an event that ends
-the stream:
+the stream, not an error response and not a problem document:
 
 ```
 data: {"error": "The document search failed. Please try again.", "code": "RETRIEVAL_FAILED"}

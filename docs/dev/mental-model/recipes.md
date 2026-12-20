@@ -123,7 +123,7 @@ Qdrant and clears the per-tenant retriever cache. Size vectors with
 - stub the backend path on `GatewayTestInfra.wireMock`, which also serves the JWKS and OPA;
   analytics routes point at a closed port (`closedPort`); `publishKeys`, `failKeySet` and
   `rotatedKey` simulate key rotation and an IdP outage;
-- check an error envelope with `assertEnvelopeRequestIdMatchesHeader(response, code)`;
+- check a problem document with `assertProblemRequestIdMatchesHeader(response, code)`;
 - call `resetStubs()` in `@BeforeEach`, and `resetCircuitBreakers(registry)` if the test makes
   backends fail;
 - to move time, `@Import(MutableClock.Config::class)` and inject `MutableClock`;
@@ -187,6 +187,16 @@ root, one `@ArchTest @JvmField val` per rule, named as the sentence it enforces.
 only when the code holds it; prove it bites by breaking it once locally. The rules that
 name packages to keep out (repositories, services) know only the packages listed in them: a
 new top-level package is not covered until it is added.
+
+**Refuse a request with a new error code:** pick an upper-snake-case code that names the cause
+the caller can act on. Kotlin handler: an exception class and an `@ExceptionHandler` returning
+`problemResponse(status, code, sentence)` (`GlobalExceptionHandler.handleTenantNotFound`);
+controller branch: `refused(...)` (`DocumentController.aclRefused`); servlet filter:
+`writeProblem` (`TenantContextFilter`); gateway: `writeProblem(exchange, ...)`
+(`TenantFilter`). Python: `raise ApiError(status, code, sentence)`
+(`services/rag-service/src/api/dependencies.py`). The sentence never repeats an exception or
+a value sent. Add the code to its catalogue in `docs/contracts/` (index:
+[errors.md](../../contracts/errors.md)) and assert the code, not the sentence, in a test.
 
 **Add an alert:** add the rule to `config/prometheus/rules/docintel.yml` and, in the same
 change, a firing and a non-firing case (and a low-traffic case for a ratio) to `config/prometheus/tests/docintel_test.yml` with

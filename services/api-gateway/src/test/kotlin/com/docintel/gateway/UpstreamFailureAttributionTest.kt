@@ -67,13 +67,13 @@ class UpstreamFailureAttributionTest {
     }
 
     @Test
-    fun `answers an unreachable streaming backend with the 503 UPSTREAM_UNAVAILABLE envelope`() {
+    fun `answers an unreachable streaming backend with the 503 UPSTREAM_UNAVAILABLE problem`() {
         val response = webTestClient.get()
             .uri("/api/v1/documents/events")
             .headers { it.setBearerAuth(GatewayTestInfra.token()) }
             .exchange()
             .expectStatus().isEqualTo(503)
 
-        GatewayTestInfra.assertEnvelopeRequestIdMatchesHeader(response, code = "UPSTREAM_UNAVAILABLE")
+        GatewayTestInfra.assertProblemRequestIdMatchesHeader(response, code = "UPSTREAM_UNAVAILABLE")
     }
 }

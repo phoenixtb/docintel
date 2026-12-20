@@ -36,7 +36,7 @@ without it (`bootRun`, `uvicorn` from a shell, tests) the same ids are printed a
 | `process.pid`, `process.thread.name` | every line | |
 | `message` | every line | for humans; may change. Queries filter on fields, not on its text |
 | `error.type`, `error.message`, `error.stack_trace` | lines logged with an exception | |
-| `requestId` | lines written while a request is handled | the gateway's `X-Request-Id` ([gateway-errors](gateway-errors.md)); the same value in the gateway, the backend it forwarded to and the error envelope |
+| `requestId` | lines written while a request is handled | the gateway's `X-Request-Id` ([gateway-errors](gateway-errors.md)); the same value in the gateway, the backend it forwarded to and the problem document of an error ([errors](errors.md)) |
 | `tenantId` | from the point the caller's tenant is verified | the tenant id ([tenant-id](tenant-id.md)). Before that point: `-` in a Kotlin backend, absent in a Python service |
 | `userId` | as `tenantId` | the IdP's subject, an opaque id; absent or `-` for a service caller |
 | `traceId`, `spanId` | every service, on lines written while a request is handled, when tracing is on (`TRACING_ENABLED`) | the W3C trace id and span id the line was written under, 32 and 16 hex digits; `traceId` is the id the trace store holds the request's trace under, and the same in every service the request reached. With tracing off a Python service leaves the fields out; a Kotlin service still writes them, with ids that are local to it: nothing is stored under them and the next service has others. A Python line written on a worker thread carries them only where the thread pool carries the trace (rag-service, ingestion-service) |

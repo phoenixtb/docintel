@@ -28,7 +28,7 @@ class InternalAuthFilterRegistrationTest : BaseIntegrationTest() {
     fun `refuses a controller request that carries no internal token`() {
         mockMvc.perform(get("/internal/documents").header("X-Tenant-Id", tenantId))
             .andExpect(status().isForbidden)
-            .andExpect(jsonPath("$.error.code").value("FORBIDDEN"))
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"))
     }
 
     @Test
@@ -39,7 +39,7 @@ class InternalAuthFilterRegistrationTest : BaseIntegrationTest() {
                 .header("X-User-Id", "user-1")
         )
             .andExpect(status().isForbidden)
-            .andExpect(jsonPath("$.error.code").value("FORBIDDEN"))
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"))
     }
 
     @Test
@@ -62,7 +62,7 @@ class InternalAuthFilterRegistrationTest : BaseIntegrationTest() {
 
         mockMvc.perform(get("/internal/documents").header("X-Internal-Identity", token))
             .andExpect(status().isForbidden)
-            .andExpect(jsonPath("$.error.code").value("FORBIDDEN"))
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"))
     }
 
     @Test
@@ -96,7 +96,7 @@ class InternalAuthFilterRegistrationTest : BaseIntegrationTest() {
         for (token in listOf(stranger, impostor)) {
             mockMvc.perform(get("/internal/documents").header("X-Internal-Service-Token", token))
                 .andExpect(status().isForbidden)
-                .andExpect(jsonPath("$.error.code").value("FORBIDDEN"))
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"))
         }
     }
 

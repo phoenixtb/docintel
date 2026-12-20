@@ -1,6 +1,5 @@
 package com.docintel.document.controller
 
-import com.docintel.document.error.errorEnvelope
 import com.docintel.document.filter.CallerKind
 import com.docintel.document.filter.InternalAuthFilter
 import com.docintel.document.service.DocumentService
@@ -11,6 +10,7 @@ import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
+import com.docintel.document.error.refused
 
 /**
  * Removal of everything this service holds for a tenant, for admin-service while it deletes
@@ -34,8 +34,7 @@ class TenantDataController(private val documentService: DocumentService) {
             request.getAttribute(InternalAuthFilter.CALLER_KIND_ATTRIBUTE) == CallerKind.SERVICE &&
                 request.getAttribute(InternalAuthFilter.CALLER_SERVICE_ATTRIBUTE) == ADMIN_SERVICE
         if (!fromAdminService) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN)
-                .body(errorEnvelope(SERVICE_CALLER_REQUIRED, "Only admin-service may call this route."))
+            return refused(HttpStatus.FORBIDDEN, SERVICE_CALLER_REQUIRED, "Only admin-service may call this route.")
         }
         val remaining = documentService.purgeTenant(tenantId)
         return ResponseEntity.ok(mapOf("tenant_id" to tenantId, "documents_remaining" to remaining))

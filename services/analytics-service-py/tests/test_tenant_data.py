@@ -193,7 +193,7 @@ def test_a_pending_removal_is_503_tenant_removal_pending(client, settings, monke
     resp = client.delete("/internal/analytics/tenant", headers=service_headers(tenant))
 
     assert resp.status_code == 503
-    assert resp.json()["error"]["code"] == "TENANT_REMOVAL_PENDING"
+    assert resp.json()["code"] == "TENANT_REMOVAL_PENDING"
 
 
 # --- totals ----------------------------------------------------------------------------------
@@ -250,7 +250,7 @@ def test_only_admin_service_may_use_the_tenant_routes(client, ch, db, tenant, he
     resp = client.request(method, path, headers=headers(tenant))
 
     assert resp.status_code == 403
-    assert resp.json()["error"]["code"] == "SERVICE_CALLER_REQUIRED"
+    assert resp.json()["code"] == "SERVICE_CALLER_REQUIRED"
     assert _rows(ch, db, "query_events", tenant) == 1
 
 
@@ -268,4 +268,4 @@ def test_a_store_that_does_not_answer_is_503_and_nothing_is_reported_removed(cli
     resp = client.delete("/internal/analytics/tenant", headers=service_headers(tenant))
 
     assert resp.status_code == 503
-    assert resp.json()["error"]["code"] == "ANALYTICS_STORE_UNAVAILABLE"
+    assert resp.json()["code"] == "ANALYTICS_STORE_UNAVAILABLE"

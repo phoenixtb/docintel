@@ -120,14 +120,14 @@ def test_a_service_that_never_becomes_healthy_is_an_error(stack, monkeypatch):
 @pytest.mark.parametrize(
     "response, code",
     [
-        (httpx.Response(503, json={"error": {"code": "UPSTREAM_UNAVAILABLE", "message": "m"}}), "UPSTREAM_UNAVAILABLE"),
+        (httpx.Response(503, json={"status": 503, "code": "UPSTREAM_UNAVAILABLE", "detail": "m"}), "UPSTREAM_UNAVAILABLE"),
         (httpx.Response(500, json={"status": 500, "error": "Internal Server Error"}), ""),
         (httpx.Response(429, content=b""), ""),
         (httpx.Response(502, content=b"<html>bad gateway</html>"), ""),
         (httpx.Response(200, json=[1, 2]), ""),
     ],
 )
-def test_an_error_code_is_read_only_from_the_gateway_envelope(response, code):
+def test_an_error_code_is_read_only_from_a_problem_document(response, code):
     assert suite.error_code(response) == code
 
 

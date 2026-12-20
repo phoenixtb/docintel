@@ -40,7 +40,7 @@ if TYPE_CHECKING:
         verify_service_token,
     )
     from .tracing import TraceContext, TraceLogFilter, configure_trace_logging
-    from .errors import ApiError, error_envelope, install_error_handlers
+    from .errors import ApiError, install_error_handlers, problem
     from .messaging import (
         MessageBus,
         RedisStreamBus,
@@ -95,9 +95,9 @@ __all__ = [
     "TraceContext",
     "TraceLogFilter",
     "configure_trace_logging",
-    # error envelope
+    # problem documents (errors)
     "ApiError",
-    "error_envelope",
+    "problem",
     "install_error_handlers",
     # messaging
     "MessageBus",
@@ -148,7 +148,7 @@ _ATTR_TO_SUBMODULE = {
     "TraceContext": "tracing",
     "TraceLogFilter": "tracing",
     "configure_trace_logging": "tracing",
-    "error_envelope": "errors",
+    "problem": "errors",
     "ApiError": "errors",
     "install_error_handlers": "errors",
     "MessageBus": "messaging",

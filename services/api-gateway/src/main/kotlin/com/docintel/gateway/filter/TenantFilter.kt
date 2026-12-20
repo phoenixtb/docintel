@@ -1,7 +1,7 @@
 package com.docintel.gateway.filter
 
 import com.docintel.identity.TenantId
-import com.docintel.gateway.error.writeErrorEnvelope
+import com.docintel.gateway.error.writeProblem
 import com.docintel.gateway.logging.LogContext
 import org.slf4j.LoggerFactory
 import org.springframework.cloud.gateway.filter.GatewayFilterChain
@@ -98,7 +98,7 @@ class TenantFilter : GlobalFilter, Ordered {
                             "Routed request without a JWT security context — rejecting (path={})",
                             exchange.request.uri.path,
                         )
-                        writeErrorEnvelope(
+                        writeProblem(
                             exchange, HttpStatus.UNAUTHORIZED, "UNAUTHORIZED",
                             "Missing or invalid access token.",
                         )
@@ -109,7 +109,7 @@ class TenantFilter : GlobalFilter, Ordered {
                             "JWT tenant_id claim is not a tenant id — rejecting (path={})",
                             exchange.request.uri.path,
                         )
-                        writeErrorEnvelope(
+                        writeProblem(
                             exchange, HttpStatus.FORBIDDEN, TENANT_CLAIM_INVALID,
                             "Access token names no valid tenant.",
                         )
@@ -119,7 +119,7 @@ class TenantFilter : GlobalFilter, Ordered {
                             "JWT has no tenant_id claim — rejecting (path={})",
                             exchange.request.uri.path,
                         )
-                        writeErrorEnvelope(
+                        writeProblem(
                             exchange, HttpStatus.FORBIDDEN, TENANT_CLAIM_MISSING,
                             "Access token has no tenant.",
                         )

@@ -23,7 +23,7 @@ import reactor.core.publisher.Mono
  * filters), and nothing else.
  *
  * - Marks: an error of the proxied call is classified ([UpstreamFailure]) and rethrown as
- *   [UpstreamCallException]; only that type gets the `UPSTREAM_*` envelope from
+ *   [UpstreamCallException]; only that type gets the `UPSTREAM_*` problem from
  *   `UpstreamErrorHandler`. A Redis, OPA or IdP failure raised by an earlier filter has the
  *   same exception types (`ConnectException`, ...) but never passes through here, so it is
  *   never labelled an upstream failure. Streaming routes are marked too.

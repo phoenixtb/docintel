@@ -219,7 +219,7 @@ sequenceDiagram
 | `gateway-redis` is down | the session cannot be loaded: requests by cookie fail; bearer-token requests do not touch the session store |
 | `gateway-redis` restarted | it keeps nothing on disk: every user signs in again |
 | a request loaded the session just before another request's renewal was stored | it renews with the old refresh token, the IdP refuses, and the removal of its tokens is saved over the renewed ones: the session is signed out and the user signs in again |
-| `gateway-redis` does not answer | requests by cookie fail after the 2 s command timeout with Boot's 500 (not the gateway's envelope) |
+| `gateway-redis` does not answer | requests by cookie fail after the 2 s command timeout with Boot's 500 (not a problem document) |
 
 Demo: open `http://localhost:3001/documents` signed out, sign in at Zitadel, and look at
 `http://localhost:8080/auth/session` and at the browser's storage (no token).

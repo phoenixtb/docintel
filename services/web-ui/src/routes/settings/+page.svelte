@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { getTenantId, getAuthState, isTenantAdmin, authStore } from '$lib/auth';
   import { apiFetch } from '$lib/api';
+  import { problemOf } from '$lib/problem';
 
   // Reactive auth state — mirrors what the layout does so role-gated sections
   // re-evaluate if the store updates after initial render (Svelte 5 runes mode
@@ -517,8 +518,7 @@
         body: JSON.stringify(buildCleanupBody()),
       });
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error?.message ?? `${res.status}`);
+        throw new Error(problemOf(await res.json().catch(() => null)).detail ?? `${res.status}`);
       }
       const job = await res.json();
       cleanupJob = { jobId: job.jobId, tenantId: job.tenantId, status: job.status, total: job.matchCount, processed: 0, succeeded: 0, failed: 0 };

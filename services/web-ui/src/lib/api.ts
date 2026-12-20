@@ -13,6 +13,7 @@
  * in again in another tab. The session is asked for its token and the request repeated once.
  */
 
+import { problemOf } from './problem';
 import { csrfToken, getTenantId, restoreSession, triggerSessionExpired } from '$lib/auth';
 import { getEnv } from '$lib/env';
 
@@ -57,8 +58,7 @@ export async function apiFetch(url: string, options: RequestInit = {}): Promise<
 
 async function isCsrfRefusal(response: Response): Promise<boolean> {
   try {
-    const body = (await response.clone().json()) as { error?: { code?: unknown } } | null;
-    return body?.error?.code === 'CSRF_TOKEN_INVALID';
+    return problemOf(await response.clone().json()).code === 'CSRF_TOKEN_INVALID';
   } catch {
     return false;
   }

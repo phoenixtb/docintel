@@ -1,8 +1,8 @@
 # Document lifecycle and document-service error codes
 
 What a caller of document-service may rely on: the statuses a document can have, which moves
-between them happen, and the error codes of the service's envelope
-(`{"error": {"code", "message", "requestId"}}`).
+between them happen, and the error codes the service puts in its problem documents
+([errors](errors.md)).
 
 ## Statuses
 
@@ -99,7 +99,7 @@ A run owns the document while `documents.ingest_attempt_id` equals its id and th
 not `DELETING`: from its start until a reprocess, an upload that starts the document over, or
 a delete. A finished document keeps its run, so a second delivery of that run is still
 accepted. For any other run, and for a document that does not exist in the caller's tenant,
-all three answer `409` with `{"error": {"code": "INGEST_RUN_SUPERSEDED", …}}` and write
+all three answer `409` with the code `INGEST_RUN_SUPERSEDED` and write
 nothing.
 
 The two writes check ownership under the document's row lock, the lock a reprocess, an

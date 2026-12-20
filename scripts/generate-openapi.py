@@ -247,25 +247,22 @@ def build_public_paths(svc: dict, raw_spec: dict) -> tuple[dict, list[str]]:
 
 ERROR_SCHEMA = {
     "type": "object",
-    "description": "Standard DocIntel error envelope (G7.3), returned by every service and by "
-                    "the gateway itself (401/403/429/503) for any non-2xx response.",
+    "description": "The RFC 9457 problem document every service and the gateway answer an "
+                    "error with (docs/contracts/errors.md). Clients branch on `code`.",
     "properties": {
-        "error": {
-            "type": "object",
-            "properties": {
-                "code": {"type": "string", "example": "NOT_FOUND"},
-                "message": {"type": "string", "example": "Document not found."},
-                "request_id": {"type": "string", "example": "b3f1c2..."},
-            },
-            "required": ["code", "message"],
-        }
+        "type": {"type": "string", "format": "uri", "example": "urn:docintel:problem:not-found"},
+        "title": {"type": "string", "example": "Not Found"},
+        "status": {"type": "integer", "example": 404},
+        "detail": {"type": "string", "example": "Document not found."},
+        "code": {"type": "string", "example": "NOT_FOUND"},
+        "request_id": {"type": "string", "example": "b3f1c2..."},
     },
-    "required": ["error"],
+    "required": ["type", "title", "status", "detail", "code", "request_id"],
 }
 
 
 def annotate_error_responses(paths: dict) -> None:
-    """Document the shared error envelope as the default response on every
+    """Document the shared problem document as the default response on every
     operation that doesn't already declare one, without touching existing
     per-status responses."""
     for item in paths.values():
@@ -274,8 +271,8 @@ def annotate_error_responses(paths: dict) -> None:
                 continue
             responses = operation.setdefault("responses", {})
             responses.setdefault("default", {
-                "description": "Error (see the DocIntel error envelope)",
-                "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}},
+                "description": "Error (a problem document)",
+                "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Error"}}},
             })
 
 

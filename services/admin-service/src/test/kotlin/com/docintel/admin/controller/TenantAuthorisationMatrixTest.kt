@@ -286,7 +286,7 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
     ) {
         val result = mockMvc.perform(request(route.method, route.path(TARGET_TENANT), caller, route.body))
             .andExpect(status().`is`(expected.status ?: route.successStatus))
-        expected.code?.let { result.andExpect(jsonPath("$.error.code").value(it)) }
+        expected.code?.let { result.andExpect(jsonPath("$.code").value(it)) }
 
         when (expected) {
             Expectation.PLATFORM, Expectation.SCOPE -> verify { serviceCollaborators() wasNot Called }
@@ -344,7 +344,7 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
                 .contentType("application/json").content("""{"thinkingMode":true}""")
         )
             .andExpect(status().isForbidden)
-            .andExpect(jsonPath("$.error.code").value("USER_IDENTITY_MISSING"))
+            .andExpect(jsonPath("$.code").value("USER_IDENTITY_MISSING"))
 
         verify { userPreferencesService wasNot Called }
     }
@@ -354,7 +354,7 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
     fun `a gateway request with a blank tenant is refused before any handler runs`(blankTenant: String) {
         mockMvc.perform(MockMvcRequestBuilders.get("/internal/cache/stats").asGatewayUser(blankTenant, "platform_admin"))
             .andExpect(status().isForbidden)
-            .andExpect(jsonPath("$.error.code").value("TENANT_IDENTITY_MISSING"))
+            .andExpect(jsonPath("$.code").value("TENANT_IDENTITY_MISSING"))
 
         verify { serviceCollaborators() wasNot Called }
     }
@@ -365,7 +365,7 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
             for (tenant in listOf("tenant-a", null)) {
                 mockMvc.perform(MockMvcRequestBuilders.get("/internal/health").asService(tenant, service))
                     .andExpect(status().isForbidden)
-                    .andExpect(jsonPath("$.error.code").value("FORBIDDEN"))
+                    .andExpect(jsonPath("$.code").value("FORBIDDEN"))
             }
         }
 
@@ -382,7 +382,7 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
 
         mockMvc.perform(request)
             .andExpect(status().isForbidden)
-            .andExpect(jsonPath("$.error.code").value("TENANT_IDENTITY_MISSING"))
+            .andExpect(jsonPath("$.code").value("TENANT_IDENTITY_MISSING"))
 
         verify { platformSettingsService wasNot Called }
     }
@@ -391,7 +391,7 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
     fun `an unauthenticated request without a tenant is refused as unauthenticated, so authentication runs first`() {
         mockMvc.perform(MockMvcRequestBuilders.get("/internal/health"))
             .andExpect(status().isForbidden)
-            .andExpect(jsonPath("$.error.code").value("FORBIDDEN"))
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"))
     }
 
     // ---- Cache scope -----------------------------------------------------------------------
@@ -431,7 +431,7 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
                 .header("X-User-Role", "platform_admin")
         )
             .andExpect(status().isForbidden)
-            .andExpect(jsonPath("$.error.code").value("PLATFORM_ADMIN_REQUIRED"))
+            .andExpect(jsonPath("$.code").value("PLATFORM_ADMIN_REQUIRED"))
 
         verify { serviceCollaborators() wasNot Called }
     }
@@ -444,7 +444,7 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
                 .header("X-Tenant-Id", "tenant-b")
         )
             .andExpect(status().isForbidden)
-            .andExpect(jsonPath("$.error.code").value("TENANT_SCOPE_VIOLATION"))
+            .andExpect(jsonPath("$.code").value("TENANT_SCOPE_VIOLATION"))
 
         verify { platformSettingsService wasNot Called }
     }
@@ -467,7 +467,7 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
     fun `tenant admin cannot make a user of their own tenant a platform admin and Zitadel is never called`() {
         mockMvc.perform(assignRole(TestCaller.TENANT_ADMIN_OF_A, "tenant-a", "platform_admin"))
             .andExpect(status().isForbidden)
-            .andExpect(jsonPath("$.error.code").value("ROLE_ASSIGNMENT_FORBIDDEN"))
+            .andExpect(jsonPath("$.code").value("ROLE_ASSIGNMENT_FORBIDDEN"))
 
         verify { zitadelService wasNot Called }
     }
@@ -476,7 +476,7 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
     fun `tenant admin cannot make a user of another tenant a platform admin and Zitadel is never called`() {
         mockMvc.perform(assignRole(TestCaller.TENANT_ADMIN_OF_B, "tenant-a", "platform_admin"))
             .andExpect(status().isForbidden)
-            .andExpect(jsonPath("$.error.code").value("TENANT_SCOPE_VIOLATION"))
+            .andExpect(jsonPath("$.code").value("TENANT_SCOPE_VIOLATION"))
 
         verify { zitadelService wasNot Called }
     }
@@ -485,7 +485,7 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
     fun `tenant admin cannot assign any role in another tenant and Zitadel is never called`() {
         mockMvc.perform(assignRole(TestCaller.TENANT_ADMIN_OF_B, "tenant-a", "tenant_admin"))
             .andExpect(status().isForbidden)
-            .andExpect(jsonPath("$.error.code").value("TENANT_SCOPE_VIOLATION"))
+            .andExpect(jsonPath("$.code").value("TENANT_SCOPE_VIOLATION"))
 
         verify { zitadelService wasNot Called }
     }
@@ -510,7 +510,7 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
     fun `an unknown role is rejected with 400 UNKNOWN_ROLE before reaching Zitadel`() {
         mockMvc.perform(assignRole(TestCaller.PLATFORM_ADMIN, "tenant-a", "superuser"))
             .andExpect(status().isBadRequest)
-            .andExpect(jsonPath("$.error.code").value("UNKNOWN_ROLE"))
+            .andExpect(jsonPath("$.code").value("UNKNOWN_ROLE"))
 
         verify { zitadelService wasNot Called }
     }
@@ -519,7 +519,7 @@ class TenantAuthorisationMatrixTest : BaseIntegrationTest() {
     fun `a role request without a role is rejected with 400 MALFORMED_REQUEST`() {
         mockMvc.perform(request(HttpMethod.PUT, "/internal/tenants/tenant-a/users/user-1/role", TestCaller.PLATFORM_ADMIN, "{}"))
             .andExpect(status().isBadRequest)
-            .andExpect(jsonPath("$.error.code").value("MALFORMED_REQUEST"))
+            .andExpect(jsonPath("$.code").value("MALFORMED_REQUEST"))
 
         verify { zitadelService wasNot Called }
     }
