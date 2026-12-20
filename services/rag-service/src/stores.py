@@ -9,7 +9,7 @@ query against it with worse results instead of failing.
 
 from functools import lru_cache
 
-from docintel_common.vector_store import verify_tenant_collection
+from docintel_common.vector_store import connection_options, verify_tenant_collection
 from haystack.utils import Secret
 from haystack_integrations.document_stores.qdrant import QdrantDocumentStore
 from qdrant_client import QdrantClient
@@ -18,14 +18,17 @@ from .config import Settings, get_settings
 
 
 def create_qdrant_client(settings: Settings | None = None) -> QdrantClient:
-    """The one place a plain QdrantClient is built, so every call carries the API key."""
     cfg = settings or get_settings()
-    return _client_for(cfg.qdrant_url, cfg.qdrant_api_key)
+    return client_for(cfg.qdrant_url, cfg.qdrant_api_key)
 
 
 @lru_cache(maxsize=4)
-def _client_for(url: str, api_key: str | None) -> QdrantClient:
-    return QdrantClient(url=url, api_key=api_key)
+def client_for(url: str, api_key: str | None) -> QdrantClient:
+    """
+    The one place a plain QdrantClient is built, so every call carries the API key and no
+    call is made on a connection Qdrant is about to close.
+    """
+    return QdrantClient(url=url, api_key=api_key, **connection_options())
 
 
 def open_tenant_store(
@@ -53,6 +56,7 @@ def open_tenant_store(
         use_sparse_embeddings=True,
         sparse_idf=True,
         recreate_index=False,
+        client_kwargs=connection_options(),
     )
     # Open it now, while the check above still holds: Haystack creates a missing collection
     # when its client is first used.

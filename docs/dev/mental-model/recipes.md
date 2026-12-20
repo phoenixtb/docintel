@@ -146,7 +146,8 @@ environment is not on a shared network. A new published port binds to `DATA_PLAN
 
 **Call Qdrant from a new place:** never build a client without the key. Kotlin: inject
 `QdrantProperties` and use `restTemplate()` (example: `QdrantRestClient` in document-service).
-rag-service: `create_qdrant_client(settings)` or `open_tenant_store` from `src/stores.py`.
+rag-service: `create_qdrant_client(settings)` or `open_tenant_store` from `src/stores.py`; a client built
+elsewhere in Python also takes `**connection_options()`.
 Shell: source `scripts/lib/qdrant.sh` and call `qdrant_curl` (example: `scripts/backup.sh`). A
 new compose service that gets `QDRANT_URL` must get `QDRANT_API_KEY` too, and
 `tests/scripts/test_qdrant_api_key.py` lists the services that do.

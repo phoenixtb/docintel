@@ -5,6 +5,7 @@ import org.springframework.cloud.gateway.config.HttpClientCustomizer
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import reactor.netty.http.client.HttpClient
+import reactor.netty.resources.ConnectionProvider
 import java.time.Duration
 
 /**
@@ -25,14 +26,24 @@ import java.time.Duration
 @Configuration(proxyBeanMethods = false)
 class BackendAddresses(
     @Value("\${docintel.gateway.backend-dns-ttl:5s}") val ttl: Duration,
+    /** The route client's bound, set for the gateway's own calls too. */
+    @Value("\${spring.cloud.gateway.httpclient.pool.max-idle-time:30s}")
+    val maxIdle: Duration = Duration.ofSeconds(30),
 ) {
+    // An idle connection is given up before the other side closes it (the IdP's proxy after
+    // 65 s): a request sent on one that is being closed is lost.
+    private val connections = ConnectionProvider.builder("gateway-calls")
+        .maxConnections(500) // per host, as in HttpClient.create(); a provider's own default is 16
+        .maxIdleTime(maxIdle)
+        .build()
+
     init {
         // Netty counts the bound in whole seconds; less than one would switch the cache off.
         require(ttl >= Duration.ofSeconds(1)) { "docintel.gateway.backend-dns-ttl must be at least 1s, got $ttl" }
     }
 
     /** A new client for an outbound call of the gateway's own. The caller adds its timeouts. */
-    fun client(): HttpClient = bounded(HttpClient.create())
+    fun client(): HttpClient = bounded(HttpClient.create(connections))
 
     fun bounded(client: HttpClient): HttpClient =
         client.resolver { spec -> spec.cacheMaxTimeToLive(ttl).cacheNegativeTimeToLive(Duration.ZERO) }

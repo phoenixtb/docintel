@@ -11,10 +11,13 @@ import com.docintel.admin.error.TenantUserNotFoundException
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
+import org.springframework.http.client.reactive.ReactorClientHttpConnector
 import org.springframework.stereotype.Service
 import org.springframework.web.reactive.function.client.WebClient
 import org.springframework.web.reactive.function.client.WebClientResponseException
 import org.springframework.web.reactive.function.client.bodyToMono
+import reactor.netty.http.client.HttpClient
+import reactor.netty.resources.ConnectionProvider
 import java.time.Duration
 import java.util.Locale
 
@@ -47,6 +50,11 @@ class ZitadelService(
     private val client: WebClient by lazy {
         WebClient.builder()
             .baseUrl(zitadelUrl)
+            // Idle connections are given up before the proxy in front of Zitadel closes them
+            // (nginx, 65 s): a request sent on one that is being closed is lost.
+            .clientConnector(ReactorClientHttpConnector(HttpClient.create(
+                ConnectionProvider.builder("zitadel").maxIdleTime(Duration.ofSeconds(30)).build(),
+            )))
             .defaultHeader("Authorization", "Bearer $serviceAccountPat")
             .defaultHeader("Content-Type", "application/json")
             .codecs { it.defaultCodecs().maxInMemorySize(2 * 1024 * 1024) }

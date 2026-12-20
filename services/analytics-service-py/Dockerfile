@@ -35,4 +35,6 @@ USER 1001
 
 EXPOSE 8001
 
-CMD ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8001"]
+# Idle connections outlive those of every caller (the gateway gives one up after 30 s): a
+# server that closes first loses the request that is being sent at that moment.
+CMD ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8001", "--timeout-keep-alive", "75"]

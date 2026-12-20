@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service
 import org.springframework.web.reactive.function.client.WebClient
 import org.springframework.web.reactive.function.client.awaitBody
 import reactor.netty.http.client.HttpClient
+import reactor.netty.resources.ConnectionProvider
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -38,7 +39,11 @@ class VectorStoreClient(
     // call carries `traceparent`, so the callee's spans join this trace. Tests pass none.
     observations: ObservationRegistry = ObservationRegistry.NOOP,
 ) {
-    private val httpClient = HttpClient.create()
+    // Idle connections are given up before ingestion-service closes them (75 s): a request sent
+    // on one that is being closed is lost.
+    private val httpClient = HttpClient.create(
+        ConnectionProvider.builder("ingestion-service").maxIdleTime(Duration.ofSeconds(30)).build(),
+    )
         .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 5_000)
         .responseTimeout(Duration.ofSeconds(15))
         .doOnConnected { conn ->

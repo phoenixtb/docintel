@@ -36,6 +36,7 @@ from typing import TYPE_CHECKING, Any
 from docintel_common.security import UserContext
 from haystack.components.embedders.openai_text_embedder import OpenAITextEmbedder
 from haystack.utils import Secret
+from pydantic import ValidationError
 
 from ..components.cache import SemanticCacheChecker, SemanticCacheWriter
 from ..components.embedders import BM25SparseTextEmbedder
@@ -75,6 +76,18 @@ if TYPE_CHECKING:
     from ..components.summarizer import AnchoredSummarizer
 
 logger = logging.getLogger(__name__)
+
+
+def _reason(error: BaseException) -> str:
+    """
+    What made a store call fail, for the log: Haystack's own message names the operation only
+    ("Error during hybrid search"). The message of a validation error is left out, because it
+    quotes the response, which is document text.
+    """
+    while (earlier := error.__cause__ or error.__context__) is not None:
+        error = earlier
+    name = type(error).__name__
+    return name if isinstance(error, ValidationError) else f"{name}: {error}"
 
 
 # ---------------------------------------------------------------------------
@@ -752,7 +765,7 @@ class RAGService:
             retrieved_docs = retrieval_result["documents"]
             outcome.retrieval_mode = retrieval_result.get("retrieval_mode", "dense")
         except Exception as e:
-            logger.error("Retrieval failed: query_id=%s %s", request_id, e)
+            logger.error("Retrieval failed: query_id=%s %s (%s)", request_id, e, _reason(e))
             yield ErrorEvent(code=ErrorCode.RETRIEVAL_FAILED)
             return
 
@@ -778,7 +791,9 @@ class RAGService:
                         seen_ids.add(d.id)
             except Exception as e:
                 logger.warning(
-                    "Expanded-query retrieval failed, continuing with original candidates: %s", e
+                    "Expanded-query retrieval failed, continuing with original candidates: %s (%s)",
+                    e,
+                    _reason(e),
                 )
 
         yield MetadataEvent(

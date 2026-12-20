@@ -40,10 +40,11 @@ from typing import Any
 
 from docintel_common.security import UserContext, acl_permits
 from haystack import Document, component
-from qdrant_client import QdrantClient, models
+from qdrant_client import models
 from qdrant_client.http.exceptions import UnexpectedResponse
 
 from ..config import get_settings
+from ..stores import client_for
 
 logger = logging.getLogger(__name__)
 
@@ -87,9 +88,7 @@ class SemanticCacheChecker:
         embedding_dim: int | None = None,
     ):
         self.qdrant_url = qdrant_url or os.getenv("QDRANT_URL", "http://localhost:6333")
-        self.client = QdrantClient(
-            url=self.qdrant_url, api_key=qdrant_api_key or os.getenv("QDRANT_API_KEY")
-        )
+        self.client = client_for(self.qdrant_url, qdrant_api_key or os.getenv("QDRANT_API_KEY"))
         self.collection = collection
         self.threshold = threshold
         self.embedding_dim = embedding_dim or get_settings().qdrant_embedding_dim
@@ -216,9 +215,7 @@ class SemanticCacheWriter:
         qdrant_api_key: str | None = None,
     ):
         self.qdrant_url = qdrant_url or os.getenv("QDRANT_URL", "http://localhost:6333")
-        self.client = QdrantClient(
-            url=self.qdrant_url, api_key=qdrant_api_key or os.getenv("QDRANT_API_KEY")
-        )
+        self.client = client_for(self.qdrant_url, qdrant_api_key or os.getenv("QDRANT_API_KEY"))
         self.collection = collection
 
     @component.output_types(cached=bool)
@@ -273,7 +270,7 @@ def invalidate_cache_for_tenant(
     that reference deleted content.
     """
     url = qdrant_url or os.getenv("QDRANT_URL", "http://localhost:6333")
-    client = QdrantClient(url=url, api_key=qdrant_api_key or os.getenv("QDRANT_API_KEY"))
+    client = client_for(url, qdrant_api_key or os.getenv("QDRANT_API_KEY"))
 
     collections = client.get_collections().collections
     if not any(c.name == collection for c in collections):
