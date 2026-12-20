@@ -16,6 +16,12 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 - **The gateway's server span is named `http get` with `uri` = `UNKNOWN`.** WebFlux has no
   handler pattern for a proxied request; the path is in `http.url` and the route id on the
   client span beside it.
+- **An exception in a WebFlux handler chain carries the request line.** Spring's
+  `ExceptionHandlingWebHandler` adds a Reactor checkpoint to every error before any
+  `WebExceptionHandler` sees it: a suppressed exception whose text is `HTTP GET "/path?query"`.
+  Logging the exception as it arrives prints it with the stack trace. Log it through
+  `UnexpectedErrorHandler.loggable`. A test that calls a handler directly does not see this;
+  build the chain with `WebHttpHandlerBuilder`.
 - **ArchUnit does not see a `const val`.** Kotlin inlines the constant, so using one from
   another package is no dependency in the bytecode. And with Kotlin 2.2's
   `-Xannotation-default-target=param-property` a constructor `@Value` also lands on the field:

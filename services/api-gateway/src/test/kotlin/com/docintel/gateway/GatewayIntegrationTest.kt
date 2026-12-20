@@ -64,6 +64,9 @@ class GatewayIntegrationTest {
     private lateinit var circuitBreakers: CircuitBreakerRegistry
 
     @Autowired
+    private lateinit var errorHandlers: List<org.springframework.boot.web.reactive.error.ErrorWebExceptionHandler>
+
+    @Autowired
     private lateinit var tenantFilter: com.docintel.gateway.filter.TenantFilter
 
     @Autowired
@@ -573,5 +576,52 @@ class GatewayIntegrationTest {
         assertEquals(400, response.statusCode())
         wireMock.verify(0, anyRequestedFor(urlPathMatching("/internal/.*")))
         wireMock.verify(0, postRequestedFor(urlPathEqualTo(GatewayTestInfra.OPA_ALLOW_PATH)))
+        // The firewall sets the status and writes nothing; the gateway gives the refusal a body.
+        assertEquals("application/problem+json", response.headers().firstValue("Content-Type").orElse(null))
+        val problem = com.fasterxml.jackson.databind.ObjectMapper().readTree(response.body())
+        assertEquals("BAD_REQUEST", problem["code"].asText())
+        assertEquals(response.headers().firstValue("X-Request-Id").orElse(null), problem["request_id"].asText())
+    }
+
+    // ---- Errors the framework would answer --------------------------------------------------
+
+    @Test
+    fun `a path no route serves is a 404 problem`() {
+        val response = webTestClient.get().uri("/api/v9/nothing")
+            .headers { it.setBearerAuth(GatewayTestInfra.token()) }
+            .exchange().expectStatus().isNotFound
+
+        GatewayTestInfra.assertProblemRequestIdMatchesHeader(response, code = "NOT_FOUND")
+    }
+
+    @Test
+    fun `a request from an origin that is not allowed is a 403 problem`() {
+        val response = webTestClient.get().uri("/api/v1/documents/stats")
+            .header("Origin", "http://not-the-ui.test")
+            .headers { it.setBearerAuth(GatewayTestInfra.token()) }
+            .exchange().expectStatus().isForbidden
+
+        GatewayTestInfra.assertProblemRequestIdMatchesHeader(response, code = "FORBIDDEN")
+        wireMock.verify(0, anyRequestedFor(urlPathMatching("/internal/.*")))
+    }
+
+    @Test
+    fun `the gateway's handler is the only one for unexpected errors`() {
+        // Boot's own logs the whole URI; it must not exist beside the gateway's.
+        assertEquals(
+            listOf(com.docintel.gateway.error.UnexpectedErrorHandler::class.java.name),
+            errorHandlers.map { it.javaClass.name },
+        )
+    }
+
+    @Test
+    fun `a backend's 404 without a body stays without one`() {
+        wireMock.stubFor(get(urlPathEqualTo("/internal/documents/bodiless")).willReturn(aResponse().withStatus(404)))
+
+        webTestClient.get().uri("/api/v1/documents/bodiless")
+            .headers { it.setBearerAuth(GatewayTestInfra.token()) }
+            .exchange()
+            .expectStatus().isNotFound
+            .expectBody().isEmpty
     }
 }

@@ -223,6 +223,19 @@ class UpstreamResilienceTest {
     }
 
     @Test
+    fun `a backend that resets the connection before answering is a 502 UPSTREAM_CONNECTION_LOST`() {
+        wireMock.stubFor(
+            get(urlPathEqualTo("/internal/documents/stats"))
+                .willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER))
+        )
+
+        GatewayTestInfra.assertProblemRequestIdMatchesHeader(
+            getStats().expectStatus().isEqualTo(502),
+            code = "UPSTREAM_CONNECTION_LOST",
+        )
+    }
+
+    @Test
     fun `opens the breaker after repeated connection failures and answers 503 without calling the backend`() {
         openDocumentServiceBreaker()
         val callsBeforeOpen = statsCalls()

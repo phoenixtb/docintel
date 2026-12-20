@@ -127,6 +127,8 @@ Open decisions:
 - **Tests do not run the Flyway schema.** document-service tests use Hibernate `create-drop`, so
   row-level security, foreign keys and check constraints are absent there; constraint-name
   mappings are proven against a constructed exception, not the database.
+- **Shared Kotlin error module.** `error/Problems.kt` is copied in the three Kotlin services
+  (two servlet copies, one reactive); the catalogue of codes lives only in `docs/contracts/`.
 - **Shared Kotlin config.** `ObjectStoreProperties`/`ObjectStoreConfig` are duplicated in
   document-service and admin-service; whether they move to a shared module, as identity did
   (`lib/docintel-identity-kotlin`), is not decided.
@@ -163,9 +165,6 @@ Open decisions:
 - **Conversation ownership is enforced in rag-service code only.** The row-level-security
   policies on `conversations` match the tenant, not the user; a user-level policy needs a
   migration path that rag-service does not have.
-- **Upstream failures without a gateway code.** A backend that resets the connection or closes it
-  before answering gets Boot's default 500 JSON, not a problem document; it does count against the
-  breaker. A 502 code for these, or leaving them to the default, is undecided.
 - **Breaker scope: per backend, not per tenant** (accepted for now). A response timeout counts only
   for requests without a body, so slow uploads cannot open a breaker; one tenant's stalling
   GETs still open it for every tenant of that backend for 15 s. A per-tenant bulkhead or
@@ -185,9 +184,16 @@ Open decisions:
   rather than Terraform, and the role must stay in step with Zitadel upgrades.
 - **Service-account PAT lifetime.** Both Zitadel PATs expire in 2099 and nothing rotates them;
   rotation is by hand (`.env.example`, Secrets Rotation Runbook).
-- **A 500 on the sign-in callback logs the authorization code.** Boot's default error handler
-  logs the URI with its query string (`docs/contracts/log-fields.md`). Closing it needs the
-  gateway's own handler for unexpected errors, which would also make them problem documents.
+- **A query string can still reach the gateway's log in two cases.** An error raised once the
+  response has started cannot be answered, and an error whose problem document cannot be
+  written (the session save failing while it is committed) is not answered either; Spring's
+  own last-resort line for both names the request URI with its query string. Closing it means
+  replacing or silencing that logger (`HttpWebHandlerAdapter`).
+- **A backend lost after its headers and before any body is a 500, not a 502.** At that point
+  the error cannot be told from a failure of the session save to Redis, which happens in the
+  same commit, and backend headers already copied stay on the 500. Marking the error where
+  the backend's body is read (a response decorator ahead of the write filter) would make it
+  `UPSTREAM_CONNECTION_LOST`.
 - **Log storage.** Compose keeps logs only in Docker's per-container buffers.
   analytics-service's lines carry no request id.
 - **Layering of the Kotlin backends.** The packages are `controller`, `service`, `repository`,
@@ -840,3 +846,9 @@ Open decisions:
   `CLEANUP_JOB_NOT_FOUND`, `MODEL_PROFILE_NOT_FOUND`, `TENANT_DELETION_NOT_FOUND`,
   `TENANT_NOT_FOUND`, `FORBIDDEN`); a path nothing is served at is 404 `NOT_FOUND`, not 500;
   admin-service answers a wrong method 405 and a wrong content type 415, not 500.
+- **PR #76 — gateway error gaps (2026-12-20):** the gateway answers its errors itself, not
+  the framework. The firewall's 400 and the rate limiter's 429 get a body
+  (`EmptyRefusalFilter`); an unknown path is a 404 problem and any unexpected error a 500
+  `INTERNAL_ERROR` (`UnexpectedErrorHandler`, in place of Boot's handler, whose log line held
+  the query string and so the authorization code on `/auth/callback`); a backend that resets
+  the connection before answering is 502 `UPSTREAM_CONNECTION_LOST`, was 500. A rejected CORS request gets a 403 body too.
