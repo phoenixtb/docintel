@@ -8,7 +8,7 @@
 #   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
 #
 # Only ingestion-service receives GPU access:
-#   - ingestion-service: domain classification (DeBERTa zero-shot on GPU)
+#   - ingestion-service: document parsing (Docling); the domain classifier stays on the CPU
 #   - rag-service:       no local models (LMForge serves them) — no GPU needed
 #   - data-loader:       no ML inference at runtime — no GPU needed ever
 #

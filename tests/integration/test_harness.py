@@ -303,3 +303,13 @@ def test_service_account_token_request_asks_for_the_project_audience():
 def test_project_audience_scope_is_not_requested_twice():
     configured = "openid urn:zitadel:iam:org:project:id:123456789:aud"
     assert token_scopes(configured, "123456789") == configured
+
+
+def test_a_source_of_another_type_than_the_question_named_fails_it():
+    result = {"answer": "", "sources": [{"domain": "contracts"}, {"domain": "technical"}], "source_count": 2, "error": None}
+
+    def passed(document_type: str) -> bool:
+        return evaluate(result, [], retrieval_only=True, document_type=document_type)["passed"]
+
+    assert passed("all")
+    assert not passed("contracts")

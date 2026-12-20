@@ -11,7 +11,7 @@
 #                        corpora where many documents say the same thing (the HR question/answer
 #                        pairs) and no single file is "the" answer
 #                        A question with neither field has no retrieval metric. Naming the whole
-#                        domain is not relevance: a query is already filtered to its domain.
+#                        document type is not relevance.
 #   after              — the question, or list of questions, asked first in the same
 #                        conversation; `question` is then their follow-up
 #   ground_truth       — reference answer text (used by LLM judge for faithfulness/relevancy)
@@ -303,7 +303,7 @@ suites:
   # A question is written from what a user would ask, not tuned until it is
   # retrieved: one the pipeline misses stays in the set and shows in the baseline.
   # document_type is "all" because the web UI names none. The suites above name one,
-  # which keeps the search limited to a type covered too.
+  # and a source of another type fails the question.
   # ---------------------------------------------------------------------------
   - name: "Golden: technical"
     document_type: "all"

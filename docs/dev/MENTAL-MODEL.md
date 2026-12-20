@@ -917,5 +917,6 @@ Open decisions:
 - **PR #89 — a question searches every document type (2026-12-20):** a classifier guessed the type
   of each question and the search was limited to it, so a wrong guess answered "no relevant
   documents". The harness always named the type, so no measurement showed it; its golden suites now
-  ask as the web UI does. rag-service no longer contains torch, and needs no GPU.
+  ask as the web UI does. The answer cache records the type a question named: it had given the
+  answer for one type to a question about another. rag-service no longer contains torch, and needs no GPU.
   `RAG_USE_DOMAIN_ROUTING` and `DEFAULT_DOMAIN_CLASSIFIER_MODEL` are gone.

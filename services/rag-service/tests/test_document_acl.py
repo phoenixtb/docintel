@@ -417,7 +417,9 @@ def cache(qdrant_settings):
     return checker, SemanticCacheWriter(**args)
 
 
-def write(writer, asker: UserContext, acls: list[dict[str, Any]], answer: str = "42") -> dict:
+def write(
+    writer, asker: UserContext, acls: list[dict[str, Any]], answer: str = "42", document_type: str | None = None
+) -> dict:
     return writer.run(
         query="what is the bonus pool?",
         query_embedding=QUESTION,
@@ -426,11 +428,14 @@ def write(writer, asker: UserContext, acls: list[dict[str, Any]], answer: str = 
         tenant_id=asker.tenant_id,
         user_context=asker,
         documents=[chunk(i, acl) for i, acl in enumerate(acls)],
+        document_type=document_type,
     )
 
 
-def hit(checker, user: UserContext) -> bool:
-    result = checker.run(query_embedding=QUESTION, tenant_id=user.tenant_id, user_context=user)
+def hit(checker, user: UserContext, document_type: str | None = None) -> bool:
+    result = checker.run(
+        query_embedding=QUESTION, tenant_id=user.tenant_id, user_context=user, document_type=document_type
+    )
     return result["cache_hit"]
 
 
@@ -443,6 +448,7 @@ def test_an_answer_is_served_to_a_reader_of_the_same_role_and_clearance(cache):
         query_embedding=QUESTION,
         tenant_id=TENANT,
         user_context=reader("internal", "tenant_user", "u7"),
+        document_type=None,
     )
 
     assert result["cache_hit"] is True
@@ -496,6 +502,31 @@ def test_an_answer_is_not_served_to_another_tenant(cache):
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("searched", ["contracts", None])
+def test_an_answer_is_served_only_to_a_question_about_the_same_document_type(cache, searched):
+    checker, writer = cache
+    user = reader("internal")
+    write(writer, user, [{}], document_type=searched)
+
+    assert [t for t in ("contracts", "technical", None) if hit(checker, user, t)] == [searched]
+
+
+@pytest.mark.integration
+def test_an_entry_written_before_the_document_type_was_recorded_is_never_served(cache):
+    checker, writer = cache
+    user = reader("internal")
+    write(writer, user, [{}])
+    checker.client.delete_payload(checker.collection, keys=["searched_type"], points=_all_points(checker), wait=True)
+
+    assert not hit(checker, user)
+    assert not hit(checker, user, "contracts")
+
+
+def _all_points(checker) -> list:
+    return [point.id for point in checker.client.scroll(checker.collection)[0]]
+
+
+@pytest.mark.integration
 def test_an_entry_written_before_the_acl_fields_is_never_served(cache):
     from qdrant_client import models
 
@@ -510,7 +541,7 @@ def test_an_entry_written_before_the_acl_fields_is_never_served(cache):
         "required_roles": [],
     }
     # The second has the reader fields and no ACL list: also not servable.
-    half = {**old, "reader_role": "tenant_user", "reader_clearance": "internal"}
+    half = {**old, "reader_role": "tenant_user", "reader_clearance": "internal", "searched_type": "all"}
     checker.client.upsert(
         collection_name=checker.collection,
         points=[

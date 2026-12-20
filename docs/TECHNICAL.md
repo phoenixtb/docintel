@@ -2,7 +2,7 @@
 
 ## Overview
 
-DocIntel is an enterprise-grade document intelligence platform that enables semantic search and AI-powered Q&A over organizational documents. It features domain-aware routing, multi-tenant isolation, and a modern microservices architecture.
+DocIntel is an enterprise-grade document intelligence platform that enables semantic search and AI-powered Q&A over organizational documents. It features hybrid search, multi-tenant isolation, and a modern microservices architecture.
 
 ---
 
@@ -179,7 +179,6 @@ DocIntel is an enterprise-grade document intelligence platform that enables sema
 | `llm.py` | LiteLLM wrapper with fallbacks |
 | `prompt.py` | Haystack prompt builder |
 | `retriever.py` | Secure retriever with ACL filtering |
-| `router.py` | Domain classification |
 | **pipelines/** | |
 | `indexing.py` | Embedding + Qdrant storage |
 | `query.py` | Full RAG query pipeline |
@@ -630,7 +629,7 @@ TESTCONTAINERS_ENABLED=true ./gradlew test
 
 3. **Cache Invalidation on Indexing**: When new documents are added, the response cache is cleared to ensure fresh answers.
 
-4. **Domain-Aware Routing**: Documents are classified into domains (technical, hr_policy, contracts) for better retrieval.
+4. **Document Types**: Documents are classified when they are ingested (technical, hr_policy, contracts); an API request can limit its search to one type.
 
 5. **Multi-Tenant Isolation**: All data is filtered by `tenant_id` at query time.
 

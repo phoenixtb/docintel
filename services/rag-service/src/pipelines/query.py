@@ -657,6 +657,7 @@ class RAGService:
         # exchange. The cache entry records the chunks' ACLs only, so such a turn is
         # neither answered from the cache nor written to it.
         cacheable = use_cache and not history
+        named_type = document_type if document_type and document_type != "all" else None
         if cacheable and self._cache_checker:
             try:
                 cache_result = await loop.run_in_executor(
@@ -665,6 +666,7 @@ class RAGService:
                         query_embedding=query_embedding,
                         tenant_id=tenant_id,
                         user_context=user_context,
+                        document_type=named_type,
                     ),
                 )
                 if cache_result["cache_hit"]:
@@ -730,7 +732,6 @@ class RAGService:
         # ── 4. Document type ──────────────────────────────────────────────────
         # Limits the search only when the caller names a type. Guessing one from the question
         # hid the documents of every other type behind each wrong guess.
-        named_type = document_type if document_type and document_type != "all" else None
         domain_filter = (
             {"key": "document_type", "match": {"value": named_type}} if named_type else None
         )
@@ -1214,6 +1215,7 @@ class RAGService:
                             tenant_id=tenant_id,
                             user_context=user_context,
                             documents=documents,
+                            document_type=named_type,
                         ),
                     )
                 except Exception as e:

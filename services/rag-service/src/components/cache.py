@@ -10,10 +10,12 @@ reader who could read the same ones. A cache entry therefore carries:
   - tenant_id
   - reader_role, reader_clearance   the asker's role and clearance
   - acls                            the ACL of every chunk the answer was built from
+  - searched_type                   the document type the search was limited to, or "all"
 
 and SemanticCacheChecker serves it only to a caller
 
-  1. of the same tenant, role and clearance (in the Qdrant filter), and
+  1. of the same tenant, role and clearance, asking about the same document type (in the
+     Qdrant filter), and
   2. whom the read rule (docintel_common.security.acl_permits) lets read every one of
      `acls`. This is what covers `allowed_users`: two tenant users share role and
      clearance, and an answer built from a document that names one of them must not
@@ -44,6 +46,9 @@ from qdrant_client.http.exceptions import UnexpectedResponse
 from ..config import get_settings
 
 logger = logging.getLogger(__name__)
+
+# `searched_type` of an answer whose question named no document type.
+ALL_TYPES = "all"
 
 ACL_FIELDS = ("classification", "allowed_roles", "allowed_users")
 
@@ -126,6 +131,7 @@ class SemanticCacheChecker:
             ("tenant_id", models.PayloadSchemaType.KEYWORD),
             ("reader_role", models.PayloadSchemaType.KEYWORD),
             ("reader_clearance", models.PayloadSchemaType.KEYWORD),
+            ("searched_type", models.PayloadSchemaType.KEYWORD),
         ]:
             if field not in indexed:
                 self.client.create_payload_index(
@@ -145,6 +151,7 @@ class SemanticCacheChecker:
         query_embedding: list[float],
         tenant_id: str,
         user_context: UserContext,
+        document_type: str | None,
     ) -> dict[str, Any]:
         miss = {
             "cache_hit": False,
@@ -172,6 +179,10 @@ class SemanticCacheChecker:
                     models.FieldCondition(
                         key="reader_clearance",
                         match=models.MatchValue(value=user_context.clearance.value),
+                    ),
+                    models.FieldCondition(
+                        key="searched_type",
+                        match=models.MatchValue(value=document_type or ALL_TYPES),
                     ),
                 ]
             ),
@@ -220,6 +231,7 @@ class SemanticCacheWriter:
         tenant_id: str,
         user_context: UserContext,
         documents: list[Document],
+        document_type: str | None,
     ) -> dict[str, Any]:
         if user_context.clearance is None:
             # No entry could be served back (SemanticCacheChecker), so none is written.
@@ -239,6 +251,7 @@ class SemanticCacheWriter:
                         "reader_role": user_context.role,
                         "reader_clearance": user_context.clearance.value,
                         "acls": answer_acls(documents),
+                        "searched_type": document_type or ALL_TYPES,
                         "created_at": datetime.now(UTC).isoformat(),
                     },
                 )

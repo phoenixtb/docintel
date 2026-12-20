@@ -26,7 +26,7 @@ DocIntel is a multi-tenant document Q&A system built with a polyglot microservic
 │               │    │               │    │               │
 │ • Upload      │    │ • Query       │    │ • Tenants     │
 │ • Extract     │    │ • Index       │    │ • Users       │
-│ • Chunk       │    │ • Route       │    │ • Stats       │
+│ • Chunk       │    │ • Cache       │    │ • Stats       │
 └───────────────┘    └───────────────┘    └───────────────┘
         │                     │                     │
         └─────────────────────┼─────────────────────┘

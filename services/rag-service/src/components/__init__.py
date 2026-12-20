@@ -31,5 +31,4 @@ __all__ = [
     "QueryExpander",
     # Retrieval
     "SecureRetriever",
-    # Routing
 ]

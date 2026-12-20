@@ -193,7 +193,6 @@
         </svg>
         <span>Searched in</span>
         <span class="px-1.5 py-0.5 rounded-full font-medium {chip.cls}">{chip.label}</span>
-        <span class="text-slate-700">(auto-routed)</span>
       </div>
     {/if}
 

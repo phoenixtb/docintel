@@ -75,7 +75,6 @@ def _make_service(settings: Settings | None = None) -> RAGService:
 
     svc._cache_checker = None
     svc._cache_writer = None
-    svc._domain_filter_builder = None
 
     svc._retriever = MagicMock()
     svc._retriever.run.return_value = {"documents": [_make_doc()]}
@@ -1357,6 +1356,24 @@ def test_outbound_limits_that_cannot_work_stop_the_service_at_startup(bad):
 
     with pytest.raises(ValidationError):
         _make_settings(**bad)
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+@pytest.mark.parametrize(("asked", "recorded"), [("contracts", "contracts"), ("all", None), (None, None)])
+async def test_the_cache_is_read_and_written_for_the_document_type_of_the_question(asked, recorded):
+    svc = _make_service()
+    svc._cache_checker = MagicMock()
+    svc._cache_checker.run.return_value = {"cache_hit": False}
+    svc._cache_writer = MagicMock()
+
+    with _patch_llm(svc, ["Delaware."]):
+        await _collect(svc.stream(**_make_stream_kwargs(svc, use_cache=True, document_type=asked)))
+        pending = asyncio.all_tasks() - {asyncio.current_task()}
+        await asyncio.gather(*pending, return_exceptions=True)
+
+    assert svc._cache_checker.run.call_args.kwargs["document_type"] == recorded
+    assert svc._cache_writer.run.call_args.kwargs["document_type"] == recorded
 
 
 @pytest.mark.asyncio

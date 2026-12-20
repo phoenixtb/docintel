@@ -55,7 +55,7 @@ Query
   │    Qdrant hybrid retriever (dense + BM25 sparse via fastembed)
   │    Applies Qdrant RRF fusion
   │    Mandatory filters: tenant_id, document ACL (allowed_roles, allowed_users)
-  │    Optional filter: domain classification
+  │    Optional filter: the document type the request names
   │
   ├─ SentenceTransformersSimilarityRanker (ms-marco-MiniLM-L-6-v2, top_k=10→5)
   │    Can be disabled per-request (use_reranking=false)

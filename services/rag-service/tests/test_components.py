@@ -463,7 +463,7 @@ class TestResponseCacheCollection:
         )
 
         assert set(client.get_collection("cache_one_index").payload_schema) == {
-            "tenant_id", "reader_role", "reader_clearance",
+            "tenant_id", "reader_role", "reader_clearance", "searched_type",
         }
 
 
