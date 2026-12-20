@@ -718,7 +718,7 @@ reported the cost of the query before it.
 
 **A question inside a conversation.** "What about part-timers?" names nothing that can be
 searched for. `RAGService._search_question` asks the model for a question that stands alone
-(`FollowUpRewriter`, `src/components/query_transform.py`) and that one is embedded, routed and
+(`FollowUpRewriter`, `src/components/query_transform.py`) and that one is embedded and
 reranked. Everything the user sees, and the prompt, keep the user's own words, so a bad rewriting
 can miss a document but not change what was asked.
 
