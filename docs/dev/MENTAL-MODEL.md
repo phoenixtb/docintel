@@ -888,3 +888,6 @@ Open decisions:
   which stores Langfuse 3's timestamps wrongly. An existing volume
   cannot go back once 26.3 has started on it: copy it first (runbook, §9). The system log tables
   that nobody reads are disabled again, and a test against the real image finds the next ones.
+- **PR #83 — Langfuse web and worker on one version (2026-12-20):** both 3.227.1. Web followed
+  the rolling tag `3` while the worker stayed on 3.160.0 by digest, so the worker failed at each
+  start on a migration it did not have. Precondition for Langfuse server 4.
