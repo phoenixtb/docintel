@@ -170,6 +170,16 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 - **ClickHouse queues small inserts by default since 26.3.** The call still returns only after
   the rows are stored (`wait_for_async_insert`), and raises when they are refused; the stream
   consumer acknowledges on that. `tests/test_stream_storage.py` in analytics-service-py checks it.
+- **A ClickHouse TTL acts at a TTL merge, not when it passes**: at most every 4 hours per
+  partition (`merge_with_ttl_timeout`), so expired analytics text can be read for a while after
+  its day. `OPTIMIZE TABLE … FINAL` applies it at once, which is what `tests/test_retention.py`
+  does.
+- **A changed TTL rewrites the whole table, and an ALTER waits for that by default.** ClickHouse
+  adds a `MATERIALIZE TTL` mutation, and `alter_sync=1` (the default) makes the ALTER return only
+  when it is done: on a large table, minutes of blocked startup. `apply_retention` sends
+  `alter_sync=0` and alters only the TTLs that differ, compared in the form ClickHouse stores them
+  (`toIntervalDay(90)`). Restating an unchanged TTL adds no mutation either; the comparison keeps
+  the log quiet.
 - **Images ignore `pyproject.toml` ranges.**
   - What a Python image contains is exactly `uv.lock`, so a dependency added without `uv lock`
     fails the build.
@@ -531,6 +541,9 @@ Runbook:
 | Rotate object-store keys | change both keys in `.env`; `docker compose up -d` recreates the gateway and every client |
 | `stop.sh`, `logs.sh` or `docker compose` refuse with "required variable … is missing a value" after an upgrade | a new required secret is not in `.env` yet: run setup once (it generates or backfills it and changes nothing else), then repeat the command |
 | Tidy up after upgrading from the single-network layout | `docker network rm docintel_docintel-network` once `start.sh` has recreated the containers; Langfuse's old queue keys (`bull:*`) stay in the shared Redis until deleted or until `cleanup.sh --data` |
+| Change how long analytics are kept | set `ANALYTICS_TEXT_RETENTION_DAYS` and `ANALYTICS_ROW_RETENTION_MONTHS` in `.env`, then `docker compose up -d analytics-service`; its log says `Retention of <table> set`, and `SELECT command, is_done FROM system.mutations WHERE NOT is_done` in ClickHouse shows the rewrite until it ends (tenant removals wait for it). A shorter period deletes at the next merge and cannot be undone; a longer one does not bring blanked text back (ADR-0016) |
+| Tenant removal in analytics keeps failing with a mutation's failure reason | a mutation of `query_events` or `feedback_events` fails again and again (`SELECT mutation_id, command, latest_fail_reason FROM system.mutations WHERE NOT is_done`); a removal refuses while any does. Fix the cause (often the memory limit), or `KILL MUTATION WHERE mutation_id = '<id>'`: a killed `MATERIALIZE TTL` leaves old rows to the next TTL merge, a killed tenant `DELETE` is issued again by the next retry |
+| Alert `AnalyticsRetentionNotApplied` | analytics-service could not create its schema or set its TTLs and is retrying every minute: `docker compose logs analytics-service` shows `ClickHouse schema bootstrap failed` with the reason; usually ClickHouse is down or refuses the credentials. It clears on the next successful attempt |
 | A panel of the analytics dashboard says `Not enough privileges` | it reads a column Grafana's ClickHouse user was not granted: add the column in `config/clickhouse/grafana-user.xml`, then `docker compose up -d --force-recreate clickhouse`. Columns with user content are left out on purpose |
 | Rotate the Qdrant API key | empty `QDRANT_API_KEY=` in `.env`, run `./scripts/setup.sh` (or `setup-lmforge.sh`), then `./scripts/start.sh`, which recreates Qdrant and its four client services, and `docker compose up -d --force-recreate prometheus`: compose does not see a changed secret file as a change to Prometheus, which would keep scraping with the old key (401). Qdrant stores no copy of the key, so no data changes |
 | Rotate the gateway's identity key | 1. remove the `INTERNAL_IDENTITY_PRIVATE_KEY=` line's value in `.env` and run setup: it generates a new key and puts its public key in front of the old one in `INTERNAL_IDENTITY_PUBLIC_KEYS`. 2. `./scripts/start.sh` recreates the gateway and the six backends; backends accept both keys, so requests signed either way pass while containers restart. 3. once every container is up, delete the old key (the entry after the comma) from `INTERNAL_IDENTITY_PUBLIC_KEYS` and run `./scripts/start.sh` again. After a suspected leak do step 3 immediately: tokens are valid 60 s, so nothing legitimate still uses the old key |

@@ -4,6 +4,7 @@ for the tests that ask for it. Requires Docker; Testcontainers starts and remove
 """
 
 import pathlib
+import time
 import uuid
 from collections.abc import Iterator
 
@@ -60,8 +61,22 @@ def settings(clickhouse, monkeypatch) -> Iterator[Settings]:
     get_settings.cache_clear()
     current = get_settings()
     ensure_schema(current)
+    # The first start sets the retention, which ClickHouse applies in a background mutation;
+    # tests that count mutations must not see it.
+    wait_for_mutations(get_client(current), current.clickhouse_database)
     yield current
     get_settings.cache_clear()
+
+
+def wait_for_mutations(client, db: str, timeout_s: float = 30.0) -> None:
+    """Returns once no mutation of the database is unfinished; fails after the time limit."""
+    deadline = time.monotonic() + timeout_s
+    while client.query(
+        "SELECT count() FROM system.mutations WHERE database = {db:String} AND NOT is_done",
+        parameters={"db": db},
+    ).first_row[0]:
+        assert time.monotonic() < deadline, f"mutations of {db} still running after {timeout_s} s"
+        time.sleep(0.05)
 
 
 @pytest.fixture

@@ -39,6 +39,11 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
     `document_outbox.traceparent`.
   - The constraint names of the V1 baseline are an interface: `GlobalExceptionHandler` maps them
     to error codes.
+- analytics schema (ClickHouse, created by `services/analytics-service-py/src/db.py` at
+  startup): `query_events`, one row per question; `feedback_events`, one per like or dislike
+  with the question, answer, sources and comment shown. The text columns are blanked after
+  90 days and the rows deleted after 13 months, both configurable (ADR-0016). No `PARTITION BY`:
+  one partition per table.
 - admin-service schema: `config/postgres/init.sql` up to V6, Flyway
   `services/admin-service/src/main/resources/db/migration/` from V7.
   - `AdminSchemaMigration` runs on every start in every profile, as the DDL user, before the

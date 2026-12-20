@@ -789,6 +789,7 @@ flowchart LR
 | `RagHighLatency` | rag-service's p99 request time (a streamed answer to its last byte) is above 30 s for 5 min, at 0.1 requests a second or more | warning |
 | `RagLLMQueueFull` | more than 5 requests wait for a model slot for 1 min | warning |
 | `RedisMemoryHigh` | Redis is above 70 % of `maxmemory` for 5 min | warning |
+| `AnalyticsRetentionNotApplied` | analytics-service has not set its ClickHouse schema and retention TTLs for 15 min (ADR-0016) | warning |
 
 The webhook body is Alertmanager's own JSON; a chat tool that wants another shape needs a
 relay or its own receiver type in `alertmanager.yml`. Alertmanager is on the `monitoring`

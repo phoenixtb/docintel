@@ -206,3 +206,28 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, job: redis}
             exp_annotations: {summary: "Redis uses 80% of maxmemory; writes are rejected at 100 %"}
+
+  # analytics-service still retrying its schema after 15 minutes; one that succeeded in time
+  # does not fire.
+  - interval: 1m
+    input_series:
+      - series: 'analytics_retention_applied{job="analytics-service"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AnalyticsRetentionNotApplied
+        exp_alerts: []
+      - eval_time: 17m
+        alertname: AnalyticsRetentionNotApplied
+        exp_alerts:
+          - exp_labels: {severity: warning, job: analytics-service}
+            exp_annotations: {summary: "analytics-service has not set its ClickHouse schema and retention for 15m; nothing expires"}
+
+  - interval: 1m
+    input_series:
+      - series: 'analytics_retention_applied{job="analytics-service"}'
+        values: '0 0 0 0 0 1x20'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: AnalyticsRetentionNotApplied
+        exp_alerts: []

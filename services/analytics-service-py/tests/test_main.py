@@ -8,7 +8,9 @@ import time
 
 import pytest
 from fastapi.testclient import TestClient
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from prometheus_client import REGISTRY
 
 from src.config import get_settings
 from src.main import app
@@ -62,6 +64,34 @@ class TestHealthEndpoint:
         body = resp.json()
         assert body["status"] == "healthy"
         assert body["clickhouse"] == "connected"
+
+    def test_health_says_the_schema_is_retrying_until_the_retry_has_succeeded(self, client, mock_clickhouse):
+        class Task:
+            finished = False
+
+            def done(self):
+                return self.finished
+
+        task = Task()
+        app.state.schema_task = task
+        try:
+            assert client.get("/health").json()["schema"] == "retrying"
+            task.finished = True
+            assert client.get("/health").json()["schema"] == "ready"
+        finally:
+            app.state.schema_task = None
+
+    def test_the_service_starts_and_stops_with_clickhouse_refusing_and_reports_the_retention_missing(
+        self, mock_clickhouse
+    ):
+        with patch("src.db.ensure_schema", side_effect=ConnectionError("ClickHouse is down")), \
+             patch("src.main.AnalyticsStreamConsumer") as consumer:
+            consumer.return_value.run = AsyncMock()
+            with TestClient(app) as started:
+                assert started.get("/health").json()["schema"] == "retrying"
+                assert REGISTRY.get_sample_value("analytics_retention_applied") == 0
+                task = app.state.schema_task
+            assert task.done()
 
     def test_health_degraded_when_ch_fails(self, client, mock_clickhouse):
         mock_clickhouse.command.side_effect = RuntimeError("connection refused")

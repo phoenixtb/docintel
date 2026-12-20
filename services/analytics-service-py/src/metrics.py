@@ -1,5 +1,5 @@
 """
-Prometheus metrics for the analytics.query Redis Streams consumer (A7).
+Prometheus metrics of the analytics.query Redis Streams consumer (A7) and of the schema.
 """
 
 from prometheus_client import Counter, Gauge
@@ -20,4 +20,9 @@ ANALYTICS_STREAM_LAG = Gauge(
     "analytics_stream_lag",
     "Consumer group lag — entries in the stream not yet delivered to this group",
     ["topic", "group"],
+)
+
+ANALYTICS_RETENTION_APPLIED = Gauge(
+    "analytics_retention_applied",
+    "1 once the schema exists and the configured retention TTLs are set on it; 0 until then",
 )
