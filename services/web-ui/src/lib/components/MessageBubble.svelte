@@ -40,6 +40,9 @@
     onFeedback: (liked: boolean) => void;
   } = $props();
 
+  const sourceNumber = (source: Source, position: number) => source.ref_id ?? position + 1;
+  const sourceNumbers = $derived(new Set((message.sources ?? []).map(sourceNumber)));
+
   let copied = $state(false);
   let expandedSources = $state<Set<number>>(new Set());
 
@@ -217,7 +220,7 @@
         class="prose-ai text-sm leading-relaxed max-w-none"
         onclick={handleProseClick}
       >
-        {@html renderMarkdown(message.content)}
+        {@html renderMarkdown(message.content, sourceNumbers)}
       </div>
     </div>
 
@@ -232,7 +235,7 @@
         </p>
         <div class="grid grid-cols-1 gap-1.5">
           {#each message.sources as source, i}
-            {@const idx = source.ref_id ?? i + 1}
+            {@const idx = sourceNumber(source, i)}
             <div
               data-ref-id={idx}
               class="rounded-xl glass border border-white/5 hover:border-emerald-500/20 overflow-hidden transition-all duration-200"

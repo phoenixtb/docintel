@@ -17,6 +17,19 @@ test.describe('Chat', () => {
     await expect(page.getByText('Employees accrue 25 days of annual leave per year.')).toBeVisible();
   });
 
+  test('a number that names no source of the answer stays text', async ({ page, api, signIn }) => {
+    api.queryEvents = answerEvents('Leave is 25 days [1]. Of these 5 carry over [7].');
+    await signIn('/chat');
+
+    await page.getByRole('textbox', { name: 'Question' }).fill('How many days of annual leave do I get?');
+    await page.getByRole('button', { name: 'Send question' }).click();
+
+    const answer = page.locator('.prose-ai');
+    await expect(answer.locator('[data-ref="1"]')).toHaveText('1');
+    await expect(answer.locator('[data-ref]')).toHaveCount(1);
+    await expect(answer.getByText('carry over [7].')).toBeVisible();
+  });
+
   test('shows a hostile answer as text: no script runs, no markup of its own survives', async ({ page, api, signIn }) => {
     // What a poisoned document can make the model say.
     api.queryEvents = answerEvents(

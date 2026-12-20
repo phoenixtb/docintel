@@ -26,8 +26,8 @@ const CITATION = /\[(\d{1,3})\]/g;
 /** Text in these is shown as written: `[1]` in code is an index, not a citation. */
 const NO_CITATIONS_IN = 'code, pre, a';
 
-/** Replaces each `[N]` in running text with the badge that opens source N. */
-function addCitationBadges(root: DocumentFragment): void {
+/** Replaces each `[N]` in running text with the badge that opens source N, if there is one. */
+function addCitationBadges(root: DocumentFragment, sources: ReadonlySet<number>): void {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const texts: Text[] = [];
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -39,6 +39,7 @@ function addCitationBadges(root: DocumentFragment): void {
     const parts: (string | Node)[] = [];
     let last = 0;
     for (const match of value.matchAll(CITATION)) {
+      if (!sources.has(Number(match[1]))) continue;
       const badge = document.createElement('sup');
       badge.className = 'inline-ref';
       badge.dataset.ref = match[1];
@@ -69,7 +70,8 @@ function destination(href: string | null): { href: string; label: string } | nul
   return { href: url.href, label: url.host };
 }
 
-export function renderMarkdown(text: string): string {
+/** `sources`: the numbers of the sources shown with the answer. */
+export function renderMarkdown(text: string, sources: ReadonlySet<number>): string {
   const html = marked.parse(text, { breaks: true, gfm: true, async: false });
   const fragment = DOMPurify.sanitize(html, {
     ALLOWED_TAGS,
@@ -96,7 +98,7 @@ export function renderMarkdown(text: string): string {
     link.setAttribute('target', '_blank');
     link.setAttribute('rel', 'noopener noreferrer nofollow');
   }
-  addCitationBadges(fragment);
+  addCitationBadges(fragment, sources);
   const holder = document.createElement('div');
   holder.append(fragment);
   return holder.innerHTML;
