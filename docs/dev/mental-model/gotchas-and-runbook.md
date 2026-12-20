@@ -210,11 +210,12 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   return type, pydantic for a model's fields, Haystack for a component's `run`. Import such a
   name for real. `tests/test_imports.py` in rag-service catches those, because they are read
   while the module is imported; an annotation nothing reads stays unchecked.
-- **Two HTTP stacks in the Python services.** OpenAI SDK 3 sends through `httpx2`; the
-  reranker, OPA, summariser and VLM clients, Haystack and LiteLLM still use `httpx`. An
-  `except httpx.…` clause does not catch a failure of an SDK call: catch `openai.APIError`
-  and its subclasses (`APITimeoutError`, `APIConnectionError`). Tracing needs one
-  instrumentor per stack too: `configure_tracing` in `docintel_common/telemetry.py` adds
+- **Two HTTP stacks in the Python services.** OpenAI SDK 3 sends through `httpx2`, and so
+  do Haystack's OpenAI components (query and document embedding, the streamed answer), which
+  use the SDK's own client. The reranker, OPA, summariser and VLM clients use `httpx`, and
+  LiteLLM hands the SDK an `httpx` client, which SDK 3 still accepts. A transport failure of
+  an SDK call arrives as `openai.APIConnectionError` or `APITimeoutError` on either stack.
+  Tracing needs one instrumentor per stack: `configure_tracing` in `docintel_common/telemetry.py` adds
   `HTTPX2ClientInstrumentor` when `httpx2` is installed; without it an embedding or chat
   call has no client span and carries no `traceparent`.
 - **Qdrant starts on any storage it is given.** It compares internal format versions that did

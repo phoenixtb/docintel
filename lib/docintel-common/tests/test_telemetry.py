@@ -119,6 +119,12 @@ def traced_module() -> Traced:
             await client.get(f"{callee.url}/embeddings/{document_id}?q=salary-of-jane")
         return {}
 
+    @app.get("/sdk-threaded/{document_id}")
+    async def sdk_threaded(document_id: str) -> dict:
+        # As rag-service embeds a question: the SDK's blocking client on an executor thread.
+        await asyncio.get_running_loop().run_in_executor(None, httpx2.get, f"{callee.url}/embeddings/{document_id}")
+        return {}
+
     @app.post("/uploads")
     async def upload() -> dict:
         return {"traceparent": envelope_fields(datetime.now(timezone.utc))["traceparent"]}
@@ -175,6 +181,14 @@ def test_a_call_made_through_httpx2_carries_the_trace_on_and_its_span_holds_no_q
     assert span_id == format(client.context.span_id, "016x")
     assert client.parent.span_id == server.context.span_id
     assert "salary-of-jane" not in json.dumps(dict(client.attributes), default=str)
+
+
+def test_a_blocking_httpx2_call_from_an_executor_thread_belongs_to_the_requests_trace(traced: Traced) -> None:
+    traced.client.get("/sdk-threaded/7", headers={"traceparent": TRACEPARENT})
+
+    server, client = (next(s for s in traced.spans() if s.kind is kind) for kind in (SpanKind.SERVER, SpanKind.CLIENT))
+    assert traced.callee.received[0].split("-")[1] == CALLER_TRACE
+    assert client.parent.span_id == server.context.span_id
 
 
 def test_a_request_without_a_trace_starts_one(traced: Traced) -> None:

@@ -2,8 +2,8 @@
 Request traces for a FastAPI service (docs/adr/0013-traces-to-tempo.md).
 
 `configure_tracing(app, service=...)` makes every request the service handles a span that
-continues the caller's trace, and every call it makes with httpx a client span that carries
-`traceparent` on. Finished spans go to the trace store over OTLP/HTTP, in batches, from a
+continues the caller's trace, and every call it makes with httpx or httpx2 (the OpenAI SDK's
+transport) a client span that carries `traceparent` on. Finished spans go to the trace store over OTLP/HTTP, in batches, from a
 background thread; a store that is down costs the spans of that time and nothing else.
 
 The switches are the ones the Kotlin services read:

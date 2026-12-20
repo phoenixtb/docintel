@@ -28,7 +28,7 @@ each, or move its dashboards, alert rules and scrape configuration into the bund
 4. **Kotlin services use Micrometer Tracing with the OpenTelemetry bridge**, as Spring Boot
    wires it, not the OpenTelemetry Java agent: the observations that feed the request timers
    become the spans, and no agent is added to the images.
-   **Python services use the OpenTelemetry SDK with the FastAPI and httpx instrumentation**,
+   **Python services use the OpenTelemetry SDK with the FastAPI and httpx (and httpx2) instrumentation**,
    set up in one place (`docintel_common.telemetry`), not the auto-instrumentation launcher:
    what is instrumented is in the code and the same in tests.
 5. **Tracing is off unless switched on** (`TRACING_ENABLED`), so tests and a service run by hand
