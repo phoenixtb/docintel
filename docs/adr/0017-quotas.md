@@ -23,9 +23,9 @@ and answered with the rate limiter's code. Owner decision 2026-12-21: quotas mus
    `unchecked` apart.
 3. **The gateway counts queries per UTC day** (`POST /api/v1/query` and `/query/stream`) with one
    Lua script: read the limit, `INCR` the day's count, `EXPIREAT` the end of the day, and give
-   the unit back when over the limit, so concurrent queries never exceed it. A query whose
-   client received no 2xx gets its unit back (backend 4xx/5xx, connection failure, client gone
-   before the answer began). Counted routes are marked `quota: queries` in their metadata, not
+   the unit back when over the limit, so concurrent queries never exceed it. A query for
+   which rag-service's 2xx headers never reached the gateway gets its unit back (backend
+   4xx/5xx, connection failure, client gone before the answer began). Counted routes are marked `quota: queries` in their metadata, not
    matched by path, and the filter runs after the route filters, so a query the rate limiter
    refuses takes no unit. A refusal is 429 `QUOTA_EXCEEDED` with `Retry-After` until
    00:00 UTC, a code apart from the rate limiter's `TOO_MANY_REQUESTS`.

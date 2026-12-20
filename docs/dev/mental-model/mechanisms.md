@@ -831,9 +831,9 @@ sequenceDiagram
 | `services/api-gateway/src/main/resources/application.yml` | `quota: queries` in the metadata of the two query routes: the only requests counted |
 | `services/admin-service/.../db/migration/V10__tenant_quota_constraints.sql` | quota columns `NOT NULL` and `≥ 0` |
 
-A unit is given back when no 2xx reached the client: the backend answered 4xx/5xx, the
-connection failed (502), or the client went away before the answer began. A stream that began
-with 200 stays counted, however it ends.
+A unit is given back unless rag-service's 2xx headers reached the gateway: the backend
+answered 4xx/5xx, the connection failed (502), or the client went away before the answer began.
+A stream that began with 200 stays counted, however it ends.
 
 ### Gateway edge: timeouts, breakers, actuator
 

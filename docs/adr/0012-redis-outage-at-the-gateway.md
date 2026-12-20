@@ -30,8 +30,8 @@ closed. Rate limits and quotas limit use.
 
 ## Consequences
 
-- With Redis down a request takes up to about 2 s longer (the quota filter, then the rate
-  limiter) and is otherwise served; uploads are accepted and ingested when Redis returns.
+- With Redis down a request takes up to about 1 s longer (the rate limiter; a query about 2 s,
+  the quota filter running after it) and is otherwise served; uploads are accepted and ingested when Redis returns.
 - During an outage a tenant can exceed its daily query quota, and queries made then are not
   counted (the document quota is counted elsewhere: ADR-0017). A Redis that is slow, not down, can count a query whose answer arrives after
   the time limit: the day's counter may then stand one above the limit. If quotas become a billing or abuse control, this decision is the one to

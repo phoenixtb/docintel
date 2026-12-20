@@ -88,7 +88,7 @@ class QuotaEnforcementFilter(
     }
 
     /**
-     * A query is answered when its 2xx was sent: completed with one, or failed or cancelled after
+     * A query is answered when rag-service's 2xx reached the gateway: completed with one, or failed or cancelled after
      * its headers went out (a stream cut short). Anything else gets its unit back. The status is
      * read only once the response is committed or complete: before that, reactor-netty reports
      * the 200 it defaults to.
@@ -107,6 +107,7 @@ class QuotaEnforcementFilter(
             .subscribe(
                 { meters.counter(CHECKS_METRIC, "kind", "queries", "outcome", "given_back").increment() },
                 { failure ->
+                    // A timeout does not cancel the script: the unit may still have come back.
                     meters.counter(CHECKS_METRIC, "kind", "queries", "outcome", "give_back_failed").increment()
                     log.warn("Query quota unit not given back ({})", failure.javaClass.simpleName)
                 },
@@ -153,10 +154,6 @@ class QuotaEnforcementFilter(
         fun dailyCountKey(tenantId: String, day: LocalDate) = "quota:$tenantId:queries:$day"
 
         /**
-         * KEYS[1] the limit, KEYS[2] the day's count; ARGV[1] when the day ends (epoch seconds).
-         * Returns the count after this query, -1 without a limit, -2 when the quota is used up.
-         */
-        /**
          * KEYS[1] the day's count. Takes a unit back only while the day's count exists: a query
          * that ends after its day expired leaves no key behind (a DECR would create one, with no TTL).
          */
@@ -165,6 +162,10 @@ class QuotaEnforcementFilter(
             Long::class.javaObjectType,
         )
 
+        /**
+         * KEYS[1] the limit, KEYS[2] the day's count; ARGV[1] when the day ends (epoch seconds).
+         * Returns the count after this query, -1 without a limit, -2 when the quota is used up.
+         */
         private val COUNT: RedisScript<Long> = RedisScript.of(
             """
             local limit = tonumber(redis.call('GET', KEYS[1]))

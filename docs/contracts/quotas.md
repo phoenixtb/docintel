@@ -19,9 +19,13 @@ Only ACTIVE tenants are written. A missing limit means no limit, never a refusal
 - Counted: `POST` on the gateway routes whose metadata has `quota: queries`, today
   `/api/v1/query` and `/api/v1/query/stream`, per UTC day, after the rate limiter: a query it
   refuses takes no unit.
-- A query gets its unit back when no 2xx reached the client: rag-service answered 4xx/5xx, the
-  connection failed, or the client went away before the answer began. A streamed answer is
-  counted once its 200 is sent, even if the stream then breaks or reports an error.
+- A query gets its unit back when rag-service's 2xx headers did not reach the gateway:
+  rag-service answered 4xx/5xx, the connection failed, or the client went away before then. A
+  query whose 2xx headers arrived is counted, even if the stream then breaks, reports an error,
+  or the client leaves before the gateway writes the answer.
+- A client that leaves while the counting script runs (one Redis round trip) keeps its unit
+  taken; so can a query when Redis answers after the 1 s limit. Either can leave the day's count
+  above the queries answered.
 - Refusal: 429, code `QUOTA_EXCEEDED` ([gateway-errors.md](gateway-errors.md)), header
   `Retry-After` with the seconds until 00:00 UTC.
 - Limit 0: every query is refused.

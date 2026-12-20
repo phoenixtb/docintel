@@ -8,6 +8,7 @@ import com.github.tomakehurst.wiremock.client.WireMock.post
 import com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor
 import com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry
+import io.micrometer.core.instrument.MeterRegistry
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -43,6 +44,7 @@ class QueryQuotaIntegrationTest {
     @Autowired private lateinit var webTestClient: WebTestClient
     @Autowired private lateinit var redis: ReactiveStringRedisTemplate
     @Autowired private lateinit var circuitBreakers: CircuitBreakerRegistry
+    @Autowired private lateinit var meters: MeterRegistry
     @LocalServerPort private var port: Int = 0
 
     private val wireMock get() = GatewayTestInfra.wireMock
@@ -91,14 +93,19 @@ class QueryQuotaIntegrationTest {
 
     private fun count(): Long? = redis.opsForValue().get(countKey()).block()?.toLong()
 
-    /** A unit is given back after the response has gone out: wait for it, within a bound. */
+    /** A unit is given back after the response has gone out: poll for it, within a bound. */
     private fun awaitCount(expected: Long) {
-        val deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos()
-        while (count() != expected) {
-            check(System.nanoTime() < deadline) { "count is ${count()}, expected $expected" }
-            Thread.sleep(20)
-        }
+        val key = countKey()
+        val reached = Flux.interval(Duration.ZERO, Duration.ofMillis(20))
+            .concatMap { redis.opsForValue().get(key).map(String::toLong).defaultIfEmpty(-1L) }
+            .filter { it == expected }
+            .blockFirst(Duration.ofSeconds(5))
+        assertEquals(expected, reached, "count is ${count()}")
     }
+
+    /** The gateway-wide count of quota checks with [outcome]; tests read differences. */
+    private fun checks(outcome: String): Double =
+        meters.find(QuotaEnforcementFilter.CHECKS_METRIC).tags("kind", "queries", "outcome", outcome).counter()?.count() ?: 0.0
 
     /** Sends [n] queries at once with a non-blocking client; returns each one's status and code. */
     private fun concurrently(n: Int): List<Pair<Int, String?>> {
@@ -162,13 +169,20 @@ class QueryQuotaIntegrationTest {
     @Test
     fun `a query the rate limiter refuses takes no unit`() {
         limit(1000)
+        val countedBefore = checks("counted")
+        val givenBackBefore = checks("given_back")
 
-        // Beyond the query route's burst (30), so the tenant's rate limit refuses some at once.
-        val answers = concurrently(80)
+        // Far beyond the query route's burst (30 at 20/s): some are refused however slow the runner.
+        val answers = concurrently(150)
 
         val limited = answers.count { it == (429 to "TOO_MANY_REQUESTS") }
+        val answered = answers.count { it.first == 200 }
         assertTrue(limited > 0, "no query was rate limited: $answers")
-        awaitCount(answers.count { it.first == 200 }.toLong())
+        awaitCount(answered.toLong())
+        // The order itself: a refused query never reached the quota filter. Counted before the
+        // limiter, it would show as counted and given back, with the same final count.
+        assertEquals(answered.toDouble(), checks("counted") - countedBefore)
+        assertEquals(0.0, checks("given_back") - givenBackBefore)
     }
 
     @Test
