@@ -18,7 +18,7 @@ setup() {
 
 teardown() {
     if [ -n "${SERVER_PID:-}" ]; then kill "$SERVER_PID" 2>/dev/null || true; fi
-    rm -rf "$QDRANT_STORAGE_DIR" "${STUB_DIR:-/nonexistent}"
+    rm -rf "$QDRANT_STORAGE_DIR" "${STUB_DIR:-/nonexistent}" "${PROJECT:-/nonexistent}"
 }
 
 with_collections() {
@@ -209,7 +209,17 @@ wait_for_record() {
 # $STUB_DIR: `marker` (recorded version), `baseline`, `count` (points now), `ups` (versions
 # started, in order), `fail` (a URL fragment the curl refuses). Starting a version records
 # it, as the real container does.
+#
+# The script runs from a copy of what it reads, with an .env of its own: it never sees the
+# developer's .env, and what it writes (snapshots, Zitadel env stubs) stays in the copy.
 stubs() {
+    PROJECT="$(mktemp -d)"
+    cp -R "$REPO_ROOT/scripts" "$PROJECT/scripts"
+    mkdir -p "$PROJECT/config"
+    cp "$REPO_ROOT/config/defaults.env" "$PROJECT/config/"
+    cp "$REPO_ROOT"/docker-compose*.yml "$PROJECT/"
+    printf 'QDRANT_API_KEY=k\n' > "$PROJECT/.env"
+    unset DOCINTEL_DATA_DIR QDRANT_URL
     STUB_DIR="$(mktemp -d)"
     export STUB_DIR
     echo "${1:-v1.16.3}" > "$STUB_DIR/marker"
@@ -261,28 +271,33 @@ case "$url" in
 esac
 STUB
     chmod +x "$STUB_DIR/docker" "$STUB_DIR/curl"
-    export QDRANT_API_KEY=k QDRANT_READY_ATTEMPTS=1 QDRANT_READY_INTERVAL=0
+    export QDRANT_READY_ATTEMPTS=1 QDRANT_READY_INTERVAL=0
+    unset QDRANT_API_KEY
     PATH="$STUB_DIR:$PATH"
-    # The snapshots go under the repository's ignored backups/ directory.
-    SNAPSHOT_GLOB="$REPO_ROOT/backups/qdrant-upgrade-*"
-    rm -rf $SNAPSHOT_GLOB
 }
 
 upgrade() {
-    run "$REPO_ROOT/scripts/upgrade-qdrant.sh" "$@"
-    rm -rf $SNAPSHOT_GLOB
+    run "$PROJECT/scripts/upgrade-qdrant.sh" "$@"
 }
 
 @test "the upgrade starts the old version, then one release of every minor, and ends the reference" {
     stubs v1.16.3
-    run "$REPO_ROOT/scripts/upgrade-qdrant.sh"
+    upgrade
     [ "$status" -eq 0 ]
     [ "$(tr '\n' ' ' < "$STUB_DIR/ups")" = "v1.16.3 v1.17.1 v1.18.3 v1.19.2 v1.20.4 " ]
     [[ "$output" == *"Qdrant v1.20.4: serving, point counts unchanged."* ]]
     [[ "$output" == *"Done."* ]]
     [ ! -f "$STUB_DIR/baseline" ]
-    ls $SNAPSHOT_GLOB/probe.snapshot
-    rm -rf $SNAPSHOT_GLOB
+    ls "$PROJECT"/backups/qdrant-upgrade-*/probe.snapshot
+}
+
+@test "the upgrade refuses to run without an .env, which compose needs" {
+    stubs v1.16.3
+    rm "$PROJECT/.env"
+    upgrade
+    [ "$status" -eq 1 ]
+    [[ "$output" == *".env is missing"* ]]
+    [ ! -f "$STUB_DIR/ups" ]
 }
 
 @test "a count that cannot be asked ends the upgrade before any step" {
