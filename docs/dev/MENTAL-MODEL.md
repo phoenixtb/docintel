@@ -184,10 +184,16 @@ Open decisions:
   rather than Terraform, and the role must stay in step with Zitadel upgrades.
 - **Service-account PAT lifetime.** Both Zitadel PATs expire in 2099 and nothing rotates them;
   rotation is by hand (`.env.example`, Secrets Rotation Runbook).
-- **A query string can still reach the gateway's log after the response has started.** An
-  error raised once headers are sent cannot be answered, and Spring's own last-resort line for
-  it names the request URI with its query string. On `/auth/callback` the answer is a redirect
-  without a body, so no such error is known to occur there.
+- **A query string can still reach the gateway's log in two cases.** An error raised once the
+  response has started cannot be answered, and an error whose problem document cannot be
+  written (the session save failing while it is committed) is not answered either; Spring's
+  own last-resort line for both names the request URI with its query string. Closing it means
+  replacing or silencing that logger (`HttpWebHandlerAdapter`).
+- **A backend lost after its headers and before any body is a 500, not a 502.** At that point
+  the error cannot be told from a failure of the session save to Redis, which happens in the
+  same commit, and backend headers already copied stay on the 500. Marking the error where
+  the backend's body is read (a response decorator ahead of the write filter) would make it
+  `UPSTREAM_CONNECTION_LOST`.
 - **Log storage.** Compose keeps logs only in Docker's per-container buffers.
   analytics-service's lines carry no request id.
 - **Layering of the Kotlin backends.** The packages are `controller`, `service`, `repository`,
@@ -840,10 +846,9 @@ Open decisions:
   `CLEANUP_JOB_NOT_FOUND`, `MODEL_PROFILE_NOT_FOUND`, `TENANT_DELETION_NOT_FOUND`,
   `TENANT_NOT_FOUND`, `FORBIDDEN`); a path nothing is served at is 404 `NOT_FOUND`, not 500;
   admin-service answers a wrong method 405 and a wrong content type 415, not 500.
-- **PR #76 — gateway error gaps (2026-12-20):** nothing at the gateway is answered by the
-  framework any more. The firewall's 400 and the rate limiter's 429 get a body
+- **PR #76 — gateway error gaps (2026-12-20):** the gateway answers its errors itself, not
+  the framework. The firewall's 400 and the rate limiter's 429 get a body
   (`EmptyRefusalFilter`); an unknown path is a 404 problem and any unexpected error a 500
   `INTERNAL_ERROR` (`UnexpectedErrorHandler`, in place of Boot's handler, whose log line held
   the query string and so the authorization code on `/auth/callback`); a backend that resets
-  the connection before answering, or after its headers and before any body, is 502
-  `UPSTREAM_CONNECTION_LOST`, was 500. A rejected CORS request gets a 403 body too.
+  the connection before answering is 502 `UPSTREAM_CONNECTION_LOST`, was 500. A rejected CORS request gets a 403 body too.

@@ -335,7 +335,7 @@ or the trace context in Python) → the gateway forwards it as it is.
 | `services/*/.../error/GlobalExceptionHandler.kt` | exception → status, code, sentence; a constraint is mapped by its name, anything unknown is a 500 |
 | `services/api-gateway/.../error/Problems.kt` | `writeProblem`, the one way a gateway filter or handler ends a request with an error; `genericProblem`, the code and sentence of a status without a code of its own |
 | `services/api-gateway/.../error/EmptyRefusalFilter.kt` | a body for a refusal the framework ends without one (firewall 400, rate limiter 429); never touches a backend's response |
-| `services/api-gateway/.../error/UnexpectedErrorHandler.kt` | every error nothing else answered: its own status with the generic code, 502 for a backend lost after its headers, else 500; it is the `ErrorWebExceptionHandler`, so Boot's is not registered; logs the path without the query string and the exception through `loggable` |
+| `services/api-gateway/.../error/UnexpectedErrorHandler.kt` | every error nothing else answered: its own status with the generic code, else 500; it is the `ErrorWebExceptionHandler`, so Boot's is not registered; logs the path without the query string and the exception through `loggable` |
 | `services/web-ui/src/lib/problem.ts` | `problemOf`: the `code` and `detail` of a response body |
 
 The three `Problems.kt` are copies ([open decisions](../MENTAL-MODEL.md#8-decisions-index)).

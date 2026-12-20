@@ -64,6 +64,9 @@ class GatewayIntegrationTest {
     private lateinit var circuitBreakers: CircuitBreakerRegistry
 
     @Autowired
+    private lateinit var errorHandlers: List<org.springframework.boot.web.reactive.error.ErrorWebExceptionHandler>
+
+    @Autowired
     private lateinit var tenantFilter: com.docintel.gateway.filter.TenantFilter
 
     @Autowired
@@ -589,6 +592,26 @@ class GatewayIntegrationTest {
             .exchange().expectStatus().isNotFound
 
         GatewayTestInfra.assertProblemRequestIdMatchesHeader(response, code = "NOT_FOUND")
+    }
+
+    @Test
+    fun `a request from an origin that is not allowed is a 403 problem`() {
+        val response = webTestClient.get().uri("/api/v1/documents/stats")
+            .header("Origin", "http://not-the-ui.test")
+            .headers { it.setBearerAuth(GatewayTestInfra.token()) }
+            .exchange().expectStatus().isForbidden
+
+        GatewayTestInfra.assertProblemRequestIdMatchesHeader(response, code = "FORBIDDEN")
+        wireMock.verify(0, anyRequestedFor(urlPathMatching("/internal/.*")))
+    }
+
+    @Test
+    fun `the gateway's handler is the only one for unexpected errors`() {
+        // Boot's own logs the whole URI; it must not exist beside the gateway's.
+        assertEquals(
+            listOf(com.docintel.gateway.error.UnexpectedErrorHandler::class.java.name),
+            errorHandlers.map { it.javaClass.name },
+        )
     }
 
     @Test

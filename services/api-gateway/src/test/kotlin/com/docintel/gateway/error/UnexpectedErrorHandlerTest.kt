@@ -73,37 +73,30 @@ class UnexpectedErrorHandlerTest {
     }
 
     @Test
-    fun `what is logged keeps the error's type, message, frames and causes`() {
+    fun `what is logged keeps the error's type, message, frames, causes and suppressed errors, without the checkpoint`() {
         val error = IllegalStateException("outer", java.io.IOException("inner")).apply {
-            addSuppressed(RuntimeException("""HTTP GET "/auth/callback?code=s3cret-code""""))
+            addSuppressed(IllegalArgumentException("also failed"))
         }
+        // A real Reactor checkpoint, as Spring's handler chain adds one.
+        Mono.error<Void>(error).checkpoint("""HTTP GET "/auth/callback?code=s3cret-code"""").onErrorResume { Mono.empty() }.block()
+        assertEquals(2, error.suppressed.size, "the checkpoint is on the error")
 
         val logged = UnexpectedErrorHandler.loggable(error)
 
         assertEquals("java.lang.IllegalStateException: outer", logged.message)
         assertEquals("java.io.IOException: inner", logged.cause?.message)
         assertEquals(error.stackTrace.toList(), logged.stackTrace.toList())
-        assertEquals(0, logged.suppressed.size)
+        assertEquals(listOf("java.lang.IllegalArgumentException: also failed"), logged.suppressed.map { it.message })
     }
 
     @Test
-    fun `a backend lost after its headers and before any body is a 502, without the headers it sent`() {
-        val exchange = exchange("/api/v1/documents/events")
-        exchange.attributes[org.springframework.cloud.gateway.support.ServerWebExchangeUtils.CLIENT_RESPONSE_ATTR] = Any()
-        exchange.response.headers.add("Set-Cookie", "backend=1")
-
-        handler.handle(exchange, IllegalStateException("wrapped", java.io.IOException("Connection reset by peer"))).block()
-
-        assertEquals(HttpStatus.BAD_GATEWAY, exchange.response.statusCode)
-        assertEquals("UPSTREAM_CONNECTION_LOST", body(exchange)["code"].asText())
-        assertEquals(null, exchange.response.headers.getFirst("Set-Cookie"))
-    }
-
-    @Test
-    fun `an I-O failure before any backend answered is not called an upstream one`() {
+    fun `an I-O failure is not called an upstream one, also after a backend has answered`() {
         val exchange = exchange("/api/v1/documents")
+        // Set by the routing filter once the backend's headers have arrived; the session save
+        // to Redis fails after that, with the same exception types as a lost backend.
+        exchange.attributes[org.springframework.cloud.gateway.support.ServerWebExchangeUtils.CLIENT_RESPONSE_ATTR] = Any()
 
-        handler.handle(exchange, java.io.IOException("redis: connection reset")).block()
+        handler.handle(exchange, IllegalStateException("redis", java.io.IOException("Connection reset by peer"))).block()
 
         assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, exchange.response.statusCode)
         assertEquals("INTERNAL_ERROR", body(exchange)["code"].asText())
