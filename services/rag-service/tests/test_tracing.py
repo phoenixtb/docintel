@@ -13,6 +13,8 @@ import uuid
 from unittest.mock import patch
 
 import pytest
+from opentelemetry import baggage
+from opentelemetry import context as otel_context
 from opentelemetry import trace as otel_trace
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -136,6 +138,20 @@ def test_a_sampled_request_span_receives_nothing_of_the_query_trace(recorded: Re
     (sent_to_langfuse,) = recorded.spans()
     assert sent_to_langfuse.attributes["user.id"] == "user-7"
     assert sent_to_langfuse.context.trace_id != request_span.get_span_context().trace_id
+
+
+def test_baggage_of_the_request_does_not_reach_the_query_trace(recorded: Recorded) -> None:
+    token = otel_context.attach(baggage.set_baggage("langfuse_trace_metadata_planted", "by-a-caller"))
+    try:
+        trace = recorded.tracer.start_trace(name="rag_query", request_id="req-1", user_id="user-7")
+        assert baggage.get_baggage("langfuse_trace_metadata_planted") == "by-a-caller", "the request keeps its own"
+        trace.end()
+    finally:
+        otel_context.detach(token)
+
+    (span,) = recorded.spans()
+    assert span.attributes["user.id"] == "user-7"
+    assert not [k for k, v in span.attributes.items() if "planted" in k or v == "by-a-caller"]
 
 
 def test_a_request_that_is_not_sampled_is_still_recorded_in_langfuse(recorded: Recorded) -> None:

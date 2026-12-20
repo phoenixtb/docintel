@@ -223,7 +223,8 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   silently. `RAGService.stream` ends it in a `finally` for that reason.
 - **`propagate_attributes` of the Langfuse SDK writes onto the current span.** Entered inside
   a request, it puts user id, session id, tags and trace name on the FastAPI server span,
-  which is exported to Tempo. `LangfuseTracer.start_trace` enters it with no span current.
+  which is exported to Tempo; in the other direction the SDK copies `langfuse_*` baggage of
+  the request onto its observations. `LangfuseTracer.start_trace` enters it in an empty context.
 - **The Langfuse SDK keeps one client per public key for the process.** A second
   `Langfuse(public_key=…)` with the same key returns the first and ignores its arguments,
   exporter and tracer provider included. Tests of `tracing.py` use a new key each.

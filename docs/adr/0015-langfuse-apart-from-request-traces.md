@@ -32,7 +32,9 @@ SDK 3 and 4 work with server 3.63 or later, which is what compose runs.
 3. **The observation is not made the current span**, so the calls the request makes stay
    children of the request's server span. **Nor is the request's span current while the
    trace's attributes are set**: the SDK's `propagate_attributes` also writes user, session,
-   tags and trace name onto whatever span is current, which would be the server span.
+   tags and trace name onto whatever span is current, which would be the server span. The
+   attributes are set in an empty context, so baggage of the request (which the SDK would
+   copy onto the observation) does not reach Langfuse either.
 4. **`RAGService.stream` owns the observation's lifetime** and ends it whichever way the
    stream ends; an error event sets level `ERROR` and the error code as the status message.
 5. **The query event stores the trace's id** (`trace_id`), not the request id; the two were
@@ -52,6 +54,5 @@ SDK 3 and 4 work with server 3.63 or later, which is what compose runs.
 - A trace that cannot be started, or a Langfuse that is down, costs the trace and nothing else
   while queries are served. At shutdown an unreachable Langfuse delays the process by the
   SDK's flush time-out.
-- Every query is recorded. `LANGFUSE_SAMPLE_RATE`, `LANGFUSE_RELEASE` and
-  `LANGFUSE_TRACING_ENVIRONMENT` have no effect: the SDK applies them only to a provider it
-  creates itself.
+- Every query is recorded. `LANGFUSE_SAMPLE_RATE` has no effect: the SDK applies it only to a
+  provider it creates itself.

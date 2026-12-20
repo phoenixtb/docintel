@@ -115,14 +115,15 @@ class LangfuseTracer:
         try:
             from langfuse import propagate_attributes
             from opentelemetry import context as otel_context
-            from opentelemetry import trace as otel_trace
 
             trace_id = self._client.create_trace_id(seed=request_id)
             # `propagate_attributes` copies the trace-level attributes onto observations
             # started inside it, and also writes them onto the span that is current when it
             # is entered. That span is the request's server span, which goes to Tempo: user,
-            # conversation and tenant would follow it there. So no span is current here.
-            no_span = otel_context.attach(otel_trace.set_span_in_context(otel_trace.INVALID_SPAN))
+            # conversation and tenant would follow it there. So it is entered in an empty
+            # context: no span is current, and no baggage of the request is copied onto the
+            # observation either.
+            no_span = otel_context.attach(otel_context.Context())
             try:
                 with propagate_attributes(
                     trace_name=name, user_id=user_id, session_id=session_id, tags=tags or None
@@ -150,6 +151,7 @@ class LangfuseTracer:
         if self._client is not None and self._provider is not None:
             try:
                 self._client.shutdown()
-                self._provider.shutdown()
             except Exception as exc:
                 logger.warning("Langfuse shutdown failed: %s", exc)
+            finally:
+                self._provider.shutdown()
