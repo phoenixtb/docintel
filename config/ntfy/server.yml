@@ -1,0 +1,21 @@
+# ntfy: where Alertmanager delivers alerts (topic docintel-alerts) and where people subscribe,
+# in the ntfy phone app or a browser (docs/adr/0018-alerts-to-ntfy.md).
+#
+# Anyone who can reach the server may read; only the alertmanager user may publish, with the
+# token ntfy reads from NTFY_AUTH_TOKENS (docker-compose.yml, from NTFY_ALERT_TOKEN in .env).
+# The server is published on loopback by default (DATA_PLANE_BIND): reading from a phone needs
+# it reachable, see the runbook.
+
+listen-http: ":80"
+cache-file: "/var/cache/ntfy/cache.db"
+cache-duration: "24h"
+auth-file: "/var/lib/ntfy/auth.db"
+auth-default-access: "read-only"
+# The password is random and was discarded: the user publishes with its token only.
+auth-users:
+  - "alertmanager:$2a$10$TncTYmp/00KpE7feA/Cx7uVgd6VijctdfJ/QE.ohQy5XGy7DOVvHC:user"
+auth-access:
+  - "alertmanager:docintel-alerts:rw"
+enable-signup: false
+# Readers are anonymous and Alertmanager publishes with its token: no one logs in.
+enable-login: false

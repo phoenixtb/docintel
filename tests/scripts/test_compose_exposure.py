@@ -25,8 +25,9 @@ SECRET_NAME = re.compile(
 )
 # ${NAME}, ${NAME:-default}, ${NAME-default}, ${NAME:?message}; not the escaped $${NAME}.
 REFERENCE = re.compile(r"(?<!\$)\$\{([A-Z0-9_]+)([^}]*)\}")
-# Not secrets despite the name: `none` is the documented value for an LLM engine without auth.
-ALLOWED_DEFAULTS = {"LLM_API_KEY"}
+# Optional by design: `none` is the documented value for an LLM engine without auth; an alert
+# destination set in ALERT_WEBHOOK_URL may need no token (config/alertmanager/start.sh).
+ALLOWED_DEFAULTS = {"LLM_API_KEY", "ALERT_WEBHOOK_TOKEN"}
 
 
 def _published_ports() -> list[tuple[str, str, str]]:

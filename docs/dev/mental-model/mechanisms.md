@@ -773,17 +773,20 @@ test fed with series named and labelled as the services export them.
 flowchart LR
   S[services /metrics] -->|scrape 15 s| P[Prometheus]
   P -->|rule true for its hold time| A[Alertmanager]
-  A -->|group, inhibit, repeat| W[webhook: ALERT_WEBHOOK_URL]
+  A -->|group, inhibit, repeat; critical: priority=urgent| N[ntfy :2586, topic docintel-alerts]
+  N --> PH[ntfy app / browser]
+  A -.->|or, when set| W[ALERT_WEBHOOK_URL]
   A -.-> UI[UI :9093, Grafana]
 ```
 
 | Step | Where |
 |---|---|
 | The rules: what fires, after how long, with which severity | `config/prometheus/rules/docintel.yml` |
-| Their unit tests, and the validity of the Alertmanager configuration | `config/prometheus/tests/docintel_test.yml`, `scripts/check-alert-rules.sh` (CI job "Alert rules") |
+| Their unit tests, the validity and routes of the Alertmanager configuration, and the ntfy server as configured | `config/prometheus/tests/docintel_test.yml`, `scripts/check-alert-rules.sh` (CI job "Alert rules") |
 | Prometheus sends firing alerts on | `alerting` in `config/prometheus/prometheus.yml` |
 | One notification per alert name and service after 30 s, repeated every 4 h while firing, and one when it resolves; a `ServiceDown` silences the same service's warnings | `config/alertmanager/alertmanager.yml` |
-| The destination is optional and comes from the environment; the container writes it to the file the receiver reads, and with none starts the receiver without its webhook | `ALERT_WEBHOOK_URL` (`.env.example`), the `alertmanager` entrypoint in `docker-compose.yml` |
+| The destination: the bundled ntfy server with `NTFY_ALERT_TOKEN`, or `ALERT_WEBHOOK_URL` with `ALERT_WEBHOOK_TOKEN` only; written at start to the files the receivers read, critical alerts to the same URL with `priority=urgent` | `config/alertmanager/start.sh`, `.env.example`, [ADR-0018](../../adr/0018-alerts-to-ntfy.md) |
+| Who may publish and read on the ntfy server: anonymous read-only, user `alertmanager` writes `docintel-alerts` with its token | `config/ntfy/server.yml`, `NTFY_AUTH_TOKENS` in `docker-compose.yml`, `ensure_ntfy_alert_token` in `scripts/lib/setup-common.sh` |
 
 | Alert | Fires when | Severity |
 |---|---|---|

@@ -138,6 +138,23 @@ ensure_generated_secret() {
     ok "Generated $name (32-byte hex) → .env"
 }
 
+# The token Alertmanager publishes to the bundled ntfy server with (config/ntfy/server.yml):
+# ntfy takes only "tk_" and 29 more characters.
+ensure_ntfy_alert_token() {
+    local env_file="$1" token
+    if grep -q "^NTFY_ALERT_TOKEN=.\+" "$env_file" 2>/dev/null; then
+        ok "NTFY_ALERT_TOKEN already set — skipping."
+        return 0
+    fi
+    token="tk_$(openssl rand -hex 15 | cut -c1-29)"
+    if grep -q "^NTFY_ALERT_TOKEN=" "$env_file" 2>/dev/null; then
+        sed -i.bak "s/^NTFY_ALERT_TOKEN=.*/NTFY_ALERT_TOKEN=${token}/" "$env_file" && rm -f "$env_file.bak"
+    else
+        echo "NTFY_ALERT_TOKEN=${token}" >> "$env_file"
+    fi
+    ok "Generated NTFY_ALERT_TOKEN → .env"
+}
+
 # ── Internal key pairs ────────────────────────────────────────────────────────
 # EC P-256 pairs of the internal tokens (docs/contracts/internal-auth.md): a private key as
 # base64 PKCS#8 DER, its public keys as comma-separated base64 SPKI DER.
@@ -233,7 +250,7 @@ ensure_langfuse_project_keys() {
 #    backfills any KEY= present in .env.example but missing from .env
 #    (never overwrites existing values).
 # 2. Generates QDRANT_API_KEY, LANGFUSE_REDIS_PASSWORD, SESSION_REDIS_PASSWORD,
-#    CLICKHOUSE_GRAFANA_PASSWORD, the Langfuse project
+#    CLICKHOUSE_GRAFANA_PASSWORD, NTFY_ALERT_TOKEN, the Langfuse project
 #    keys, the service key pairs and the internal identity key pair if not set.
 # 3. Creates stub Zitadel env files (generated.env, actions.env, admin-service.env, gateway.env)
 #    so `docker compose` can load the full project config before start.sh writes
@@ -300,6 +317,7 @@ setup_common_env() {
     ensure_generated_secret "$env_file" LANGFUSE_REDIS_PASSWORD
     ensure_generated_secret "$env_file" SESSION_REDIS_PASSWORD
     ensure_generated_secret "$env_file" CLICKHOUSE_GRAFANA_PASSWORD
+    ensure_ntfy_alert_token "$env_file"
     ensure_langfuse_project_keys "$env_file"
     ensure_identity_key_pair "$env_file"
     ensure_service_key_pairs "$env_file"

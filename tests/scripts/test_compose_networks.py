@@ -27,7 +27,7 @@ MEMBERS = {
     },
     "identity": {"zitadel-proxy", "zitadel-api", "zitadel-login", "zitadel-oidc", "docintel-actions", "postgres"},
     "langfuse": {"langfuse-web", "langfuse-worker", "langfuse-redis", "postgres", "clickhouse", "object-store", "rag-service"},
-    "monitoring": {"prometheus", "grafana", "clickhouse", "tempo", "alertmanager"},
+    "monitoring": {"prometheus", "grafana", "clickhouse", "tempo", "alertmanager", "ntfy"},
     "gateway-session": {"api-gateway", "gateway-redis"},
 }
 
@@ -197,3 +197,10 @@ def test_every_redis_healthcheck_authenticates_and_looks_for_the_reply():
         body = SERVICES[service]
         assert f"REDISCLI_AUTH=${{{variable}:?" in " ".join(body["environment"]), service
         assert body["healthcheck"]["test"] == ["CMD-SHELL", "redis-cli ping | grep -q PONG"], service
+
+
+def test_alertmanager_shares_a_network_with_the_ntfy_server_it_delivers_to_by_default():
+    start = (REPO_ROOT / "config/alertmanager/start.sh").read_text()
+    host = re.search(r"bundled='https?://([\w-]+)", start).group(1)
+    assert host == "ntfy"
+    assert _reachable("alertmanager", host)

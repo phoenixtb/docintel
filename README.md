@@ -117,6 +117,7 @@ Demo accounts (created by `start.sh`, for local use only):
 | Zitadel console | <http://localhost:9095> |
 | Langfuse | <http://localhost:3000> (`admin@docintel.local`, password from `.env`) |
 | Grafana (dashboards; traces under Explore → Tempo) / Prometheus / Alertmanager | <http://localhost:3002> / <http://localhost:9091> / <http://localhost:9093> |
+| Alert notifications (ntfy; also in the ntfy phone app) | <http://localhost:2586/docintel-alerts> |
 | Object store browser | <http://localhost:19001> (keys from `.env`) |
 | Qdrant dashboard | <http://localhost:6333/dashboard> (asks for `QDRANT_API_KEY` from `.env`) |
 

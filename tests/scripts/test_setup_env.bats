@@ -221,6 +221,21 @@ public_of() {
     [ "$password" != "$(env_value LANGFUSE_REDIS_PASSWORD)" ]
 }
 
+@test "a fresh setup generates an ntfy alert token of the form ntfy accepts" {
+    setup_common_env > /dev/null
+
+    [[ "$(env_value NTFY_ALERT_TOKEN)" =~ ^tk_[0-9a-f]{29}$ ]]
+}
+
+@test "a second setup keeps the ntfy alert token" {
+    setup_common_env > /dev/null
+    local first; first=$(env_value NTFY_ALERT_TOKEN)
+
+    setup_common_env > /dev/null
+
+    [ "$(env_value NTFY_ALERT_TOKEN)" = "$first" ]
+}
+
 @test "a fresh setup gives Grafana's ClickHouse user a password of its own" {
     setup_common_env > /dev/null
     local password; password=$(env_value CLICKHOUSE_GRAFANA_PASSWORD)

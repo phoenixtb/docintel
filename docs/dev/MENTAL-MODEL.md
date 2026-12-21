@@ -93,7 +93,7 @@ later stages react to.** Every hop into an object (upload, ingest, delete) carri
 | `services/` | one directory per deployable: Kotlin (`api-gateway`, `document-service`, `admin-service`), Python (`rag-service`, `ingestion-service`, `data-loader`, `analytics-service-py`), `web-ui` (SvelteKit) |
 | `lib/docintel-common/` | shared Python mechanisms: messaging, errors, tracing, internal auth, object store |
 | `lib/docintel-identity-kotlin/` | the identity code the Kotlin services share: tenant-id rule, identity-token verifier, service-token signer and verifier; a Gradle included build, no Spring |
-| `config/` | Postgres init, Zitadel blueprints, OPA policies, Prometheus (rules and their tests), Alertmanager, Grafana, Tempo, the Qdrant storage guard |
+| `config/` | Postgres init, Zitadel blueprints, OPA policies, Prometheus (rules and their tests), Alertmanager (and its start script), ntfy, Grafana, Tempo, the Qdrant storage guard |
 | `scripts/` | setup/start/stop/cleanup/backup; `scripts/lib/` holds the sourced helpers |
 | `terraform/` | the OpenTofu stack `start.sh` applies: `identity` (Zitadel orgs, project, users, application) |
 | `tests/` | cross-service contract, e2e, integration and script (bats) tests |
@@ -120,6 +120,7 @@ later stages react to.** Every hop into an object (upload, ingest, delete) carri
 | Quota limits are published by admin-service to Redis (on change, every 5 min, 15 min TTL); a missing limit is no limit; queries are counted per UTC day by the gateway in one script and refunded unless answered; documents are counted by document-service at upload under a per-tenant advisory lock, refused with 403 | [ADR-0017](../adr/0017-quotas.md), [contracts/quotas.md](../contracts/quotas.md) |
 | Every error response is an RFC 9457 problem document with `code` and `request_id`; `type` is the code as a URN; one switch, no period with both shapes | [ADR-0014](../adr/0014-problem-details.md) |
 | Langfuse query traces use their own tracer provider and an explicit trace id derived from the request id; nothing of them reaches Tempo; SDK major follows the Langfuse server's | [ADR-0015](../adr/0015-langfuse-apart-from-request-traces.md) |
+| Alerts are delivered to a bundled ntfy server (topic `docintel-alerts`, anonymous read, Alertmanager publishes with a generated token), critical ones with urgent priority; `ALERT_WEBHOOK_URL` replaces it and never receives its token | [ADR-0018](../adr/0018-alerts-to-ntfy.md) |
 | Analytics keep what users typed and were answered for 90 days and the rows for 13 months (ClickHouse TTLs set at startup without waiting for the rewrite, retried and alerted when they cannot be set, both in `.env`); Langfuse, the stream and the answer cache are not covered | [ADR-0016](../adr/0016-analytics-retention.md) |
 | Traces: OTLP over HTTP straight to one Tempo container shown in the existing Grafana; Micrometer Tracing in the Kotlin services; off unless switched on; no query strings in spans | [ADR-0013](../adr/0013-traces-to-tempo.md), §3 Tracing |
 | A tenant's deletion is a recorded task with ordered, repeatable steps, retried without limit; nothing is removed until issued tokens have expired; the tenant row goes last. Creation stays one synchronous request | [ADR-0009](../adr/0009-tenant-deletion-task.md) |
@@ -147,7 +148,7 @@ Open decisions:
   Desktop and OrbStack any container reaches the loopback-published development ports through the
   host (§3 Config and secrets). A role and credentials per consumer, and whether the development
   ports stay published, are undecided.
-- **Dev passwords on a fresh install.** Setup generates the identity key pair, the service key pairs, the Qdrant API key, the Langfuse Redis password and project keys, the password of Grafana's ClickHouse user, and the Zitadel master key; database, DocIntel's Redis,
+- **Dev passwords on a fresh install.** Setup generates the identity key pair, the service key pairs, the Qdrant API key, the Langfuse Redis password and project keys, the password of Grafana's ClickHouse user, the ntfy alert token, and the Zitadel master key; database, DocIntel's Redis,
   ClickHouse, Grafana, the Langfuse login and the Zitadel admin passwords are the values in `.env.example`. The Zitadel console is published beyond loopback.
   Generating every secret at setup, and how demo users then get their passwords, is undecided.
 - **A trusted service may call any route of its callee.** A backend checks which service signed
@@ -217,9 +218,9 @@ Open decisions:
   | both | no rule that packages are free of cycles |
 
   Moving to the conventional layout is a refactoring of its own.
-- **Where alerts are delivered.** The stack delivers to one generic webhook when
-  `ALERT_WEBHOOK_URL` is set and to nobody otherwise. The channel (chat, pager, mail), who is
-  on call, and a route by severity are undecided.
+- **Watching the alert path itself.** Alerts go to the bundled ntfy server (ADR-0018); nothing
+  alerts when Alertmanager or ntfy cannot deliver (a dead-man's switch), and on-call routing
+  beyond one topic is undecided.
 - **Who may read the trace store outside development, and the sampling rate there.** Spans
   carry tenant and document ids in paths. analytics-service is traced but, with no request-id
   middleware, still logs no `requestId`.
@@ -954,3 +955,7 @@ Open decisions:
 - **PR #96 — document quota works (2026-12-21):** document-service refuses an upload that would
   add a document beyond the tenant's quota with 403 `DOCUMENT_QUOTA_EXCEEDED`, deciding under a
   per-tenant advisory lock so concurrent uploads never exceed it.
+- **PR #97 — alerts reach people (2026-12-21):** a bundled ntfy server receives Alertmanager's
+  notifications (topic `docintel-alerts`, port 2586); critical alerts are urgent. Only
+  Alertmanager may publish, with a token setup generates; `ALERT_WEBHOOK_URL` replaces the
+  server.

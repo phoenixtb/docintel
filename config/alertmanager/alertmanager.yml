@@ -1,9 +1,7 @@
 # Alertmanager: takes the alerts Prometheus fires (config/prometheus/rules/), groups them and
-# delivers them to one webhook. Where they go is a deployment's choice: the URL is read from a
-# file the container writes at start from ALERT_WEBHOOK_URL (.env). With no URL set the container starts
-# without the webhook (docker-compose.yml drops this file from `webhook_configs:` to its end,
-# so that block stays last): nothing is delivered, and the alerts are listed in the
-# Alertmanager UI and in Grafana.
+# delivers them by webhook: by default to the bundled ntfy server (topic docintel-alerts), or to
+# ALERT_WEBHOOK_URL (docs/adr/0018-alerts-to-ntfy.md). config/alertmanager/start.sh writes the
+# files named here (/tmp/...) at start and drops the lines marked "# token" when no token is set.
 
 route:
   receiver: operators
@@ -13,6 +11,10 @@ route:
   group_interval: 5m
   # A firing alert is repeated until someone acts on it.
   repeat_interval: 4h
+  routes:
+    # Delivered with ntfy priority "urgent": the phone rings through do-not-disturb.
+    - matchers: ['severity="critical"']
+      receiver: operators-urgent
 
 # A service that is down also has an error rate and a latency; only "down" is delivered.
 inhibit_rules:
@@ -25,3 +27,17 @@ receivers:
     webhook_configs:
       - url_file: /tmp/alert_webhook_url
         send_resolved: true
+        # ntfy refuses a very large message; a group beyond 20 alerts is cut (the count is kept).
+        max_alerts: 20
+        http_config:  # token
+          authorization:  # token
+            credentials_file: /tmp/alert_webhook_token  # token
+  - name: operators-urgent
+    webhook_configs:
+      - url_file: /tmp/alert_webhook_url_urgent
+        send_resolved: true
+        # ntfy refuses a very large message; a group beyond 20 alerts is cut (the count is kept).
+        max_alerts: 20
+        http_config:  # token
+          authorization:  # token
+            credentials_file: /tmp/alert_webhook_token  # token
