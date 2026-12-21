@@ -17,8 +17,11 @@ docker run --rm --entrypoint /bin/promtool -v "$ROOT/config/prometheus:/etc/prom
     "$PROMETHEUS_IMAGE" check rules /etc/prometheus/rules/docintel.yml
 docker run --rm --entrypoint /bin/promtool -v "$ROOT/config/prometheus:/etc/prometheus:ro" \
     "$PROMETHEUS_IMAGE" test rules /etc/prometheus/tests/docintel_test.yml
-docker run --rm --entrypoint /bin/amtool -v "$ROOT/config/alertmanager:/etc/alertmanager:ro" \
-    "$ALERTMANAGER_IMAGE" check-config /etc/alertmanager/alertmanager.yml
-# The configuration as started with no webhook URL (docker-compose.yml cuts it the same way).
-docker run --rm --entrypoint /bin/sh -v "$ROOT/config/alertmanager:/etc/alertmanager:ro" \
-    "$ALERTMANAGER_IMAGE" -c "sed '/^ *webhook_configs:/,\$d' /etc/alertmanager/alertmanager.yml > /tmp/a.yml && /bin/amtool check-config /tmp/a.yml"
+# The configurations config/alertmanager/start.sh writes: with a token (the bundled ntfy server,
+# or another destination with ALERT_WEBHOOK_TOKEN) and without one.
+for env in "-e NTFY_ALERT_TOKEN=tk_check" "-e ALERT_WEBHOOK_URL=https://hooks.example/alerts"; do
+    # shellcheck disable=SC2086 # $env is two words on purpose
+    docker run --rm --entrypoint /bin/sh $env -e ALERTMANAGER_WORK_DIR=/tmp/w -e ALERTMANAGER_BIN=/bin/true \
+        -v "$ROOT/config/alertmanager:/etc/alertmanager:ro" "$ALERTMANAGER_IMAGE" \
+        -c "mkdir -p /tmp/w && sh /etc/alertmanager/start.sh && /bin/amtool check-config /tmp/w/alertmanager.yml"
+done

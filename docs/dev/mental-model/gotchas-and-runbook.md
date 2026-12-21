@@ -32,15 +32,17 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 - **The request counters have different names per stack.** Kotlin services export
   `http_server_requests_seconds_count` with `status="503"`; Python services
   `http_requests_total` with grouped `status="5xx"`. A rule written for one is silent on the other.
-- **An Alertmanager webhook with an empty URL fails every notification**, logs an error for
-  each firing group every `group_interval`, and never reaches `repeat_interval`. With
-  `ALERT_WEBHOOK_URL` unset the entrypoint therefore cuts `alertmanager.yml` at
-  `webhook_configs:`; that block must stay the last thing in the file.
+- **Alertmanager reads no environment variables, and an empty `credentials_file` is a token.**
+  `config/alertmanager/start.sh` writes the URL and token files and, with no token, drops the
+  lines of `alertmanager.yml` that end in `# token`; a new receiver's `http_config` lines need
+  that marker.
+- **ntfy's built-in `alertmanager` template sets no priority**; the urgent route appends
+  `priority=urgent` to the URL instead.
 - **A rate of errors needs a floor of traffic.** One 5xx among five requests is 20 %; the
   error-rate and latency rules also require 0.1 requests a second.
 - **A compose secret from an environment variable must be set.** `secrets: x: environment: VAR`
   stops `docker compose up` when `VAR` is unset, so an optional value cannot be a compose
-  secret; Alertmanager's webhook URL is written to a file by the container's entrypoint.
+  secret; Alertmanager's webhook URL is written to a file by `config/alertmanager/start.sh`.
 - **A Micrometer `SpanFilter` cannot remove an exception's message.** It can change tags and
   events, not the span's status, which holds the message too; hence the wrapper around the
   exporters (`ScrubbedSpanExporter`), which works on the OpenTelemetry span.
@@ -548,6 +550,10 @@ Runbook:
 | `stop.sh`, `logs.sh` or `docker compose` refuse with "required variable … is missing a value" after an upgrade | a new required secret is not in `.env` yet: run setup once (it generates or backfills it and changes nothing else), then repeat the command |
 | Tidy up after upgrading from the single-network layout | `docker network rm docintel_docintel-network` once `start.sh` has recreated the containers; Langfuse's old queue keys (`bull:*`) stay in the shared Redis until deleted or until `cleanup.sh --data` |
 | Change a tenant's quotas | `PUT /api/v1/admin/tenants/{id}` with `quotaDocuments` and/or `quotaQueriesPerDay` (platform admin); in Redis at once, or within 5 min if Redis was down (`redis-cli GET quota:<tenant>:limit:queries_per_day`) |
+| Receive alerts on a phone | Install the ntfy app, add server `http://<this host>:2586` and subscribe to `docintel-alerts`; the phone must reach the host, so set `DATA_PLANE_BIND` to an address on that network (or use the next row). In a browser: <http://localhost:2586/docintel-alerts> |
+| Deliver alerts through ntfy.sh or an own ntfy server instead | `ALERT_WEBHOOK_URL=https://ntfy.sh/<hard-to-guess-topic>?template=alertmanager` (and `ALERT_WEBHOOK_TOKEN=tk_…` for a protected topic) in `.env`, `docker compose up -d alertmanager`. Topics on ntfy.sh without a token are readable by anyone who knows the name |
+| Send a test alert | `curl -XPOST localhost:9093/api/v2/alerts -H 'Content-Type: application/json' -d '[{"labels":{"alertname":"Test","job":"test","severity":"critical"}}]'`; the notification follows after `group_wait` (30 s) |
+| Rotate the ntfy alert token | Empty `NTFY_ALERT_TOKEN` in `.env`, run `./scripts/setup.sh` (generates a new one), `docker compose up -d ntfy alertmanager` |
 | Quotas seem not enforced | `docintel_quota_checks_total` on the gateway's (`kind="queries"`) or document-service's (`kind="documents"`) `/actuator/prometheus`: `no_limit` means admin-service has not published the tenant's limit (its log: `Quota limits … not published`), `unchecked` that Redis did not answer |
 | Change how long analytics are kept | set `ANALYTICS_TEXT_RETENTION_DAYS` and `ANALYTICS_ROW_RETENTION_MONTHS` in `.env`, then `docker compose up -d analytics-service`; its log says `Retention of <table> set`, and `SELECT command, is_done FROM system.mutations WHERE NOT is_done` in ClickHouse shows the rewrite until it ends (tenant removals wait for it). A shorter period deletes at the next merge and cannot be undone; a longer one does not bring blanked text back (ADR-0016) |
 | Tenant removal in analytics keeps failing with a mutation's failure reason | a mutation of `query_events` or `feedback_events` fails again and again (`SELECT mutation_id, command, latest_fail_reason FROM system.mutations WHERE NOT is_done`); a removal refuses while any does. Fix the cause (often the memory limit), or `KILL MUTATION WHERE mutation_id = '<id>'`: a killed `MATERIALIZE TTL` leaves old rows to the next TTL merge, a killed tenant `DELETE` is issued again by the next retry |

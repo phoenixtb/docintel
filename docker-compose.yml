@@ -1239,36 +1239,22 @@ services:
         limits:
           memory: 256M
 
-  # Alerts: Prometheus sends what fires here; grouped and delivered to the webhook named by
-  # ALERT_WEBHOOK_URL (.env). Unset: nothing is delivered, the alerts are listed in the UI.
+  # Alerts: Prometheus sends what fires here; grouped and delivered to the bundled ntfy server,
+  # or to ALERT_WEBHOOK_URL (.env) when set. config/alertmanager/start.sh writes the destination
+  # and token to the files alertmanager.yml names. docs/adr/0018-alerts-to-ntfy.md
   alertmanager:
     image: prom/alertmanager:v0.35.1
     ports:
       - "${DATA_PLANE_BIND:-127.0.0.1}:9093:9093"
     volumes:
       - ./config/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./config/alertmanager/start.sh:/etc/alertmanager/start.sh:ro
       - alertmanager-data:/alertmanager
     environment:
       - ALERT_WEBHOOK_URL=${ALERT_WEBHOOK_URL:-}
-    # Alertmanager does not read environment variables, and a compose secret must be set: the
-    # URL is optional, so it is written at start to the file the receiver names (url_file).
-    # With no URL the receiver is started without its webhook (the last lines of the
-    # configuration are left out): a webhook with an empty URL fails every notification and
-    # logs an error for each firing alert every few minutes.
-    # --cluster.listen-address= : one instance, no gossip port.
-    entrypoint:
-      - /bin/sh
-      - -c
-      - |
-        umask 077
-        if [ -n "$$ALERT_WEBHOOK_URL" ]; then
-          printf '%s' "$$ALERT_WEBHOOK_URL" > /tmp/alert_webhook_url
-          cp /etc/alertmanager/alertmanager.yml /tmp/alertmanager.yml
-        else
-          sed '/^ *webhook_configs:/,$$d' /etc/alertmanager/alertmanager.yml > /tmp/alertmanager.yml
-        fi
-        unset ALERT_WEBHOOK_URL
-        exec /bin/alertmanager --config.file=/tmp/alertmanager.yml --storage.path=/alertmanager --cluster.listen-address=
+      - ALERT_WEBHOOK_TOKEN=${ALERT_WEBHOOK_TOKEN:-}
+      - NTFY_ALERT_TOKEN=${NTFY_ALERT_TOKEN:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
+    entrypoint: ["/bin/sh", "/etc/alertmanager/start.sh"]
     networks:
       - monitoring
     healthcheck:
@@ -1280,6 +1266,33 @@ services:
       resources:
         limits:
           memory: 128M
+
+  # Alert notifications: Alertmanager publishes to topic docintel-alerts with NTFY_ALERT_TOKEN;
+  # people subscribe at http://localhost:2586/docintel-alerts or in the ntfy app. Anyone who can
+  # reach it may read, only Alertmanager may publish (config/ntfy/server.yml).
+  ntfy:
+    image: binwiederhier/ntfy:v2.38.4
+    command: ["serve"]
+    ports:
+      - "${DATA_PLANE_BIND:-127.0.0.1}:2586:80"
+    volumes:
+      - ./config/ntfy/server.yml:/etc/ntfy/server.yml:ro
+      - ntfy-cache:/var/cache/ntfy
+      - ntfy-auth:/var/lib/ntfy
+    environment:
+      # ntfy reads any option from NTFY_<OPTION>; the token stays out of the committed file.
+      - NTFY_AUTH_TOKENS=alertmanager:${NTFY_ALERT_TOKEN:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}:alertmanager
+    networks:
+      - monitoring
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://localhost/v1/health | grep -q '\"healthy\":true'"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 64M
 
   # Traces: the Kotlin services send spans here by OTLP/HTTP (tempo:4318); Grafana reads them
   # (tempo:3200). Neither port is published. docs/adr/0013-traces-to-tempo.md
@@ -1375,4 +1388,6 @@ volumes:
   prometheus-data:
   tempo-data:
   alertmanager-data:
+  ntfy-cache:
+  ntfy-auth:
   grafana-data:
