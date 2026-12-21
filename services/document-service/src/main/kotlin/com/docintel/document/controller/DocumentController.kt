@@ -12,7 +12,10 @@ import com.docintel.document.entity.ProcessingStatus
 import com.docintel.document.error.UnsupportedSortException
 import com.docintel.document.service.AclConflictException
 import com.docintel.document.service.DocumentQuotaExceededException
+import com.docintel.document.service.CheckpointRead
+import com.docintel.document.service.CheckpointState
 import com.docintel.document.service.DocumentService
+import com.docintel.document.service.IngestCheckpointService
 import com.docintel.document.service.cleanup.CleanupJobService
 import com.docintel.document.sse.CleanupSseRegistry
 import com.docintel.document.sse.SseEmitterRegistry
@@ -61,6 +64,7 @@ class DocumentController(
     private val cleanupSseRegistry: CleanupSseRegistry,
     private val objectMapper: ObjectMapper,
     private val sseRegistry: SseEmitterRegistry,
+    private val checkpoints: IngestCheckpointService,
 ) {
     private val logger = LoggerFactory.getLogger(DocumentController::class.java)
 
@@ -301,6 +305,37 @@ class DocumentController(
         @RequestBody chunks: List<ChunkPersistRequest>
     ): ResponseEntity<Any> =
         chunkWriteResponse(id, documentService.appendChunks(id, tenantId, attemptId, chunks))
+
+    /**
+     * Records how far the run got (sharded PDF path, after each shard). 204; 409 once the run
+     * no longer owns the document; a finished document's run saves nothing.
+     */
+    @PutMapping("/{id}/ingest-runs/{attemptId}/checkpoint")
+    fun saveCheckpoint(
+        @PathVariable id: UUID,
+        @PathVariable attemptId: UUID,
+        @RequestHeader("X-Tenant-Id") tenantId: String,
+        @RequestBody body: IngestCheckpointRequest,
+    ): ResponseEntity<Any> {
+        val malformed = body.problem()
+        if (malformed != null) return refused(HttpStatus.BAD_REQUEST, "MALFORMED_REQUEST", malformed)
+        val state = CheckpointState(body.lastCompletedPage!!, body.chunkCount!!, body.totalPages!!, body.domain)
+        return if (checkpoints.save(id, tenantId, attemptId, state)) ResponseEntity.noContent().build() else superseded()
+    }
+
+    /** The run's checkpoint: 200; 404 `CHECKPOINT_NOT_FOUND` when it saved none; 409 once superseded. */
+    @GetMapping("/{id}/ingest-runs/{attemptId}/checkpoint")
+    fun checkpoint(
+        @PathVariable id: UUID,
+        @PathVariable attemptId: UUID,
+        @RequestHeader("X-Tenant-Id") tenantId: String,
+    ): ResponseEntity<Any> = when (val read = checkpoints.find(id, tenantId, attemptId)) {
+        is CheckpointRead.Found -> ResponseEntity.ok(
+            IngestCheckpointDto(read.state.lastCompletedPage, read.state.chunkCount, read.state.totalPages, read.state.domain)
+        )
+        CheckpointRead.None -> refused(HttpStatus.NOT_FOUND, "CHECKPOINT_NOT_FOUND", "This ingestion run has saved no checkpoint.")
+        CheckpointRead.Superseded -> superseded()
+    }
 
     private fun chunkWriteResponse(id: UUID, result: ChunkWrite): ResponseEntity<Any> = when (result) {
         is ChunkWrite.Saved -> ResponseEntity.ok(mapOf("saved" to result.count, "documentId" to id.toString()))

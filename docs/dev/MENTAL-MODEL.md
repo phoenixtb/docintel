@@ -959,3 +959,8 @@ Open decisions:
   notifications (topic `docintel-alerts`, port 2586); critical alerts are urgent. Only
   Alertmanager may publish, with a token setup generates; `ALERT_WEBHOOK_URL` replaces the
   server.
+- **PR #98 — PDF runs continue on any instance (2026-12-21):** the checkpoint of a sharded PDF
+  run was kept in the memory of the ingestion-service instance, so a run taken over after a
+  restart started at page one, and a resumed run labelled its remaining chunks `general`.
+  document-service now keeps it per run (`/internal/documents/{id}/ingest-runs/{attemptId}/checkpoint`,
+  V13) with the domain, and removes it with the document's outcome.

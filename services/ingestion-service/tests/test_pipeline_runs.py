@@ -1,18 +1,19 @@
 """
 The sharded PDF path as one ingestion run: ids and positions per run, every shard's rows
-named for the run, a refused run stops, and only the same run resumes from a checkpoint.
-Conversion, chunking, embedding and document-service are stand-ins; ChunkIdentity, the
-enricher and the shard loop are the real ones.
+named for the run, a refused run stops, and only the same run resumes from its checkpoint,
+with the domain it classified. Conversion, chunking, embedding and document-service are
+stand-ins; ChunkIdentity, the enricher and the shard loop are the real ones.
 """
 
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import httpx
 import pytest
 
 from src import pipeline
-from src.document_client import SupersededRunError
+from src.document_client import IngestCheckpoint, SupersededRunError
 from src.pipeline import ChunkIdentity, MetadataEnricher, chunk_id
 
 CFG = SimpleNamespace(docling_shard_pages=2, ingestion_use_page_routing=False)
@@ -53,11 +54,31 @@ class _Pipeline:
 
 
 class _Rows:
-    """document-service's chunk endpoint: records the appends, refuses or breaks on request."""
+    """
+    document-service's chunk and checkpoint endpoints: records the appends and the saved
+    checkpoints, returns a document's checkpoint only to the run that saved it, as
+    document-service does, and refuses or breaks on request.
+    """
 
     def __init__(self):
         self.appends = []
         self.fail_on: dict[int, Exception] = {}
+        self.saved: list[IngestCheckpoint] = []
+        self.checkpoints: dict[str, tuple[str, IngestCheckpoint]] = {}
+        self.save_fails: Exception | None = None
+        self.load_fails: Exception | None = None
+
+    def save_checkpoint(self, document_id, tenant_id, attempt_id, checkpoint):
+        if self.save_fails:
+            raise self.save_fails
+        self.saved.append(checkpoint)
+        self.checkpoints[document_id] = (attempt_id, checkpoint)
+
+    def load_checkpoint(self, document_id, tenant_id, attempt_id):
+        if self.load_fails:
+            raise self.load_fails
+        run, checkpoint = self.checkpoints.get(document_id, (None, None))
+        return checkpoint if run == attempt_id else None
 
     def append_chunks(self, document_id, tenant_id, attempt_id, chunks):
         call = len(self.appends) + 1
@@ -76,7 +97,7 @@ def sharded():
     rows, vectors = _Rows(), _Pipeline()
     env = SimpleNamespace(rows=rows, vectors=vectors, chunker=_Chunker)
 
-    def run(document_id="doc-1", attempt_id="run-1"):
+    def run(document_id="doc-1", attempt_id="run-1", domain_hint="contracts"):
         with (
             patch("src.pdf_probe.probe_pdf", return_value=SimpleNamespace(page_count=3, strategy="digital")),
             patch("src.pipeline._build_raw_docling_converter", return_value=_Converter()),
@@ -86,14 +107,12 @@ def sharded():
             patch("docling.chunking.HybridChunker", env.chunker),
         ):
             return pipeline.run_ingestion(
-                [Path("contract.pdf")], document_id, "acme", "contract.pdf", "contracts", None, CFG, None,
+                [Path("contract.pdf")], document_id, "acme", "contract.pdf", domain_hint, None, CFG, None,
                 attempt_id=attempt_id,
             )
 
     env.run = run
-    pipeline._checkpoint_cache.clear()
-    yield env
-    pipeline._checkpoint_cache.clear()
+    return env
 
 
 def test_every_chunk_gets_the_id_and_position_of_its_place_in_the_run(sharded) -> None:
@@ -127,7 +146,16 @@ def test_a_run_refused_at_a_shard_stops_there(sharded) -> None:
         sharded.run()
 
     assert len(sharded.rows.appends) == 2
-    assert pipeline._checkpoint_cache == {}, "the checkpoint of the first shard is dropped: the run is never continued"
+    assert len(sharded.rows.saved) == 1, "no checkpoint after the refused shard"
+
+
+def test_each_finished_shard_saves_the_pages_chunks_and_domain_written_so_far(sharded) -> None:
+    sharded.run()
+
+    assert sharded.rows.saved == [IngestCheckpoint(1, 2, 3, "contracts"), IngestCheckpoint(2, 3, 3, "contracts")]
+    # Removed by document-service with the outcome, not by the run: a delivery that stops
+    # before the outcome is recorded continues after the last shard.
+    assert "doc-1" in sharded.rows.checkpoints
 
 
 def test_the_same_run_delivered_again_continues_after_its_last_finished_shard(sharded) -> None:
@@ -140,6 +168,58 @@ def test_the_same_run_delivered_again_continues_after_its_last_finished_shard(sh
     resumed = sharded.rows.appends[2]
     assert (resumed.indexes, resumed.contents) == ([2], ["page 3"])
     assert len(sharded.rows.appends) == 3
+
+
+def test_a_resumed_run_labels_the_pages_left_with_the_domain_it_classified_before(sharded) -> None:
+    sharded.rows.fail_on[2] = ConnectionError("document-service down")
+    with patch("src.pipeline._classify_domain", return_value="legal"), pytest.raises(ConnectionError):
+        sharded.run(domain_hint="auto")
+
+    with patch("src.pipeline._classify_domain", return_value="general") as classify:
+        sharded.run(domain_hint="auto")
+
+    classify.assert_not_called()
+    assert [p.meta["domain"] for p in sharded.vectors.points][-1] == "legal"
+    assert sharded.rows.saved[-1] == IngestCheckpoint(2, 3, 3, "legal")
+
+
+def test_a_run_whose_checkpoint_cannot_be_read_starts_at_page_one(sharded) -> None:
+    sharded.rows.checkpoints["doc-1"] = ("run-1", IngestCheckpoint(1, 2, 3, "contracts"))
+    sharded.rows.load_fails = httpx.ConnectTimeout("document-service slow")
+
+    sharded.run()
+
+    assert [a.indexes for a in sharded.rows.appends] == [[0, 1], [2]]
+
+
+def test_a_checkpoint_for_another_page_count_is_not_continued(sharded) -> None:
+    sharded.rows.checkpoints["doc-1"] = ("run-1", IngestCheckpoint(1, 2, 300, "contracts"))
+
+    sharded.run()
+
+    assert [a.indexes for a in sharded.rows.appends] == [[0, 1], [2]]
+
+
+def test_a_checkpoint_that_cannot_be_saved_does_not_stop_the_run(sharded) -> None:
+    sharded.rows.save_fails = httpx.HTTPStatusError(
+        "503", request=httpx.Request("PUT", "http://document-service"), response=httpx.Response(503),
+    )
+
+    result = sharded.run()
+
+    assert (len(sharded.rows.appends), result["chunk_count"]) == (2, 3)
+
+
+def test_a_run_refused_when_it_saves_or_reads_its_checkpoint_stops(sharded) -> None:
+    sharded.rows.save_fails = SupersededRunError("doc-1", "run-1")
+    with pytest.raises(SupersededRunError):
+        sharded.run()
+    assert len(sharded.rows.appends) == 1
+
+    sharded.rows.load_fails = SupersededRunError("doc-1", "run-1")
+    with pytest.raises(SupersededRunError):
+        sharded.run()
+    assert len(sharded.rows.appends) == 1, "nothing is written by a run refused before its first shard"
 
 
 def test_another_run_of_the_document_starts_at_page_one_whatever_an_earlier_run_reached(sharded) -> None:
@@ -170,4 +250,4 @@ def test_a_run_refused_at_that_one_write_is_stopped_like_at_any_other(sharded) -
     with pytest.raises(SupersededRunError):
         sharded.run()
 
-    assert pipeline._checkpoint_cache == {}
+    assert len(sharded.rows.appends) == 1

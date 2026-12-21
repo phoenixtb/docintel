@@ -28,7 +28,9 @@ import logging
 import threading
 import uuid
 from pathlib import Path
-from typing import List, Optional
+from typing import TYPE_CHECKING, List, Optional
+
+import httpx
 
 from haystack import Pipeline, component
 from haystack.dataclasses import Document
@@ -44,6 +46,9 @@ from docintel_common.security import DocumentACL
 
 from .config import Settings, get_settings
 from .stores import get_document_store
+
+if TYPE_CHECKING:
+    from .document_client import DocumentServiceClient, IngestCheckpoint
 
 logger = logging.getLogger(__name__)
 
@@ -541,42 +546,71 @@ def invalidate_pipeline_cache(tenant_id: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Checkpoint helpers (in-process cache backed by document-service DB via HTTP)
+# Checkpoints of sharded PDF runs, kept by document-service
 # ---------------------------------------------------------------------------
+#
+# A run whose instance stopped is delivered again (to this or another instance) and continues
+# after its last saved shard. A checkpoint is the run's own: another run of the document starts
+# at page one. document-service removes it when the document completes or fails. A checkpoint
+# is an optimisation: when it cannot be read or saved the run goes on, at worst writing pages
+# again under the same chunk ids.
 
-# Keyed by run: a later run of the document (reprocess, another domain) starts at page one
-# and must not continue where an earlier one stopped.
-_checkpoint_cache: dict[tuple[str, str], dict] = {}
-_checkpoint_lock = threading.Lock()
 
+def _load_checkpoint(
+    client: DocumentServiceClient,
+    document_id: str,
+    tenant_id: str,
+    attempt_id: str,
+    total_pages: int,
+) -> IngestCheckpoint | None:
+    """The run's checkpoint, or None to start at page one. SupersededRunError propagates."""
+    from .document_client import SupersededRunError
 
-def _load_checkpoint(document_id: str, attempt_id: str) -> dict | None:
-    with _checkpoint_lock:
-        return _checkpoint_cache.get((document_id, attempt_id))
+    try:
+        checkpoint = client.load_checkpoint(document_id, tenant_id, attempt_id)
+    except SupersededRunError:
+        raise
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
+        logger.warning(
+            "Checkpoint of run %s of document %s not readable, starting at page 1: %s",
+            attempt_id, document_id, e,
+        )
+        return None
+    if checkpoint is not None and checkpoint.total_pages != total_pages:
+        # The same run reads the same object; a different page count means the probe changed.
+        logger.warning(
+            "Checkpoint of run %s of document %s is for %d pages, the file has %d: "
+            "starting at page 1",
+            attempt_id, document_id, checkpoint.total_pages, total_pages,
+        )
+        return None
+    return checkpoint
 
 
 def _save_checkpoint(
-    document_id: str,
-    attempt_id: str,
-    last_completed_page: int,
-    chunk_count_so_far: int,
-    total_pages: int,
+    client: DocumentServiceClient, document_id: str, tenant_id: str, attempt_id: str,
+    checkpoint: IngestCheckpoint,
 ) -> None:
-    with _checkpoint_lock:
-        _checkpoint_cache[(document_id, attempt_id)] = {
-            "last_completed_page":  last_completed_page,
-            "chunk_count_so_far":   chunk_count_so_far,
-            "total_pages":          total_pages,
-        }
+    """Records the run's progress; a failure is logged and the next shard saves again."""
+    from .document_client import SupersededRunError
+
+    try:
+        client.save_checkpoint(document_id, tenant_id, attempt_id, checkpoint)
+    except SupersededRunError:
+        raise
+    except httpx.HTTPError as e:
+        logger.warning(
+            "Checkpoint of run %s of document %s at page %d/%d not saved: %s",
+            attempt_id, document_id, checkpoint.last_completed_page + 1, checkpoint.total_pages, e,
+        )
+        return
     logger.debug(
         "Checkpoint: document_id=%s page=%d/%d chunks_so_far=%d",
-        document_id, last_completed_page, total_pages, chunk_count_so_far,
+        document_id,
+        checkpoint.last_completed_page + 1,
+        checkpoint.total_pages,
+        checkpoint.chunk_count,
     )
-
-
-def _delete_checkpoint(document_id: str, attempt_id: str) -> None:
-    with _checkpoint_lock:
-        _checkpoint_cache.pop((document_id, attempt_id), None)
 
 
 def chunk_id(document_id: str, attempt_id: str, index: int) -> str:
@@ -738,7 +772,7 @@ def run_ingestion(
       1. probe_pdf() → PdfProfile (digital / hybrid / scanned)
       2. Page-range shard loop (DOCLING_SHARD_PAGES pages per iteration)
          Each shard: convert → chunk (HybridChunker) → embed → Qdrant write → PG append
-      3. Crash-resume via in-process checkpoints
+      3. Crash-resume: a checkpoint (document-service) after each shard
 
     For text/* files:
       Single pass through the existing Haystack conversion + ingestion pipeline.
@@ -839,7 +873,7 @@ def _run_pdf_sharded(
     Memory from the previous shard is explicitly released before the next.
     """
     from .pdf_probe import probe_pdf
-    from .document_client import ChunkPayload, DocumentServiceClient, SupersededRunError
+    from .document_client import ChunkPayload, DocumentServiceClient, IngestCheckpoint
 
     profile = probe_pdf(path)
     total_pages = profile.page_count
@@ -856,18 +890,29 @@ def _run_pdf_sharded(
         document_id, filename, total_pages, profile.strategy, shard_size,
     )
 
-    # Resume from checkpoint if available (crash recovery)
-    checkpoint     = _load_checkpoint(document_id, attempt_id)
-    start_page     = (checkpoint["last_completed_page"] + 1) if checkpoint else 0
-    chunk_offset   = checkpoint["chunk_count_so_far"] if checkpoint else 0
+    doc_client  = DocumentServiceClient()
+
+    # Continue after the run's last saved shard, if an earlier delivery of it got that far.
+    checkpoint     = _load_checkpoint(doc_client, document_id, tenant_id, attempt_id, total_pages)
+    start_page     = (checkpoint.last_completed_page + 1) if checkpoint else 0
+    chunk_offset   = checkpoint.chunk_count if checkpoint else 0
     total_chunks   = chunk_offset
-    domain_decided = domain_hint != "auto" or bool(checkpoint)
-    domain         = domain_hint if domain_hint != "auto" else "general"
+    if domain_hint != "auto":
+        domain, domain_decided = domain_hint, True
+    elif checkpoint is not None and checkpoint.domain:
+        # The pages left are labelled as the pages written were.
+        domain, domain_decided = checkpoint.domain, True
+    else:
+        domain, domain_decided = "general", False
+    if checkpoint is not None:
+        logger.info(
+            "Resuming run %s of document %s at page %d/%d with %d chunks written, domain=%s",
+            attempt_id, document_id, start_page + 1, total_pages, chunk_offset, domain,
+        )
 
     converter   = _build_raw_docling_converter(cfg, profile)
     ing_pipeline = _get_pdf_ingestion_pipeline(tenant_id, cfg)
     effective_acl = acl or DocumentACL()
-    doc_client  = DocumentServiceClient()
 
     try:
         from docling.chunking import HybridChunker
@@ -884,11 +929,7 @@ def _run_pdf_sharded(
         refuses the call (SupersededRunError) once the document no longer waits for this run.
         """
         nonlocal rows_sent
-        try:
-            doc_client.append_chunks(document_id, tenant_id, attempt_id, chunk_payloads)
-        except SupersededRunError:
-            _delete_checkpoint(document_id, attempt_id)  # this run is never continued
-            raise
+        doc_client.append_chunks(document_id, tenant_id, attempt_id, chunk_payloads)
         rows_sent = True
 
     use_page_routing = cfg.ingestion_use_page_routing
@@ -1112,15 +1153,18 @@ def _run_pdf_sharded(
             del embedded_docs, shard_docs, chunk_payloads
             gc.collect()
 
-        _save_checkpoint(document_id, attempt_id, end_page, chunk_offset, total_pages)
+        _save_checkpoint(
+            doc_client, document_id, tenant_id, attempt_id,
+            IngestCheckpoint(end_page, chunk_offset, total_pages, domain if domain_decided else None),
+        )
         start_page  = end_page + 1
 
     if not rows_sent:
         # Nothing was written in this delivery (no page produced a chunk, or it only finished
         # a resumed run's empty tail): the rows other runs left still have to go.
         append_rows([])
-
-    _delete_checkpoint(document_id, attempt_id)
+    # The checkpoint stays until document-service records the run's outcome, which removes it:
+    # a delivery that stops between here and the outcome continues after the last shard.
 
     logger.info(
         "PDF sharded ingestion complete: document_id=%s total_chunks=%d domain=%s",

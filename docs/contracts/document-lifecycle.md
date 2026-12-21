@@ -72,6 +72,7 @@ Consequences a caller can rely on:
 | 404 | `TENANT_NOT_FOUND` | the tenant of the request has no row in `tenants` |
 | 404 | `DATA_SOURCE_NOT_FOUND` | the addressed data source does not exist in the caller's tenant; a document names a data source that does not exist |
 | 404 | `DOCUMENT_NOT_FOUND` | the addressed document (read, chunks, delete, reprocess) does not exist in the tenant or is not the caller's to read: one answer for both ([document-acl.md](document-acl.md)); chunks were sent for a document that does not exist |
+| 404 | `CHECKPOINT_NOT_FOUND` | the ingestion run asked for its checkpoint and has saved none ([Chunk writes belong to a run](#chunk-writes-belong-to-a-run)) |
 | 404 | `CLEANUP_JOB_NOT_FOUND` | the addressed cleanup job (status, cancel, event stream) does not exist in the caller's tenant |
 | 404 | `NOT_FOUND` | nothing is served at the path |
 | 409 | `DOCUMENT_CONFLICT` | two requests changed the same document at once (retry), or a document with this content already exists or is being created |
@@ -97,18 +98,31 @@ by OPA). `attemptId` is the `attemptId` of the run's `documents.ready` event.
 | `POST /internal/documents/{id}/chunks/bulk?attemptId=` | replaces the document's chunks by the body (text path, once per run; an empty body removes them) |
 | `POST /internal/documents/{id}/chunks/append?attemptId=` | removes the chunks other runs left (those whose `metadata.attempt_id` is not this run's), then adds the body (sharded PDF path, once per shard; an empty body is valid). The run's own chunks stay: a second delivery of the run starting over does not remove the shards the first one wrote |
 | `GET /internal/documents/{id}/ingest-runs/{attemptId}` | `204` while the run owns the document |
+| `PUT /internal/documents/{id}/ingest-runs/{attemptId}/checkpoint` | records how far the run got (sharded PDF path, after each shard): `204`. A document that is no longer `PROCESSING` (a second delivery of the run that finished it) saves nothing and still answers `204` |
+| `GET /internal/documents/{id}/ingest-runs/{attemptId}/checkpoint` | `200` with the checkpoint the run saved last; `404 CHECKPOINT_NOT_FOUND` when it saved none, or only another run's is stored |
+
+A checkpoint body is `{"lastCompletedPage": int, "chunkCount": int, "totalPages": int,
+"domain": string|null}`: pages `0..lastCompletedPage` (0-based; `-1` for none) are written as
+`chunkCount` chunks; `domain` is what the run classified the document as, `null` while
+undecided. `totalPages ≥ 1`, `-1 ≤ lastCompletedPage < totalPages`, `chunkCount ≥ 0` and a
+`domain` of 1 to 64 characters, otherwise `400 MALFORMED_REQUEST`. A document holds one
+checkpoint, of the run that saved last; it is removed in the transaction that completes or
+fails the document, and with the document. A checkpoint lets a run delivered again (its
+instance stopped) continue after its last saved shard with the same chunk positions and
+domain; it is an optimisation, and a run that cannot read or save it starts at page one or
+goes on.
 
 A run owns the document while `documents.ingest_attempt_id` equals its id and the document is
 not `DELETING`: from its start until a reprocess, an upload that starts the document over, or
 a delete. A finished document keeps its run, so a second delivery of that run is still
 accepted. For any other run, and for a document that does not exist in the caller's tenant,
-all three answer `409` with the code `INGEST_RUN_SUPERSEDED` and write
+every request of this table answers `409` with the code `INGEST_RUN_SUPERSEDED` and writes
 nothing.
 
-The two writes check ownership under the document's row lock, the lock a reprocess, an
+The chunk and checkpoint writes check ownership under the document's row lock, the lock a reprocess, an
 upload, a delete and the start of a run take: a write that was accepted has committed before
-the document moves on, and the next run's first write removes it. The `GET` takes no lock: its
-answer was true at the moment it was read.
+the document moves on, and the next run's first write removes it. The `GET`s take no lock:
+their answer was true at the moment it was read.
 
 Proved by `DocumentLifecycleTest` "a run owns a document's chunk writes while the document
 waits for it or was finished by it", "a run does not own the writes of a document that waits
@@ -120,9 +134,9 @@ an empty shard too", "a second delivery of the run that finished a document may 
 its chunks", "chunks are refused for a document being deleted, one that is gone and another
 tenant's", "a chunk write that meets a reprocess in progress waits for it and is then refused";
 `DocumentControllerTest` "chunks of another run get 409 INGEST_RUN_SUPERSEDED and nothing is
-stored".
+stored"; `IngestCheckpointTest` (every rule of the checkpoint above).
 
-## Schema (Flyway V7, V8)
+## Schema (Flyway V7, V8, V13)
 
 | Column / constraint | Purpose |
 |---|---|
@@ -133,3 +147,4 @@ stored".
 | `idx_documents_unfinished` | partial index on `updated_at` for the stale-document sweep |
 | `deletion_tasks.claimed_until` | lease of the worker that holds the task |
 | trigger `documents_updated_at` | dropped (V8): `updated_at` is written by the application only |
+| `processing_checkpoints` | one row per document: the checkpoint of the run in `attempt_id` (V13; created unused in V5). `ON DELETE CASCADE` from `documents`; row-level security like `documents` |

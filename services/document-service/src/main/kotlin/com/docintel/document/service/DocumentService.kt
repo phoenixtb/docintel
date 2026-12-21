@@ -17,6 +17,7 @@ import com.docintel.document.repository.ChunkRepository
 import com.docintel.document.repository.DataSourceRepository
 import com.docintel.document.repository.DeletionTaskRepository
 import com.docintel.document.repository.DocumentRepository
+import com.docintel.document.repository.IngestCheckpointRepository
 import com.docintel.document.sse.DocumentStatusEvent
 import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
@@ -52,6 +53,7 @@ class DocumentService(
     private val clock: Clock,
     private val transactions: TransactionTemplate,
     private val documentQuota: DocumentQuota,
+    private val checkpoints: IngestCheckpointRepository,
 ) {
     private val logger = LoggerFactory.getLogger(DocumentService::class.java)
 
@@ -459,6 +461,8 @@ class DocumentService(
         // A second queueing of the run that has not been published yet (the sweeper, while
         // the first was slow) would ingest a finished document again.
         if (moved) outbox.discardFor(documentId, tenantId)
+        // A finished run is never continued.
+        if (moved) checkpoints.deleteOfDocument(documentId)
         return announce(moved, documentId, tenantId, ProcessingStatus.COMPLETED, "Indexed", chunkCount = chunkCount)
     }
 
@@ -471,6 +475,7 @@ class DocumentService(
         } else {
             documentRepository.markFailedForAttempt(documentId, tenantId, message, from, clock.instant(), attemptId)
         } == 1
+        if (moved) checkpoints.deleteOfDocument(documentId)
         return announce(moved, documentId, tenantId, ProcessingStatus.FAILED, "Failed", errorMessage = message)
     }
 

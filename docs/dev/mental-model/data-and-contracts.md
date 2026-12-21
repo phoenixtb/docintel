@@ -17,7 +17,8 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 - [contracts/internal-auth.md](../../contracts/internal-auth.md): identity headers, the internal
   token's two forms, open paths, rejection, limitations.
 - [contracts/document-lifecycle.md](../../contracts/document-lifecycle.md): document statuses,
-  the moves between them, document-service error codes, V7 columns.
+  the moves between them, document-service error codes, the run-owned chunk and checkpoint
+  endpoints, V7 and V13 columns.
 - [contracts/errors.md](../../contracts/errors.md): the problem document every error response
   is, its members, the generic codes, what is not one, where each catalogue of codes lives.
 - [contracts/gateway-errors.md](../../contracts/gateway-errors.md): every code the gateway's
@@ -39,6 +40,10 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
     tenant data, no row-level security; purged after 7 days).
   - V11: `documents.ingest_attempt_id` (the run a document waits for) and
     `document_outbox.traceparent`.
+  - V12: the document ACL columns ([document-acl.md](../../contracts/document-acl.md)).
+  - V13: `processing_checkpoints` (created unused in V5) holds the checkpoint of a sharded PDF
+    run: `attempt_id` names the run, `domain` what it classified the document as; one row per
+    document, removed when the document completes or fails.
   - The constraint names of the V1 baseline are an interface: `GlobalExceptionHandler` maps them
     to error codes.
 - analytics schema (ClickHouse, created by `services/analytics-service-py/src/db.py` at

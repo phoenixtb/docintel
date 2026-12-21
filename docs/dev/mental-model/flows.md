@@ -54,7 +54,11 @@ sequenceDiagram
    keys the document, its run and its ACL own, which it cannot replace) and, from
    `ChunkIdentity`, an id derived from document, run and position. Vectors go to Qdrant, chunk
    rows to document-service (`/chunks/bulk` once, or `/chunks/append` per PDF shard), which
-   accepts them only from the document's run and removes the rows other runs left. It publishes `documents.progress` on the way.
+   accepts them only from the document's run and removes the rows other runs left. A PDF is
+   ingested in shards of pages; after each the run saves a checkpoint (pages and chunks written,
+   the domain it classified) to document-service (`PUT …/ingest-runs/{attemptId}/checkpoint`),
+   and a delivery of the same run continues after the last saved shard with the same chunk
+   positions and domain (`_load_checkpoint`). It publishes `documents.progress` on the way.
    After the last write it removes the document's points of earlier runs
    (`_remove_points_of_earlier_runs`) and publishes `ingestion.complete`.
 7. `DocumentProgressConsumer` forwards progress to SSE, with the document's ACL so that only
@@ -77,7 +81,8 @@ sequenceDiagram
 | object missing at ingest | `FAILED` + ack, no retry (`ObjectNotFoundError`) |
 | the tenant's Qdrant collection has another schema | `FAILED` + ack with `Vector collection schema mismatch: …`, no retry, no dead letter; every document of the tenant until an operator re-creates the collection (§9 runbook) |
 | other object-store / pipeline error at ingest | not acked, not reported; retried after 120 s, three deliveries; then `FAILED` and `documents.ready.dlq` |
-| ingestion-service stops mid-document | its entries lose their heartbeat and are taken over after 120 s |
+| ingestion-service stops mid-document | its entries lose their heartbeat and are taken over after 120 s; a PDF continues after its last saved shard, on any instance (the checkpoint is in `processing_checkpoints`, removed when the document completes or fails) |
+| document-service does not answer a checkpoint read or save | the run starts at page one, or goes on without saving (WARNING); pages written again keep their chunk ids |
 | a failed document is reprocessed while a late delivery of its failed run still ingests | both run; the earlier one's result is ignored, the document finishes with the new run's |
 | a reprocess is requested while the document is PENDING or PROCESSING | a new run starts with the requested hint (stored in `metadata.domain_hint`, so a later sweep re-queues with it) and the attempts reset; the earlier run is not started if its entry still waits, or is refused at its next chunk write (409 `INGEST_RUN_SUPERSEDED`): it removes its own points, acknowledges its entry and reports nothing |
 | a document is deleted while it is ingested | the run is refused at its next chunk write or at its last question and removes its points; the deletion removes the rest |
@@ -89,7 +94,7 @@ sequenceDiagram
 | data-loader cannot store or queue a file | the load goes on and its result counts the file under `failed`; after three in a row, or when no file got through, the whole job ends as failed and says how many files were queued and which datasets to load again. Loading a dataset again adds the missing files; the others are recognised by their content |
 | document-service stops between commit and publish | the outbox row survives; the relay publishes it on the next poll after restart |
 | the relay stops between publish and delete | the event is published twice; ingestion overwrites its own result (at least once) |
-| ingestion worker dies mid-document | no progress events, so the sweeper queues it again; third time → `FAILED` |
+| ingestion worker dies mid-document | no progress events, so the sweeper queues it again (the same run, so it continues from its checkpoint); third time → `FAILED` |
 | `ingestion.complete` arrives after a DELETE | refused by the transition guard; the document stays `DELETING` |
 | two uploads of the same new content at once | one inserts, the other gets 409 `DOCUMENT_CONFLICT` (`documents_pkey`) |
 | tenant row missing | 404 `TENANT_NOT_FOUND` (constraint name mapping in `GlobalExceptionHandler`) |

@@ -152,6 +152,8 @@ def matrix(tenant: str) -> list[Row]:
         Row("POST", f"/api/v1/documents/{missing}/chunks/bulk", "401", UNREACHABLE, UNREACHABLE, {}, "no route"),
         Row("POST", f"/api/v1/documents/{missing}/chunks/append", "401", UNREACHABLE, UNREACHABLE, {}, "no route"),
         Row("POST", f"/api/v1/documents/{missing}/ingest-runs/{missing}", "401", UNREACHABLE, UNREACHABLE, {}, "no route"),
+        Row("PUT", f"/api/v1/documents/{missing}/ingest-runs/{missing}/checkpoint", "401", UNREACHABLE, UNREACHABLE, {}, "no route"),
+        Row("GET", f"/api/v1/documents/{missing}/ingest-runs/{missing}/checkpoint", "401", UNREACHABLE, UNREACHABLE, {}, "no route"),
         Row("GET", "/internal/documents/data-sources", "401", UNREACHABLE, UNREACHABLE, why="no route: the backends' own prefix"),
         Row("GET", "/api/v1/no-such-capability", "401", UNREACHABLE, UNREACHABLE, why="no route"),
     ]

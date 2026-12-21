@@ -105,6 +105,33 @@ data class ChunkPersistRequest(
     val metadata: Map<String, Any> = emptyMap()
 )
 
+/** A sharded PDF run's progress: pages 0..[lastCompletedPage] done (-1: none yet), [chunkCount] chunks written. */
+data class IngestCheckpointDto(
+    val lastCompletedPage: Int,
+    val chunkCount: Int,
+    val totalPages: Int,
+    val domain: String? = null,
+)
+
+/** [IngestCheckpointDto] as sent: nullable, so that a missing number is refused rather than read as 0. */
+data class IngestCheckpointRequest(
+    val lastCompletedPage: Int? = null,
+    val chunkCount: Int? = null,
+    val totalPages: Int? = null,
+    val domain: String? = null,
+) {
+    /** What is wrong with it, or null. */
+    fun problem(): String? = when {
+        lastCompletedPage == null || chunkCount == null || totalPages == null ->
+            "lastCompletedPage, chunkCount and totalPages are required."
+        totalPages < 1 -> "totalPages must be at least 1."
+        lastCompletedPage < -1 || lastCompletedPage >= totalPages -> "lastCompletedPage must be from -1 to totalPages - 1."
+        chunkCount < 0 -> "chunkCount must not be negative."
+        domain != null && (domain.isBlank() || domain.length > 64) -> "domain must be 1 to 64 characters."
+        else -> null
+    }
+}
+
 data class DocumentStatsResponse(
     val totalDocuments: Long,
     val totalChunks: Long,
