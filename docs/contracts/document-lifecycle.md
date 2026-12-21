@@ -67,6 +67,7 @@ Consequences a caller can rely on:
 | 400 | `ACL_EXCLUDES_UPLOADER` | the requested ACL would not let the uploader read the document |
 | 403 | `ACL_REQUIRES_USER` | an `acl` sent by a caller that is not a user |
 | 403 | `CLASSIFICATION_ABOVE_CLEARANCE` | the requested classification is above the uploader's clearance |
+| 403 | `DOCUMENT_QUOTA_EXCEEDED` | an upload would add a document beyond the tenant's document quota ([quotas.md](quotas.md#documents)); nothing is registered |
 | 409 | `ACL_CONFLICT` | the same content is already stored with another ACL than the one asked for, or with one that does not let the uploader read it; the stored ACL is kept and the document is not returned |
 | 404 | `TENANT_NOT_FOUND` | the tenant of the request has no row in `tenants` |
 | 404 | `DATA_SOURCE_NOT_FOUND` | the addressed data source does not exist in the caller's tenant; a document names a data source that does not exist |

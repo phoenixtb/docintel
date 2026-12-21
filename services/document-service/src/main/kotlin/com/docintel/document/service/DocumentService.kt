@@ -51,6 +51,7 @@ class DocumentService(
     private val eventPublisher: ApplicationEventPublisher,
     private val clock: Clock,
     private val transactions: TransactionTemplate,
+    private val documentQuota: DocumentQuota,
 ) {
     private val logger = LoggerFactory.getLogger(DocumentService::class.java)
 
@@ -122,6 +123,12 @@ class DocumentService(
      * A FAILED or DELETING document started over takes the ACL asked for only from an
      * [uploader] its stored ACL lets read it: holding the bytes of a document is no right to
      * lower its classification.
+     *
+     * An upload that adds a document (a new one, or a DELETING one started over) is refused
+     * with [DocumentQuotaExceededException] when the tenant holds its quota of documents: looked
+     * at before the PUT, so a refusal usually stores nothing, and decided under the tenant's quota
+     * lock in the registering transaction. A duplicate, or a FAILED document started over, is
+     * counted already and never refused for the quota.
      */
     fun uploadDocument(
         file: MultipartFile,
@@ -135,7 +142,8 @@ class DocumentService(
         val (documentId, contentHash) = computeContentId(tenantId, fileBytes)
 
         // Unlocked look first, so a duplicate costs no PUT. Decided again under the lock below.
-        documentRepository.findByIdAndTenantId(documentId, tenantId)?.let { known ->
+        val known = documentRepository.findByIdAndTenantId(documentId, tenantId)
+        if (known != null) {
             if (known.status !in DocumentLifecycle.RESTARTED_BY_UPLOAD) {
                 refuseAnotherAcl(known, acl, uploader)
                 logger.info("Dedup hit ({}): document_id={} tenant={}", known.status, documentId, tenantId)
@@ -144,12 +152,22 @@ class DocumentService(
             // Refused before the PUT, so a refusal leaves no object behind.
             refuseStartingOver(known, acl, uploader)
         }
+        // Read whenever the upload may add a document: a FAILED row seen here can be DELETING
+        // by the time the row is locked. Redis is a remote call: never inside the transaction.
+        val quota = documentQuota.limitOf(tenantId)
+        if (quota != null && (known == null || known.status == ProcessingStatus.DELETING)) {
+            documentQuota.refuseIfFull(tenantId, quota, underLock = false)
+        }
 
         // Object-store PUT is idempotent for content-addressable keys.
         val filePath = storageService.storeFile(file, tenantId, contentHash)
         val safeFilename = java.nio.file.Paths.get(file.originalFilename ?: "unknown").fileName.toString()
 
         return transactions.execute {
+            // The tenant's quota lock before the row lock, the only order anything takes them in.
+            // An upload of the same content that held it first has committed its row by now, and
+            // this one is answered as a duplicate, not counted against the quota.
+            if (quota != null) documentQuota.lock(tenantId)
             val existing = documentRepository.findForUpdate(documentId, tenantId)
             if (existing != null && existing.status !in DocumentLifecycle.RESTARTED_BY_UPLOAD) {
                 // Another upload of the same content got here while this one was storing the file.
@@ -158,6 +176,9 @@ class DocumentService(
                 return@execute Pair(existing.toResponse(), true)
             }
             if (existing != null) refuseStartingOver(existing, acl, uploader)
+            if (quota != null && (existing == null || existing.status == ProcessingStatus.DELETING)) {
+                documentQuota.refuseIfFull(tenantId, quota, underLock = true)
+            }
             register(
                 existing,
                 NewDocument(

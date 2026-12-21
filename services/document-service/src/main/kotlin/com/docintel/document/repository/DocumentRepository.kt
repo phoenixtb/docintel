@@ -175,6 +175,17 @@ interface DocumentRepository : JpaRepository<Document, UUID>, JpaSpecificationEx
 
     fun countByTenantId(tenantId: String): Long
 
+    /** The tenant's documents for its quota: every row not being deleted. */
+    fun countByTenantIdAndStatusNot(tenantId: String, excludedStatus: ProcessingStatus): Long
+
+    /**
+     * Waits for, then holds until the transaction ends, the lock on [key] (DocumentQuota): uploads
+     * that add a document to one tenant count and insert one after another. A transaction-scoped
+     * advisory lock: nothing to release, and no row to lock before the first document exists.
+     */
+    @Query(value = "SELECT count(*) FROM pg_advisory_xact_lock(hashtextextended(:key, 0))", nativeQuery = true)
+    fun lockTenantDocumentQuota(key: String): Long
+
     /** Remove a document whose deletion has finished; a row that left DELETING stays. */
     @Modifying
     @Transactional

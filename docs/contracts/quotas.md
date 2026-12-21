@@ -9,10 +9,26 @@ and are copied to the shared Redis, where the services that enforce them read th
 | Key | Value | Written by | Read by | Lifetime |
 |---|---|---|---|---|
 | `quota:{tenant}:limit:queries_per_day` | integer ≥ 0 (a value that is not a number counts as no limit) | admin-service `QuotaLimitPublisher` | gateway `QuotaEnforcementFilter` | 15 min (`docintel.quotas.limit-ttl`), rewritten on every change and every 5 min (`docintel.quotas.publish-interval`) |
-| `quota:{tenant}:limit:documents` | integer ≥ 0 | admin-service `QuotaLimitPublisher` | document-service (next change) | as above |
+| `quota:{tenant}:limit:documents` | integer ≥ 0 (as above) | admin-service `QuotaLimitPublisher` | document-service `DocumentQuota` | as above |
 | `quota:{tenant}:queries:{yyyy-MM-dd}` | the day's answered queries (UTC day) | gateway, one Lua script | gateway | until 00:00 UTC of the next day |
 
 Only ACTIVE tenants are written. A missing limit means no limit, never a refusal.
+
+## Documents
+
+- A tenant's documents: its rows in `documents.documents` not being deleted (any status but
+  `DELETING`), counted by document-service.
+- Checked on `POST /api/v1/documents` (an upload) that adds a document: new content, or content
+  whose document is being deleted. A duplicate of a stored document, or a FAILED document
+  uploaded again, is counted already and never refused. Uploads that add a document to one
+  tenant count one after another (a PostgreSQL advisory lock in the registering transaction), so
+  concurrent uploads never exceed the limit, and two uploads of the same new content are one
+  document (201, then 200), not a refusal.
+- Refusal: 403, code `DOCUMENT_QUOTA_EXCEEDED` ([document-lifecycle.md](document-lifecycle.md#error-codes)),
+  detail naming the limit. No `Retry-After`: waiting frees nothing, deleting a document does.
+- Not checked: documents registered from the object store by data-loader
+  (`POST /internal/documents/from-path`, `files.available`), the platform's sample datasets.
+- Limit 0: every new document is refused.
 
 ## Queries per day
 
@@ -34,3 +50,5 @@ Only ACTIVE tenants are written. A missing limit means no limit, never a refusal
 
 `docintel_quota_checks_total{kind="queries", outcome}` (gateway), outcome one of `counted`,
 `refused`, `no_limit`, `unchecked` (Redis failed or silent), `given_back`, `give_back_failed`.
+`docintel_quota_checks_total{kind="documents", outcome}` (document-service): `counted`,
+`refused`, `no_limit`, `unchecked`.

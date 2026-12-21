@@ -11,6 +11,7 @@ import com.docintel.document.dto.*
 import com.docintel.document.entity.ProcessingStatus
 import com.docintel.document.error.UnsupportedSortException
 import com.docintel.document.service.AclConflictException
+import com.docintel.document.service.DocumentQuotaExceededException
 import com.docintel.document.service.DocumentService
 import com.docintel.document.service.cleanup.CleanupJobService
 import com.docintel.document.sse.CleanupSseRegistry
@@ -114,6 +115,12 @@ class DocumentController(
             return refused(
                 HttpStatus.CONFLICT, ACL_CONFLICT,
                 "This content is already stored with an access list that differs from the one asked for or does not include you; it was kept.",
+            )
+        } catch (e: DocumentQuotaExceededException) {
+            // 403, not 429: waiting does not free a unit, deleting a document does.
+            return refused(
+                HttpStatus.FORBIDDEN, "DOCUMENT_QUOTA_EXCEEDED",
+                "The tenant's document quota (${e.limit}) is used up; delete documents to upload more.",
             )
         }
 
