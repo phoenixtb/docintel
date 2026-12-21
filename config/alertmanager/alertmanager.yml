@@ -27,6 +27,8 @@ receivers:
     webhook_configs:
       - url_file: /tmp/alert_webhook_url
         send_resolved: true
+        # ntfy refuses a very large message; a group beyond 20 alerts is cut (the count is kept).
+        max_alerts: 20
         http_config:  # token
           authorization:  # token
             credentials_file: /tmp/alert_webhook_token  # token
@@ -34,6 +36,8 @@ receivers:
     webhook_configs:
       - url_file: /tmp/alert_webhook_url_urgent
         send_resolved: true
+        # ntfy refuses a very large message; a group beyond 20 alerts is cut (the count is kept).
+        max_alerts: 20
         http_config:  # token
           authorization:  # token
             credentials_file: /tmp/alert_webhook_token  # token

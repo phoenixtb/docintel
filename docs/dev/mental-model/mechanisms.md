@@ -782,7 +782,7 @@ flowchart LR
 | Step | Where |
 |---|---|
 | The rules: what fires, after how long, with which severity | `config/prometheus/rules/docintel.yml` |
-| Their unit tests, and the validity of the Alertmanager configuration | `config/prometheus/tests/docintel_test.yml`, `scripts/check-alert-rules.sh` (CI job "Alert rules") |
+| Their unit tests, the validity and routes of the Alertmanager configuration, and the ntfy server as configured | `config/prometheus/tests/docintel_test.yml`, `scripts/check-alert-rules.sh` (CI job "Alert rules") |
 | Prometheus sends firing alerts on | `alerting` in `config/prometheus/prometheus.yml` |
 | One notification per alert name and service after 30 s, repeated every 4 h while firing, and one when it resolves; a `ServiceDown` silences the same service's warnings | `config/alertmanager/alertmanager.yml` |
 | The destination: the bundled ntfy server with `NTFY_ALERT_TOKEN`, or `ALERT_WEBHOOK_URL` with `ALERT_WEBHOOK_TOKEN` only; written at start to the files the receivers read, critical alerts to the same URL with `priority=urgent` | `config/alertmanager/start.sh`, `.env.example`, [ADR-0018](../../adr/0018-alerts-to-ntfy.md) |

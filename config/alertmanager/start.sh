@@ -8,7 +8,8 @@
 #                                       server's token is never sent anywhere else.
 # Critical alerts go to the same URL with priority=urgent (ntfy's alertmanager template sets no
 # priority). With no token the lines marked "# token" are left out.
-# ALERTMANAGER_CONFIG_IN, ALERTMANAGER_WORK_DIR and ALERTMANAGER_BIN exist for tests.
+# ALERTMANAGER_CONFIG_IN, ALERTMANAGER_WORK_DIR and ALERTMANAGER_BIN exist for tests; the work
+# directory is put into a sed expression, so it may not contain "|" or "&".
 set -eu
 umask 077
 
@@ -25,9 +26,13 @@ else
 fi
 unset ALERT_WEBHOOK_URL ALERT_WEBHOOK_TOKEN NTFY_ALERT_TOKEN
 
-case $url in
-    *\?*) urgent="${url}&priority=urgent" ;;
-    *) urgent="${url}?priority=urgent" ;;
+# The priority goes into the query, before any #fragment; a URL that sets one keeps it.
+base=${url%%#*}
+fragment=${url#"$base"}
+case $base in
+    *[?\&]priority=*) urgent=$url ;;
+    *\?*) urgent="${base}&priority=urgent${fragment}" ;;
+    *) urgent="${base}?priority=urgent${fragment}" ;;
 esac
 printf '%s' "$url" > "$work/alert_webhook_url"
 printf '%s' "$urgent" > "$work/alert_webhook_url_urgent"

@@ -68,6 +68,14 @@ def test_a_url_without_a_query_gets_the_priority_as_its_query(tmp_path):
     assert _read(tmp_path / "alert_webhook_url_urgent") == "https://hooks.example/alerts?priority=urgent"
 
 
+def test_the_priority_goes_before_a_fragment_and_never_replaces_one_set_in_the_url(tmp_path):
+    _start(tmp_path, ALERT_WEBHOOK_URL="https://hooks.example/a?x=1#part")
+    assert _read(tmp_path / "alert_webhook_url_urgent") == "https://hooks.example/a?x=1&priority=urgent#part"
+
+    _start(tmp_path, ALERT_WEBHOOK_URL="https://ntfy.sh/t?template=alertmanager&priority=high")
+    assert _read(tmp_path / "alert_webhook_url_urgent") == "https://ntfy.sh/t?template=alertmanager&priority=high"
+
+
 def test_another_destination_never_receives_the_bundled_servers_token(tmp_path):
     config = _start(tmp_path, ALERT_WEBHOOK_URL="https://ntfy.sh/team-topic?template=alertmanager", NTFY_ALERT_TOKEN="tk_bundled")
 

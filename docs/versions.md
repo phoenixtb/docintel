@@ -70,5 +70,6 @@ Gradle 8.11.1 does not start on JDK 25 or newer: run `./gradlew` with a JDK 21 `
 | `prom/prometheus` / `grafana/grafana` | v3.2.1 / 11.4.0 | compose |
 | `grafana-clickhouse-datasource` (Grafana plugin) | 4.26.0 | compose (`GF_INSTALL_PLUGINS`); Grafana downloads it at a start that does not find this version on its volume |
 | `grafana/tempo` | 3.1.2 | compose: the trace store (ADR-0013) |
-| `prom/alertmanager` | v0.35.1 | compose: alert grouping and delivery; its `amtool` checks the configuration in CI |
+| `prom/alertmanager` | v0.35.1 | compose: alert grouping and delivery; its `amtool` checks the configuration and the routes in CI |
+| `binwiederhier/ntfy` | v2.38.4 | compose: where alerts are delivered (ADR-0018); started with `config/ntfy/server.yml` in CI (`scripts/check-alert-rules.sh`). Uses the built-in `alertmanager` template and config-declared users, ACLs and tokens |
 | `aquasec/trivy` | 0.77.0 (by digest) | `scripts/scan-vulnerabilities.sh`: the vulnerability gate, locally and in CI |

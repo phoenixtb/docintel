@@ -6,7 +6,6 @@
 # The server is published on loopback by default (DATA_PLANE_BIND): reading from a phone needs
 # it reachable, see the runbook.
 
-base-url: "http://localhost:2586"
 listen-http: ":80"
 cache-file: "/var/cache/ntfy/cache.db"
 cache-duration: "24h"
@@ -18,4 +17,5 @@ auth-users:
 auth-access:
   - "alertmanager:docintel-alerts:rw"
 enable-signup: false
-enable-login: true
+# Readers are anonymous and Alertmanager publishes with its token: no one logs in.
+enable-login: false
