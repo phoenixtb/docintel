@@ -22,6 +22,12 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   Logging the exception as it arrives prints it with the stack trace. Log it through
   `UnexpectedErrorHandler.loggable`. A test that calls a handler directly does not see this;
   build the chain with `WebHttpHandlerBuilder`.
+- **document-service integration tests write through JPA to tables Hibernate creates**
+  (`ddl-auto: create-drop` in `src/test/resources/application-test.yml`), as the superuser.
+  The Flyway tables, with their checks and row-level security policies, are in schema
+  `documents` beside them. A test of a check or a policy inserts into `documents.*` with
+  `JdbcTemplate` and switches to `docintel_app` (`TenantIdentityTest`, `IngestCheckpointTest`
+  "the application role reaches only the checkpoints of the tenant it works for").
 - **ArchUnit does not see a `const val`.** Kotlin inlines the constant, so using one from
   another package is no dependency in the bytecode. And with Kotlin 2.2's
   `-Xannotation-default-target=param-property` a constructor `@Value` also lands on the field:

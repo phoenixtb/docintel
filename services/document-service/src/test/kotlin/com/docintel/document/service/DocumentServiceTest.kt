@@ -93,6 +93,7 @@ class DocumentServiceTest {
             clock,
             TransactionTemplate(NoTransactions),
             mockk<DocumentQuota> { every { limitOf(any()) } returns null },
+            mockk(relaxed = true),
         )
         // What a test saves can be read back, as the upload path does after queueing.
         val saved = mutableMapOf<UUID, Document>()

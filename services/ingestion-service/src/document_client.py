@@ -65,15 +65,55 @@ class SupersededRunError(Exception):
         return (SupersededRunError, (self.document_id, self.attempt_id))
 
 
-def _is_superseded(resp: httpx.Response) -> bool:
-    """A 409 with document-service's code; any other 409 is an error like every other status."""
-    if resp.status_code != 409:
-        return False
+def _code(resp: httpx.Response) -> str | None:
+    """The `code` of document-service's problem document, if the body is one."""
     try:
         body = resp.json()
     except ValueError:
-        return False
-    return isinstance(body, dict) and body.get("code") == _SUPERSEDED_CODE
+        return None
+    return body.get("code") if isinstance(body, dict) else None
+
+
+def _is_superseded(resp: httpx.Response) -> bool:
+    """A 409 with document-service's code; any other 409 is an error like every other status."""
+    return resp.status_code == 409 and _code(resp) == _SUPERSEDED_CODE
+
+
+# A run that has saved no checkpoint: a 404 without it (a wrong route) is an error.
+_NO_CHECKPOINT_CODE = "CHECKPOINT_NOT_FOUND"
+
+# A checkpoint is a single-row write: a slow one is better skipped than waited for, since the
+# next shard saves again.
+_CHECKPOINT_TIMEOUT = httpx.Timeout(10.0, connect=5.0)
+
+
+@dataclass(frozen=True)
+class IngestCheckpoint:
+    """
+    How far a sharded PDF run got: pages 0..last_completed_page (0-based) are written as
+    chunk_count chunks; domain is what the run classified the document as, None while undecided.
+    """
+    last_completed_page: int
+    chunk_count: int
+    total_pages: int
+    domain: str | None = None
+
+    def to_dict(self) -> dict:
+        return {
+            "lastCompletedPage": self.last_completed_page,
+            "chunkCount":        self.chunk_count,
+            "totalPages":        self.total_pages,
+            "domain":            self.domain,
+        }
+
+    @staticmethod
+    def from_dict(body: dict) -> IngestCheckpoint:
+        return IngestCheckpoint(
+            last_completed_page=int(body["lastCompletedPage"]),
+            chunk_count=int(body["chunkCount"]),
+            total_pages=int(body["totalPages"]),
+            domain=body.get("domain"),
+        )
 
 
 # The names the service token carries: who signs it and the one service it is for.
@@ -120,6 +160,46 @@ class DocumentServiceClient:
             return False
         resp.raise_for_status()
         return True
+
+    def save_checkpoint(
+        self,
+        document_id: str,
+        tenant_id: str,
+        attempt_id: str,
+        checkpoint: IngestCheckpoint,
+    ) -> None:
+        """
+        PUT /internal/documents/{id}/ingest-runs/{attemptId}/checkpoint: how far run
+        [attempt_id] got. Raises SupersededRunError when the run is refused.
+        """
+        resp = httpx.put(
+            f"{self._base}/internal/documents/{document_id}/ingest-runs/{attempt_id}/checkpoint",
+            json=checkpoint.to_dict(),
+            headers=self._headers(tenant_id),
+            timeout=_CHECKPOINT_TIMEOUT,
+        )
+        if _is_superseded(resp):
+            raise SupersededRunError(document_id, attempt_id)
+        resp.raise_for_status()
+
+    def load_checkpoint(
+        self, document_id: str, tenant_id: str, attempt_id: str,
+    ) -> IngestCheckpoint | None:
+        """
+        The checkpoint run [attempt_id] saved, or None when it saved none (another run's is
+        never returned). Raises SupersededRunError when the run is refused.
+        """
+        resp = httpx.get(
+            f"{self._base}/internal/documents/{document_id}/ingest-runs/{attempt_id}/checkpoint",
+            headers=self._headers(tenant_id),
+            timeout=_CHECKPOINT_TIMEOUT,
+        )
+        if _is_superseded(resp):
+            raise SupersededRunError(document_id, attempt_id)
+        if resp.status_code == 404 and _code(resp) == _NO_CHECKPOINT_CODE:
+            return None
+        resp.raise_for_status()
+        return IngestCheckpoint.from_dict(resp.json())
 
     def persist_chunks(
         self,
