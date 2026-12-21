@@ -1153,9 +1153,11 @@ def _run_pdf_sharded(
             del embedded_docs, shard_docs, chunk_payloads
             gc.collect()
 
+        # The domain is the run's to keep only when it classified it; a hint is given again.
+        classified = domain if domain_decided and domain_hint == "auto" else None
         _save_checkpoint(
             doc_client, document_id, tenant_id, attempt_id,
-            IngestCheckpoint(end_page, chunk_offset, total_pages, domain if domain_decided else None),
+            IngestCheckpoint(end_page, chunk_offset, total_pages, classified),
         )
         start_page  = end_page + 1
 

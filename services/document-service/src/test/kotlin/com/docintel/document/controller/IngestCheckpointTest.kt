@@ -7,17 +7,26 @@ import com.docintel.document.messaging.DocumentStreamPublisher
 import com.docintel.document.repository.DocumentRepository
 import com.docintel.document.repository.IngestCheckpointRepository
 import com.docintel.document.service.DocumentService
+import com.docintel.document.service.IngestCheckpointService
+import com.docintel.document.service.CheckpointState
 import com.docintel.document.service.VectorStoreClient
+import com.docintel.document.tenant.TenantContextHolder
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.ninjasquad.springmockk.MockkBean
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.http.MediaType
+import org.springframework.jdbc.core.ConnectionCallback
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.ResultActions
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
@@ -26,6 +35,9 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPat
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * A sharded PDF run's checkpoint, through the internal API and a real PostgreSQL: only the run
@@ -39,6 +51,9 @@ class IngestCheckpointTest : BaseIntegrationTest() {
     @Autowired private lateinit var documents: DocumentRepository
     @Autowired private lateinit var checkpoints: IngestCheckpointRepository
     @Autowired private lateinit var documentService: DocumentService
+    @Autowired private lateinit var checkpointService: IngestCheckpointService
+    @Autowired private lateinit var transactions: TransactionTemplate
+    @Autowired private lateinit var jdbc: JdbcTemplate
 
     @MockkBean private lateinit var vectorStoreClient: VectorStoreClient
     @MockkBean(relaxed = true) private lateinit var documentStreamPublisher: DocumentStreamPublisher
@@ -49,7 +64,11 @@ class IngestCheckpointTest : BaseIntegrationTest() {
     fun clean() {
         checkpoints.deleteAllInBatch()
         documents.deleteAllInBatch()
+        jdbc.update("DELETE FROM documents.documents WHERE filename LIKE 'rls-%'")  // cascades to checkpoints
     }
+
+    @AfterEach
+    fun clearTenant() = TenantContextHolder.clear()
 
     private fun document(run: UUID?, status: ProcessingStatus = ProcessingStatus.PROCESSING): Document =
         documents.saveAndFlush(
@@ -174,6 +193,122 @@ class IngestCheckpointTest : BaseIntegrationTest() {
         assertNull(checkpoints.findByDocumentIdAndTenantId(completed.id, tenant))
         assertNull(checkpoints.findByDocumentIdAndTenantId(failed.id, tenant))
     }
+
+    @Test
+    fun `an outcome that names no run, the sweeper's give-up, removes the checkpoint too`() {
+        val run = UUID.randomUUID()
+        val doc = document(run)
+        save(doc.id, run, body(99, 260)).andExpect(status().isNoContent)
+
+        assertTrue(documentService.markDocumentFailed(doc.id, tenant, "gave up after 3 attempts"))
+
+        assertNull(checkpoints.findByDocumentIdAndTenantId(doc.id, tenant))
+    }
+
+    @Test
+    fun `a checkpoint save that meets a reprocess in progress waits for it and is then refused`() {
+        val earlier = UUID.randomUUID()
+        val doc = document(earlier)
+        val holding = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            // What a reprocess does to the row, held open: the lock, and another run to wait for.
+            val reprocess = pool.submit {
+                transactions.execute {
+                    val row = documents.findForUpdate(doc.id, tenant)!!
+                    row.ingestAttemptId = UUID.randomUUID()
+                    documents.save(row)
+                    holding.countDown()
+                    assertTrue(release.await(30, TimeUnit.SECONDS))
+                }
+            }
+            assertTrue(holding.await(30, TimeUnit.SECONDS))
+            val saved = pool.submit<Boolean> {
+                checkpointService.save(doc.id, tenant, earlier, CheckpointState(49, 120, 300, "legal"))
+            }
+            awaitSessionWaitingForLock()
+            release.countDown()
+            reprocess.get(30, TimeUnit.SECONDS)
+
+            assertEquals(false, saved.get(30, TimeUnit.SECONDS))
+        } finally {
+            pool.shutdownNow()
+        }
+        assertEquals(0, checkpoints.count())
+    }
+
+    private fun awaitSessionWaitingForLock() {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        while (jdbc.queryForObject("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'", Int::class.java) == 0) {
+            check(System.nanoTime() < deadline) { "no session waited for the row lock" }
+            Thread.onSpinWait()
+        }
+    }
+
+    // The two tests below work on the Flyway-migrated tables in schema `documents`, which carry the
+    // checks and the row-level security policies; the tests above go through JPA.
+
+    /** A document and its run's checkpoint, inserted into the migrated tables as the owner. */
+    private fun migratedCheckpoint(tenantId: String, values: String = "49, 120, 300, 'legal'"): UUID {
+        val id = UUID.randomUUID()
+        jdbc.update(
+            "INSERT INTO documents.documents (id, tenant_id, filename, file_path) VALUES (?, ?, ?, ?)",
+            id, tenantId, "rls-$id.pdf", "docs/rls/$id",
+        )
+        jdbc.update(
+            "INSERT INTO documents.processing_checkpoints (document_id, tenant_id, attempt_id, " +
+                "last_completed_page, chunk_count_so_far, total_pages, domain, updated_at) " +
+                "VALUES (?, ?, ?, $values, now())",
+            id, tenantId, UUID.randomUUID(),
+        )
+        return id
+    }
+
+    @Test
+    fun `the database refuses a checkpoint outside its pages, with a negative count or a blank domain`() {
+        migratedCheckpoint(tenant, "-1, 0, 1, NULL")  // the smallest valid one
+        // last_completed_page, chunk_count_so_far, total_pages, domain
+        val refused = listOf("0, 0, 0, NULL", "3, 0, 3, NULL", "-2, 0, 3, NULL", "0, -1, 3, NULL", "0, 0, 3, ' '")
+        for (values in refused) {
+            val error = assertThrows(DataIntegrityViolationException::class.java, { migratedCheckpoint(tenant, values) }, values)
+            assertTrue(error.message!!.contains("processing_checkpoints_"), "$values: ${error.message}")
+        }
+    }
+
+    @Test
+    fun `the application role reaches only the checkpoints of the tenant it works for`() {
+        migratedCheckpoint(tenant)
+        val other = migratedCheckpoint("other-tenant")
+        TenantContextHolder.setTenantId(tenant)
+
+        val seen = asApplicationRole { statement ->
+            statement.executeQuery("SELECT count(*) FROM documents.processing_checkpoints WHERE document_id IN " +
+                "(SELECT id FROM documents.documents WHERE filename LIKE 'rls-%')").use { it.next(); it.getLong(1) }
+        }
+        val removed = asApplicationRole { it.executeUpdate("DELETE FROM documents.processing_checkpoints") }
+
+        assertEquals(1L, seen)
+        assertEquals(1, removed)
+        assertEquals(
+            listOf(other),
+            jdbc.queryForList("SELECT document_id FROM documents.processing_checkpoints", UUID::class.java),
+        )
+    }
+
+    /** [work] as `docintel_app`, the role the policies apply to, with the thread's tenant on the session. */
+    private fun <T> asApplicationRole(work: (java.sql.Statement) -> T): T =
+        jdbc.execute(ConnectionCallback { connection ->
+            connection.createStatement().use { statement ->
+                statement.execute("GRANT USAGE ON SCHEMA documents TO docintel_app")
+                statement.execute("SET ROLE docintel_app")
+                try {
+                    work(statement)
+                } finally {
+                    statement.execute("RESET ROLE")
+                }
+            }
+        })!!
 
     @Test
     fun `a result that does not move the document leaves the run's checkpoint`() {

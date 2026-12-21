@@ -103,14 +103,20 @@ by OPA). `attemptId` is the `attemptId` of the run's `documents.ready` event.
 
 A checkpoint body is `{"lastCompletedPage": int, "chunkCount": int, "totalPages": int,
 "domain": string|null}`: pages `0..lastCompletedPage` (0-based; `-1` for none) are written as
-`chunkCount` chunks; `domain` is what the run classified the document as, `null` while
-undecided. `totalPages ≥ 1`, `-1 ≤ lastCompletedPage < totalPages`, `chunkCount ≥ 0` and a
-`domain` of 1 to 64 characters, otherwise `400 MALFORMED_REQUEST`. A document holds one
-checkpoint, of the run that saved last; it is removed in the transaction that completes or
-fails the document, and with the document. A checkpoint lets a run delivered again (its
-instance stopped) continue after its last saved shard with the same chunk positions and
-domain; it is an optimisation, and a run that cannot read or save it starts at page one or
-goes on.
+`chunkCount` chunks; `domain` is what the run classified the document as (`null` while
+undecided, and when the run was given a domain). `totalPages ≥ 1`, `-1 ≤ lastCompletedPage <
+totalPages`, `chunkCount ≥ 0` and a non-blank `domain` of at most 64 characters, otherwise
+`400 MALFORMED_REQUEST`; the table checks the same. A document holds one checkpoint, of the run
+that saved last; it is removed in the transaction that completes or fails the document, and
+with the document. A checkpoint lets a run delivered again (its instance stopped) continue
+after its last saved shard with the same chunk positions and domain; it is an optimisation,
+and a run that cannot read or save it starts at page one or goes on.
+
+Saves of one run are last writer wins, which is right for deliveries one after the other (a
+delivery that started over did write the low pages again). Two deliveries of the same run at
+once are not told apart: with deterministic extraction they write the same chunks under the
+same ids; with sampled extraction (VLM pages) the counts can differ and rows of the run above
+the final `chunkCount` can remain.
 
 A run owns the document while `documents.ingest_attempt_id` equals its id and the document is
 not `DELETING`: from its start until a reprocess, an upload that starts the document over, or

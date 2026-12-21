@@ -149,10 +149,11 @@ def test_a_run_refused_at_a_shard_stops_there(sharded) -> None:
     assert len(sharded.rows.saved) == 1, "no checkpoint after the refused shard"
 
 
-def test_each_finished_shard_saves_the_pages_chunks_and_domain_written_so_far(sharded) -> None:
+def test_each_finished_shard_saves_the_pages_and_chunks_written_so_far(sharded) -> None:
     sharded.run()
 
-    assert sharded.rows.saved == [IngestCheckpoint(1, 2, 3, "contracts"), IngestCheckpoint(2, 3, 3, "contracts")]
+    # The hint "contracts" is given again on every delivery: only a classified domain is kept.
+    assert sharded.rows.saved == [IngestCheckpoint(1, 2, 3, None), IngestCheckpoint(2, 3, 3, None)]
     # Removed by document-service with the outcome, not by the run: a delivery that stops
     # before the outcome is recorded continues after the last shard.
     assert "doc-1" in sharded.rows.checkpoints
@@ -163,11 +164,23 @@ def test_the_same_run_delivered_again_continues_after_its_last_finished_shard(sh
     with pytest.raises(ConnectionError):
         sharded.run()
 
-    sharded.run()
+    result = sharded.run()
 
     resumed = sharded.rows.appends[2]
     assert (resumed.indexes, resumed.contents) == ([2], ["page 3"])
+    assert resumed.ids == [chunk_id("doc-1", "run-1", 2)]
     assert len(sharded.rows.appends) == 3
+    assert result["chunk_count"] == 3
+
+
+def test_a_delivery_that_finds_every_page_written_still_removes_other_runs_rows(sharded) -> None:
+    # The earlier delivery saved its last shard and stopped before reporting.
+    sharded.rows.checkpoints["doc-1"] = ("run-1", IngestCheckpoint(2, 3, 3, "contracts"))
+
+    result = sharded.run()
+
+    assert [(a.attempt_id, a.ids) for a in sharded.rows.appends] == [("run-1", [])]
+    assert result["chunk_count"] == 3
 
 
 def test_a_resumed_run_labels_the_pages_left_with_the_domain_it_classified_before(sharded) -> None:
@@ -186,6 +199,14 @@ def test_a_resumed_run_labels_the_pages_left_with_the_domain_it_classified_befor
 def test_a_run_whose_checkpoint_cannot_be_read_starts_at_page_one(sharded) -> None:
     sharded.rows.checkpoints["doc-1"] = ("run-1", IngestCheckpoint(1, 2, 3, "contracts"))
     sharded.rows.load_fails = httpx.ConnectTimeout("document-service slow")
+
+    sharded.run()
+
+    assert [a.indexes for a in sharded.rows.appends] == [[0, 1], [2]]
+
+
+def test_a_checkpoint_document_service_answers_in_another_form_is_not_continued(sharded) -> None:
+    sharded.rows.load_fails = KeyError("lastCompletedPage")
 
     sharded.run()
 
