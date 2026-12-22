@@ -1,9 +1,9 @@
 {
   "aggregates": {
-    "abstention_correct": 0.962,
-    "context_recall": 0.971,
-    "hit_at_k": 0.975,
-    "mrr": 0.967,
+    "abstention_correct": 0.977,
+    "context_recall": 0.988,
+    "hit_at_k": 0.992,
+    "mrr": 0.983,
     "questions": 160
   },
   "checks": {
@@ -31,27 +31,27 @@
     "hard-scan-clean.pdf :: has 'taken every Tuesday at the north intake'": true,
     "hard-scan-noisy.pdf :: has '4,872 seed varieties'": true,
     "hard-scan-noisy.pdf :: has 'Bram Hesketh'": true,
-    "hard-scan-table.pdf :: has 'Grader MP-7' within 200 characters of '4938' in one chunk": false,
-    "hard-scan-table.pdf :: has 'Tractor VK-3'": false,
-    "hard-scan-table.pdf :: has 'Truck HD-2' within 200 characters of '6327' in one chunk": false,
-    "hard-table-merged-header.pdf :: has '2026'": false,
-    "hard-table-merged-header.pdf :: has 'Eastmarch' within 200 characters of '574' in one chunk": false,
-    "hard-table-merged-header.pdf :: has 'Quenby' within 200 characters of '793' in one chunk": false,
+    "hard-scan-table.pdf :: has 'Grader MP-7' within 200 characters of '4938' in one chunk": true,
+    "hard-scan-table.pdf :: has 'Tractor VK-3'": true,
+    "hard-scan-table.pdf :: has 'Truck HD-2' within 200 characters of '6327' in one chunk": true,
+    "hard-table-merged-header.pdf :: has '2026'": true,
+    "hard-table-merged-header.pdf :: has 'Eastmarch' within 200 characters of '574' in one chunk": true,
+    "hard-table-merged-header.pdf :: has 'Quenby' within 200 characters of '793' in one chunk": true,
     "hard-table-multipage.pdf :: has 'Hydraulic seal kit for the Ashgrove press'": true,
     "hard-table-multipage.pdf :: has 'KX-4473' within 200 characters of '86.45' in one chunk": true,
     "hard-table-multipage.pdf :: has 'KX-8396' within 200 characters of '55.25' in one chunk": true,
-    "hard-table-simple.pdf :: has '7836'": false,
-    "hard-table-simple.pdf :: has 'Brask valve' within 200 characters of '4972' in one chunk": false,
-    "hard-table-simple.pdf :: has 'Corvex seal' within 200 characters of '3692' in one chunk": false,
-    "hard-table-simple.pdf :: has 'Faltrim gasket' within 200 characters of '6257' in one chunk": false,
-    "hard-table-simple.pdf :: has 'Tomrel pump' within 200 characters of '6283' in one chunk": false,
-    "hard-table-simple.pdf :: has 'Wendar filter' within 200 characters of '7485' in one chunk": false,
+    "hard-table-simple.pdf :: has '7836'": true,
+    "hard-table-simple.pdf :: has 'Brask valve' within 200 characters of '4972' in one chunk": true,
+    "hard-table-simple.pdf :: has 'Corvex seal' within 200 characters of '3692' in one chunk": true,
+    "hard-table-simple.pdf :: has 'Faltrim gasket' within 200 characters of '6257' in one chunk": true,
+    "hard-table-simple.pdf :: has 'Tomrel pump' within 200 characters of '6283' in one chunk": true,
+    "hard-table-simple.pdf :: has 'Wendar filter' within 200 characters of '7485' in one chunk": true,
     "hard-two-column.pdf :: has \"Each evening the procession leaves the old customs house at dusk, follows the sea wall to the lighthouse and returns along the market street, stopping at every inn that still keeps a fisherman's bench by its door.\"": true,
     "hard-two-column.pdf :: has \"The Brindle harbour festival began as a gathering of net makers who met each spring to repair the fleet's gear before the herring season, and over two centuries it grew into a week of music, rowing races and lantern processions that now draws visitors from every port on the coast.\"": true,
     "hard-two-column.pdf :: has 'Lanterns at the Brindle harbour festival are always painted in VERMAK green, a colour the net makers chose because it stays visible in sea fog.'": true,
     "hard-two-column.pdf :: has 'The festival committee meets in the chapel of Saint Wendra on the first Thursday of each month.' before 'Lanterns at the Brindle harbour festival are always painted in VERMAK green, a colour the net makers chose because it stays visible in sea fog.'": true
   },
-  "commit": "d29a467",
+  "commit": "b3fbfd1+changes",
   "k": 5,
   "questions": {
     "Contracts :: Are there any cryptocurrency or blockchain payment provisions in these contracts?": {
@@ -241,7 +241,7 @@
       "evidence_at_budget": true,
       "evidence_hit": true,
       "evidence_preserved": true,
-      "evidence_rank": 2,
+      "evidence_rank": 3,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
@@ -1132,33 +1132,33 @@
     },
     "Hard pages :: How many Corvex seals did Kestrel Works produce in Q4?": {
       "abstention_correct": true,
-      "evidence_at_budget": false,
-      "evidence_hit": false,
-      "evidence_preserved": false,
-      "evidence_rank": null,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Hard pages :: How many Tomrel pumps did the Kestrel Works line produce in the third quarter?": {
       "abstention_correct": true,
-      "evidence_at_budget": false,
-      "evidence_hit": false,
-      "evidence_preserved": false,
-      "evidence_rank": null,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Hard pages :: How many litres of fuel did grader MP-7 at the Pellworth depot use in April?": {
-      "abstention_correct": false,
-      "evidence_at_budget": false,
-      "evidence_hit": false,
-      "evidence_preserved": false,
-      "evidence_rank": null,
-      "hit": false,
-      "recall": 0.0,
-      "reciprocal_rank": 0.0
+      "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
     },
     "Hard pages :: How many seed varieties does the Thornbury seed vault hold?": {
       "abstention_correct": true,
@@ -1172,10 +1172,10 @@
     },
     "Hard pages :: How many thousand units did Harrowgate sell in Eastmarch in the second half of 2026?": {
       "abstention_correct": true,
-      "evidence_at_budget": false,
-      "evidence_hit": false,
-      "evidence_preserved": false,
-      "evidence_rank": null,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
@@ -1281,14 +1281,14 @@
       "reciprocal_rank": 1.0
     },
     "Hard pages :: What was the March fuel use of truck HD-2 at Pellworth?": {
-      "abstention_correct": false,
-      "evidence_at_budget": false,
-      "evidence_hit": false,
-      "evidence_preserved": false,
-      "evidence_rank": null,
-      "hit": false,
-      "recall": 0.0,
-      "reciprocal_rank": 0.0
+      "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
     },
     "Hard pages :: What was the Sallowfield depot's closing stock of road salt?": {
       "abstention_correct": true,
@@ -1312,20 +1312,20 @@
     },
     "Hard pages :: What was the first-quarter output of Wendar filters at Kestrel Works?": {
       "abstention_correct": true,
-      "evidence_at_budget": false,
-      "evidence_hit": false,
-      "evidence_preserved": false,
-      "evidence_rank": null,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Hard pages :: What were Harrowgate's sales in Norvale in the first half of 2025?": {
       "abstention_correct": true,
-      "evidence_at_budget": false,
-      "evidence_hit": false,
-      "evidence_preserved": false,
-      "evidence_rank": null,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
@@ -1479,9 +1479,9 @@
     "checks": {
       "all": {
         "passed": {
-          "high": 0.767,
-          "low": 0.488,
-          "mean": 0.628,
+          "high": 0.977,
+          "low": 0.814,
+          "mean": 0.907,
           "n": 43
         }
       },
@@ -1527,17 +1527,17 @@
       },
       "element=table": {
         "passed": {
-          "high": 0.722,
-          "low": 0.278,
-          "mean": 0.5,
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
           "n": 18
         }
       },
       "element=table-merged-header": {
         "passed": {
-          "high": 0.0,
-          "low": 0.0,
-          "mean": 0.0,
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
           "n": 3
         }
       },
@@ -1575,17 +1575,17 @@
       },
       "file_type=pdf": {
         "passed": {
-          "high": 0.704,
-          "low": 0.333,
-          "mean": 0.519,
+          "high": 0.963,
+          "low": 0.704,
+          "mean": 0.852,
           "n": 27
         }
       },
       "file_type=pdf-scan": {
         "passed": {
-          "high": 0.857,
-          "low": 0.286,
-          "mean": 0.571,
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
           "n": 7
         }
       }
@@ -1593,27 +1593,27 @@
     "questions": {
       "all": {
         "evidence_at_budget": {
-          "high": 0.878,
-          "low": 0.739,
-          "mean": 0.809,
+          "high": 0.93,
+          "low": 0.809,
+          "mean": 0.87,
           "n": 115
         },
         "evidence_hit": {
-          "high": 0.896,
-          "low": 0.757,
-          "mean": 0.826,
+          "high": 0.939,
+          "low": 0.826,
+          "mean": 0.887,
           "n": 115
         },
         "evidence_preserved": {
-          "high": 0.951,
-          "low": 0.833,
-          "mean": 0.902,
+          "high": 1.0,
+          "low": 0.941,
+          "mean": 0.971,
           "n": 102
         },
         "hit": {
           "high": 1.0,
-          "low": 0.939,
-          "mean": 0.974,
+          "low": 0.974,
+          "mean": 0.991,
           "n": 115
         }
       },
@@ -1775,47 +1775,47 @@
       },
       "element=table": {
         "evidence_at_budget": {
-          "high": 0.818,
-          "low": 0.273,
-          "mean": 0.545,
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
           "n": 11
         },
         "evidence_hit": {
-          "high": 0.818,
-          "low": 0.273,
-          "mean": 0.545,
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
           "n": 11
         },
         "evidence_preserved": {
-          "high": 0.818,
-          "low": 0.273,
-          "mean": 0.545,
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
           "n": 11
         },
         "hit": {
           "high": 1.0,
-          "low": 0.545,
-          "mean": 0.818,
+          "low": 1.0,
+          "mean": 1.0,
           "n": 11
         }
       },
       "element=table-merged-header": {
         "evidence_at_budget": {
-          "high": 0.0,
-          "low": 0.0,
-          "mean": 0.0,
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
           "n": 2
         },
         "evidence_hit": {
-          "high": 0.0,
-          "low": 0.0,
-          "mean": 0.0,
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
           "n": 2
         },
         "evidence_preserved": {
-          "high": 0.0,
-          "low": 0.0,
-          "mean": 0.0,
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
           "n": 2
         },
         "hit": {
@@ -1931,21 +1931,21 @@
       },
       "file_type=pdf": {
         "evidence_at_budget": {
-          "high": 0.778,
-          "low": 0.333,
-          "mean": 0.556,
+          "high": 1.0,
+          "low": 0.667,
+          "mean": 0.833,
           "n": 18
         },
         "evidence_hit": {
-          "high": 0.778,
-          "low": 0.333,
-          "mean": 0.556,
+          "high": 1.0,
+          "low": 0.667,
+          "mean": 0.833,
           "n": 18
         },
         "evidence_preserved": {
-          "high": 0.778,
-          "low": 0.333,
-          "mean": 0.556,
+          "high": 1.0,
+          "low": 0.667,
+          "mean": 0.833,
           "n": 18
         },
         "hit": {
@@ -1958,26 +1958,26 @@
       "file_type=pdf-scan": {
         "evidence_at_budget": {
           "high": 1.0,
-          "low": 0.333,
-          "mean": 0.667,
+          "low": 1.0,
+          "mean": 1.0,
           "n": 6
         },
         "evidence_hit": {
           "high": 1.0,
-          "low": 0.333,
-          "mean": 0.667,
+          "low": 1.0,
+          "mean": 1.0,
           "n": 6
         },
         "evidence_preserved": {
           "high": 1.0,
-          "low": 0.333,
-          "mean": 0.667,
+          "low": 1.0,
+          "mean": 1.0,
           "n": 6
         },
         "hit": {
           "high": 1.0,
-          "low": 0.333,
-          "mean": 0.667,
+          "low": 1.0,
+          "mean": 1.0,
           "n": 6
         }
       },
@@ -2061,27 +2061,27 @@
       },
       "set=hard": {
         "evidence_at_budget": {
-          "high": 0.833,
-          "low": 0.5,
-          "mean": 0.667,
+          "high": 1.0,
+          "low": 0.8,
+          "mean": 0.9,
           "n": 30
         },
         "evidence_hit": {
-          "high": 0.833,
-          "low": 0.5,
-          "mean": 0.667,
+          "high": 1.0,
+          "low": 0.8,
+          "mean": 0.9,
           "n": 30
         },
         "evidence_preserved": {
-          "high": 0.833,
-          "low": 0.5,
-          "mean": 0.667,
+          "high": 1.0,
+          "low": 0.8,
+          "mean": 0.9,
           "n": 30
         },
         "hit": {
           "high": 1.0,
-          "low": 0.833,
-          "mean": 0.933,
+          "low": 1.0,
+          "mean": 1.0,
           "n": 30
         }
       }

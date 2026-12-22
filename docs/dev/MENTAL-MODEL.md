@@ -993,4 +993,14 @@ Open decisions:
   against evidence hit@5 0.83 overall; born-digital PDFs keep the evidence of 0.56 of their
   questions, and the simple, merged-header, chart and scanned tables lose it in ingestion. The
   130 earlier questions are unchanged.
+- **PR #103 — ingestion keeps what it has read (2026-12-22):** the hard pages showed three losses
+  no model choice fixes. On the Linux image Docling filed a born-digital table under a picture and
+  the layout export skipped picture children; a scanned page escalated to the VLM lost its
+  Tesseract text (confidence 94) when the VLM answered nothing; a cold LMForge answered 503
+  (model loading) to all three error retries within seconds. Layout text now includes picture
+  children, an escalated page keeps its Tesseract text as `tesseract_fallback`, and a loading
+  model is waited for within `VLM_LOAD_WAIT_S` per document without spending a retry.
+  The simple, merged-header and scanned tables now pass every parse check (all checks 0.77 →
+  0.91; hard-set evidence hit@5 0.83 → 0.90); the chart's image-only values and a sentence cut by
+  a page break still fail.
 
