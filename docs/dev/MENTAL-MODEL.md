@@ -990,7 +990,7 @@ Open decisions:
   pairs use their phrases), judged on the full chunk text read from Qdrant. Thirteen generated
   hard-page documents (PDF tables, two columns, running header and footer, a chart, a form, scans,
   DOCX, Markdown, CSV) add 30 questions and parse checks. First measurement: file hit@5 0.97
-  against evidence hit@5 0.82 overall; born-digital PDFs keep the evidence of 0.56 of their
+  against evidence hit@5 0.83 overall; born-digital PDFs keep the evidence of 0.56 of their
   questions, and the simple, merged-header, chart and scanned tables lose it in ingestion. The
   130 earlier questions are unchanged.
 

@@ -1,12 +1,57 @@
 {
   "aggregates": {
-    "abstention_correct": 0.97,
-    "context_recall": 0.983,
-    "hit_at_k": 0.989,
-    "mrr": 0.978,
-    "questions": 130
+    "abstention_correct": 0.962,
+    "context_recall": 0.971,
+    "hit_at_k": 0.975,
+    "mrr": 0.967,
+    "questions": 160
   },
-  "commit": "9cb7979",
+  "checks": {
+    "hard-chart.pdf :: has '2286'": false,
+    "hard-chart.pdf :: has 'Ferrow' within 200 characters of '3857' in one chunk": false,
+    "hard-chart.pdf :: has 'Hask' within 200 characters of '4352' in one chunk": false,
+    "hard-csv-table.csv :: has 'Crushed granite' within 200 characters of '8679' in one chunk": true,
+    "hard-csv-table.csv :: has 'Road salt' within 200 characters of '6892' in one chunk": true,
+    "hard-csv-table.csv :: has 'Washed sand' within 200 characters of '3547' in one chunk": true,
+    "hard-docx-table.docx :: has 'Crushed granite' within 200 characters of '7963' in one chunk": true,
+    "hard-docx-table.docx :: has 'Road salt' within 200 characters of '5348' in one chunk": true,
+    "hard-docx-table.docx :: has 'Washed sand' within 200 characters of '4286' in one chunk": true,
+    "hard-form.pdf :: has 'Inspector' within 200 characters of 'Dawit Kessa' in one chunk": true,
+    "hard-form.pdf :: has 'Permit number' within 200 characters of 'TM-58263' in one chunk": true,
+    "hard-form.pdf :: has 'Tavish Moor quarry'": true,
+    "hard-header-footer.pdf :: does not have 'CONFIDENTIAL DRAFT'": true,
+    "hard-header-footer.pdf :: does not have 'Distribution limited'": true,
+    "hard-header-footer.pdf :: does not have 'Revision 7'": true,
+    "hard-header-footer.pdf :: has 'Every review ends with a closing meeting at which the panel chair reads the findings aloud and the department heads respond to each finding in turn'": false,
+    "hard-header-footer.pdf :: has 'chaired by Margit Tesk'": true,
+    "hard-markdown-table.md :: has 'Crushed granite' within 200 characters of '6359' in one chunk": true,
+    "hard-markdown-table.md :: has 'Road salt' within 200 characters of '7425' in one chunk": true,
+    "hard-markdown-table.md :: has 'Washed sand' within 200 characters of '5293' in one chunk": true,
+    "hard-scan-clean.pdf :: has 'Anwen Pryce'": true,
+    "hard-scan-clean.pdf :: has 'taken every Tuesday at the north intake'": true,
+    "hard-scan-noisy.pdf :: has '4,872 seed varieties'": true,
+    "hard-scan-noisy.pdf :: has 'Bram Hesketh'": true,
+    "hard-scan-table.pdf :: has 'Grader MP-7' within 200 characters of '4938' in one chunk": false,
+    "hard-scan-table.pdf :: has 'Tractor VK-3'": false,
+    "hard-scan-table.pdf :: has 'Truck HD-2' within 200 characters of '6327' in one chunk": false,
+    "hard-table-merged-header.pdf :: has '2026'": false,
+    "hard-table-merged-header.pdf :: has 'Eastmarch' within 200 characters of '574' in one chunk": false,
+    "hard-table-merged-header.pdf :: has 'Quenby' within 200 characters of '793' in one chunk": false,
+    "hard-table-multipage.pdf :: has 'Hydraulic seal kit for the Ashgrove press'": true,
+    "hard-table-multipage.pdf :: has 'KX-4473' within 200 characters of '86.45' in one chunk": true,
+    "hard-table-multipage.pdf :: has 'KX-8396' within 200 characters of '55.25' in one chunk": true,
+    "hard-table-simple.pdf :: has '7836'": false,
+    "hard-table-simple.pdf :: has 'Brask valve' within 200 characters of '4972' in one chunk": false,
+    "hard-table-simple.pdf :: has 'Corvex seal' within 200 characters of '3692' in one chunk": false,
+    "hard-table-simple.pdf :: has 'Faltrim gasket' within 200 characters of '6257' in one chunk": false,
+    "hard-table-simple.pdf :: has 'Tomrel pump' within 200 characters of '6283' in one chunk": false,
+    "hard-table-simple.pdf :: has 'Wendar filter' within 200 characters of '7485' in one chunk": false,
+    "hard-two-column.pdf :: has \"Each evening the procession leaves the old customs house at dusk, follows the sea wall to the lighthouse and returns along the market street, stopping at every inn that still keeps a fisherman's bench by its door.\"": true,
+    "hard-two-column.pdf :: has \"The Brindle harbour festival began as a gathering of net makers who met each spring to repair the fleet's gear before the herring season, and over two centuries it grew into a week of music, rowing races and lantern processions that now draws visitors from every port on the coast.\"": true,
+    "hard-two-column.pdf :: has 'Lanterns at the Brindle harbour festival are always painted in VERMAK green, a colour the net makers chose because it stays visible in sea fog.'": true,
+    "hard-two-column.pdf :: has 'The festival committee meets in the chapel of Saint Wendra on the first Thursday of each month.' before 'Lanterns at the Brindle harbour festival are always painted in VERMAK green, a colour the net makers chose because it stays visible in sea fog.'": true
+  },
+  "commit": "d29a467",
   "k": 5,
   "questions": {
     "Contracts :: Are there any cryptocurrency or blockchain payment provisions in these contracts?": {
@@ -71,6 +116,10 @@
     },
     "Follow-ups: HR :: Could I be punished for reporting a concern in good faith? → Who looks into it?": {
       "abstention_correct": null,
+      "evidence_at_budget": false,
+      "evidence_hit": false,
+      "evidence_preserved": null,
+      "evidence_rank": null,
       "hit": false,
       "recall": 0.0,
       "reciprocal_rank": 0.0
@@ -83,30 +132,50 @@
     },
     "Follow-ups: HR :: What is the work from home policy? → What happens if someone breaks it again and again?": {
       "abstention_correct": null,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": null,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Follow-ups: HR :: What is the work from home policy? → Who can let me accept a gift that the gift policy would not allow?": {
       "abstention_correct": null,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": null,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Follow-ups: contracts :: What are the delivery and quality terms of the supply contract with Shenzhen LOHAS Supply Chain Management? → What happens if a delivery is late?": {
       "abstention_correct": null,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 2,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Follow-ups: contracts :: What are the terms of Gianluca Rotino's consulting agreement with Kiromic? → And what about Tom Watson's?": {
       "abstention_correct": null,
+      "evidence_at_budget": false,
+      "evidence_hit": false,
+      "evidence_preserved": true,
+      "evidence_rank": null,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 0.5
     },
     "Follow-ups: contracts :: What are the terms of Gianluca Rotino's consulting agreement with Kiromic? → How much is he paid?": {
       "abstention_correct": null,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
@@ -119,36 +188,60 @@
     },
     "Follow-ups: contracts :: What are the terms of Gianluca Rotino's consulting agreement with Kiromic? → What rights to DepoDur does Pacira grant to EKR Therapeutics? → How long does it last?": {
       "abstention_correct": null,
+      "evidence_at_budget": false,
+      "evidence_hit": false,
+      "evidence_preserved": true,
+      "evidence_rank": null,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Follow-ups: contracts :: What does Tom Watson's endorsement agreement with Adams Golf require of him? → How long does it last?": {
       "abstention_correct": null,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Follow-ups: contracts :: What does Tom Watson's endorsement agreement with Adams Golf require of him? → What rights to DepoDur does Pacira grant to EKR Therapeutics?": {
       "abstention_correct": null,
+      "evidence_at_budget": false,
+      "evidence_hit": false,
+      "evidence_preserved": true,
+      "evidence_rank": null,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Follow-ups: contracts :: What does WhiteSmoke agree to do with Google's toolbar under the promotion and distribution agreement? → What about confidentiality?": {
       "abstention_correct": null,
+      "evidence_at_budget": false,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 4,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Follow-ups: contracts :: What is the initial term of the strategic alliance between EDGE Communications Solutions and FTE Networks? → And how can it be terminated early?": {
       "abstention_correct": null,
+      "evidence_at_budget": false,
+      "evidence_hit": false,
+      "evidence_preserved": true,
+      "evidence_rank": null,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Follow-ups: contracts :: What is the role of the remarketing agent for MetLife's Series E senior component debentures? → What fee do they get for that?": {
       "abstention_correct": null,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 2,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
@@ -161,12 +254,20 @@
     },
     "Follow-ups: contracts :: What rights to DepoDur does Pacira grant to EKR Therapeutics? → Which country does it cover?": {
       "abstention_correct": null,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 3,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Follow-ups: contracts :: What services does i-on provide to Centrack International under the web site hosting agreement, and what are the fees? → How can either side end it?": {
       "abstention_correct": null,
+      "evidence_at_budget": false,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 3,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
@@ -179,24 +280,40 @@
     },
     "Follow-ups: contracts :: Which product do Dova Pharmaceuticals and Valeant co-promote, and how is Valeant compensated? → Who owns the trademarks?": {
       "abstention_correct": null,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 2,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Follow-ups: technical :: How do I add a Sign in with Hugging Face button to my Space? → Which scopes can it ask for?": {
       "abstention_correct": null,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Follow-ups: technical :: How do I keep state between events in a Gradio Blocks app? → How do I plot geographic data on a map in a Gradio app?": {
       "abstention_correct": null,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Follow-ups: technical :: How does BigBird's sparse attention let it handle long sequences? → What tasks is it good at?": {
       "abstention_correct": null,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 2,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
@@ -215,18 +332,30 @@
     },
     "Follow-ups: technical :: What does the ROUGE metric measure and what inputs does it take? → And MAPE?": {
       "abstention_correct": null,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Follow-ups: technical :: What does the ROUGE metric measure and what inputs does it take? → And what is MAPE? → What are its limitations?": {
       "abstention_correct": null,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Follow-ups: technical :: What does the ROUGE metric measure and what inputs does it take? → What is dynamic padding and why does it speed up training? → Back to the metric: which values can it return?": {
       "abstention_correct": null,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
@@ -245,42 +374,70 @@
     },
     "Follow-ups: technical :: What is contrastive search and how does it improve generated text? → Which parameters control it?": {
       "abstention_correct": null,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Follow-ups: technical :: What is dynamic padding and why does it speed up training? → How do I switch it on?": {
       "abstention_correct": null,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Follow-ups: technical :: What is the difference between a Dataset and an IterableDataset, and when should I use each? → How do I shuffle the second one?": {
       "abstention_correct": null,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Follow-ups: technical :: What roles can a Hugging Face user access token have, and what does each allow? → How do I create one?": {
       "abstention_correct": null,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 3,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: HR :: Can I claim overtime without getting it agreed first?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": null,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: HR :: Can the company sue someone who breaks company policy?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": null,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: HR :: Could I be punished for reporting a concern in good faith?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": null,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
@@ -299,24 +456,40 @@
     },
     "Golden: HR :: How often is the company policy looked at again?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": null,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: HR :: What does the committee that handles sexual harassment complaints do?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": null,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: HR :: What happens after I report a violation under the whistleblower policy?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": null,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: HR :: What happens if my output drops while I work from home?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": null,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
@@ -329,54 +502,90 @@
     },
     "Golden: HR :: What should I do if I see a colleague being bullied?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": null,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: HR :: Who can let me accept a gift that the gift policy would not allow?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": null,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: HR :: Why must business partners be told about the anti-bribery and anti-corruption policy?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": null,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: contracts :: Under which agreement does a bank resell a company's debentures to new investors?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: contracts :: What are the delivery and quality terms of the supply contract with Shenzhen LOHAS Supply Chain Management?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 2,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: contracts :: What are the terms of Gianluca Rotino's consulting agreement with Kiromic?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 2,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: contracts :: What do the undersigned agree to file jointly under the joint filing agreement for Schedule 13G or 13D?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: contracts :: What does Tom Watson's endorsement agreement with Adams Golf require of him?": {
       "abstention_correct": true,
+      "evidence_at_budget": false,
+      "evidence_hit": false,
+      "evidence_preserved": true,
+      "evidence_rank": null,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: contracts :: What does WhiteSmoke agree to do with Google's toolbar under the promotion and distribution agreement?": {
       "abstention_correct": true,
+      "evidence_at_budget": false,
+      "evidence_hit": false,
+      "evidence_preserved": true,
+      "evidence_rank": null,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
@@ -395,144 +604,240 @@
     },
     "Golden: contracts :: What is the initial term of the strategic alliance between EDGE Communications Solutions and FTE Networks?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: contracts :: What is the role of the remarketing agent for MetLife's Series E senior component debentures?": {
       "abstention_correct": true,
+      "evidence_at_budget": false,
+      "evidence_hit": false,
+      "evidence_preserved": true,
+      "evidence_rank": null,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: contracts :: What must a franchisee's personnel agree to in the sample non-disclosure and non-competition agreement?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: contracts :: What rights to DepoDur does Pacira grant to EKR Therapeutics?": {
       "abstention_correct": true,
+      "evidence_at_budget": false,
+      "evidence_hit": false,
+      "evidence_preserved": true,
+      "evidence_rank": null,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: contracts :: What services does i-on provide to Centrack International under the web site hosting agreement, and what are the fees?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: contracts :: What territory does the distributor agreement between Electric City Corp. and Electric City of Illinois cover?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: contracts :: When did the amendment and termination of the Veoneer joint venture agreement with Nissin take effect?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: contracts :: Which agreement governs two drug companies promoting a medicine together?": {
       "abstention_correct": true,
+      "evidence_at_budget": false,
+      "evidence_hit": false,
+      "evidence_preserved": true,
+      "evidence_rank": null,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: contracts :: Which agreement has a professional golfer endorse a company's clubs?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: contracts :: Which agreement sets out what a mutual fund's sponsor pays for?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 3,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: contracts :: Which agreement winds up a joint venture between two automotive suppliers?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 3,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: contracts :: Which contract covers hosting a company's web site for a recurring fee?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 2,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: contracts :: Which expenses does Domini Social Investments pay as sponsor of the Domini Advisor Trust?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: contracts :: Which intellectual property does Nuance assign or license to Cerence?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 2,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: contracts :: Which product do Dova Pharmaceuticals and Valeant co-promote, and how is Valeant compensated?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: technical :: How can I push to the Hub from git without typing my password each time?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 2,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 0.5
     },
     "Golden: technical :: How can I query Hugging Face Hub datasets with DuckDB?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 4,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: technical :: How do I add a Sign in with Hugging Face button to my Space?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 3,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: technical :: How do I add an SSH key to my Hugging Face account so that I can push to a repository over SSH?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: technical :: How do I configure which data files the dataset viewer shows for my dataset?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: technical :: How do I extract intermediate feature maps from a timm model?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: technical :: How do I keep state between events in a Gradio Blocks app?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: technical :: How do I plot geographic data on a map in a Gradio app?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: technical :: How do I restrict what a token is allowed to do on my Hugging Face account?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
@@ -551,6 +856,10 @@
     },
     "Golden: technical :: How does BigBird's sparse attention let it handle long sequences?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 3,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
@@ -563,114 +872,190 @@
     },
     "Golden: technical :: How does Swin Transformer V2 scale to larger image resolutions?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: technical :: How is the F1 score computed and what do its averaging options mean?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 2,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: technical :: My batches hold sequences of very different lengths. How do I avoid padding every one to the longest in the dataset?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: technical :: My dataset is too large to download. How can I iterate over it without loading it into memory?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: technical :: What are the advantages and disadvantages of policy-gradient methods compared with value-based methods?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: technical :: What are the steps to create an Inference Endpoint after logging in for the first time?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: technical :: What changes did RemBERT make to the embedding layers compared with BERT?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: technical :: What does the ROUGE metric measure and what inputs does it take?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: technical :: What does the Trainer class provide, and which arguments customise training?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 2,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: technical :: What is MAPE and what are its limitations as a forecasting metric?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: technical :: What is a squeeze-and-excitation block in SE-ResNet?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: technical :: What is contrastive search and how does it improve generated text?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 2,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: technical :: What is dynamic padding and why does it speed up training?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 2,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: technical :: What is the difference between a Dataset and an IterableDataset, and when should I use each?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: technical :: What roles can a Hugging Face user access token have, and what does each allow?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: technical :: Where can I read the logs of my Inference Endpoint?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: technical :: Which convolutional network recalibrates channel responses with a small gating network?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: technical :: Which error metric expresses a forecast's error as a percentage of the actual value?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
     "Golden: technical :: Which metric scores a summary by its n-gram overlap with a reference summary?": {
       "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
@@ -735,6 +1120,306 @@
       "recall": null,
       "reciprocal_rank": null
     },
+    "Hard pages :: Above what amount do Halvorn expense claims need two panel members' approval?": {
+      "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Hard pages :: How many Corvex seals did Kestrel Works produce in Q4?": {
+      "abstention_correct": true,
+      "evidence_at_budget": false,
+      "evidence_hit": false,
+      "evidence_preserved": false,
+      "evidence_rank": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Hard pages :: How many Tomrel pumps did the Kestrel Works line produce in the third quarter?": {
+      "abstention_correct": true,
+      "evidence_at_budget": false,
+      "evidence_hit": false,
+      "evidence_preserved": false,
+      "evidence_rank": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Hard pages :: How many litres of fuel did grader MP-7 at the Pellworth depot use in April?": {
+      "abstention_correct": false,
+      "evidence_at_budget": false,
+      "evidence_hit": false,
+      "evidence_preserved": false,
+      "evidence_rank": null,
+      "hit": false,
+      "recall": 0.0,
+      "reciprocal_rank": 0.0
+    },
+    "Hard pages :: How many seed varieties does the Thornbury seed vault hold?": {
+      "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Hard pages :: How many thousand units did Harrowgate sell in Eastmarch in the second half of 2026?": {
+      "abstention_correct": true,
+      "evidence_at_budget": false,
+      "evidence_hit": false,
+      "evidence_preserved": false,
+      "evidence_rank": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Hard pages :: How many tonnes of crushed granite did the Ravensby depot hold at the start of the winter?": {
+      "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Hard pages :: How many visitors did the Ferrow site of the Calder trail record in 2025?": {
+      "abstention_correct": true,
+      "evidence_at_budget": false,
+      "evidence_hit": false,
+      "evidence_preserved": false,
+      "evidence_rank": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Hard pages :: How many visitors were counted at Tavern Cross on the Calder trail in 2025?": {
+      "abstention_correct": true,
+      "evidence_at_budget": false,
+      "evidence_hit": false,
+      "evidence_preserved": false,
+      "evidence_rank": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Hard pages :: How much washed sand did the Copperdale depot open the winter with?": {
+      "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Hard pages :: How much washed sand did the Sallowfield depot hold at the start of the winter?": {
+      "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Hard pages :: What colour are the lanterns at the Brindle harbour festival painted?": {
+      "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Hard pages :: What does part KX-4473 for the Ashgrove press cost?": {
+      "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Hard pages :: What is the permit number on the Tavish Moor quarry inspection record?": {
+      "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Hard pages :: What is the unit price of the hydraulic seal kit for the Ashgrove press?": {
+      "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Hard pages :: What was the Copperdale depot's closing stock of road salt in tonnes?": {
+      "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Hard pages :: What was the March fuel use of truck HD-2 at Pellworth?": {
+      "abstention_correct": false,
+      "evidence_at_budget": false,
+      "evidence_hit": false,
+      "evidence_preserved": false,
+      "evidence_rank": null,
+      "hit": false,
+      "recall": 0.0,
+      "reciprocal_rank": 0.0
+    },
+    "Hard pages :: What was the Sallowfield depot's closing stock of road salt?": {
+      "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Hard pages :: What was the closing stock of road salt at the Ravensby quarry depot?": {
+      "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Hard pages :: What was the first-quarter output of Wendar filters at Kestrel Works?": {
+      "abstention_correct": true,
+      "evidence_at_budget": false,
+      "evidence_hit": false,
+      "evidence_preserved": false,
+      "evidence_rank": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Hard pages :: What were Harrowgate's sales in Norvale in the first half of 2025?": {
+      "abstention_correct": true,
+      "evidence_at_budget": false,
+      "evidence_hit": false,
+      "evidence_preserved": false,
+      "evidence_rank": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Hard pages :: When are water samples taken from the Grenmouth reservoir?": {
+      "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Hard pages :: Where does the Brindle festival committee meet?": {
+      "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Hard pages :: Where does the Halvorn audit panel keep its working papers?": {
+      "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Hard pages :: Which Calder trail site had 4352 visitors in 2025?": {
+      "abstention_correct": true,
+      "evidence_at_budget": false,
+      "evidence_hit": false,
+      "evidence_preserved": false,
+      "evidence_rank": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Hard pages :: Which building does the Brindle lantern procession leave from each evening?": {
+      "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Hard pages :: Who approves withdrawals of seed from the Thornbury vault?": {
+      "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Hard pages :: Who chairs the Halvorn audit panel?": {
+      "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Hard pages :: Who inspected the Tavish Moor quarry?": {
+      "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Hard pages :: Who signs off the Grenmouth reservoir water samples?": {
+      "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
     "Technical :: How do I create a Gradio demo for my machine learning model?": {
       "abstention_correct": true,
       "hit": null,
@@ -788,6 +1473,618 @@
       "hit": null,
       "recall": null,
       "reciprocal_rank": null
+    }
+  },
+  "slices": {
+    "checks": {
+      "all": {
+        "passed": {
+          "high": 0.767,
+          "low": 0.488,
+          "mean": 0.628,
+          "n": 43
+        }
+      },
+      "element=chart": {
+        "passed": {
+          "high": 0.0,
+          "low": 0.0,
+          "mean": 0.0,
+          "n": 3
+        }
+      },
+      "element=form": {
+        "passed": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 3
+        }
+      },
+      "element=header-footer": {
+        "passed": {
+          "high": 1.0,
+          "low": 0.4,
+          "mean": 0.8,
+          "n": 5
+        }
+      },
+      "element=multi-column": {
+        "passed": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 4
+        }
+      },
+      "element=prose": {
+        "passed": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 4
+        }
+      },
+      "element=table": {
+        "passed": {
+          "high": 0.722,
+          "low": 0.278,
+          "mean": 0.5,
+          "n": 18
+        }
+      },
+      "element=table-merged-header": {
+        "passed": {
+          "high": 0.0,
+          "low": 0.0,
+          "mean": 0.0,
+          "n": 3
+        }
+      },
+      "element=table-multipage": {
+        "passed": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 3
+        }
+      },
+      "file_type=csv": {
+        "passed": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 3
+        }
+      },
+      "file_type=docx": {
+        "passed": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 3
+        }
+      },
+      "file_type=md": {
+        "passed": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 3
+        }
+      },
+      "file_type=pdf": {
+        "passed": {
+          "high": 0.704,
+          "low": 0.333,
+          "mean": 0.519,
+          "n": 27
+        }
+      },
+      "file_type=pdf-scan": {
+        "passed": {
+          "high": 0.857,
+          "low": 0.286,
+          "mean": 0.571,
+          "n": 7
+        }
+      }
+    },
+    "questions": {
+      "all": {
+        "evidence_at_budget": {
+          "high": 0.878,
+          "low": 0.739,
+          "mean": 0.809,
+          "n": 115
+        },
+        "evidence_hit": {
+          "high": 0.896,
+          "low": 0.757,
+          "mean": 0.826,
+          "n": 115
+        },
+        "evidence_preserved": {
+          "high": 0.951,
+          "low": 0.833,
+          "mean": 0.902,
+          "n": 102
+        },
+        "hit": {
+          "high": 1.0,
+          "low": 0.939,
+          "mean": 0.974,
+          "n": 115
+        }
+      },
+      "element=chart": {
+        "evidence_at_budget": {
+          "high": 0.0,
+          "low": 0.0,
+          "mean": 0.0,
+          "n": 3
+        },
+        "evidence_hit": {
+          "high": 0.0,
+          "low": 0.0,
+          "mean": 0.0,
+          "n": 3
+        },
+        "evidence_preserved": {
+          "high": 0.0,
+          "low": 0.0,
+          "mean": 0.0,
+          "n": 3
+        },
+        "hit": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 3
+        }
+      },
+      "element=code": {
+        "evidence_at_budget": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 1
+        },
+        "evidence_hit": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 1
+        },
+        "evidence_preserved": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 1
+        },
+        "hit": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 1
+        }
+      },
+      "element=form": {
+        "evidence_at_budget": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        },
+        "evidence_hit": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        },
+        "evidence_preserved": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        },
+        "hit": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        }
+      },
+      "element=list": {
+        "evidence_at_budget": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        },
+        "evidence_hit": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        },
+        "evidence_preserved": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        },
+        "hit": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        }
+      },
+      "element=multi-column": {
+        "evidence_at_budget": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 3
+        },
+        "evidence_hit": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 3
+        },
+        "evidence_preserved": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 3
+        },
+        "hit": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 3
+        }
+      },
+      "element=prose": {
+        "evidence_at_budget": {
+          "high": 0.933,
+          "low": 0.787,
+          "mean": 0.865,
+          "n": 89
+        },
+        "evidence_hit": {
+          "high": 0.955,
+          "low": 0.82,
+          "mean": 0.888,
+          "n": 89
+        },
+        "evidence_preserved": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 76
+        },
+        "hit": {
+          "high": 1.0,
+          "low": 0.966,
+          "mean": 0.989,
+          "n": 89
+        }
+      },
+      "element=table": {
+        "evidence_at_budget": {
+          "high": 0.818,
+          "low": 0.273,
+          "mean": 0.545,
+          "n": 11
+        },
+        "evidence_hit": {
+          "high": 0.818,
+          "low": 0.273,
+          "mean": 0.545,
+          "n": 11
+        },
+        "evidence_preserved": {
+          "high": 0.818,
+          "low": 0.273,
+          "mean": 0.545,
+          "n": 11
+        },
+        "hit": {
+          "high": 1.0,
+          "low": 0.545,
+          "mean": 0.818,
+          "n": 11
+        }
+      },
+      "element=table-merged-header": {
+        "evidence_at_budget": {
+          "high": 0.0,
+          "low": 0.0,
+          "mean": 0.0,
+          "n": 2
+        },
+        "evidence_hit": {
+          "high": 0.0,
+          "low": 0.0,
+          "mean": 0.0,
+          "n": 2
+        },
+        "evidence_preserved": {
+          "high": 0.0,
+          "low": 0.0,
+          "mean": 0.0,
+          "n": 2
+        },
+        "hit": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        }
+      },
+      "element=table-multipage": {
+        "evidence_at_budget": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        },
+        "evidence_hit": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        },
+        "evidence_preserved": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        },
+        "hit": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        }
+      },
+      "file_type=csv": {
+        "evidence_at_budget": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        },
+        "evidence_hit": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        },
+        "evidence_preserved": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        },
+        "hit": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        }
+      },
+      "file_type=docx": {
+        "evidence_at_budget": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        },
+        "evidence_hit": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        },
+        "evidence_preserved": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        },
+        "hit": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        }
+      },
+      "file_type=md": {
+        "evidence_at_budget": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        },
+        "evidence_hit": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        },
+        "evidence_preserved": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        },
+        "hit": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        }
+      },
+      "file_type=pdf": {
+        "evidence_at_budget": {
+          "high": 0.778,
+          "low": 0.333,
+          "mean": 0.556,
+          "n": 18
+        },
+        "evidence_hit": {
+          "high": 0.778,
+          "low": 0.333,
+          "mean": 0.556,
+          "n": 18
+        },
+        "evidence_preserved": {
+          "high": 0.778,
+          "low": 0.333,
+          "mean": 0.556,
+          "n": 18
+        },
+        "hit": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 18
+        }
+      },
+      "file_type=pdf-scan": {
+        "evidence_at_budget": {
+          "high": 1.0,
+          "low": 0.333,
+          "mean": 0.667,
+          "n": 6
+        },
+        "evidence_hit": {
+          "high": 1.0,
+          "low": 0.333,
+          "mean": 0.667,
+          "n": 6
+        },
+        "evidence_preserved": {
+          "high": 1.0,
+          "low": 0.333,
+          "mean": 0.667,
+          "n": 6
+        },
+        "hit": {
+          "high": 1.0,
+          "low": 0.333,
+          "mean": 0.667,
+          "n": 6
+        }
+      },
+      "file_type=txt": {
+        "evidence_at_budget": {
+          "high": 0.929,
+          "low": 0.788,
+          "mean": 0.859,
+          "n": 85
+        },
+        "evidence_hit": {
+          "high": 0.941,
+          "low": 0.812,
+          "mean": 0.882,
+          "n": 85
+        },
+        "evidence_preserved": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 72
+        },
+        "hit": {
+          "high": 1.0,
+          "low": 0.965,
+          "mean": 0.988,
+          "n": 85
+        }
+      },
+      "set=follow-up": {
+        "evidence_at_budget": {
+          "high": 0.88,
+          "low": 0.56,
+          "mean": 0.72,
+          "n": 25
+        },
+        "evidence_hit": {
+          "high": 0.96,
+          "low": 0.64,
+          "mean": 0.8,
+          "n": 25
+        },
+        "evidence_preserved": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 22
+        },
+        "hit": {
+          "high": 1.0,
+          "low": 0.88,
+          "mean": 0.96,
+          "n": 25
+        }
+      },
+      "set=golden": {
+        "evidence_at_budget": {
+          "high": 0.983,
+          "low": 0.85,
+          "mean": 0.917,
+          "n": 60
+        },
+        "evidence_hit": {
+          "high": 0.983,
+          "low": 0.85,
+          "mean": 0.917,
+          "n": 60
+        },
+        "evidence_preserved": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 50
+        },
+        "hit": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 60
+        }
+      },
+      "set=hard": {
+        "evidence_at_budget": {
+          "high": 0.833,
+          "low": 0.5,
+          "mean": 0.667,
+          "n": 30
+        },
+        "evidence_hit": {
+          "high": 0.833,
+          "low": 0.5,
+          "mean": 0.667,
+          "n": 30
+        },
+        "evidence_preserved": {
+          "high": 0.833,
+          "low": 0.5,
+          "mean": 0.667,
+          "n": 30
+        },
+        "hit": {
+          "high": 1.0,
+          "low": 0.833,
+          "mean": 0.933,
+          "n": 30
+        }
+      }
     }
   }
 }
