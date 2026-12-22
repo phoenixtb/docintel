@@ -355,6 +355,18 @@ def _build_pdf_pipeline_options(cfg: Settings, profile=None) -> "PdfPipelineOpti
     return options
 
 
+# The readers Docling may use on the plain path, by the format it finds in the content (not the
+# name): those of the extensions document-service accepts (AcceptedFileTypes) and no other. .txt
+# is read as text; .pdf takes the sharded path, so a PDF here is one under another name and is
+# refused rather than read without page routing. Docling allows every format it knows by default,
+# among them images, HTML, e-mail and audio: a file named notes.md could reach any of them.
+DOCLING_FORMATS = ("docx", "doc", "pptx", "xlsx", "md", "csv", "rtf", "odt")
+# A zip Docling recognises as no format it may read is unpacked, and each member converted as a
+# document, by default. These are the smallest limits Docling takes (it refuses 0): at most one
+# member of one byte, so nothing of substance is read (archive_guard refuses such a zip first).
+DOCLING_CONVERT_LIMITS = {"max_zip_member_count": 1, "max_zip_member_size": 1, "max_zip_expanded_size": 1}
+
+
 def _get_docling_converter(cfg: Settings, profile=None):
     """Return a hardware-aware DoclingConverter Haystack component (used for text/single-shard path)."""
     from docling.datamodel.base_models import InputFormat
@@ -365,9 +377,11 @@ def _get_docling_converter(cfg: Settings, profile=None):
 
     return DoclingConverter(
         converter=DocumentConverter(
-            format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=options)}
+            allowed_formats=[InputFormat(name) for name in DOCLING_FORMATS],
+            format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=options)},
         ),
         export_type=ExportType.DOC_CHUNKS,
+        convert_kwargs=dict(DOCLING_CONVERT_LIMITS),
     )
 
 
@@ -383,7 +397,8 @@ def _build_raw_docling_converter(cfg: Settings, profile=None) -> "DocumentConver
 
     options = _build_pdf_pipeline_options(cfg, profile)
     return DocumentConverter(
-        format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=options)}
+        allowed_formats=[InputFormat.PDF],
+        format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=options)},
     )
 
 
@@ -393,8 +408,8 @@ def _build_conversion_pipeline(cfg: Settings) -> Pipeline:
 
     FileTypeRouter dispatches by MIME type:
       text/plain  → TextFileToDocument (no extraction needed, already clean text)
-      unclassified → DoclingConverter
-                     (PDF, DOCX, PPTX, HTML — structure-aware ONNX extraction)
+      unclassified → DoclingConverter, limited to DOCLING_FORMATS
+                     (PDF, Word, PowerPoint, Excel, Markdown, … — structure-aware extraction)
     DocumentJoiner merges both branches into a single document list.
     """
     pipeline = Pipeline()

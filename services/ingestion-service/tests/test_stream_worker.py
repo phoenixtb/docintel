@@ -7,6 +7,7 @@ ingestion pipeline and persistence client — no real Redis or Docker required.
 
 import asyncio
 import uuid
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -70,6 +71,8 @@ SETTINGS = SimpleNamespace(
     stream_claim_idle_s=120.0,
     stream_claim_every_s=30.0,
     stream_document_deadline_s=7200.0,
+    archive_max_unpacked_mb=1,
+    archive_max_members=100,
 )
 
 
@@ -213,6 +216,30 @@ async def test_missing_source_object_fails_document_and_acks_without_retry(bus, 
     assert payload_arg["chunkCount"] == 0
     assert "missing from object store" in payload_arg["errorMessage"]
     bus.ack.assert_called_once_with(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, "3-1")
+
+
+@pytest.mark.asyncio
+async def test_an_archive_too_large_to_unpack_fails_the_document_at_once_without_reading_it(bus, pool, tmp_path):
+    bomb = tmp_path / "original.docx"
+    with zipfile.ZipFile(bomb, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("word/document.xml", b"0" * (2 * 1024 * 1024))   # past SETTINGS' 1 MiB
+    with (
+        patch("src.stream_worker.ObjectStoreAdapter") as mock_adapter_cls,
+        patch("src.stream_worker.default_object_store"),
+        patch("src.stream_worker.run_ingestion") as run_ingestion,
+    ):
+        mock_adapter_cls.return_value.fetch = AsyncMock(return_value=[bomb])
+
+        await _handle_message(bus, "3-10", READY_PAYLOAD.copy(), SETTINGS, pool)
+
+    run_ingestion.assert_not_called()
+    topic_arg, payload_arg = bus.publish.call_args.args
+    assert topic_arg == TOPIC_INGESTION_COMPLETE
+    assert payload_arg["status"] == "FAILED"
+    assert payload_arg["errorMessage"] == "The .docx file would unpack to 2 MiB; at most 1 MiB is read."
+    # The same bytes would be refused on every delivery: not retried, not dead-lettered.
+    bus.ack.assert_called_once_with(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, "3-10")
+    bus.dead_letter.assert_not_called()
 
 
 @pytest.mark.asyncio

@@ -57,6 +57,7 @@ from docintel_common.vector_store import VectorSchemaMismatchError
 from docintel_common.security import Classification, DocumentACL
 
 from .adapters import ObjectStoreAdapter, default_object_store
+from .archive_guard import UnsafeDocumentError, refuse_unsafe_archive
 from .config import Settings
 from .document_client import ChunkPayload, DocumentServiceClient, SupersededRunError
 from .pipeline import run_ingestion
@@ -351,6 +352,7 @@ async def _handle_message(
     failure: Exception | None = None
     missing = False
     refused: VectorSchemaMismatchError | None = None
+    unsafe: UnsafeDocumentError | None = None
     superseded = False
     result: dict = {}
     doc_client = DocumentServiceClient()
@@ -366,6 +368,12 @@ async def _handle_message(
             "object_path": object_path,
             "filename":    filename,
         })
+        # Before any reader opens it: what a zip would unpack to (archive_guard).
+        await loop.run_in_executor(None, lambda: refuse_unsafe_archive(
+            tmp_paths[0],
+            max_unpacked_bytes=settings.archive_max_unpacked_mb * 1024 * 1024,
+            max_members=settings.archive_max_members,
+        ))
 
         result = await loop.run_in_executor(
             process_pool,
@@ -408,6 +416,8 @@ async def _handle_message(
         missing = True
     except VectorSchemaMismatchError as e:
         refused = e
+    except UnsafeDocumentError as e:
+        unsafe = e
     except Exception as e:
         failure = e
     finally:
@@ -436,7 +446,7 @@ async def _handle_message(
         logger.warning(
             "Result for document %s discarded: entry %s is no longer held by this instance (%s)",
             document_id, msg_id,
-            "superseded" if superseded else "failed" if failure or missing or refused else "succeeded",
+            "superseded" if superseded else "failed" if failure or missing or refused or unsafe else "succeeded",
         )
         return
 
@@ -468,6 +478,16 @@ async def _handle_message(
         await _with_retries(lambda: _publish_complete(
             bus, document_id, tenant_id, 0, "general", "FAILED",
             f"Vector collection schema mismatch: {'; '.join(refused.problems)}", cause=(msg_id, payload),
+        ))
+        await _with_retries(lambda: bus.ack(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, msg_id))
+        return
+
+    if unsafe is not None:
+        # The same bytes would be refused on every delivery. Terminal at once; the reason is
+        # the uploader's to read, and holds no content of the file.
+        logger.warning("Document refused before reading (terminal): document_id=%s: %s", document_id, unsafe)
+        await _with_retries(lambda: _publish_complete(
+            bus, document_id, tenant_id, 0, "general", "FAILED", str(unsafe), cause=(msg_id, payload),
         ))
         await _with_retries(lambda: bus.ack(TOPIC_DOCUMENTS_READY, _CONSUMER_GROUP, msg_id))
         return
