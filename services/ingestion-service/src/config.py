@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     llm_vlm_model: str = Field(default="qwen2.5-vl:3b:4bit", alias="LLM_VLM_MODEL")
     vlm_max_concurrency: int = Field(default=2, alias="VLM_MAX_CONCURRENCY")
     vlm_render_dpi: int = Field(default=150, alias="VLM_RENDER_DPI")
+    # How long one page waits for LMForge to load the VLM (503) before it keeps its Tesseract
+    # text. A cold 3B vision model takes longer than the error retries' few seconds.
+    vlm_load_wait_s: float = Field(default=180.0, ge=0, alias="VLM_LOAD_WAIT_S")
 
     # --- Document service (chunk persist + status callback) ---
     document_service_url: str = Field(

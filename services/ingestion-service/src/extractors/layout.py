@@ -40,8 +40,18 @@ def extract_layout(path: Path, page_index: int, artifacts_path: str = "/opt/mode
         )
         # page_range is 1-based inclusive
         result = converter.convert(path, page_range=(page_index + 1, page_index + 1))
-        text = result.document.export_to_text() if result and result.document else ""
-        return text.strip()
+        return _page_text(result.document) if result and result.document else ""
     except Exception as exc:
         logger.warning("layout extraction failed for page %d of %s: %s", page_index, path, exc)
         return ""
+
+
+def _page_text(document) -> str:
+    """
+    The page's text, including text Docling files under a picture region.
+
+    The layout model can label a born-digital table or diagram a picture (on the Linux image a
+    plain table was, at 0.66 against 0.64 for table), and the default export skips a picture's
+    children: rows present in the PDF's text layer were dropped. Traversing pictures keeps them.
+    """
+    return document.export_to_text(traverse_pictures=True).strip()

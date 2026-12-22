@@ -36,6 +36,14 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   after the image moved its models makes docling-core look in a folder that is not there; offline,
   that is a failed load on every document while the health check stays green. Model paths live
   only in the Dockerfiles (`test_compose_leaves_the_model_paths_to_the_images`).
+- **Docling files a table under a picture on the Linux image.** The image's PDFium renders fonts
+  differently from macOS, and on the same born-digital page the heron layout model scores the
+  table region picture 0.657 against table 0.637 (a borderline call, not torch: 2.12.1 does the
+  same). The default `export_to_text` skips a picture's children, so the whole table was lost in
+  the container and present on a laptop. `extractors/layout.py` `_page_text` exports with
+  `traverse_pictures=True`: the rows come back as text (no table structure), and chart and
+  diagram labels now reach the index too, a trade of some noise for no lost text. Reproduce
+  layout results in the container, never only on macOS.
 - **PDFium is not thread-safe.** The stream worker ingests on `DOCLING_MAX_WORKERS` threads; two
   threads in PDFium at once corrupt its heap and the process aborts (`malloc(): unaligned tcache
   chunk detected`, exit 134), leaving every document it held and every later one in PROCESSING.

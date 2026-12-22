@@ -73,8 +73,30 @@ sequenceDiagram
    `docintel.ingestion.stale-after` and queues them again (a new outbox row replaces a waiting
    one; the attempt id stays, it is the same run); after `max-attempts` queueings it fails the document instead.
 
+**How a PDF page is read.** Each page of a shard is probed (`pdf_probe.probe_pages`: text
+density, ink coverage, table and maths hints) and sent down one path by `page_router.initial_path`;
+the path is stored on its chunks as `extraction_path`. The VLM is only a second opinion on a
+Tesseract read, because it is the slowest step and the one most likely to be unavailable: its
+failure must cost quality, never text.
+
+| `extraction_path` | When | Extractor |
+|---|---|---|
+| `digital` | dense text layer, little ink | `extractors/digital.py`, the PDFium text layer |
+| `layout`, `layout_fallback` | text with a table hint, mixed pages; a digital page whose text layer reads empty | `extractors/layout.py`, Docling layout + TableFormer, no OCR; its text includes what Docling files under a picture region |
+| `tesseract` | mostly ink, no text layer; Tesseract's read passes `should_escalate_to_vlm` | `extractors/ocr_tesseract.py` |
+| `vlm` | the Tesseract read fails a check (confidence, dictionary-word ratio, noise marks, table or maths hint) and the VLM answers | `extractors/vlm.py`, LMForge, one page image per call |
+| `tesseract_fallback` | as `vlm`, but the VLM gives no text | the Tesseract text is kept (`pipeline.escalated_page_text`), WARNING |
+
+A 503 from LMForge means it is loading the model. Those waits (`Retry-After`, at least 1 s)
+come out of a budget shared by the document's pages (`VLM_LOAD_WAIT_S`, 180 s, `LoadBudget`) and
+spend none of the three error retries. A model that never loads therefore costs a document 180 s
+once, not every page its own wait. Errors (timeout, 5xx, network) back off 1 s, 2 s outside the
+semaphore.
+
 | When things go wrong | Effect |
 |---|---|
+| the VLM is not loaded, refuses, or keeps failing on an escalated page | the page keeps its Tesseract text as `tesseract_fallback` (none is lost unless Tesseract read nothing); the run goes on |
+| LMForge is still loading after the document's load budget | each later escalated page of the document asks once and falls back; the next document gets a new budget |
 | object store down during upload | upload request fails (5xx); nothing registered, nothing queued |
 | Redis down during upload | upload succeeds after the gateway's bounded wait for Redis (ADR-0012); the event waits in `document_outbox` and is published when Redis returns |
 | the registering transaction fails after the PUT | the object stays at its content-addressed key; the same upload overwrites it |

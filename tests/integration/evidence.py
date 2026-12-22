@@ -177,11 +177,15 @@ def run_check(check: Check, chunks: Sequence[Chunk]) -> bool:
     raise ValueError(f"unknown check kind: {check.kind}")
 
 
+# Paths of pages read by OCR or the vision model (ingestion-service's per-page router).
+ESCALATED_PATHS = ("tesseract", "tesseract_fallback", "vlm")
+
+
 def document_stats(chunks: Sequence[Chunk]) -> dict:
     """Chunk count and length, and the share of pages read by OCR or the vision model."""
     words = [len(c.content.split()) for c in chunks]
     pages = {c.page for c in chunks if c.page is not None}
-    escalated = {c.page for c in chunks if c.page is not None and c.extraction_path in ("tesseract", "vlm")}
+    escalated = {c.page for c in chunks if c.page is not None and c.extraction_path in ESCALATED_PATHS}
     return {
         "chunks": len(chunks),
         "mean_words": round(sum(words) / len(words), 1) if words else None,

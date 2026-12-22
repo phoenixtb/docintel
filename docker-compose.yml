@@ -356,6 +356,7 @@ services:
       - LLM_VLM_MODEL=${LLM_VLM_MODEL:-qwen2.5-vl:3b:4bit}
       - VLM_MAX_CONCURRENCY=${VLM_MAX_CONCURRENCY:-2}
       - VLM_RENDER_DPI=${VLM_RENDER_DPI:-150}
+      - VLM_LOAD_WAIT_S=${VLM_LOAD_WAIT_S:-180}
       - INGESTION_USE_PAGE_ROUTING=${INGESTION_USE_PAGE_ROUTING:-true}
       - HAYSTACK_TELEMETRY_ENABLED=false
       # Caller accepted: document-service (vector deletes). Own key signs calls to document-service.
