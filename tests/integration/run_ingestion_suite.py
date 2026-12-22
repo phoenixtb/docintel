@@ -4,9 +4,9 @@ Ingestion suite: every file type the upload form offers is read, indexed and ans
 from, end to end.
 
 Against the running stack, through the gateway, as the E2E tenant admin. For each of
-plain text, Markdown, Word, a PDF with a text layer and a scanned PDF (pages that are
-pictures of text, readable by OCR only), made by sample_documents.py with content
-unique to the run:
+plain text, Markdown, Word, a PDF with a text layer, a scanned PDF (pages that are
+pictures of text, readable by OCR only), PowerPoint and Excel, made by
+sample_documents.py with content unique to the run:
 
   upload (201: new content, not an existing document) -> COMPLETED within the time
   limit -> it has chunks -> for each fact of the document (a paragraph, a sentence of
@@ -20,6 +20,10 @@ The verdict rests on sources and literal markers, which are unique to the run, n
 how the model words an answer. The table check shows the cell's text was indexed with
 its row, not which extractor recovered the table. A document whose upload was answered
 is deleted at the end, passed or failed; one sample failing does not stop the others.
+
+Then the refusals ("Refusals"): a file of a type uploads may not have is refused with 415
+UNSUPPORTED_FILE_TYPE, and a Word file whose parts declare more than ingestion unpacks
+(ARCHIVE_MAX_UNPACKED_MB, default 256) ends FAILED with the reason, not retried.
 
     cd tests/integration && uv run --frozen python run_ingestion_suite.py [--only "scanned PDF"]
 
@@ -176,6 +180,45 @@ def check_sample(gateway: Gateway, sample: sample_documents.Sample, report: Repo
             report.check(False, f"{sample.name}: deleted ({type(failure).__name__}: {failure})")
 
 
+REFUSALS = "Refusals"
+
+
+def check_refusals(gateway: Gateway, run: str, report: Report) -> None:
+    """A file of another type is refused at upload; an archive too large to unpack fails at once."""
+    print(f"\n{REFUSALS}")
+    other = sample_documents.unsupported_file(run)
+    resp = httpx.post(
+        f"{gateway.base}/api/v1/documents", headers=gateway.headers,
+        files={"file": (other.filename, other.content, other.content_type)}, data={"domain": DOMAIN}, timeout=60,
+    )
+    code = resp.json().get("code") if resp.headers.get("content-type", "").endswith("json") else None
+    report.check(resp.status_code == 415 and code == "UNSUPPORTED_FILE_TYPE",
+                 f"{other.name}: refused at upload (415 UNSUPPORTED_FILE_TYPE; got {resp.status_code} {code})")
+
+    archive = sample_documents.oversized_archive(run)
+    try:
+        subject = upload(gateway, archive)
+    except (RuntimeError, httpx.HTTPError, ValueError, KeyError) as failure:
+        report.check(False, f"{archive.name}: uploaded ({failure})")
+        return
+    try:
+        deadline, document = time.monotonic() + 120, {}
+        while time.monotonic() < deadline:
+            document = httpx.get(
+                f"{gateway.base}/api/v1/documents/{subject.document_id}", headers=gateway.headers, timeout=30
+            ).json()
+            if document.get("status") in ("FAILED", "COMPLETED"):
+                break
+            time.sleep(2)
+        reason = document.get("errorMessage") or ""
+        report.check(document.get("status") == "FAILED" and "would unpack to" in reason,
+                     f"{archive.name} ({len(archive.content) // 1024} KiB): failed before reading "
+                     f"({document.get('status')}: {reason})")
+    finally:
+        status = gateway.delete(subject)
+        report.check(status in (200, 202, 204) and gateway.wait_deleted(subject), f"{archive.name}: deleted ({status})")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--config", default=str(SCRIPT_DIR / "queries.yaml"))
@@ -186,7 +229,7 @@ def main() -> int:
     run = uuid.uuid4().hex[:8]
     samples = sample_documents.all_samples(run)
     if args.only:
-        unknown = set(args.only) - {sample.name for sample in samples}
+        unknown = set(args.only) - {sample.name for sample in samples} - {REFUSALS}
         if unknown:
             parser.error(f"no such sample: {', '.join(sorted(unknown))}")
         samples = [sample for sample in samples if sample.name in args.only]
@@ -197,6 +240,8 @@ def main() -> int:
     print(f"Run {run}")
     for sample in samples:
         check_sample(gateway, sample, report)
+    if not args.only or REFUSALS in args.only:
+        check_refusals(gateway, run, report)
 
     failed = report.failed
     print(f"\n{len(report.checks) - len(failed)}/{len(report.checks)} checks passed")

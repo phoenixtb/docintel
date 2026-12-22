@@ -20,6 +20,8 @@ dependencies = [
     "openai>=1.0",
     "reportlab>=4.2",
     "python-docx>=1.1",
+    "python-pptx>=1.0",
+    "openpyxl>=3.1",
     "pillow>=11",
     "pypdf>=5",
     # Renders hard pages to page images for vlm_trial.py, as ingestion-service does for the VLM.

@@ -9,7 +9,8 @@ has to repeat, and the markers are derived from the run id. They are single made
 words in capitals (letters OCR does not confuse) and plain numbers: what survives OCR
 and a model's rewording.
 
-One sample per file type the web UI's upload form offers (.txt, .md, .docx, .pdf).
+One sample per file type the web UI's upload form offers (.txt, .md, .docx, .pdf,
+.pptx, .xlsx).
 
 Pure functions of the run id: no network, no clock. Used by run_ingestion_suite.py;
 tested in test_ingestion_suite.py.
@@ -22,6 +23,8 @@ import io
 from dataclasses import dataclass
 
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 @dataclass(frozen=True)
@@ -198,5 +201,94 @@ def scanned_pdf(run: str) -> Sample:
                   _facts(project, phrase, None, extension))
 
 
+def powerpoint(run: str) -> Sample:
+    """A deck: a title slide, a slide of text, a slide holding a table, and the last fact on the last slide."""
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    project = f"Project Peregrine {run}"
+    phrase, extension = word_marker(run, "BASAL"), number_marker(run, 7)
+    owner = word_marker(run, "UMBER")
+    access, intro, escalation = _sentences(project, phrase, extension)
+    deck = Presentation()
+    title, text = deck.slide_layouts[0], deck.slide_layouts[1]
+    first = deck.slides.add_slide(title)
+    first.shapes.title.text = f"{project} facilities handbook"
+    first.placeholders[1].text = "Briefing for the facilities team"
+    for heading, body in (("Access", access), ("Maintenance windows", intro)):
+        slide = deck.slides.add_slide(text)
+        slide.shapes.title.text = heading
+        slide.placeholders[1].text = body
+    rows = _table(project, owner)
+    shape = slide.shapes.add_table(len(rows), 3, Inches(0.5), Inches(3.5), Inches(9), Inches(2))
+    for r, row in enumerate(rows):
+        for c, cell in enumerate(row):
+            shape.table.cell(r, c).text = cell
+    last = deck.slides.add_slide(text)
+    last.shapes.title.text = "Escalation"
+    last.placeholders[1].text = escalation
+    out = io.BytesIO()
+    deck.save(out)
+    return Sample("PowerPoint", f"ingestion-suite-{run}.pptx", PPTX, out.getvalue(),
+                  _facts(project, phrase, owner, extension))
+
+
+def excel(run: str) -> Sample:
+    """
+    A workbook as a team keeps one: a first sheet with a note in a cell above a
+    table, and a second sheet of contacts that holds the last fact.
+    """
+    from openpyxl import Workbook
+
+    project = f"Project Goshawk {run}"
+    phrase, extension = word_marker(run, "GRAVL"), number_marker(run, 8)
+    owner = word_marker(run, "RUSTB")
+    access, _, _ = _sentences(project, phrase, extension)
+    book = Workbook()
+    windows = book.active
+    windows.title = "Maintenance windows"
+    windows.append([f"{project} facilities handbook"])
+    windows.append([access])
+    windows.append([])
+    for row in _table(project, owner):
+        windows.append(row)
+    contacts = book.create_sheet("Contacts")
+    contacts.append(["Situation", "Who", "Extension"])
+    contacts.append(["Badge lost", "Front desk", "1200"])
+    contacts.append([f"Out-of-hours incident of {project}", "Duty line", extension])
+    out = io.BytesIO()
+    book.save(out)
+    return Sample("Excel", f"ingestion-suite-{run}.xlsx", XLSX, out.getvalue(), (
+        Fact("note cell", f"What is the badge phrase of the archive room of {project}?", phrase),
+        Fact("table", f"In the {project} facilities handbook, which team owns the cooling loop maintenance window?", owner),
+        Fact("last sheet", f"Which extension takes out-of-hours incidents of {project}?", extension),
+    ))
+
+
+# Files ingestion must refuse; uploaded by the suite's refusal checks, never answered from.
+
+def unsupported_file(run: str) -> Sample:
+    """A file of a type uploads may not have: refused at upload."""
+    return Sample("file of another type", f"ingestion-suite-{run}.html", "text/html",
+                  f"<html><body><p>Run {run}.</p></body></html>".encode(), ())
+
+
+def oversized_archive(run: str, unpacked_mib: int = 300) -> Sample:
+    """
+    A Word file a few hundred KiB long whose parts declare [unpacked_mib] MiB: past ingestion's
+    default limit (ARCHIVE_MAX_UNPACKED_MB, 256), so it is refused before any reader opens it.
+    """
+    import zipfile
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml", f"<Types run='{run}'/>")
+        with archive.open("word/document.xml", "w", force_zip64=True) as part:
+            zeros = b"0" * (1024 * 1024)
+            for _ in range(unpacked_mib):
+                part.write(zeros)
+    return Sample("oversized Word file", f"ingestion-suite-{run}-oversized.docx", DOCX, out.getvalue(), ())
+
+
 def all_samples(run: str) -> list[Sample]:
-    return [plain_text(run), markdown(run), word(run), digital_pdf(run), scanned_pdf(run)]
+    return [plain_text(run), markdown(run), word(run), digital_pdf(run), scanned_pdf(run), powerpoint(run), excel(run)]

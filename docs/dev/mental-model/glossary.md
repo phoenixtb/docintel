@@ -7,6 +7,8 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 | Object store | the S3-compatible blob store; `object-store` compose service locally |
 | VersityGW | Versity S3 Gateway: an S3 server over a POSIX filesystem (Apache-2.0) |
 | Content hash | SHA-256 of tenant id + file bytes; names the object key and derives the document id |
+| OOXML | Office Open XML: the format of .docx, .pptx and .xlsx, a zip archive of XML parts |
+| Zip bomb | an archive small on disk whose parts unpack to far more (300 MiB from 298 KiB in the ingestion suite); refused by `archive_guard` |
 | ACL (document) | a document's `classification` plus `allowedRoles` and `allowedUsers`; who in the tenant may read it ([contract](../../contracts/document-acl.md)) |
 | Classification / clearance | the sensitivity level of a document (`public` < `internal` < `confidential` < `restricted`) and the highest level a caller may read, derived from their role |
 | Quota | a tenant's limit on documents held or queries per UTC day, set by a platform admin; refused when used up: queries with 429 `QUOTA_EXCEEDED`, documents with 403 `DOCUMENT_QUOTA_EXCEEDED` ([contract](../../contracts/quotas.md)) |

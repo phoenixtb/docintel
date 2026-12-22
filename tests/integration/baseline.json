@@ -1,10 +1,10 @@
 {
   "aggregates": {
-    "abstention_correct": 0.977,
+    "abstention_correct": 0.978,
     "context_recall": 0.988,
     "hit_at_k": 0.992,
-    "mrr": 0.983,
-    "questions": 160
+    "mrr": 0.98,
+    "questions": 164
   },
   "checks": {
     "hard-chart.pdf :: has '2286'": false,
@@ -27,6 +27,9 @@
     "hard-markdown-table.md :: has 'Crushed granite' within 200 characters of '6359' in one chunk": true,
     "hard-markdown-table.md :: has 'Road salt' within 200 characters of '7425' in one chunk": true,
     "hard-markdown-table.md :: has 'Washed sand' within 200 characters of '5293' in one chunk": true,
+    "hard-pptx-table.pptx :: has 'Crushed granite' within 200 characters of '6942' in one chunk": true,
+    "hard-pptx-table.pptx :: has 'Road salt' within 200 characters of '6574' in one chunk": true,
+    "hard-pptx-table.pptx :: has 'Washed sand' within 200 characters of '4859' in one chunk": true,
     "hard-scan-clean.pdf :: has 'Anwen Pryce'": true,
     "hard-scan-clean.pdf :: has 'taken every Tuesday at the north intake'": true,
     "hard-scan-noisy.pdf :: has '4,872 seed varieties'": true,
@@ -49,9 +52,12 @@
     "hard-two-column.pdf :: has \"Each evening the procession leaves the old customs house at dusk, follows the sea wall to the lighthouse and returns along the market street, stopping at every inn that still keeps a fisherman's bench by its door.\"": true,
     "hard-two-column.pdf :: has \"The Brindle harbour festival began as a gathering of net makers who met each spring to repair the fleet's gear before the herring season, and over two centuries it grew into a week of music, rowing races and lantern processions that now draws visitors from every port on the coast.\"": true,
     "hard-two-column.pdf :: has 'Lanterns at the Brindle harbour festival are always painted in VERMAK green, a colour the net makers chose because it stays visible in sea fog.'": true,
-    "hard-two-column.pdf :: has 'The festival committee meets in the chapel of Saint Wendra on the first Thursday of each month.' before 'Lanterns at the Brindle harbour festival are always painted in VERMAK green, a colour the net makers chose because it stays visible in sea fog.'": true
+    "hard-two-column.pdf :: has 'The festival committee meets in the chapel of Saint Wendra on the first Thursday of each month.' before 'Lanterns at the Brindle harbour festival are always painted in VERMAK green, a colour the net makers chose because it stays visible in sea fog.'": true,
+    "hard-xlsx-table.xlsx :: has 'Crushed granite' within 200 characters of '5378' in one chunk": true,
+    "hard-xlsx-table.xlsx :: has 'Road salt' within 200 characters of '7268' in one chunk": true,
+    "hard-xlsx-table.xlsx :: has 'Washed sand' within 200 characters of '3289' in one chunk": true
   },
-  "commit": "b3fbfd1+changes",
+  "commit": "5cf260e+changes",
   "k": 5,
   "questions": {
     "Contracts :: Are there any cryptocurrency or blockchain payment provisions in these contracts?": {
@@ -241,7 +247,7 @@
       "evidence_at_budget": true,
       "evidence_hit": true,
       "evidence_preserved": true,
-      "evidence_rank": 3,
+      "evidence_rank": 2,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
@@ -995,7 +1001,7 @@
       "evidence_at_budget": true,
       "evidence_hit": true,
       "evidence_preserved": true,
-      "evidence_rank": 2,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
@@ -1190,6 +1196,16 @@
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
+    "Hard pages :: How many tonnes of road salt did the Brentmoor depot hold at the start of the winter?": {
+      "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 4,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 0.5
+    },
     "Hard pages :: How many visitors did the Ferrow site of the Calder trail record in 2025?": {
       "abstention_correct": true,
       "evidence_at_budget": false,
@@ -1206,6 +1222,16 @@
       "evidence_hit": false,
       "evidence_preserved": false,
       "evidence_rank": null,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Hard pages :: How much crushed granite did the Ashcombe depot open the winter with?": {
+      "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
       "hit": true,
       "recall": 1.0,
       "reciprocal_rank": 1.0
@@ -1270,6 +1296,16 @@
       "recall": 1.0,
       "reciprocal_rank": 1.0
     },
+    "Hard pages :: What was the Ashcombe depot's closing stock of road salt?": {
+      "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
     "Hard pages :: What was the Copperdale depot's closing stock of road salt in tonnes?": {
       "abstention_correct": true,
       "evidence_at_budget": true,
@@ -1301,6 +1337,16 @@
       "reciprocal_rank": 1.0
     },
     "Hard pages :: What was the closing stock of road salt at the Ravensby quarry depot?": {
+      "abstention_correct": true,
+      "evidence_at_budget": true,
+      "evidence_hit": true,
+      "evidence_preserved": true,
+      "evidence_rank": 1,
+      "hit": true,
+      "recall": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "Hard pages :: What was the closing stock of washed sand at the Brentmoor depot?": {
       "abstention_correct": true,
       "evidence_at_budget": true,
       "evidence_hit": true,
@@ -1479,10 +1525,10 @@
     "checks": {
       "all": {
         "passed": {
-          "high": 0.977,
-          "low": 0.814,
-          "mean": 0.907,
-          "n": 43
+          "high": 0.98,
+          "low": 0.837,
+          "mean": 0.918,
+          "n": 49
         }
       },
       "element=chart": {
@@ -1530,7 +1576,7 @@
           "high": 1.0,
           "low": 1.0,
           "mean": 1.0,
-          "n": 18
+          "n": 24
         }
       },
       "element=table-merged-header": {
@@ -1588,33 +1634,49 @@
           "mean": 1.0,
           "n": 7
         }
+      },
+      "file_type=pptx": {
+        "passed": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 3
+        }
+      },
+      "file_type=xlsx": {
+        "passed": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 3
+        }
       }
     },
     "questions": {
       "all": {
         "evidence_at_budget": {
-          "high": 0.93,
-          "low": 0.809,
-          "mean": 0.87,
-          "n": 115
+          "high": 0.933,
+          "low": 0.815,
+          "mean": 0.874,
+          "n": 119
         },
         "evidence_hit": {
-          "high": 0.939,
-          "low": 0.826,
-          "mean": 0.887,
-          "n": 115
+          "high": 0.95,
+          "low": 0.832,
+          "mean": 0.891,
+          "n": 119
         },
         "evidence_preserved": {
           "high": 1.0,
-          "low": 0.941,
-          "mean": 0.971,
-          "n": 102
+          "low": 0.943,
+          "mean": 0.972,
+          "n": 106
         },
         "hit": {
           "high": 1.0,
-          "low": 0.974,
-          "mean": 0.991,
-          "n": 115
+          "low": 0.975,
+          "mean": 0.992,
+          "n": 119
         }
       },
       "element=chart": {
@@ -1778,25 +1840,25 @@
           "high": 1.0,
           "low": 1.0,
           "mean": 1.0,
-          "n": 11
+          "n": 15
         },
         "evidence_hit": {
           "high": 1.0,
           "low": 1.0,
           "mean": 1.0,
-          "n": 11
+          "n": 15
         },
         "evidence_preserved": {
           "high": 1.0,
           "low": 1.0,
           "mean": 1.0,
-          "n": 11
+          "n": 15
         },
         "hit": {
           "high": 1.0,
           "low": 1.0,
           "mean": 1.0,
-          "n": 11
+          "n": 15
         }
       },
       "element=table-merged-header": {
@@ -1981,6 +2043,32 @@
           "n": 6
         }
       },
+      "file_type=pptx": {
+        "evidence_at_budget": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        },
+        "evidence_hit": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        },
+        "evidence_preserved": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        },
+        "hit": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        }
+      },
       "file_type=txt": {
         "evidence_at_budget": {
           "high": 0.929,
@@ -2005,6 +2093,32 @@
           "low": 0.965,
           "mean": 0.988,
           "n": 85
+        }
+      },
+      "file_type=xlsx": {
+        "evidence_at_budget": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        },
+        "evidence_hit": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        },
+        "evidence_preserved": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
+        },
+        "hit": {
+          "high": 1.0,
+          "low": 1.0,
+          "mean": 1.0,
+          "n": 2
         }
       },
       "set=follow-up": {
@@ -2062,27 +2176,27 @@
       "set=hard": {
         "evidence_at_budget": {
           "high": 1.0,
-          "low": 0.8,
-          "mean": 0.9,
-          "n": 30
+          "low": 0.794,
+          "mean": 0.912,
+          "n": 34
         },
         "evidence_hit": {
           "high": 1.0,
-          "low": 0.8,
-          "mean": 0.9,
-          "n": 30
+          "low": 0.794,
+          "mean": 0.912,
+          "n": 34
         },
         "evidence_preserved": {
           "high": 1.0,
-          "low": 0.8,
-          "mean": 0.9,
-          "n": 30
+          "low": 0.794,
+          "mean": 0.912,
+          "n": 34
         },
         "hit": {
           "high": 1.0,
           "low": 1.0,
           "mean": 1.0,
-          "n": 30
+          "n": 34
         }
       }
     }

@@ -29,7 +29,10 @@ sequenceDiagram
 
 1. document-service checks the upload's `acl`, if any, against the uploader's signed role,
    clearance and user id (`DocumentAcl.requested`; [contract](../../contracts/document-acl.md)),
-   then hashes tenant id + bytes; the hash is the document id. A known document that is not
+   then refuses a file whose name ends in an extension outside `AcceptedFileTypes` with 415
+   `UNSUPPORTED_FILE_TYPE` before it reads the bytes, so such a file is never answered as a
+   duplicate of the same bytes under an accepted name. It hashes tenant id + bytes; the hash is
+   the document id. A known document that is not
    FAILED or DELETING is returned as is (dedup) before anything is stored, or refused with 409
    `ACL_CONFLICT` if the upload asks for another ACL than it has or the uploader may not read
    it. A FAILED or DELETING one is refused here, too, for an uploader its ACL shuts out
@@ -49,8 +52,8 @@ sequenceDiagram
    `registerFromPath`, which registers and queues in one transaction.
 6. ingestion-service works on the entry as the run it names (`attemptId`). It asks
    document-service whether the document still waits for that run
-   (`DocumentServiceClient.run_is_current`), downloads through `ObjectStoreAdapter` and runs the
-   pipeline: every chunk gets the metadata `chunk_meta` builds (upload metadata first, then the
+   (`DocumentServiceClient.run_is_current`), downloads through `ObjectStoreAdapter`, refuses a
+   zip archive too large to unpack (`archive_guard`, below) and runs the pipeline: every chunk gets the metadata `chunk_meta` builds (upload metadata first, then the
    keys the document, its run and its ACL own, which it cannot replace) and, from
    `ChunkIdentity`, an id derived from document, run and position. Vectors go to Qdrant, chunk
    rows to document-service (`/chunks/bulk` once, or `/chunks/append` per PDF shard), which
@@ -72,6 +75,34 @@ sequenceDiagram
 8. `PendingDocumentSweeper` (every 5 min) claims PENDING/PROCESSING documents untouched for
    `docintel.ingestion.stale-after` and queues them again (a new outbox row replaces a waiting
    one; the attempt id stays, it is the same run); after `max-attempts` queueings it fails the document instead.
+
+**Which file types are read, and how.** The upload form offers .txt, .md, .docx, .pdf, .pptx
+and .xlsx. Each of those has a sample in the ingestion suite that is read from upload to a cited
+answer. document-service also accepts .doc, .rtf, .odt and .csv (`AcceptedFileTypes`). Of
+those, only .csv is proven, by the hard-page set. A .pdf takes the sharded path below. A .txt
+is read as text. Anything else goes to Docling, which picks its reader from the content, not
+the name: a PowerPoint file named notes.md is read as PowerPoint. Docling is therefore limited
+in two ways:
+- to the formats of the other accepted extensions (`pipeline.DOCLING_FORMATS`; by default it
+  would also read images, HTML, e-mail, audio, and a PDF without page routing);
+- by `DOCLING_CONVERT_LIMITS`, so that it never unpacks a zip it does not recognise and
+  converts its members one by one.
+
+Office files are zip archives of XML, and their readers (python-docx, python-pptx, openpyxl)
+load parts whole. Before anything reads a file, `archive_guard.refuse_unsafe_archive` checks
+every zip, whatever its name, and refuses one that:
+- has more than `ARCHIVE_MAX_MEMBERS` (10 000) parts;
+- declares more than `ARCHIVE_MAX_UNPACKED_MB` (256) in all;
+- has a part that is encrypted, packed other than stored or deflated, or that unpacks to a
+  size other than the one it declares (measured by inflating it here, 1 MiB at a time);
+- lacks the structure by which Docling recognises a Word, Excel or PowerPoint file, and is not
+  an OpenDocument text file;
+- is named .docx/.pptx/.xlsx/.odt and is not a zip.
+
+Declared sizes alone bound no memory. Python's zipfile trims a part to its declared size only
+after inflating it in one step, so a 400 KiB part that declares 100 bytes takes 800 MiB to read.
+The guard runs in ingestion, not at upload, because data-loader writes objects without
+document-service. Docling's Office readers have looser archive limits of their own.
 
 **How a PDF page is read.** Each page of a shard is probed (`pdf_probe.probe_pages`: text
 density, ink coverage, table and maths hints) and sent down one path by `page_router.initial_path`;
@@ -106,7 +137,10 @@ Errors (timeout, other 5xx, network) back off 1 s, 2 s outside the semaphore.
 | object store down during upload | upload request fails (5xx); nothing registered, nothing queued |
 | Redis down during upload | upload succeeds after the gateway's bounded wait for Redis (ADR-0012); the event waits in `document_outbox` and is published when Redis returns |
 | the registering transaction fails after the PUT | the object stays at its content-addressed key; the same upload overwrites it |
+| a file with an extension outside `AcceptedFileTypes` (or none) | 415 `UNSUPPORTED_FILE_TYPE`; nothing read, stored or registered |
 | object missing at ingest | `FAILED` + ack, no retry (`ObjectNotFoundError`) |
+| a zip past a limit, with a part that is not as it declares, or that is not a Word, PowerPoint, Excel or OpenDocument text file; a file named as an Office file that is not a zip | `FAILED` + ack at once with the reason (e.g. `The .docx file would unpack to 300.1 MiB; at most 256 MiB is read.`), no retry, no dead letter; no reader opened it |
+| a file whose content is a format outside `DOCLING_FORMATS` under an accepted name (a PDF named .md) | Docling refuses it (`File format not allowed`); retried as any pipeline error, then `FAILED` |
 | the tenant's Qdrant collection has another schema | `FAILED` + ack with `Vector collection schema mismatch: …`, no retry, no dead letter; every document of the tenant until an operator re-creates the collection (§9 runbook) |
 | other object-store / pipeline error at ingest | not acked, not reported; retried after 120 s, three deliveries; then `FAILED` and `documents.ready.dlq` |
 | ingestion-service stops mid-document | its entries lose their heartbeat and are taken over after 120 s; a PDF continues after its last saved shard, on any instance (the checkpoint is in `processing_checkpoints`, removed when the document completes or fails) |
@@ -136,9 +170,10 @@ dataset's `metadata.domain`. The gateway route `document-service-reprocess` forw
 reprocess adds no document, so no quota applies. Document-service checks the ACL on the locked row.
 
 Demo: upload in the UI, then find the object in the WebUI at `http://localhost:19001`. Every
-file type the upload form offers end to end (text, Markdown, Word, PDF with a text layer, scanned PDF), from
-upload to a cited answer, a reprocess of the text file and deletion: `cd tests/integration &&
-uv run --frozen python run_ingestion_suite.py`.
+file type the upload form offers end to end (text, Markdown, Word, PDF with a text layer, scanned
+PDF, PowerPoint, Excel), from upload to a cited answer, a reprocess of the text file, deletion,
+then the refusals: a file of another type (415) and an oversized Word file (FAILED at once):
+`cd tests/integration && uv run --frozen python run_ingestion_suite.py` (`--only Refusals` for the last).
 
 ### Document status
 
