@@ -36,6 +36,14 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   after the image moved its models makes docling-core look in a folder that is not there; offline,
   that is a failed load on every document while the health check stays green. Model paths live
   only in the Dockerfiles (`test_compose_leaves_the_model_paths_to_the_images`).
+- **A VLM that is not pulled fails quietly.** Escalated pages keep their Tesseract text, so
+  ingestion completes and only the extraction path (`tesseract_fallback`) and one ERROR per
+  document ("LMForge cannot serve …: Failed to load model: Model directory not found") show it.
+  `scripts/setup-lmforge.sh` pulls `LLM_VLM_MODEL` with the other models
+  (`tests/scripts/test_lmforge_models.py`); on a machine set up before it did,
+  `lmforge pull qwen2.5-vl:3b:4bit` (or the `.env` value) and check `lmforge models list`.
+  The setup pulls only the `.env` VLM: a platform-override or tenant-preferred VLM
+  (`resolve_active_vlm_model`) must be pulled by hand.
 - **Docling files a table under a picture on the Linux image.** The image's PDFium renders fonts
   differently from macOS, and on the same born-digital page the heron layout model scores the
   table region picture 0.657 against table 0.637 (a borderline call, not torch: 2.12.1 does the

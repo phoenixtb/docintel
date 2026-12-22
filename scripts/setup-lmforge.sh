@@ -3,7 +3,7 @@
 # =================================
 # Run once after cloning (or after changing models).
 # Checks prerequisites, generates keys, creates .env, pulls Docker images,
-# runs lmforge init, pulls chat + embed models, and writes LLM vars to .env.
+# runs lmforge init, pulls the chat, embed, rerank and VLM models, and writes LLM vars to .env.
 # Does NOT start services — run ./scripts/start.sh for that.
 #
 # Usage:
@@ -21,10 +21,13 @@ source "$PROJECT_DIR/config/defaults.env"
 _DEFAULT_CHAT_MODEL="$LLM_MODEL"
 _DEFAULT_EMBED_MODEL="$LLM_EMBED_MODEL"
 _DEFAULT_RERANK_MODEL="$LLM_RERANK_MODEL"
+_DEFAULT_VLM_MODEL="$LLM_VLM_MODEL"
 [ -f "$ENV_FILE" ] && source "$ENV_FILE"
 LLM_MODEL="$_DEFAULT_CHAT_MODEL"
 LLM_EMBED_MODEL="$_DEFAULT_EMBED_MODEL"
 LLM_RERANK_MODEL="$_DEFAULT_RERANK_MODEL"
+# The VLM may be chosen in .env (ingestion-service reads LLM_VLM_MODEL from it).
+LLM_VLM_MODEL="${LLM_VLM_MODEL:-$_DEFAULT_VLM_MODEL}"
 
 # Load engine-agnostic setup functions
 # shellcheck source=lib/setup-common.sh
@@ -146,6 +149,9 @@ fi
 CHAT_MODEL="$LLM_MODEL"
 EMBED_MODEL="$LLM_EMBED_MODEL"
 RERANK_MODEL="$LLM_RERANK_MODEL"
+# Without it every page escalated past Tesseract is read without the VLM (ingestion-service
+# logs "LMForge cannot serve" once per document).
+VLM_MODEL="$LLM_VLM_MODEL"
 
 # Select chat model based on hardware.
 # Apple Silicon (arm64 macOS) → LLM_MODEL (4B 4-bit by default).
@@ -165,35 +171,28 @@ echo ""
 echo "  Chat model  : $CHAT_MODEL"
 echo "  Embed model : $EMBED_MODEL"
 echo "  Rerank model: $RERANK_MODEL"
+echo "  VLM model   : $VLM_MODEL"
 echo ""
 
 echo "Installed models:"
 lmforge models list 2>/dev/null || warn "Could not list models (daemon may not be running yet)"
 echo ""
 
-if lmforge models list 2>/dev/null | awk 'NR>1 {print $1}' | grep -qx "$CHAT_MODEL"; then
-    ok "Chat model '$CHAT_MODEL' already installed."
-else
-    echo "Pulling '$CHAT_MODEL'..."
-    lmforge pull "$CHAT_MODEL"
-    ok "Pulled: $CHAT_MODEL"
-fi
+_pull_if_missing() {
+    local label="$1" model="$2"
+    if lmforge models list 2>/dev/null | awk 'NR>1 {print $1}' | grep -qx "$model"; then
+        ok "$label '$model' already installed."
+    else
+        echo "Pulling '$model'..."
+        lmforge pull "$model"
+        ok "Pulled: $model"
+    fi
+}
 
-if lmforge models list 2>/dev/null | awk 'NR>1 {print $1}' | grep -qx "$EMBED_MODEL"; then
-    ok "Embed model '$EMBED_MODEL' already installed."
-else
-    echo "Pulling '$EMBED_MODEL'..."
-    lmforge pull "$EMBED_MODEL"
-    ok "Pulled: $EMBED_MODEL"
-fi
-
-if lmforge models list 2>/dev/null | awk 'NR>1 {print $1}' | grep -qx "$RERANK_MODEL"; then
-    ok "Rerank model '$RERANK_MODEL' already installed."
-else
-    echo "Pulling '$RERANK_MODEL'..."
-    lmforge pull "$RERANK_MODEL"
-    ok "Pulled: $RERANK_MODEL"
-fi
+_pull_if_missing "Chat model" "$CHAT_MODEL"
+_pull_if_missing "Embed model" "$EMBED_MODEL"
+_pull_if_missing "Rerank model" "$RERANK_MODEL"
+_pull_if_missing "VLM model" "$VLM_MODEL"
 
 # =============================================================================
 # Write LLM engine vars to .env

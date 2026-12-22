@@ -158,7 +158,7 @@ class TestVlmExtractor:
 
 # --- the pipeline keeps what it has read -------------------------------------------------
 
-from src.extractors.vlm import LoadBudget  # noqa: E402
+from src.extractors.vlm import VlmAvailability  # noqa: E402
 
 
 def _vlm_client(responses):
@@ -172,13 +172,23 @@ def _vlm_client(responses):
     return patcher, client
 
 
-def _response(status, content="", retry_after=None):
+def _response(status, content="", retry_after=None, error=None):
     resp = mock.MagicMock()
     resp.status_code = status
     resp.headers = {"Retry-After": retry_after} if retry_after is not None else {}
-    resp.json.return_value = {"choices": [{"message": {"content": content}}]}
+    answer = {"choices": [{"message": {"content": content}}]}
+    body = {"error": {"message": error}} if error else answer
+    resp.json.return_value = body
     resp.raise_for_status = mock.MagicMock()
     return resp
+
+
+# What LMForge answers for a model it cannot load (src/server/mod.rs load_error_response).
+MODEL_NOT_PULLED = _response(
+    503,
+    error="Failed to load model: Model directory not found: /models/vlm. "
+          "Pull the model first with: lmforge pull vlm",
+)
 
 
 class FakeSleep:
@@ -201,8 +211,8 @@ async def _extract(tmp_path, responses, **kwargs):
     try:
         with mock.patch("src.extractors.vlm._render_page_png", return_value=b"fakepng"):
             text = await extract_vlm(
-                path=tmp_path / "scan.pdf", page_index=0, vlm_url="http://lmforge/v1", vlm_model="vlm",
-                semaphore=semaphore, sleep=fake, **kwargs,
+                path=tmp_path / "scan.pdf", page_index=0, vlm_url="http://lmforge/v1",
+                vlm_model="vlm", semaphore=semaphore, sleep=fake, **kwargs,
             )
     finally:
         patcher.stop()
@@ -210,10 +220,10 @@ async def _extract(tmp_path, responses, **kwargs):
 
 
 @pytest.mark.asyncio
-async def test_a_loading_model_is_waited_for_without_spending_an_error_retry(tmp_path):
-    loading = [_response(503, retry_after="20") for _ in range(6)]
-    text, fake, client = await _extract(tmp_path, [*loading, _response(200, "Grader MP-7 | 4938")],
-                                        max_retries=1, load_budget=LoadBudget(180))
+async def test_a_busy_server_is_waited_for_without_spending_an_error_retry(tmp_path):
+    busy = [_response(503, retry_after="20") for _ in range(6)]
+    text, fake, client = await _extract(tmp_path, [*busy, _response(200, "Grader MP-7 | 4938")],
+                                        max_retries=1, availability=VlmAvailability(180))
 
     assert text == "Grader MP-7 | 4938"
     assert fake.slept == [20.0] * 6
@@ -222,19 +232,22 @@ async def test_a_loading_model_is_waited_for_without_spending_an_error_retry(tmp
 
 
 @pytest.mark.asyncio
-async def test_a_model_still_loading_after_the_budget_gives_no_text(tmp_path):
-    text, fake, client = await _extract(tmp_path, [_response(503, retry_after="25") for _ in range(10)],
-                                        load_budget=LoadBudget(60))
+async def test_a_server_still_busy_after_the_budget_gives_no_text(tmp_path):
+    busy = [_response(503, retry_after="25") for _ in range(10)]
+    text, fake, client = await _extract(tmp_path, busy, availability=VlmAvailability(60))
     assert text == ""
-    assert fake.slept == [25.0, 25.0, 10.0]  # the last wait is what the budget had left, then one more ask
+    # The last wait is what the budget had left, then one more ask.
+    assert fake.slept == [25.0, 25.0, 10.0]
     assert client.post.await_count == 4
 
 
 @pytest.mark.asyncio
-async def test_the_load_budget_is_shared_by_a_documents_pages(tmp_path):
-    budget = LoadBudget(30)
-    first, fake, _ = await _extract(tmp_path, [_response(503, retry_after="20") for _ in range(5)], load_budget=budget)
-    second, fake_second, client = await _extract(tmp_path, [_response(503, retry_after="20")], load_budget=budget)
+async def test_the_busy_budget_is_shared_by_a_documents_pages(tmp_path):
+    availability = VlmAvailability(30)
+    first, fake, _ = await _extract(tmp_path, [_response(503, retry_after="20") for _ in range(5)],
+                                    availability=availability)
+    second, fake_second, client = await _extract(tmp_path, [_response(503, retry_after="20")],
+                                                 availability=availability)
 
     assert (first, second) == ("", "")
     assert fake.slept == [20.0, 10.0]
@@ -244,19 +257,57 @@ async def test_the_load_budget_is_shared_by_a_documents_pages(tmp_path):
 
 @pytest.mark.asyncio
 async def test_a_zero_retry_after_still_waits_a_second(tmp_path):
-    text, fake, _ = await _extract(tmp_path, [_response(503, retry_after="0"), _response(200, "read")],
-                                   load_budget=LoadBudget(180))
+    responses = [_response(503, retry_after="0"), _response(200, "read")]
+    text, fake, _ = await _extract(tmp_path, responses, availability=VlmAvailability(180))
     assert text == "read"
     assert fake.slept == [1.0]
 
 
 @pytest.mark.asyncio
-async def test_loading_waits_do_not_spend_the_error_retries(tmp_path):
+async def test_a_model_not_on_disk_gives_no_text_at_once(tmp_path):
+    availability = VlmAvailability(180)
+    text, fake, client = await _extract(tmp_path, [MODEL_NOT_PULLED, _response(200, "never asked")],
+                                        availability=availability)
+    assert text == ""
+    assert fake.slept == []
+    assert client.post.await_count == 1
+    assert availability.unavailable
+
+
+@pytest.mark.asyncio
+async def test_a_load_refused_for_now_is_waited_for_like_a_busy_server(tmp_path):
+    # LMForge's ProcessPool refusal while every loaded model serves a request: 503, no Retry-After.
+    refused = _response(503, error="Failed to load model: Cannot load 'vlm': model slot limit (2) "
+                                   "reached and all loaded models are serving requests. Retry once "
+                                   "one becomes idle.")
+    availability = VlmAvailability(180)
+    text, fake, client = await _extract(tmp_path, [refused, _response(200, "read")],
+                                        availability=availability)
+    assert text == "read"
+    assert fake.slept == [5.0]
+    assert not availability.unavailable
+
+
+@pytest.mark.asyncio
+async def test_after_a_model_is_found_missing_the_documents_later_pages_do_not_ask(tmp_path):
+    availability = VlmAvailability(180)
+    await _extract(tmp_path, [MODEL_NOT_PULLED], availability=availability)
+    text, fake, client = await _extract(tmp_path, [_response(200, "never asked")],
+                                        availability=availability)
+
+    assert text == ""
+    assert client.post.await_count == 0
+    assert fake.slept == []
+
+
+@pytest.mark.asyncio
+async def test_busy_waits_do_not_spend_the_error_retries(tmp_path):
     import httpx
 
-    responses = [_response(503, retry_after="5"), httpx.ReadTimeout("slow"), _response(503, retry_after="5"),
-                 httpx.ReadTimeout("slow"), _response(200, "read")]
-    text, fake, _ = await _extract(tmp_path, responses, max_retries=3, load_budget=LoadBudget(180))
+    responses = [_response(503, retry_after="5"), httpx.ReadTimeout("slow"),
+                 _response(503, retry_after="5"), httpx.ReadTimeout("slow"), _response(200, "read")]
+    text, fake, _ = await _extract(tmp_path, responses, max_retries=3,
+                                   availability=VlmAvailability(180))
     assert text == "read"
     assert fake.slept == [5.0, 1, 5.0, 2]
 
@@ -272,7 +323,18 @@ async def test_error_retries_back_off_outside_the_semaphore(tmp_path):
     assert not fake.held_while_sleeping
 
 
-@pytest.mark.parametrize("header, seconds", [(None, 5.0), ("12", 12.0), ("Wed, 21 Oct 2026 07:28:00 GMT", 5.0),
+def test_lmforges_reason_is_read_from_the_error_body():
+    from src.extractors.vlm import _error_message
+
+    assert _error_message(MODEL_NOT_PULLED).startswith("Failed to load model: Model directory")
+    unparsable = mock.MagicMock(text="<html>bad gateway</html>")
+    unparsable.json.side_effect = ValueError("not json")
+    assert _error_message(unparsable) == "<html>bad gateway</html>"
+    assert len(_error_message(_response(503, error="x" * 1000))) == 300
+
+
+@pytest.mark.parametrize("header, seconds", [(None, 5.0), ("12", 12.0),
+                                             ("Wed, 21 Oct 2026 07:28:00 GMT", 5.0),
                                              ("0", 1.0), ("-3", 1.0)])
 def test_retry_after_is_read_as_seconds_and_anything_else_waits_the_default(header, seconds):
     from src.extractors.vlm import _retry_after
@@ -283,8 +345,9 @@ def test_retry_after_is_read_as_seconds_and_anything_else_waits_the_default(head
 def test_an_escalated_page_keeps_the_tesseract_text_when_the_vlm_gives_none():
     from src.pipeline import escalated_page_text
 
-    assert escalated_page_text("| Grader MP-7 | 4938 |", "Grader MP-7 4938", 1) == ("| Grader MP-7 | 4938 |", "vlm")
-    assert escalated_page_text("", "Grader MP-7 4938", 1) == ("Grader MP-7 4938", "tesseract_fallback")
+    vlm, tesseract = "| Grader MP-7 | 4938 |", "Grader MP-7 4938"
+    assert escalated_page_text(vlm, tesseract, 1) == (vlm, "vlm")
+    assert escalated_page_text("", tesseract, 1) == (tesseract, "tesseract_fallback")
     assert escalated_page_text("  \n", "", 1) == ("", "tesseract_fallback")
 
 
