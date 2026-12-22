@@ -79,6 +79,17 @@ it. Then `--update-baseline`: a changed question set fails `--compare-baseline` 
 is measured again; it is not written while a request fails or the gate is breached.
 A follow-up question goes to a `Follow-ups:` suite with `after`, the question or questions asked
 before it in the same conversation; those are answered in full, so it takes several seconds.
+Give it `evidence`: one or two verbatim spans of the passage that answers, from a document in
+`relevant_docs`, at least four words each and not words of the question; where the document does
+not hold the answer, leave `evidence` out and say why in a comment. Check the spans against a
+corpus dump with `uv run --frozen python check_evidence.py --corpus <dir>`; set `element` when
+the answer sits in something other than prose.
+
+**Add a hard page:** a generator in `tests/integration/hard_pages.py` returning a `Document`
+(content made up here, markers without 0 or 1), its parse checks (`present`, `absent`, `order`,
+`near`) and questions whose evidence sits only in it; add it to `documents()` and to the
+expectations of `test_hard_pages.py`. The owner's own pages go in a manifest outside the repo,
+run with `--private-hard-pages <manifest>`; their baseline is written beside the manifest.
 
 **Add a check to CI:** `.github/workflows/ci.yml` is the only workflow that runs on pull
 requests; a module gets one job there, never a workflow of its own (two path-filtered copies

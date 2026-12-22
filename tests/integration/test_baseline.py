@@ -230,3 +230,85 @@ def test_a_question_with_no_relevance_given_has_no_retrieval_metric():
 def test_a_source_without_text_or_filename_is_not_relevant_and_does_not_fail():
     result = metrics.retrieval_metrics([{"content": None}, {}], relevant_docs=["x"], relevant_text=["y"], k=5)
     assert result["hit_at_k"] is False
+
+
+# --- evidence and parse checks (parsing_report.py adds them to the report) ---------------
+
+
+def evidenced(question, hit=True, rank=1, at_budget=True, preserved=True):
+    q = query(question, hit=True, rr=1.0, recall=1.0, abstention=True)
+    q["quality_metrics"]["evidence"] = {"hit": hit, "rank": rank, "at_budget": at_budget, "preserved": preserved}
+    return q
+
+
+def parsed(*queries, checks=None, slices=None):
+    r = report(*queries)
+    r["hard_pages"] = {"t.pdf": {"checks": [{"check": c, "passed": p} for c, p in (checks or {}).items()]}}
+    r["slices"] = slices or {}
+    return baseline.snapshot(r, "abc1234")
+
+
+def test_snapshot_records_evidence_per_question_and_each_parse_check():
+    taken = parsed(evidenced("e?", rank=2, at_budget=False), checks={'"KX" present': True})
+    assert taken["questions"]["Golden :: e?"] == {
+        "hit": True, "reciprocal_rank": 1.0, "recall": 1.0, "abstention_correct": True,
+        "evidence_hit": True, "evidence_rank": 2, "evidence_at_budget": False, "evidence_preserved": True,
+    }
+    assert taken["checks"] == {'t.pdf :: "KX" present': True}
+
+
+def test_a_report_without_parsing_has_no_checks_or_slices_in_its_snapshot():
+    assert set(snap(FOUND)) == {"commit", "k", "aggregates", "questions"}
+
+
+def test_evidence_lost_in_ingestion_and_evidence_out_of_the_top_k_are_regressions():
+    regressions, _ = baseline.compare(parsed(evidenced("e?")), parsed(evidenced("e?", hit=False, rank=None, preserved=False)))
+    assert regressions == [
+        "the evidence is no longer in the index (lost in ingestion): Golden :: e?",
+        "the evidence is no longer among the top k: Golden :: e?",
+    ]
+
+
+def test_evidence_that_slips_one_place_is_a_note_and_further_is_a_regression():
+    _, notes = baseline.compare(parsed(evidenced("e?", rank=1)), parsed(evidenced("e?", rank=2)))
+    assert notes == ["the evidence slipped from rank 1 to 2: Golden :: e?"]
+    regressions, _ = baseline.compare(parsed(evidenced("e?", rank=1)), parsed(evidenced("e?", rank=3)))
+    assert regressions == ["the evidence fell from rank 1 to 3: Golden :: e?"]
+
+
+def test_evidence_that_leaves_the_word_budget_is_a_note():
+    regressions, notes = baseline.compare(parsed(evidenced("e?")), parsed(evidenced("e?", at_budget=False)))
+    assert regressions == []
+    assert notes == ["the evidence no longer fits the word budget: Golden :: e?"]
+
+
+def test_evidence_the_baseline_does_not_record_is_not_compared():
+    assert baseline.compare(snap(query("e?", hit=True, rr=1.0, recall=1.0, abstention=True)),
+                            snap(evidenced("e?", hit=False, rank=None, preserved=False))) == ([], [])
+
+
+def test_evidence_the_baseline_records_and_the_run_could_not_measure_is_a_regression():
+    regressions, _ = baseline.compare(parsed(evidenced("e?")), snap(query("e?", hit=True, rr=1.0, recall=1.0, abstention=True)))
+    assert regressions == ["measured differently than in the baseline (evidence): Golden :: e?"]
+
+
+def test_a_parse_check_that_fails_is_a_regression_and_one_that_passes_is_a_note():
+    before = parsed(checks={"a": True, "b": False})
+    regressions, notes = baseline.compare(before, parsed(checks={"a": False, "b": True}))
+    assert regressions == ["parse check fails: t.pdf :: a"]
+    assert notes == ["parse check now passes: t.pdf :: b"]
+
+
+def test_a_changed_set_of_parse_checks_is_a_regression_in_both_directions():
+    regressions, _ = baseline.compare(parsed(checks={"a": True}), parsed(checks={"b": True}))
+    assert regressions == ["parse check not in this run: t.pdf :: a", "parse check not in the baseline: t.pdf :: b"]
+
+
+def test_a_slice_that_leaves_its_baseline_interval_is_a_note_not_a_regression():
+    def at(mean, low, high):
+        return {"questions": {"all": {"evidence_hit": {"mean": mean, "low": low, "high": high, "n": 40}}}}
+
+    regressions, notes = baseline.compare(parsed(slices=at(0.8, 0.7, 0.9)), parsed(slices=at(0.6, 0.5, 0.7)))
+    assert regressions == []
+    assert notes == ["questions slice all: evidence_hit fell below the baseline interval (0.60 < 0.70)"]
+    assert baseline.compare(parsed(slices=at(0.8, 0.7, 0.9)), parsed(slices=at(0.75, 0.6, 0.85))) == ([], [])

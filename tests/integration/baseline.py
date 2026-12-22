@@ -19,6 +19,15 @@ slips further is a regression.
 Suites that run only when an environment variable asks for them are not part of the
 baseline: it describes the set every run asks.
 
+Parsing (parsing_report.py) adds, where a question has evidence: whether the evidence was
+among the top k, its rank, whether it fit the word budget and whether ingestion kept it at all;
+and a pass or fail per parse check of the hard-page documents. A kept fact that is lost, a parse
+check that fails, evidence that leaves the top k or falls more than one place is a regression;
+evidence that leaves the budget is a note. These rules apply once the baseline records the
+fields: a baseline measured before them compares as it did. Slice means move only as the
+questions under them do, so a slice that leaves its recorded 95% interval is a note, for
+reading a parser trial, not a second verdict on the same questions.
+
 Pure functions over the report run_tests.py builds; no network, no clock.
 """
 
@@ -48,6 +57,14 @@ def snapshot(report: dict, commit: str, optional_suites: frozenset[str] | set[st
                 "recall": retrieval.get("context_recall"),
                 "abstention_correct": generation.get("abstention_correct"),
             }
+            found = quality.get("evidence")
+            if found is not None:
+                entry |= {
+                    "evidence_hit": found["hit"],
+                    "evidence_rank": found["rank"],
+                    "evidence_at_budget": found["at_budget"],
+                    "evidence_preserved": found["preserved"],
+                }
             failed = bool((query.get("result") or {}).get("error"))
             if failed:
                 entry["error"] = True
@@ -56,7 +73,26 @@ def snapshot(report: dict, commit: str, optional_suites: frozenset[str] | set[st
                 if key in questions:
                     raise ValueError(f"asked twice in one suite, so its result cannot be told apart: {key}")
                 questions[key] = entry
-    return {"commit": commit, "k": 5, "aggregates": aggregates(questions), "questions": questions}
+    taken = {"commit": commit, "k": 5, "aggregates": aggregates(questions), "questions": questions}
+    if "hard_pages" in report:
+        taken["checks"] = {
+            check_key(filename, result["check"]): result["passed"]
+            for filename, page in report["hard_pages"].items()
+            for result in page["checks"]
+        }
+        taken["slices"] = {
+            group: {
+                name: {field: {"mean": s["mean"], "low": s["low"], "high": s["high"], "n": s["n"]}
+                       for field, s in summary.items() if s}
+                for name, summary in slices.items()
+            }
+            for group, slices in report.get("slices", {}).items()
+        }
+    return taken
+
+
+def check_key(filename: str, check: str) -> str:
+    return f"{filename} :: {check}"
 
 
 def errors(taken: dict) -> list[str]:
@@ -92,7 +128,7 @@ def compare(baseline: dict, current: dict) -> tuple[list[str], list[str]]:
     whose document was among the top k and no longer is, or slipped more than one
     place, or of whose documents fewer are found; an abstention decision that was right
     and no longer is; an average of reciprocal rank or recall that fell by more than
-    its tolerance.
+    its tolerance; the evidence and parse-check losses the module docstring lists.
 
     Notes: a document that slipped one place; questions that got better and averages
     that rose, which are reasons to update the baseline so that the gain is held.
@@ -136,6 +172,11 @@ def compare(baseline: dict, current: dict) -> tuple[list[str], list[str]]:
         if after[key].get("hit") and was_recall is not None and now_recall is not None and now_recall < was_recall:
             regressions.append(f"fewer of the relevant documents are among the top k ({was_recall} to {now_recall}): {key}")
 
+        _compare_evidence(key, before[key], after[key], regressions, notes)
+
+    _compare_checks(baseline, current, regressions, notes)
+    _compare_slices(baseline, current, notes)
+
     for field, tolerance in (("mrr", MRR_TOLERANCE), ("context_recall", RECALL_TOLERANCE)):
         was, now = baseline["aggregates"].get(field), current["aggregates"].get(field)
         if was is None or now is None:
@@ -146,3 +187,61 @@ def compare(baseline: dict, current: dict) -> tuple[list[str], list[str]]:
             notes.append(f"{field} rose from {was:.3f} to {now:.3f}")
 
     return regressions, notes
+
+
+def _compare_evidence(key: str, was: dict, now: dict, regressions: list[str], notes: list[str]) -> None:
+    if "evidence_hit" not in was:
+        return
+    if "evidence_hit" not in now:
+        regressions.append(f"measured differently than in the baseline (evidence): {key}")
+        return
+    if was["evidence_preserved"] and not now["evidence_preserved"]:
+        regressions.append(f"the evidence is no longer in the index (lost in ingestion): {key}")
+    elif not was["evidence_preserved"] and now["evidence_preserved"]:
+        notes.append(f"the evidence is now in the index: {key}")
+    if was["evidence_hit"] and not now["evidence_hit"]:
+        regressions.append(f"the evidence is no longer among the top k: {key}")
+    elif not was["evidence_hit"] and now["evidence_hit"]:
+        notes.append(f"the evidence is now among the top k: {key}")
+    was_rank, now_rank = was.get("evidence_rank"), now.get("evidence_rank")
+    if was_rank and now_rank:
+        if now_rank > was_rank + 1:
+            regressions.append(f"the evidence fell from rank {was_rank} to {now_rank}: {key}")
+        elif now_rank == was_rank + 1:
+            notes.append(f"the evidence slipped from rank {was_rank} to {now_rank}: {key}")
+        elif now_rank < was_rank:
+            notes.append(f"the evidence rose from rank {was_rank} to {now_rank}: {key}")
+    if was["evidence_at_budget"] and not now["evidence_at_budget"]:
+        notes.append(f"the evidence no longer fits the word budget: {key}")
+    elif not was["evidence_at_budget"] and now["evidence_at_budget"]:
+        notes.append(f"the evidence now fits the word budget: {key}")
+
+
+def _compare_checks(baseline: dict, current: dict, regressions: list[str], notes: list[str]) -> None:
+    if "checks" not in baseline:
+        return
+    before, after = baseline["checks"], current.get("checks", {})
+    for key in sorted(set(before) - set(after)):
+        regressions.append(f"parse check not in this run: {key}")
+    for key in sorted(set(after) - set(before)):
+        regressions.append(f"parse check not in the baseline: {key}")
+    for key in sorted(set(before) & set(after)):
+        if before[key] and not after[key]:
+            regressions.append(f"parse check fails: {key}")
+        elif not before[key] and after[key]:
+            notes.append(f"parse check now passes: {key}")
+
+
+def _compare_slices(baseline: dict, current: dict, notes: list[str]) -> None:
+    for group, slices in baseline.get("slices", {}).items():
+        for name, fields in slices.items():
+            for field, was in fields.items():
+                now = current.get("slices", {}).get(group, {}).get(name, {}).get(field)
+                if now is None:
+                    continue
+                if now["mean"] < was["low"]:
+                    notes.append(f"{group} slice {name}: {field} fell below the baseline interval "
+                                 f"({now['mean']:.2f} < {was['low']:.2f})")
+                elif now["mean"] > was["high"]:
+                    notes.append(f"{group} slice {name}: {field} rose above the baseline interval "
+                                 f"({now['mean']:.2f} > {was['high']:.2f})")
