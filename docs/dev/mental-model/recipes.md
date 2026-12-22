@@ -86,7 +86,7 @@ corpus dump with `uv run --frozen python check_evidence.py --corpus <dir>`; set 
 the answer sits in something other than prose.
 
 **Add a hard page:** a generator in `tests/integration/hard_pages.py` returning a `Document`
-(content made up here, markers without 0 or 1), its parse checks (`present`, `absent`, `order`,
+(content made up here, markers without 0 or 1; text drawn into images also in `image_text`), its parse checks (`present`, `absent`, `order`,
 `near`) and questions whose evidence sits only in it; add it to `documents()` and to the
 expectations of `test_hard_pages.py`. The owner's own pages go in a manifest outside the repo,
 run with `--private-hard-pages <manifest>`; their baseline is written beside the manifest.
@@ -96,8 +96,9 @@ run with `--private-hard-pages <manifest>`; their baseline is written beside the
    type it does not list as vision.
 2. `cd tests/integration && uv run --frozen python vlm_trial.py --model <id> --prompt
    <docintel|ocr|text|docling> --out reports/vlm-trial-<name>.json` reads every PDF hard page.
-   Compare checks, evidence, numbers not in the source, and first-run times: a repeat run hits
-   LMForge's image cache.
+   It sends ingestion-service's sampling (`--sampling greedy` for temperature 0). Compare checks,
+   evidence, numbers not in the source, and first-run times: a repeat run hits LMForge's image
+   cache, which unloading the model does not clear.
 3. Set `LLM_VLM_MODEL=<id>` in `.env`, recreate ingestion-service, and run the retrieval check
    with `--compare-baseline`. Only the check decides.
 

@@ -126,7 +126,7 @@ later stages react to.** Every hop into an object (upload, ingest, delete) carri
 | A tenant's deletion is a recorded task with ordered, repeatable steps, retried without limit; nothing is removed until issued tokens have expired; the tenant row goes last. Creation stays one synchronous request | [ADR-0009](../adr/0009-tenant-deletion-task.md) |
 | The gateway holds the browser's session: it is the OIDC client, tokens stay in a session store only it reaches (`gateway-redis`), the browser gets an HttpOnly cookie; a request is authenticated by a bearer token or by the session's token, through the same checks | [ADR-0011](../adr/0011-browser-session-at-the-gateway.md), [contracts/browser-session.md](../contracts/browser-session.md), §3 Browser session at the gateway |
 | A document's access list (classification, allowed roles, allowed users) is set at upload within the uploader's own reach, stored by document-service, carried in `documents.ready` and stamped on every chunk; the same content keeps its ACL. A query applies it in the Qdrant filter, in one OPA decision and on every cache hit; document-service on every read of a document | [ADR-0010](../adr/0010-document-access-control.md), [contracts/document-acl.md](../contracts/document-acl.md) |
-| The escalation VLM stays `qwen2.5-vl:3b:4bit`: on the hard pages it reads as much as GLM-OCR and more than PaddleOCR-VL-1.8, and alone reads chart values; Granite Docling V2 is not servable on this stack; candidates are measured with `vlm_trial.py`, then the retrieval check | [ADR-0019](../adr/0019-escalation-vlm.md) |
+| The escalation VLM stays `qwen2.5-vl:3b:4bit`: on the scans the router escalates it ties GLM-OCR and PaddleOCR-VL-1.8 (PaddleOCR-VL 3.5 times faster), so a switch does not pay; only Qwen reads chart values, and only with greedy sampling; Granite Docling V2 is not servable on this stack; candidates are measured with `vlm_trial.py`, then the retrieval check | [ADR-0019](../adr/0019-escalation-vlm.md) |
 
 Open decisions:
 - **The escalation VLM on the Ubuntu box.** ADR-0019 measured MLX on an Apple M3 Pro only;
@@ -1016,8 +1016,9 @@ Open decisions:
   without a VLM.
 - **PR #105 — the escalation model trial (2026-12-23):** Qwen2.5-VL 3B (now pulled),
   GLM-OCR, PaddleOCR-VL-1.8 and Granite Docling V2 500M each read the 14 PDF hard pages
-  (`tests/integration/vlm_trial.py`, new). Qwen stays (ADR-0019): 29/34 checks, every evidence
-  span, chart values read; GLM-OCR 30/34 without chart values; PaddleOCR-VL 26/34 at four times
-  the speed; Granite not servable. With the VLM present the retrieval check held the baseline;
-  one hard page was escalated.
+  (`tests/integration/vlm_trial.py`, new). Qwen stays (ADR-0019): on the three scans Qwen,
+  GLM-OCR and PaddleOCR-VL tie, PaddleOCR-VL at 3.5 times the speed; Qwen alone reads chart
+  values, with greedy sampling only (production sampling drops them); Granite is not servable.
+  With the VLM present the retrieval check held the baseline; one hard document's chunks came
+  from the VLM. `hard_pages.Document.image_text` holds the text a page's images show.
 
