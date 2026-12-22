@@ -17,6 +17,8 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+from ..pdfium_access import open_pdf
+
 logger = logging.getLogger(__name__)
 
 # Tokens with letters only (ignores numbers, punctuation, weird OCR artifacts).
@@ -123,7 +125,6 @@ def extract_tesseract(
       noise_count:          int >= 0; count of strong OCR garbage markers.
     """
     try:
-        import pypdfium2 as pdfium
         import pytesseract
         from PIL import Image
     except ImportError as e:
@@ -131,18 +132,12 @@ def extract_tesseract(
         return "", -1.0, -1.0, 0
 
     try:
-        doc = pdfium.PdfDocument(str(path))
-        if page_index >= len(doc):
-            doc.close()
-            return "", -1.0, -1.0, 0
-
-        page = doc[page_index]
-        scale = dpi / 72.0
-        bitmap = page.render(scale=scale)
-        pil_img: Image.Image = bitmap.to_pil()
-        bitmap.close()
-        page.close()
-        doc.close()
+        with open_pdf(path) as doc:
+            if page_index >= len(doc):
+                return "", -1.0, -1.0, 0
+            bitmap = doc[page_index].render(scale=dpi / 72.0)
+            # A copy: the bitmap's memory is freed when the document closes, before OCR runs.
+            pil_img: Image.Image = bitmap.to_pil().copy()
     except Exception as exc:
         logger.warning("page render failed for page %d of %s: %s", page_index, path, exc)
         return "", -1.0, -1.0, 0

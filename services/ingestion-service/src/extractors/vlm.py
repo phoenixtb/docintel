@@ -28,6 +28,8 @@ from pathlib import Path
 
 import httpx
 
+from ..pdfium_access import open_pdf
+
 logger = logging.getLogger(__name__)
 
 
@@ -61,18 +63,12 @@ _EXTRACTION_PROMPT = (
 def _render_page_png(path: Path, page_index: int, dpi: int = 150) -> bytes | None:
     """Render a PDF page to PNG bytes via pypdfium2 at the requested DPI."""
     try:
-        import pypdfium2 as pdfium
-
-        doc = pdfium.PdfDocument(str(path))
-        if page_index >= len(doc):
-            doc.close()
-            return None
-        page = doc[page_index]
-        bitmap = page.render(scale=dpi / 72.0)
-        pil_img = bitmap.to_pil()
-        bitmap.close()
-        page.close()
-        doc.close()
+        with open_pdf(path) as doc:
+            if page_index >= len(doc):
+                return None
+            bitmap = doc[page_index].render(scale=dpi / 72.0)
+            # A copy: the bitmap's memory is freed when the document closes, before encoding.
+            pil_img = bitmap.to_pil().copy()
 
         buf = io.BytesIO()
         pil_img.save(buf, format="PNG", optimize=True)

@@ -978,3 +978,9 @@ Open decisions:
   5.6.6. transformers 5.13.0 (CVE-2026-145808, in
   `transformers serve`, which nothing here runs) is now 5.27.1; every fixed release needs
   huggingface-hub 2.x, so that moved from 1.22 to 2.8 with it.
+- **PR #101 — PDFium on one thread at a time (2026-12-22):** two PDFs ingested at once aborted
+  ingestion-service (heap corruption in PDFium, exit 134); with no restart policy it stayed down
+  and every later document stayed in PROCESSING. Docling locked its own PDFium calls, but the
+  service's probe, extractors and page renders did not. They now open PDFs only through
+  `pdfium_access.open_pdf`, under Docling's lock. Found by the hard-page set of the retrieval
+  check, which uploads thirteen documents at once.

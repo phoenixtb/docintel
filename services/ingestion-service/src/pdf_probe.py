@@ -16,6 +16,8 @@ import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .pdfium_access import open_pdf
+
 logger = logging.getLogger(__name__)
 
 
@@ -35,7 +37,8 @@ def probe_pdf(path: Path) -> PdfProfile:
     """
     Probe a PDF file and return a routing profile.
 
-    Uses pypdfium2 (bundled with docling) so there is no additional dependency.
+    Uses pypdfium2 (bundled with docling) under the lock Docling's own PDFium calls take
+    (pdfium_access.py), so there is no additional dependency.
     Falls back to the "hybrid" (safe) profile if probing fails.
 
     Thresholds (tunable via env later):
@@ -44,42 +47,23 @@ def probe_pdf(path: Path) -> PdfProfile:
       otherwise                                    → scanned  (full-page OCR)
     """
     try:
-        import pypdfium2 as pdfium  # bundled with docling
-    except ImportError:
-        logger.warning("pypdfium2 not available; defaulting to hybrid PDF profile")
-        return PdfProfile(strategy="hybrid", do_ocr=True, force_full_page_ocr=False, force_backend_text=False)
-
-    try:
-        doc = pdfium.PdfDocument(str(path))
-        total_pages = len(doc)
+        with open_pdf(path) as doc:
+            total_pages = len(doc)
+            sample_idxs = sorted({0, total_pages // 2, total_pages - 1}) if total_pages else []
+            total_text_chars = 0
+            total_bitmap_cov = 0.0
+            for idx in sample_idxs:
+                page = doc[idx]
+                # Text cell character count (embedded text in PDF)
+                total_text_chars += len(page.get_textpage().get_text_range() or "")
+                # Bitmap coverage: render at low resolution and measure non-white pixel ratio. The
+                # bitmap stays bound while its image is read: an image may share its buffer.
+                bitmap = page.render(scale=0.5)  # 0.5 = low-res for speed
+                total_bitmap_cov += _bitmap_coverage(bitmap.to_pil())
 
         if total_pages == 0:
-            doc.close()
             return PdfProfile(strategy="hybrid", do_ocr=True, force_full_page_ocr=False,
                               force_backend_text=False, page_count=0)
-
-        sample_idxs = sorted({0, total_pages // 2, total_pages - 1})
-
-        total_text_chars = 0
-        total_bitmap_cov = 0.0
-
-        for idx in sample_idxs:
-            page = doc[idx]
-
-            # Text cell character count (embedded text in PDF)
-            textpage = page.get_textpage()
-            text = textpage.get_text_range()
-            total_text_chars += len(text or "")
-            textpage.close()
-
-            # Bitmap coverage: render at low resolution and measure non-white pixel ratio
-            bitmap = page.render(scale=0.5)  # 0.5 = low-res for speed
-            pil_img = bitmap.to_pil()
-            total_bitmap_cov += _bitmap_coverage(pil_img)
-            bitmap.close()
-            page.close()
-
-        doc.close()
 
         n = len(sample_idxs)
         avg_text = total_text_chars / n
@@ -133,39 +117,26 @@ def probe_pages(path: Path, page_range: tuple[int, int] | None = None) -> list:
     from .page_router import PageProfile
 
     try:
-        import pypdfium2 as pdfium
-    except ImportError:
-        return []
-
-    try:
-        doc = pdfium.PdfDocument(str(path))
-        total = len(doc)
-        start, end = (page_range if page_range else (0, total - 1))
-        end = min(end, total - 1)
+        with open_pdf(path) as doc:
+            total = len(doc)
+            start, end = (page_range if page_range else (0, total - 1))
+            end = min(end, total - 1)
+            sampled = []  # (index, text, page area in points², bitmap coverage)
+            for idx in range(start, end + 1):
+                page = doc[idx]
+                bitmap = page.render(scale=0.25)
+                sampled.append((
+                    idx,
+                    page.get_textpage().get_text_range() or "",
+                    max(page.get_width() * page.get_height(), 1.0),
+                    _bitmap_coverage(bitmap.to_pil()),
+                ))
 
         profiles: list[PageProfile] = []
-        for idx in range(start, end + 1):
-            page = doc[idx]
-
-            # Text density
-            textpage = page.get_textpage()
-            text = textpage.get_text_range() or ""
+        for idx, text, page_area, bm_ratio in sampled:
             text_chars = len(text)
-            textpage.close()
-
-            # Approximate page area in points² → normalise text chars
-            width = page.get_width()
-            height = page.get_height()
-            page_area = max(width * height, 1.0)
             # chars per 1000 pt² → clamp to [0,1]
             text_density = min(text_chars / (page_area / 1000.0) / 10.0, 1.0)
-
-            # Bitmap coverage
-            bitmap = page.render(scale=0.25)
-            pil_img = bitmap.to_pil()
-            bm_ratio = _bitmap_coverage(pil_img)
-            bitmap.close()
-            page.close()
 
             # Simple table heuristic: look for | or tab-heavy text, or grid-like patterns
             has_table_hint = (
@@ -187,7 +158,6 @@ def probe_pages(path: Path, page_range: tuple[int, int] | None = None) -> list:
                 has_math_hint=has_math_hint,
             ))
 
-        doc.close()
         return profiles
 
     except Exception as exc:
