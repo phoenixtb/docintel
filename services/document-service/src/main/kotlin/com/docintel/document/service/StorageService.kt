@@ -1,6 +1,7 @@
 package com.docintel.document.service
 
 import com.docintel.document.config.ObjectStoreProperties
+import com.docintel.document.domain.AcceptedFileTypes
 import com.docintel.document.tenant.TenantContextHolder
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
@@ -15,6 +16,9 @@ import java.io.InputStream
 
 /** Some objects under a document's prefix could not be deleted; the caller should retry. */
 class ObjectDeletionException(message: String) : RuntimeException(message)
+
+/** An upload's file is of a type uploads may not have ([AcceptedFileTypes]). */
+class UnsupportedFileTypeException : RuntimeException("File type not accepted; accepted: ${AcceptedFileTypes.described()}")
 
 /**
  * Document blobs in the S3-compatible object store.
@@ -31,18 +35,12 @@ class StorageService(
     private val log = LoggerFactory.getLogger(javaClass)
 
     companion object {
-        private val ALLOWED_EXTENSIONS = setOf("pdf", "docx", "doc", "txt", "csv", "md", "rtf", "odt")
-
         /** DeleteObjects accepts at most 1000 keys per request. */
         private const val DELETE_BATCH_SIZE = 1000
 
+        /** Refuses a file of a type uploads may not have ([AcceptedFileTypes]). */
         fun validateFileExtension(filename: String?) {
-            val ext = filename?.substringAfterLast('.', "")?.lowercase() ?: ""
-            if (ext !in ALLOWED_EXTENSIONS) {
-                throw IllegalArgumentException(
-                    "File type '.$ext' is not allowed. Supported: ${ALLOWED_EXTENSIONS.joinToString(", ") { ".$it" }}"
-                )
-            }
+            if (!AcceptedFileTypes.accepts(filename)) throw UnsupportedFileTypeException()
         }
 
         /**

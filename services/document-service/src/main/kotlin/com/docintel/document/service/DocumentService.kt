@@ -131,6 +131,8 @@ class DocumentService(
      * at before the PUT, so a refusal usually stores nothing, and decided under the tenant's quota
      * lock in the registering transaction. A duplicate, or a FAILED document started over, is
      * counted already and never refused for the quota.
+     *
+     * A file of a type uploads may not have is refused first ([UnsupportedFileTypeException]).
      */
     fun uploadDocument(
         file: MultipartFile,
@@ -140,6 +142,8 @@ class DocumentService(
         acl: DocumentAcl? = null,
         uploader: AclSubject? = null,
     ): Pair<DocumentResponse, Boolean> {
+        // First: a file of another type is not read, not answered as a duplicate, not stored.
+        StorageService.validateFileExtension(file.originalFilename)
         val fileBytes = file.bytes
         val (documentId, contentHash) = computeContentId(tenantId, fileBytes)
 

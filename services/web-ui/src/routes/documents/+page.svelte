@@ -1158,7 +1158,7 @@
           aria-label="Document file to upload"
           onchange={handleFileChange}
           disabled={isUploading}
-          accept=".txt,.pdf,.docx,.md"
+          accept=".txt,.pdf,.docx,.md,.pptx,.xlsx"
           class="flex-1 text-sm text-gray-500 dark:text-gray-400
             file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0
             file:text-sm file:font-medium file:bg-blue-50 file:text-blue-700

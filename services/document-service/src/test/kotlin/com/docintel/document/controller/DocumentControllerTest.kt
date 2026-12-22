@@ -12,6 +12,7 @@ import com.docintel.document.entity.DeletionTaskStatus
 import com.docintel.document.service.cleanup.CleanupJob
 import com.docintel.document.service.cleanup.CleanupJobRegistry
 import org.springframework.data.domain.PageRequest
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import com.docintel.document.repository.DocumentRepository
 import com.docintel.document.service.*
@@ -168,6 +169,30 @@ class DocumentControllerTest : BaseIntegrationTest() {
     }
 
     @Test
+    fun `a file of a type uploads may not have is 415 UNSUPPORTED_FILE_TYPE, even when its bytes are stored already`() {
+        val bytes = "Same bytes under two names.".toByteArray()
+        upload(MockMultipartFile("file", "notes.txt", "text/plain", bytes)).andExpect(status().isCreated)
+
+        // Not answered as a duplicate of notes.txt: the type is looked at before the content.
+        for (name in listOf("notes.exe", "notes", "archive.tar.gz", "notes.txt.html")) {
+            upload(MockMultipartFile("file", name, "application/octet-stream", bytes))
+                .andExpectError(415, "UNSUPPORTED_FILE_TYPE")
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString(".pptx, .xlsx")))
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString(name.substringAfterLast('.')))))
+        }
+        assertEquals(1, documentRepository.count())
+    }
+
+    @Test
+    fun `PowerPoint and Excel files are accepted, whatever the case of their extension`() {
+        for (name in listOf("deck.pptx", "book.xlsx", "DECK.PPTX")) {
+            upload(MockMultipartFile("file", name, "application/octet-stream", "content of $name".toByteArray()))
+                .andExpect(status().isCreated)
+                .andExpect(jsonPath("$.filename").value(name))
+        }
+    }
+
+    @Test
     fun `a cleanup body that is missing, not JSON or names an unknown status is a malformed request`() {
         for (body in listOf(null, "not json", """{"statuses":["NOPE"]}""")) {
             val request = post("/internal/documents/cleanup/preview").contentType(MediaType.APPLICATION_JSON)
@@ -275,6 +300,14 @@ class DocumentControllerTest : BaseIntegrationTest() {
         )
             .andExpect(status().isCreated)
     }
+
+    private fun upload(file: MockMultipartFile) = mockMvc.perform(
+        multipart("/internal/documents").file(file)
+            .header("X-Tenant-Id", testTenantId)
+            .header("X-User-Role", "tenant_admin")
+            .header("X-User-Clearance", "confidential")
+            .header("X-User-Id", "u-admin")
+    )
 
     // ─── Get ──────────────────────────────────────────────────────────────────
 
