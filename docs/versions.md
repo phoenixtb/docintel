@@ -30,7 +30,7 @@ Gradle 8.11.1 does not start on JDK 25 or newer: run `./gradlew` with a JDK 21 `
 | ArchUnit (`archunit-junit5`) | 1.4.1 | test scope of the three Kotlin services: `ArchitectureTest` |
 | Micrometer Tracing / OpenTelemetry SDK | 1.5.12 / 1.49.0 (Spring Boot BOM) | the three Kotlin services: `micrometer-tracing-bridge-otel`, `opentelemetry-exporter-otlp` |
 | Tomcat / Netty / Jackson (BOM) | 10.1.63 / 4.1.142.Final / 2.21.10 | Kotlin services: `extra["…version"]` in each `build.gradle.kts`, ahead of what Spring Boot 3.5.16 manages (Tomcat: document-service, admin-service) |
-| PostgreSQL JDBC / HttpCore 5 | 42.7.15 / 5.4.4 | document-service, admin-service — same mechanism |
+| PostgreSQL JDBC / HttpCore 5 / HttpClient 5 | 42.7.15 / 5.4.4 / 5.6.6 | document-service, admin-service — same mechanism (HttpClient 5: the AWS SDK's S3 client asks for 5.6, Boot 3.5.16 manages 5.5) |
 | Bouncy Castle (`bcprov-jdk18on`) | 1.87 | api-gateway — dependency constraint (not managed by Spring Boot) |
 | springdoc-openapi | 2.8.9 | document-service, admin-service |
 | AWS SDK for Java v2 (BOM) | 2.55.11 | document-service, admin-service — `s3`, `apache-client` |
@@ -59,6 +59,7 @@ Gradle 8.11.1 does not start on JDK 25 or newer: run `./gradlew` with a JDK 21 `
 | `qdrant-client` | ≥ 1.20.1 (lock: 1.20.1) | `docintel-common[qdrant]`, rag-service, ingestion-service |
 | `haystack-ai` | ≥ 3.6.0, < 4 (lock: 3.6.0) | rag-service, ingestion-service |
 | `qdrant-haystack` | ≥ 15.0.1 (lock: 15.0.1) | rag-service, ingestion-service |
+| `transformers` / `huggingface-hub` | ≥ 5.25.0 (locks: 5.27.1 / 2.8.0) | ingestion-service, `docintel-common[ml]`; 5.25.0 fixes CVE-2026-145808 and needs huggingface-hub 2.x |
 | `fastembed-haystack` / `docling-haystack` | ≥ 3.0.1 / ≥ 3.0.0 (locks: 3.0.1 / 3.0.0) | ingestion-service |
 | `openai` (Python SDK) | ≥ 3.74.1 (lock: 3.74.1) in rag-service and ingestion-service; 2.53.0 in `tests/integration` | Used through Haystack's OpenAI components and LiteLLM. The harness stays on 2.x: `ragas` 0.4.3 needs a `langchain-openai` that excludes SDK 3 |
 | `clickhouse/clickhouse-server` | 26.3.80.13 (LTS) | compose and the ClickHouse tests of analytics-service-py, kept equal by `scripts/check-image-pins.sh`. Not 26.8 LTS: it reads the bare millisecond integers Langfuse 3 sends as seconds and stores the year 9999 (runbook, gotchas). Not checked with server 4, whose own compose file runs 26.3. An existing volume: back it up first, the upgrade cannot be undone |

@@ -24,7 +24,7 @@ dependencies = [
 # lazy attribute loading, which this split complements at the dependency
 # level (lazy imports alone don't stop `uv sync` installing declared deps).
 ml = [
-    "transformers>=4.40.0",
+    "transformers>=5.25.0",
     "torch>=2.0.0",
 ]
 # model_profile_resolver.py imports psycopg2 at module load — needed by any

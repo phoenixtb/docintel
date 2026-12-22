@@ -28,6 +28,7 @@ extra["netty.version"] = "4.1.142.Final"
 extra["jackson-bom.version"] = "2.21.10"
 extra["postgresql.version"] = "42.7.15"
 extra["httpcore5.version"] = "5.4.4"
+extra["httpclient5.version"] = "5.6.6"
 
 dependencies {
     // Spring Boot
