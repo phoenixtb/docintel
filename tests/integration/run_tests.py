@@ -543,6 +543,127 @@ def teardown_e2e_environment(
         _purge_data_sources_via_psql(tenant_id)
 
 
+def upload_documents(base_url: str, tenant_id: str, bearer_token: str | None, docs: list) -> dict[str, str]:
+    """
+    Upload the hard-page documents through the gateway, as the web UI does (domain left to
+    the classifier). Returns filename -> document id. 201 is a new document or one started
+    over from FAILED or DELETING; 200 is the same bytes already ingested, which measures the
+    same. Anything else stops the run: the set would be measured incomplete.
+    """
+    headers = {"X-Tenant-Id": tenant_id, **({"Authorization": f"Bearer {bearer_token}"} if bearer_token else {})}
+    ids: dict[str, str] = {}
+    for doc in docs:
+        resp = httpx.post(
+            f"{base_url.rstrip('/')}/api/v1/documents",
+            headers=headers,
+            files={"file": (doc.filename, doc.content, doc.content_type)},
+            timeout=60,
+        )
+        if resp.status_code not in (200, 201):
+            print(f"ERROR: upload of {doc.filename} refused: HTTP {resp.status_code} {resp.text[:200]}", file=sys.stderr)
+            sys.exit(1)
+        ids[doc.filename] = resp.json()["id"]
+    print(f"  ✓ Uploaded {len(ids)} hard-page documents")
+    return ids
+
+
+HARD_PAGES_TIMEOUT_S = 900.0  # scanned pages go to OCR or the vision model, on CPU
+
+
+def wait_for_documents(
+    base_url: str,
+    tenant_id: str,
+    token: Callable[[], str | None],
+    ids: dict[str, str],
+    timeout_s: float = HARD_PAGES_TIMEOUT_S,
+    poll_s: float = 5.0,
+) -> dict[str, str]:
+    """
+    Block until each document is COMPLETED or FAILED; filename -> status. A FAILED document
+    stays in the run: its parse checks fail, which is what it measures. One still in flight at
+    the deadline stops the run, since its checks would blame parsing for a slow machine.
+    """
+    base = base_url.rstrip("/")
+    statuses: dict[str, str] = {}
+    deadline = time.time() + timeout_s
+    while True:
+        bearer = token()
+        headers = {"X-Tenant-Id": tenant_id, **({"Authorization": f"Bearer {bearer}"} if bearer else {})}
+        for filename, doc_id in ids.items():
+            if statuses.get(filename) in ("COMPLETED", "FAILED"):
+                continue
+            resp = httpx.get(f"{base}/api/v1/documents/{doc_id}", headers=headers, timeout=30)
+            if resp.status_code == 200:
+                statuses[filename] = resp.json().get("status", "")
+            elif resp.status_code < 500:
+                # Refused or gone: waiting would not change it.
+                print(f"ERROR: GET document {filename}: HTTP {resp.status_code} {resp.text[:200]}", file=sys.stderr)
+                sys.exit(1)
+        pending = [f for f in ids if statuses.get(f) not in ("COMPLETED", "FAILED")]
+        if not pending:
+            failed = sorted(f for f, status in statuses.items() if status == "FAILED")
+            print(f"  ✓ Hard-page documents finished ({len(ids) - len(failed)} completed"
+                  + (f", failed: {', '.join(failed)})" if failed else ")"))
+            return statuses
+        if time.time() >= deadline:
+            print(f"ERROR: hard-page documents still processing after {timeout_s:.0f}s: {', '.join(pending)}",
+                  file=sys.stderr)
+            sys.exit(1)
+        time.sleep(poll_s)
+
+
+def live_document_ids(base_url: str, tenant_id: str, bearer_token: str | None) -> set[str] | None:
+    """Ids of the tenant's documents not being deleted; None when the list cannot be read."""
+    headers = {"X-Tenant-Id": tenant_id, **({"Authorization": f"Bearer {bearer_token}"} if bearer_token else {})}
+    ids: set[str] = set()
+    page = 0
+    try:
+        while True:
+            resp = httpx.get(f"{base_url.rstrip('/')}/api/v1/documents", headers=headers,
+                             params={"page": page, "size": 200}, timeout=30)
+            if resp.status_code != 200:
+                return None
+            data = resp.json()
+            ids |= {str(d["id"]) for d in data.get("content", []) if d.get("status") != "DELETING"}
+            if data.get("last", True):
+                return ids
+            page += 1
+    except (httpx.HTTPError, ValueError, KeyError):
+        return None
+
+
+def read_index(base_url: str, tenant_id: str, bearer_token: str | None) -> list | None:
+    """
+    The tenant's chunks for the evidence measures, before teardown deletes them. Chunks of a
+    document being deleted (a backlog from an earlier run's teardown) are left out: a stale copy
+    must not stand in for what this run ingested. None, with the reason, when the index cannot
+    be read; the evidence of the run is then unmeasured, which the baseline compare reports.
+    """
+    import index_snapshot
+
+    try:
+        chunks = index_snapshot.read(tenant_id)
+    except (httpx.HTTPError, RuntimeError, ValueError, KeyError) as exc:
+        print(f"  ⚠  Could not read the index for the evidence measures: {exc!r}", file=sys.stderr)
+        return None
+    live = live_document_ids(base_url, tenant_id, bearer_token)
+    if live is None:
+        print("  ⚠  Could not list the tenant's documents: evidence measured on every chunk in the index",
+              file=sys.stderr)
+        return chunks
+    kept = [c for c in chunks if c.document_id in live]
+    print(f"  ✓ Read {len(kept)} chunks of {len(live)} documents from the index"
+          + (f" ({len(chunks) - len(kept)} of documents being deleted left out)" if len(kept) < len(chunks) else ""))
+    return kept
+
+
+def _question_set(suite_def: dict) -> str:
+    """The set a suite's questions belong to, for slicing: golden, follow-up, hard or private."""
+    if "set" in suite_def:
+        return suite_def["set"]
+    return "follow-up" if suite_def["name"].startswith("Follow-ups") else "golden"
+
+
 def _purge_data_sources_via_psql(tenant_id: str) -> None:
     """
     Delete leftover `documents.data_sources` rows for [tenant_id].
@@ -1081,6 +1202,9 @@ def write_markdown(report: dict, path: Path) -> None:
                     )
                 lines.append("")
 
+    import parsing_report
+
+    lines += parsing_report.markdown(report)
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
@@ -1240,12 +1364,28 @@ def main() -> int:
              "baseline.json. Commit it with the change that moved the numbers.",
     )
     parser.add_argument("--baseline", default=str(DEFAULT_BASELINE), help="Path to the baseline file")
+    parser.add_argument(
+        "--private-hard-pages", dest="private_hard_pages", type=Path, default=None,
+        help="Manifest of the owner's own hard pages (hard_pages.load_private), uploaded and asked "
+             "with the rest. Its baseline defaults to baseline.json beside the manifest, never the "
+             "committed one.",
+    )
     args = parser.parse_args()
+    if args.private_hard_pages and args.baseline == str(DEFAULT_BASELINE):
+        args.baseline = str(args.private_hard_pages.parent / "baseline.json")
+    if args.private_hard_pages and Path(args.baseline).resolve() == DEFAULT_BASELINE.resolve():
+        parser.error("a run with --private-hard-pages never writes or compares the committed baseline.json: "
+                     "keep the manifest in a folder of its own or pass --baseline")
 
     if args.retrieval_only:
         args.run_metrics = True
     if (args.compare_baseline or args.update_baseline) and (not args.retrieval_only or args.suite):
         parser.error("--compare-baseline and --update-baseline need --retrieval-only and the whole set (no --suite)")
+    if (args.compare_baseline or args.update_baseline) and (
+        args.no_setup or os.environ.get("E2E_NO_SETUP", "").lower() in ("1", "true")
+    ):
+        # The hard-page documents are uploaded by setup; without them the set is not the whole set.
+        parser.error("--compare-baseline and --update-baseline need setup (no --no-setup): it uploads the hard pages")
 
     config_path = Path(args.config)
     if not config_path.exists():
@@ -1300,6 +1440,19 @@ def main() -> int:
             print("WARNING: metrics.py not found — --metrics flag ignored.\n", file=sys.stderr)
 
     suites = cfg["suites"]
+    no_setup = args.no_setup or os.environ.get("E2E_NO_SETUP", "").lower() in ("1", "true")
+    # The hard-page set: documents uploaded by this run, so a run that seeds nothing has none.
+    hard_sets: dict[str, list] = {}  # suite name -> its documents
+    if args.run_metrics and not no_setup:
+        import hard_pages
+
+        hard_sets[hard_pages.SUITE] = hard_pages.documents()
+        suites = [*suites, hard_pages.suite(hard_pages.SUITE, hard_sets[hard_pages.SUITE])]
+        if args.private_hard_pages:
+            hard_sets[hard_pages.PRIVATE_SUITE] = hard_pages.load_private(args.private_hard_pages)
+            suites = [*suites, hard_pages.suite(hard_pages.PRIVATE_SUITE, hard_sets[hard_pages.PRIVATE_SUITE], "private")]
+    elif args.private_hard_pages:
+        parser.error("--private-hard-pages needs --metrics or --retrieval-only, and setup (no --no-setup)")
     if args.suite:
         suites = [s for s in suites if s["name"] == args.suite]
         if not suites:
@@ -1328,7 +1481,6 @@ def main() -> int:
     }
 
     # Setup: seed test data into the isolated e2e tenant
-    no_setup = args.no_setup or os.environ.get("E2E_NO_SETUP", "").lower() in ("1", "true")
     data_loader_url = getattr(args, "data_loader_url", "http://localhost:8002")
 
     if not no_setup:
@@ -1356,7 +1508,24 @@ def main() -> int:
     mrr_vals: list[float] = []
     recall_vals: list[float] = []
 
+    def fresh_token() -> str | None:
+        """The bearer token, renewed when it is within two minutes of expiring."""
+        nonlocal bearer_token, _token_acquired_at, _token_expires_in
+        if bearer_token is not None and auth_cfg and time.time() - _token_acquired_at > _token_expires_in - 120:
+            bearer_token, _token_expires_in = acquire_token(auth_cfg, None, None)
+            _token_acquired_at = time.time()
+        return bearer_token
+
+    chunks: list | None = None
+    asked_hard = [d for name, docs in hard_sets.items() if any(s["name"] == name for s in suites) for d in docs]
     try:
+        # Inside the try, so a refused upload still tears the seeded tenant down.
+        if asked_hard:
+            print("Setup: uploading the hard-page documents …")
+            hard_ids = upload_documents(base_url, tenant_id, fresh_token(), asked_hard)
+            wait_for_documents(base_url, tenant_id, fresh_token, hard_ids)
+            print()
+
         for suite_def in suites:
             suite_name = suite_def["name"]
             doc_type   = suite_def.get("document_type", "general")
@@ -1558,6 +1727,12 @@ def main() -> int:
                     "expect_keywords": expect_kw,
                     "expect_abstention": expect_abstention,
                     "relevant_docs": relevant_docs,
+                    # Spans judged on the full chunk text (parsing_report.py); the HR pairs name
+                    # phrases rather than documents, and their phrases serve as evidence.
+                    "evidence": qdef.get("evidence") or qdef.get("relevant_text"),
+                    "set": _question_set(suite_def),
+                    "file_type": qdef.get("file_type", suite_def.get("file_type")),
+                    "element": qdef.get("element", suite_def.get("element")),
                     "result": result,
                     "eval": ev,
                     "quality_metrics": quality_metrics,
@@ -1568,6 +1743,9 @@ def main() -> int:
 
             report["suites"].append(suite_result)
             print()
+
+        if _metrics_mod is not None:
+            chunks = read_index(base_url, tenant_id, fresh_token())
 
     finally:
         # Teardown: always clean up test artifacts regardless of pass/fail
@@ -1588,6 +1766,13 @@ def main() -> int:
                 bearer_token=bearer_token,
                 purge=args.purge,
             )
+
+    if chunks is not None:
+        import parsing_report
+
+        parsing_report.attach(report, chunks, asked_hard)
+    elif _metrics_mod is not None:
+        report["evidence_error"] = "the index could not be read: evidence and parse checks unmeasured"
 
     report["summary"] = {
         "total": total,
@@ -1664,6 +1849,11 @@ def main() -> int:
                     print(f"  - {regression}")
             else:
                 print("\n✓ BASELINE HELD" + (" (better than recorded: consider --update-baseline)" if notes else ""))
+        if args.update_baseline and (report.get("evidence_error") or not report.get("hard_pages")):
+            # Written without them, the baseline would switch the evidence and parse-check gates off.
+            print("✗ BASELINE NOT WRITTEN — evidence and parse checks were not measured "
+                  f"({report.get('evidence_error', 'no hard pages in the run')})")
+            return 1
         if args.update_baseline and (failed_requests or gate_breaches):
             # A failed request has no sources, which reads as an abstention: writing it down
             # would record a guess. A breached gate is not a state to accept as the baseline.

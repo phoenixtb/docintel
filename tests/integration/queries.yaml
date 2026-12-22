@@ -12,6 +12,16 @@
 #                        pairs) and no single file is "the" answer
 #                        A question with neither field has no retrieval metric. Naming the whole
 #                        document type is not relevance.
+#   evidence           — verbatim spans of the passage that answers the question, from a document
+#                        in relevant_docs. Checked against the full text of the indexed chunks,
+#                        not the 600-character source preview, so the report can say whether the
+#                        answer survived parsing (evidence_preserved) and was retrieved within
+#                        the top k (evidence_hit) and within a 1000-word context budget
+#                        (evidence_at_budget). A question whose document does not hold the answer
+#                        has no evidence and a comment saying why. check_evidence.py validates them.
+#   file_type, element — tags for slicing the report: the file format of the answering document
+#                        (txt md pdf pdf-scan docx csv) and the element holding the answer (prose
+#                        list table code ...). A suite sets defaults; a question overrides them.
 #   after              — the question, or list of questions, asked first in the same
 #                        conversation; `question` is then their follow-up
 #   ground_truth       — reference answer text (used by LLM judge for faithfulness/relevancy)
@@ -307,128 +317,217 @@ suites:
   # ---------------------------------------------------------------------------
   - name: "Golden: technical"
     document_type: "all"
+    file_type: txt
+    element: prose
     metrics_only: true
     queries:
       - question: "How do I add an SSH key to my Hugging Face account so that I can push to a repository over SSH?"
         expect_abstention: false
         relevant_docs: ["technical_0005"]
+        evidence:
+          - "To add a SSH key to your account, click on the \"Add SSH key\" button."
+          - "Then, enter a name for this key (for example, \"Personal computer\"), and copy and paste the content of your"
 
       - question: "What roles can a Hugging Face user access token have, and what does each allow?"
         expect_abstention: false
         relevant_docs: ["technical_0099"]
+        evidence:
+          - "tokens with this role can only be used to provide read access to repositories you could read"
+          - "tokens with this role additionally grant write access to the repositories you have write access to"
+        element: list
 
       - question: "Where can I read the logs of my Inference Endpoint?"
         expect_abstention: false
         relevant_docs: ["technical_0020"]
+        evidence:
+          - "Hugging Face Endpoints provides access to the logs of your Endpoints through the UI in the \"Logs\" tab of your Endpoint."
+          - "You will have access to the build logs of your Image artifacts as well as access to the Container Logs during inference."
 
       - question: "What are the steps to create an Inference Endpoint after logging in for the first time?"
         expect_abstention: false
         relevant_docs: ["technical_0000"]
+        evidence:
+          - "Select your Cloud Provider and region. Initially, only AWS will be available as a Cloud Provider"
+          - "Wait for the Endpoint to build, initialize and run which can take between 1 to 5 minutes."
 
       - question: "What is the difference between a Dataset and an IterableDataset, and when should I use each?"
         expect_abstention: false
         relevant_docs: ["technical_0016"]
+        evidence:
+          - "is ideal for big datasets (think hundreds of GBs!) due to its lazy behavior and speed advantages"
+          - "you must have the entire dataset stored on your disk or in memory, which blocks you from accessing datasets bigger than the disk"
 
       - question: "How is the F1 score computed and what do its averaging options mean?"
         expect_abstention: false
         relevant_docs: ["technical_0045"]
+        evidence:
+          - "The F1 score is the harmonic mean of the precision and recall. It can be computed with the equation:"
+          - "Calculate metrics globally by counting the total true positives, false negatives and false positives."
 
       - question: "What does the ROUGE metric measure and what inputs does it take?"
         expect_abstention: false
         relevant_docs: ["technical_0040"]
+        evidence:
+          - "The metrics compare an automatically produced summary or translation against a reference or a set of references (human-produced) summary or translation."
+          - "At minimum, this metric takes as input a list of predictions and a list of references"
 
       - question: "What is MAPE and what are its limitations as a forecasting metric?"
         expect_abstention: false
         relevant_docs: ["technical_0034"]
+        evidence:
+          - "Mean Absolute Error (MAPE) is the mean of the percentage error of difference between the predicted"
+          - "One limitation of MAPE is that it cannot be used if the ground truth is zero or close to zero."
 
       - question: "How does Q-learning update its Q-table?"
         expect_abstention: false
+        # No evidence: the update rule is an image in the source; its text only names the Q-table.
         relevant_docs: ["technical_0017", "technical_0083"]
 
       - question: "What changes did RemBERT make to the embedding layers compared with BERT?"
         expect_abstention: false
         relevant_docs: ["technical_0048"]
+        evidence:
+          - "The embeddings are not tied in pre-training, in contrast with BERT, which enables smaller input embeddings"
+          - "RemBERT can be thought of as a bigger version of mBERT with an ALBERT-like factorization of the embedding layer"
 
       - question: "How does BigBird's sparse attention let it handle long sequences?"
         expect_abstention: false
         relevant_docs: ["technical_0098", "technical_0064"]
+        evidence:
+          - "In addition to sparse attention, BigBird also applies global attention as well as random attention to the input sequence."
+          - "Theoretically, it has been shown that applying sparse, global, and random attention approximates full attention, while being computationally much more efficient for longer sequences."
 
       - question: "How do I configure which data files the dataset viewer shows for my dataset?"
         expect_abstention: false
         relevant_docs: ["technical_0063"]
+        evidence:
+          - "To define those dropdowns, you can name the data files or their folder after their split names (train/validation/test)."
+          - "It is also possible to customize your splits manually using YAML."
 
       - question: "How do I add a Sign in with Hugging Face button to my Space?"
         expect_abstention: false
         relevant_docs: ["technical_0088"]
+        evidence:
+          - "All you need to do is add `hf_oauth: true` to your Space's metadata inside your `README.md` file."
+          - "You can enable a built-in sign-in flow in your Space by seamlessly creating and associating an"
 
       - question: "How can I query Hugging Face Hub datasets with DuckDB?"
         expect_abstention: false
         relevant_docs: ["technical_0052"]
+        evidence:
+          - "It is able to execute a SQL query directly on a remote Parquet file without any overhead."
+          - "DuckDB is able to query remote files such as datasets stored on the Hub using the URL provided from the"
 
       - question: "What is dynamic padding and why does it speed up training?"
         expect_abstention: false
         relevant_docs: ["technical_0013"]
+        evidence:
+          - "To avoid this, another strategy is to pad the elements when we batch them together, to the longest sentence inside the batch."
+          - "This way batches composed of short inputs will be smaller than the batch containing the longest sentence in the dataset."
 
       - question: "How do I keep state between events in a Gradio Blocks app?"
         expect_abstention: false
         relevant_docs: ["technical_0007"]
+        evidence:
+          - "where data persists across multiple submits within a page session, in Blocks apps as well"
+          - "In the event listener, put the `State` object as an input and output."
 
       - question: "What is a squeeze-and-excitation block in SE-ResNet?"
         expect_abstention: false
         relevant_docs: ["technical_0009", "technical_0068"]
+        evidence:
+          - "to enable the network to perform dynamic channel-wise feature recalibration"
 
       - question: "What are the advantages and disadvantages of policy-gradient methods compared with value-based methods?"
         expect_abstention: false
         relevant_docs: ["technical_0085"]
+        evidence:
+          - "We can estimate the policy directly without storing additional data (action values)."
+          - "Policy-gradient can have high variance. We'll see in the actor-critic unit why, and how we can solve this problem."
 
       - question: "How do I extract intermediate feature maps from a timm model?"
         expect_abstention: false
         relevant_docs: ["technical_0096"]
+        evidence:
+          - "allows a consistent interface for creating any of the included models as feature backbones that output feature maps for selected levels"
+          - "A feature backbone can be created by adding the argument `features_only=True` to any `create_model` call."
 
       - question: "What does the Trainer class provide, and which arguments customise training?"
         expect_abstention: false
         relevant_docs: ["technical_0071"]
+        evidence:
+          - "class provides an API for feature-complete training in PyTorch, and it supports distributed training on multiple GPUs/TPUs"
+          - "class, which offers a wide range of options to customize how a model is trained"
 
       - question: "How does Swin Transformer V2 scale to larger image resolutions?"
         expect_abstention: false
         relevant_docs: ["technical_0047"]
+        evidence:
+          - "A log-spaced continuous position bias method to effectively transfer models pre-trained using low-resolution images to downstream tasks with high-resolution inputs"
+          - "makes it capable of training with images of up to 1,536×1,536 resolution"
 
       - question: "What is contrastive search and how does it improve generated text?"
         expect_abstention: false
         relevant_docs: ["technical_0091"]
+        evidence:
+          - "contrastive search jointly considers (i) the probability predicted by the language model to maintain the semantic coherence between the generated text and the prefix text"
+          - "and (ii) the similarity with respect to the previous context to avoid model degeneration."
 
       # The same documents asked for without their own words.
       - question: "My batches hold sequences of very different lengths. How do I avoid padding every one to the longest in the dataset?"
         expect_abstention: false
         relevant_docs: ["technical_0013"]
+        evidence:
+          - "To avoid this, another strategy is to pad the elements when we batch them together, to the longest sentence inside the batch."
+          - "here DataCollatorWithPadding will pad the samples to the maximum length inside the batch of sentences"
 
       - question: "Which metric scores a summary by its n-gram overlap with a reference summary?"
         expect_abstention: false
         relevant_docs: ["technical_0040"]
+        evidence:
+          - "The metrics compare an automatically produced summary or translation against a reference or a set of references (human-produced) summary or translation."
+          - "is a set of metrics and a software package used for evaluating automatic summarization and machine translation software in natural language processing"
 
       - question: "How can I push to the Hub from git without typing my password each time?"
         expect_abstention: false
         relevant_docs: ["technical_0005"]
+        evidence:
+          - "To access private repositories with SSH, or to push changes via SSH, you will need to add your SSH public key to your huggingface.co account."
+          - "When you connect via SSH, you authenticate using a private key file on your local machine."
 
       - question: "Which error metric expresses a forecast's error as a percentage of the actual value?"
         expect_abstention: false
         relevant_docs: ["technical_0034"]
+        evidence:
+          - "Mean Absolute Error (MAPE) is the mean of the percentage error of difference between the predicted"
+          - "is the mean percentage error difference between the predicted and actual values"
 
       - question: "How do I plot geographic data on a map in a Gradio app?"
         expect_abstention: false
         relevant_docs: ["technical_0008", "technical_0025"]
+        evidence:
+          - "本指南介绍如何使用 Gradio 的 `Plot` 组件在地图上绘制地理数据。Gradio 的 `Plot` 组件可以与 Matplotlib、Bokeh 和 Plotly 一起使用。"
+          - "Display an interactive map of AirBnB locations with Plotly. Data is hosted on HuggingFace Datasets."
 
       - question: "My dataset is too large to download. How can I iterate over it without loading it into memory?"
         expect_abstention: false
         relevant_docs: ["technical_0016"]
+        evidence:
+          - "This way, only a small fraction of examples is loaded in memory, and you don't write anything on disk."
+          - "Streaming can read online data without writing any file to disk."
 
       - question: "How do I restrict what a token is allowed to do on my Hugging Face account?"
         expect_abstention: false
         relevant_docs: ["technical_0099"]
+        evidence:
+          - "We also recommend only giving the appropriate role to each token you create."
+          - "tokens with this role can only be used to provide read access to repositories you could read"
 
       - question: "Which convolutional network recalibrates channel responses with a small gating network?"
         expect_abstention: false
         relevant_docs: ["technical_0009", "technical_0068"]
+        evidence:
+          - "to enable the network to perform dynamic channel-wise feature recalibration"
 
       - question: "How do I submit a training job to a Slurm cluster with the Hugging Face libraries?"
         expect_abstention: true
@@ -440,92 +539,157 @@ suites:
 
   - name: "Golden: contracts"
     document_type: "all"
+    file_type: txt
+    element: prose
     metrics_only: true
     queries:
       - question: "What territory does the distributor agreement between Electric City Corp. and Electric City of Illinois cover?"
         expect_abstention: false
         relevant_docs: ["LIMEENERGYCO"]
+        evidence:
+          - "develop demand for and sell and distribute Products solely for the use within the State of Illinois"
+          - "Company hereby appoints Distributor as Company's exclusive distributor within the Market and grants to Distributor the exclusive right to sell and distribute"
 
       - question: "What does WhiteSmoke agree to do with Google's toolbar under the promotion and distribution agreement?"
         expect_abstention: false
         relevant_docs: ["WHITESMOKE"]
+        evidence:
+          - "bundle the Distribution Products, in machine-readable binary code format only, solely with Distributor App(s)"
+          - "install the Chrome Browser or the Google Toolbar (as applicable) on the End User's system using the Google Installers"
 
       - question: "What are the delivery and quality terms of the supply contract with Shenzhen LOHAS Supply Chain Management?"
         expect_abstention: false
         relevant_docs: ["LohaCompany"]
+        evidence:
+          - "bear all risks and expenses until the goods have been delivered to the port of destination"
+          - "The Sellers guarantee that the commodity hereof is complies in all respects with the quality and specification stipulated in this Contract."
 
       - question: "What services does i-on provide to Centrack International under the web site hosting agreement, and what are the fees?"
         expect_abstention: false
         relevant_docs: ["CENTRACK"]
+        evidence:
+          - "i-on will maintain the operation of the Hosted Site continuously, twenty-four (24) hours per day, seven (7) days per week, including holidays"
+          - "The Customer is responsible for paying i-on the recurring monthly fee in the amount of $450."
 
       - question: "What do the undersigned agree to file jointly under the joint filing agreement for Schedule 13G or 13D?"
         expect_abstention: false
         relevant_docs: ["NELNET"]
+        evidence:
+          - "The undersigned hereby agree to jointly prepare and file with the applicable regulatory authorities this Schedule 13G or Schedule 13D and any future amendments thereto"
+          - "and any future amendments thereto reporting each of the undersigned's ownership of securities of the issuer named herein"
 
       - question: "What does Tom Watson's endorsement agreement with Adams Golf require of him?"
         expect_abstention: false
         relevant_docs: ["ADAMSGOLF"]
+        evidence:
+          - "During the term of this Agreement, CONSULTANT shall exclusively play/use the MANDATORY PRODUCT."
+          - "CONSULTANT shall use best efforts to wear the headwear and display ADAMS GOLF'S brand name"
 
       - question: "What are the terms of Gianluca Rotino's consulting agreement with Kiromic?"
         expect_abstention: false
         relevant_docs: ["KIROMIC"]
+        evidence:
+          - "The Company will compensate Consultant at the rate of $400 per hour (19 hours cap monthly"
+          - "Either Consultant or Company may terminate this Agreement upon prior written notice thereof to the other party."
 
       - question: "When did the amendment and termination of the Veoneer joint venture agreement with Nissin take effect?"
         expect_abstention: false
         relevant_docs: ["VEONEER"]
+        evidence:
+          - "is made and entered into effective as of October 30, 2019 (the \"Effective Date\")"
+          - "This Amendment shall only become effective upon the VNBJ Closing with respect to Article 1.1 and the VNBZ Closing"
 
       - question: "Which product do Dova Pharmaceuticals and Valeant co-promote, and how is Valeant compensated?"
         expect_abstention: false
         relevant_docs: ["DovaPharmaceuticals"]
+        evidence:
+          - "currently marketed as DOPTELET® (avatrombopag) in the Territory and shall include an authorized generic version of such Product"
+          - "as consideration for the Valeant Activities performed by Valeant, Dova shall pay Valeant a promotion fee based on annual Net Sales during the Term"
 
       - question: "What rights to DepoDur does Pacira grant to EKR Therapeutics?"
         expect_abstention: false
         relevant_docs: ["PACIRA"]
+        evidence:
+          - "PPI hereby grants EKR the exclusive right and license (with the right to sublicense) to use, market, promote, sell, distribute and warehouse the Products"
+          - "PPI hereby appoints EKR and EKR agrees to be retained as the exclusive distributor, and Authorized Distributor of Record, of the Products"
 
       - question: "What is the role of the remarketing agent for MetLife's Series E senior component debentures?"
         expect_abstention: false
         relevant_docs: ["MetLife"]
+        evidence:
+          - "for the purpose of (i) Remarketing the Remarketed Securities on behalf of the holders thereof, (ii) establishing the Reset Rates"
+          - "the Remarketing Agents shall use their commercially reasonable efforts to remarket the Remarketed Securities tendered or deemed tendered for purchase"
 
       - question: "What is the initial term of the strategic alliance between EDGE Communications Solutions and FTE Networks?"
         expect_abstention: false
         relevant_docs: ["FTENETWORKS"]
+        evidence:
+          - "day of February 2016, through February 16, 2019 (the \"Initial Term\")"
+          - "After the Initial Term, this Agreement shall continue on a month to month basis until terminated by either party"
 
       - question: "Which expenses does Domini Social Investments pay as sponsor of the Domini Advisor Trust?"
         expect_abstention: false
         relevant_docs: ["DOMINIADVISORTRUST"]
+        evidence:
+          - "Domini shall pay the entire salaries and wages of all of the Trust's Trustees, officers and agents"
+          - "the wages and salaries of such persons shall not be deemed to be expenses incurred by the Trust"
 
       - question: "What must a franchisee's personnel agree to in the sample non-disclosure and non-competition agreement?"
         expect_abstention: false
         relevant_docs: ["PfHospitality"]
+        evidence:
+          - "communicate, divulge or use, for any purpose other than the operation of the Franchised Business, any confidential information"
+          - "or have any other interest in any Competitive Business that is, or intends to operate, within a three (3) mile radius"
 
       - question: "Which intellectual property does Nuance assign or license to Cerence?"
         expect_abstention: false
         relevant_docs: ["CerenceInc"]
+        evidence:
+          - "license under the Nuance Patents, solely to the extent that claims of the Nuance Patents cover products or services of the SpinCo Business"
+          - "using or incorporating the Nuance Shared Technology Assets within the SpinCo Field of Use"
 
       # The same contracts asked for without the parties' names.
       - question: "Which agreement has a professional golfer endorse a company's clubs?"
         expect_abstention: false
         relevant_docs: ["ADAMSGOLF"]
+        evidence:
+          - "between professional golfer, TOM WATSON, (hereinafter referred to as \"CONSULTANT\") and ADAMS GOLF, LTD."
+          - "ADAMS GOLF desires to obtain the right to use the name, likeness and ENDORSEMENT of CONSULTANT"
 
       - question: "Which contract covers hosting a company's web site for a recurring fee?"
         expect_abstention: false
         relevant_docs: ["CENTRACK"]
+        evidence:
+          - "The Customer is responsible for paying i-on the recurring monthly fee in the amount of $450."
+          - "The term \"Hosted Site\" shall mean the Web site of the Customer that is hosted by i-on"
 
       - question: "Which agreement winds up a joint venture between two automotive suppliers?"
         expect_abstention: false
         relevant_docs: ["VEONEER"]
+        evidence:
+          - "the JV Agreement shall terminate in its entirety with respect to the Veoneer Parties"
+          - "Upon the later of the VNBJ Closing and the VNBZ Closing, no Veoneer Party will hold any equity interest in any of the Companies."
 
       - question: "Which agreement governs two drug companies promoting a medicine together?"
         expect_abstention: false
         relevant_docs: ["DovaPharmaceuticals"]
+        evidence:
+          - "today announced that they have entered into an exclusive agreement to co-promote Dova's DOPTELET (avatrombopag) in the United States"
+          - "as consideration for the Valeant Activities performed by Valeant, Dova shall pay Valeant a promotion fee based on annual Net Sales during the Term"
 
       - question: "Which agreement sets out what a mutual fund's sponsor pays for?"
         expect_abstention: false
         relevant_docs: ["DOMINIADVISORTRUST"]
+        evidence:
+          - "Domini shall pay the entire salaries and wages of all of the Trust's Trustees, officers and agents"
+          - "the wages and salaries of such persons shall not be deemed to be expenses incurred by the Trust"
 
       - question: "Under which agreement does a bank resell a company's debentures to new investors?"
         expect_abstention: false
         relevant_docs: ["MetLife"]
+        evidence:
+          - "The Remarketing Agents are undertaking to remarket Series E Senior Component Debentures, Tranche 1, due 2018"
+          - "the Remarketing Agents shall use their commercially reasonable efforts to remarket the Remarketed Securities tendered or deemed tendered for purchase"
 
       - question: "What does the aircraft lease agreement say about engine maintenance reserves?"
         expect_abstention: true
@@ -537,6 +701,8 @@ suites:
 
   - name: "Golden: HR"
     document_type: "all"
+    file_type: txt
+    element: prose
     metrics_only: true
     queries:
       - question: "Can I claim overtime without getting it agreed first?"
@@ -599,44 +765,78 @@ suites:
   # ---------------------------------------------------------------------------
   - name: "Follow-ups: contracts"
     document_type: "all"
+    file_type: txt
+    element: prose
     metrics_only: true
     queries:
       - after: "What does Tom Watson's endorsement agreement with Adams Golf require of him?"
         question: "How long does it last?"
         relevant_docs: ["ADAMSGOLF"]
+        evidence:
+          - "months commencing the 1st day of September 2004 and terminating the"
+          - "For the entire term of this Agreement, from September 1, 2004 through"
       - after: "What are the terms of Gianluca Rotino's consulting agreement with Kiromic?"
         question: "How much is he paid?"
         relevant_docs: ["KIROMIC"]
+        evidence:
+          - "The Company will compensate Consultant at the rate of $400 per hour (19 hours cap monthly"
       - after: "What are the terms of Gianluca Rotino's consulting agreement with Kiromic?"
         question: "And what about Tom Watson's?"
         relevant_docs: ["ADAMSGOLF"]
+        evidence:
+          - "CONSULTANT hereby gives and grants to ADAMS GOLF the exclusive right and license to use CONSULTANT'S ENDORSEMENT"
+          - "During the term of this Agreement, CONSULTANT shall exclusively play/use the MANDATORY PRODUCT."
       - after: "What services does i-on provide to Centrack International under the web site hosting agreement, and what are the fees?"
         question: "How can either side end it?"
         relevant_docs: ["CENTRACK"]
+        evidence:
+          - "Either party may terminate this Agreement without cause at any time effective upon thirty (30) days' written notice."
+          - "unless either the Customer or i-on gives notice to the other party of its intention not to renew the"
       - after: "Which product do Dova Pharmaceuticals and Valeant co-promote, and how is Valeant compensated?"
         question: "Who owns the trademarks?"
         relevant_docs: ["DovaPharmaceuticals"]
+        evidence:
+          - "of any Dova Trademarks and Copyrights shall at all times vest in and inure to the benefit of Dova"
+          - "DOPTELET® is a registered trademark of AkaRx, Inc."
       - after: "What rights to DepoDur does Pacira grant to EKR Therapeutics?"
         question: "Which country does it cover?"
         relevant_docs: ["PACIRA"]
+        evidence:
+          - "all countries in North America including the United States, its territories as possessions including Puerto Rico, South America and Central America"
       - after: "What territory does the distributor agreement between Electric City Corp. and Electric City of Illinois cover?"
         question: "May they sell competing products?"
         relevant_docs: ["LIMEENERGYCO"]
+        # No evidence: the contract holds a non-solicitation clause, not a non-compete.
       - after: "What are the delivery and quality terms of the supply contract with Shenzhen LOHAS Supply Chain Management?"
         question: "What happens if a delivery is late?"
         relevant_docs: ["LohaCompany"]
+        evidence:
+          - "The rate of penalty is charged at 0.5% for every seven days, odd days less than seven days should be counted as seven days."
+          - "The penalty, however, shall not exceed 5% of the total value of the goods involved in the late delivery."
       - after: "What is the initial term of the strategic alliance between EDGE Communications Solutions and FTE Networks?"
         question: "And how can it be terminated early?"
         relevant_docs: ["FTENETWORKS"]
+        evidence:
+          - "EDGE may terminate this Agreement, or any one or more awarded Purchase Orders and take control of the Work"
+          - "After fifteen (15) days prior written notice to Subcontractor to cure, or additional time as may be reasonably required by EDGE"
       - after: "What is the role of the remarketing agent for MetLife's Series E senior component debentures?"
         question: "What fee do they get for that?"
         relevant_docs: ["MetLife"]
+        evidence:
+          - "the remarketing fee to be paid to the Remarketing Agents in connection with the Remarketing in an amount to be specified in the Pricing Agreement"
+          - "the Remarketing Agents shall deduct the Remarketing Fee from the gross proceeds of the Remarketing"
       - after: "What does WhiteSmoke agree to do with Google's toolbar under the promotion and distribution agreement?"
         question: "What about confidentiality?"
         relevant_docs: ["WHITESMOKE"]
+        evidence:
+          - "The recipient of any Confidential Information shall not disclose that Confidential Information, except to Group Companies, employees and/or professional advisors who need to know it"
+          - "use such Confidential Information only to exercise rights and fulfill obligations under this Agreement"
       - after: "What does Tom Watson's endorsement agreement with Adams Golf require of him?"
         question: "What rights to DepoDur does Pacira grant to EKR Therapeutics?"
         relevant_docs: ["PACIRA"]
+        evidence:
+          - "PPI hereby grants EKR the exclusive right and license (with the right to sublicense) to use, market, promote, sell, distribute and warehouse the Products"
+          - "PPI hereby appoints EKR and EKR agrees to be retained as the exclusive distributor, and Authorized Distributor of Record, of the Products"
       - after: "What are the terms of Gianluca Rotino's consulting agreement with Kiromic?"
         question: "What does the aircraft lease agreement say about engine maintenance reserves?"
         expect_abstention: true
@@ -648,41 +848,72 @@ suites:
       - after: ["What are the terms of Gianluca Rotino's consulting agreement with Kiromic?", "What rights to DepoDur does Pacira grant to EKR Therapeutics?"]
         question: "How long does it last?"
         relevant_docs: ["PACIRA"]
+        evidence:
+          - "shall continue in force for a period being the longer of fifteen (15) years from first Commercial Launch of the Product in the Territory"
+          - "Thereafter the term of this Agreement shall automatically renew for consecutive periods of two (2) years each."
 
   - name: "Follow-ups: technical"
     document_type: "all"
+    file_type: txt
+    element: prose
     metrics_only: true
     queries:
       - after: "What does the ROUGE metric measure and what inputs does it take?"
         question: "And MAPE?"
         relevant_docs: ["technical_0034"]
+        evidence:
+          - "Mean Absolute Error (MAPE) is the mean of the percentage error of difference between the predicted"
+          - "At minimum, this metric requires predictions and references as inputs."
       - after: "What is the difference between a Dataset and an IterableDataset, and when should I use each?"
         question: "How do I shuffle the second one?"
         relevant_docs: ["technical_0016"]
+        evidence:
+          - "It uses a shuffle buffer to sample random examples iteratively from the dataset."
+          - "It only shuffles the shards order and adds a shuffle buffer to your dataset, which keeps the speed of your dataset optimal."
       - after: "What roles can a Hugging Face user access token have, and what does each allow?"
         question: "How do I create one?"
         relevant_docs: ["technical_0099"]
+        evidence:
+          - "To create an access token, go to your settings, then click on the"
+          - "Select a role and a name for your token and voilà - you're ready to go!"
       - after: "How does Q-learning update its Q-table?"
         question: "How does it choose between exploring and exploiting?"
         relevant_docs: ["technical_0017", "technical_0083"]
+        # No evidence: the source names the trade-off and defers it; no passage answers.
       - after: "How do I add a Sign in with Hugging Face button to my Space?"
         question: "Which scopes can it ask for?"
         relevant_docs: ["technical_0088"]
+        evidence:
+          - "Get write access to the user's personal repos. Does not grant read access on its own"
+          - "Get the ID token in addition to the access token."
+        element: list
       - after: "What does the Trainer class provide, and which arguments customise training?"
         question: "How do I change the loss it uses?"
         relevant_docs: ["technical_0071"]
+        # No evidence: the source says the model computes its loss from labels, not how to change it.
       - after: "How does BigBird's sparse attention let it handle long sequences?"
         question: "What tasks is it good at?"
         relevant_docs: ["technical_0098", "technical_0064"]
+        evidence:
+          - "BigBird has shown improved performance on various long document NLP tasks, such as question answering and summarization, compared to BERT or RoBERTa."
       - after: "What is contrastive search and how does it improve generated text?"
         question: "Which parameters control it?"
         relevant_docs: ["technical_0091"]
+        evidence:
+          - "output = model.generate(input_ids, penalty_alpha=0.6, top_k=4, max_length=512)"
+        element: code
       - after: "What is dynamic padding and why does it speed up training?"
         question: "How do I switch it on?"
         relevant_docs: ["technical_0013"]
+        evidence:
+          - "To apply dynamic padding, we must defer the padding to the batch preparation, so we remove that part from our tokenize function."
+          - "here DataCollatorWithPadding will pad the samples to the maximum length inside the batch of sentences"
       - after: "How do I keep state between events in a Gradio Blocks app?"
         question: "How do I plot geographic data on a map in a Gradio app?"
         relevant_docs: ["technical_0008", "technical_0025"]
+        evidence:
+          - "本指南介绍如何使用 Gradio 的 `Plot` 组件在地图上绘制地理数据。Gradio 的 `Plot` 组件可以与 Matplotlib、Bokeh 和 Plotly 一起使用。"
+          - "Display an interactive map of AirBnB locations with Plotly. Data is hosted on HuggingFace Datasets."
       - after: "What does the Trainer class provide, and which arguments customise training?"
         question: "How do I serve a model with NVIDIA Triton Inference Server?"
         expect_abstention: true
@@ -691,15 +922,24 @@ suites:
       - after: ["What does the ROUGE metric measure and what inputs does it take?", "And what is MAPE?"]
         question: "What are its limitations?"
         relevant_docs: ["technical_0034"]
+        evidence:
+          - "One limitation of MAPE is that it cannot be used if the ground truth is zero or close to zero."
+          - "This metric is also asymmetric in that it puts a heavier penalty on predictions less than the ground truth"
       - after: ["How is the F1 score computed and what do its averaging options mean?", "How does Q-learning update its Q-table?"]
         question: "How does it choose between exploring and exploiting?"
         relevant_docs: ["technical_0017", "technical_0083"]
+        # No evidence: the source names the trade-off and defers it; no passage answers.
       - after: ["What does the ROUGE metric measure and what inputs does it take?", "What is dynamic padding and why does it speed up training?"]
         question: "Back to the metric: which values can it return?"
         relevant_docs: ["technical_0040"]
+        evidence:
+          - "The ROUGE values are in the range of 0 to 1."
+          - "The output is a dictionary with one entry for each rouge type in the input list"
 
   - name: "Follow-ups: HR"
     document_type: "all"
+    file_type: txt
+    element: prose
     metrics_only: true
     queries:
       - after: "What is the work from home policy?"

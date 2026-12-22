@@ -63,3 +63,9 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
 | Stale window | `docintel.ingestion.stale-after`: how long an unfinished document may go untouched before the sweeper queues it again |
 | Guarded update | an UPDATE whose `WHERE` names the statuses it may move from; zero rows updated means the move was refused |
 
+| Golden set | the `Golden:` suites of `tests/integration/queries.yaml`: questions labelled with the document or passage that answers them, measured by the retrieval check; the `Follow-ups:` suites, labelled the same way, are reported as their own set |
+| Evidence (span) | a verbatim sentence fragment of the passage that answers a question; judged on the full chunk text read from Qdrant, not the 600-character source preview |
+| Evidence preserved | the span is in some chunk of a named document after ingestion; false means parsing or chunking lost the answer before search could find it |
+| Hard page | a generated document built to be hard to parse (tables across pages, two columns, a chart whose values are only in its image, scans), in `tests/integration/hard_pages.py` |
+| Parse check | an assertion on a hard page's chunks: a text present, absent (running header or footer), in order, or near another within 200 characters in one chunk |
+| Word budget | the first 1,000 words of retrieved context in rank order; evidence within it compares parsers whose chunks differ in size |
