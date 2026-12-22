@@ -136,8 +136,7 @@ def extract_tesseract(
             if page_index >= len(doc):
                 return "", -1.0, -1.0, 0
             bitmap = doc[page_index].render(scale=dpi / 72.0)
-            # A copy: the bitmap's memory is freed when the document closes, before OCR runs.
-            pil_img: Image.Image = bitmap.to_pil().copy()
+            pil_img: Image.Image = bitmap.to_pil()
     except Exception as exc:
         logger.warning("page render failed for page %d of %s: %s", page_index, path, exc)
         return "", -1.0, -1.0, 0

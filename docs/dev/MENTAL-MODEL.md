@@ -980,7 +980,7 @@ Open decisions:
   huggingface-hub 2.x, so that moved from 1.22 to 2.8 with it.
 - **PR #101 — PDFium on one thread at a time (2026-12-22):** two PDFs ingested at once aborted
   ingestion-service (heap corruption in PDFium, exit 134); with no restart policy it stayed down
-  and every later document stayed in PROCESSING. Docling locked its own PDFium calls, but the
-  service's probe, extractors and page renders did not. They now open PDFs only through
-  `pdfium_access.open_pdf`, under Docling's lock. Found by the hard-page set of the retrieval
+  and every later document stayed in PROCESSING. The service's probe, extractors and page renders
+  called PDFium from two threads with no lock. They now open PDFs only through
+  `pdfium_access.open_pdf`, under the lock Docling's pypdfium2 backend also takes. Found by the hard-page set of the retrieval
   check, which uploads thirteen documents at once.

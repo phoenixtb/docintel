@@ -67,8 +67,7 @@ def _render_page_png(path: Path, page_index: int, dpi: int = 150) -> bytes | Non
             if page_index >= len(doc):
                 return None
             bitmap = doc[page_index].render(scale=dpi / 72.0)
-            # A copy: the bitmap's memory is freed when the document closes, before encoding.
-            pil_img = bitmap.to_pil().copy()
+            pil_img = bitmap.to_pil()
 
         buf = io.BytesIO()
         pil_img.save(buf, format="PNG", optimize=True)

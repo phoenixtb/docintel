@@ -1,8 +1,8 @@
 """
 PDF probe — cheap pre-flight scan to decide OCR strategy before Docling runs.
 
-Samples the first, middle, and last page of a PDF via pypdfium2 (the same backend
-docling uses internally). Measures:
+Samples the first, middle, and last page of a PDF via pypdfium2, under the service's PDFium
+lock (pdfium_access.py). Measures:
   - average text-cell character count (high → digital PDF with embedded text)
   - average bitmap coverage (high → scanned / image-heavy PDF)
 
@@ -37,8 +37,7 @@ def probe_pdf(path: Path) -> PdfProfile:
     """
     Probe a PDF file and return a routing profile.
 
-    Uses pypdfium2 (bundled with docling) under the lock Docling's own PDFium calls take
-    (pdfium_access.py), so there is no additional dependency.
+    Uses pypdfium2 under the service's PDFium lock (pdfium_access.py).
     Falls back to the "hybrid" (safe) profile if probing fails.
 
     Thresholds (tunable via env later):
@@ -56,8 +55,7 @@ def probe_pdf(path: Path) -> PdfProfile:
                 page = doc[idx]
                 # Text cell character count (embedded text in PDF)
                 total_text_chars += len(page.get_textpage().get_text_range() or "")
-                # Bitmap coverage: render at low resolution and measure non-white pixel ratio. The
-                # bitmap stays bound while its image is read: an image may share its buffer.
+                # Bitmap coverage: render at low resolution and measure non-white pixel ratio.
                 bitmap = page.render(scale=0.5)  # 0.5 = low-res for speed
                 total_bitmap_cov += _bitmap_coverage(bitmap.to_pil())
 
