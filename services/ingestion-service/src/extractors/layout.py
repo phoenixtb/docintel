@@ -14,7 +14,7 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 
-def extract_layout(path: Path, page_index: int, artifacts_path: str = "/app/docling-cache") -> str:
+def extract_layout(path: Path, page_index: int, artifacts_path: str = "/opt/models/docling") -> str:
     """
     Run Docling layout + TableFormer on a single page (0-based index), no OCR.
 

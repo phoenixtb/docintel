@@ -33,15 +33,18 @@ COPY lib/docintel-common/ /app/lib/docintel-common/
 RUN uv pip install --system --no-deps /app/lib/docintel-common/ \
     && uv pip check --system
 
+# ── Layer 1c: the BM25 model, at a pinned revision (docker/bake_models.py) ─────
+# Root-owned and read-only to the service user; the service runs offline.
+COPY services/rag-service/docker/bake_models.py /build/bake_models.py
+RUN python3 /build/bake_models.py /opt/models/fastembed && chmod -R a+rX,go-w /opt/models
+ENV HF_HUB_OFFLINE=1 \
+    HF_HUB_DISABLE_TELEMETRY=1 \
+    FASTEMBED_CACHE_PATH=/opt/models/fastembed
+
 # ── Layer 2: actual source (changes here don't bust dep layers above) ─────────
 COPY services/rag-service/src/ ./src/
 
 # ── Layer 3: non-root user ────────────────────────────────────────────────────
-# Set HF_HOME to a neutral path so the Docker volume mount resolves correctly
-# for appuser regardless of $HOME. Must be set before USER switch.
-ENV HF_HOME=/opt/hf-cache
-RUN mkdir -p /opt/hf-cache && chmod 0777 /opt/hf-cache
-
 # -m creates home dir so Haystack/HF libs that write to ~/.config
 # don't fail with PermissionError at startup.
 # Reranker runs in the Infinity sidecar (no model weights in this image).

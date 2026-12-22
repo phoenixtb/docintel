@@ -28,6 +28,14 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   `documents` beside them. A test of a check or a policy inserts into `documents.*` with
   `JdbcTemplate` and switches to `docintel_app` (`TenantIdentityTest`, `IngestCheckpointTest`
   "the application role reaches only the checkpoints of the tenant it works for").
+- **fastembed ignores `HF_HOME`.** It caches in `FASTEMBED_CACHE_PATH`, by default under `/tmp`,
+  so a container without it downloads its BM25 model again after every restart. It also asks for
+  a repository's main branch only: the bake scripts download through fastembed and fail the build
+  unless the snapshot is the pinned commit.
+- **A compose `environment` entry replaces the image's `ENV`.** A model path left in compose
+  after the image moved its models makes docling-core look in a folder that is not there; offline,
+  that is a failed load on every document while the health check stays green. Model paths live
+  only in the Dockerfiles (`test_compose_leaves_the_model_paths_to_the_images`).
 - **ArchUnit does not see a `const val`.** Kotlin inlines the constant, so using one from
   another package is no dependency in the bytecode. And with Kotlin 2.2's
   `-Xannotation-default-target=param-property` a constructor `@Value` also lands on the field:
@@ -550,6 +558,8 @@ Runbook:
 | The integration harness stops with "Failed to acquire token — 500" from `/oauth/v2/token` | Zitadel's log says why: `issuedAt of token is in the future` or `token has expired` mean the Docker VM's clock lags the host's (the harness signs its assertion with the host clock, valid for 5 minutes); a VM that stalled under load catches up by itself. Compare `date -u +%s` with `docker compose exec -T redis date -u +%s` and rerun once they agree. |
 | A Spring-managed library is vulnerable but the dependency that brings it asks for a fixed version | Boot's dependency management overrides what the dependency asks for (`gradlew dependencyInsight --dependency <name>` shows "selected by rule"). Set the Boot property (`extra["<name>.version"]`) in each service's `build.gradle.kts`, as for `httpclient5.version`. |
 | Wipe all local data | `./scripts/cleanup.sh --data` (also removes a leftover `minio-data` volume) |
+| Move a baked model to a newer revision | change the commit in the service's `docker/bake_models.py` (BM25: in both services' scripts), rebuild, run `tests/integration/run_tests.py --retrieval-only --compare-baseline`, and update `docs/versions.md`. A build failing with "got revision …, pinned …" means the BM25 repository moved on: decide to take the new commit this way, or keep the old image |
+| Tidy up after the shared model volume was removed | `docker volume rm docintel_huggingface-cache` (with `DOCINTEL_DATA_DIR`: remove `$DOCINTEL_DATA_DIR/huggingface`); data-loader downloads datasets again into `data-loader-hf-cache` when one is loaded |
 | Tidy up an installation from before the OpenTofu `infra` stack was removed | optional: `rm -rf terraform/stacks/infra` (local state only), and delete the shared `documents` collection the stack created and nothing reads: `PROJECT_DIR=$PWD bash -c 'source scripts/lib/qdrant.sh; qdrant_curl -s -X DELETE http://localhost:6333/collections/documents'`. `response_cache` stays: rag-service owns it. |
 | Documents fail with `Vector collection schema mismatch`, or queries fail with `VectorSchemaMismatchError` | `docker compose exec ingestion-service python -m src.tools.vector_schema check` lists each tenant collection and its differences. `… recreate <tenant> --yes` replaces a listed one by an empty conforming collection: the tenant's vectors are gone, so reprocess its documents (Reprocess in the web UI, or `POST /api/v1/documents/{id}/reprocess`) afterwards. |
 | Back up the object store | `./scripts/backup.sh` → `backups/<ts>/object-store.tar.gz` |

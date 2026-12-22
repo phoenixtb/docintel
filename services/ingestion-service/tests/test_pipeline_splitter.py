@@ -11,7 +11,8 @@ scope="module" on the fixture means warm_up() runs once per test file.
 import pytest
 from haystack.dataclasses import Document
 
-from src.pipeline import TokenAwareSplitter
+from src.config import Settings
+from src.pipeline import TokenAwareSplitter, load_models
 
 
 @pytest.fixture(scope="module")
@@ -210,3 +211,42 @@ def test_overlap_prefix_appears_in_second_chunk(splitter: TokenAwareSplitter) ->
     assert second_content_count > second_raw_count, (
         "Second chunk content should have more tokens than raw chunk alone (overlap)"
     )
+
+
+# ---------------------------------------------------------------------------
+# The tokenizer it is given
+# ---------------------------------------------------------------------------
+
+
+def test_the_splitter_loads_the_tokenizer_folder_it_is_given_without_the_hub(
+    splitter: TokenAwareSplitter, tmp_path, monkeypatch
+) -> None:
+    # The image passes the folder it bakes (SPLITTER_TOKENIZER) and runs offline.
+    splitter._tokenizer.save_pretrained(tmp_path)
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    from_folder = TokenAwareSplitter(max_tokens=512, overlap_tokens=64, tokenizer=str(tmp_path))
+    from_folder.warm_up()
+
+    text = "Clause 7. The supplier shall indemnify the customer. " * 200
+    assert [d.content for d in _run(from_folder, text)] == [d.content for d in _run(splitter, text)]
+
+
+def test_startup_stops_when_the_splitter_tokenizer_is_missing(tmp_path) -> None:
+    cfg = Settings(SPLITTER_TOKENIZER=str(tmp_path / "missing"))
+    with pytest.raises(Exception):
+        load_models(cfg)
+
+
+def test_startup_stops_when_the_chunker_tokenizer_cannot_be_loaded(
+    splitter: TokenAwareSplitter, tmp_path, monkeypatch
+) -> None:
+    from docling_core.transforms.chunker.tokenizer import huggingface
+
+    splitter._tokenizer.save_pretrained(tmp_path)
+
+    def unreachable(*args, **kwargs):
+        raise OSError("We couldn't connect to 'https://huggingface.co' to load the files")
+
+    monkeypatch.setattr(huggingface, "get_default_tokenizer", unreachable)
+    with pytest.raises(OSError, match="huggingface.co"):
+        load_models(Settings(SPLITTER_TOKENIZER=str(tmp_path)))

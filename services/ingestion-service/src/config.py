@@ -55,10 +55,13 @@ class Settings(BaseSettings):
     )
 
     # --- Docling ---
+    # The image's models (docker/bake_models.py); outside the image Docling downloads.
     docling_artifacts_path: str = Field(
-        default="/app/docling-cache",
+        default="/opt/models/docling",
         alias="DOCLING_ARTIFACTS_PATH",
     )
+    # TokenAwareSplitter's tokenizer: a Hugging Face id, or the folder the image bakes it into.
+    splitter_tokenizer: str = Field(default="bert-base-uncased", alias="SPLITTER_TOKENIZER")
     docling_do_ocr: bool = Field(default=False, alias="DOCLING_DO_OCR")
 
     # Feature flag: enable per-page router (Phase 2/3). Set to True after smoke tests pass.

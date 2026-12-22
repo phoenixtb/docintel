@@ -253,8 +253,6 @@ services:
     # Allow container to reach host's LMForge/Ollama/vLLM (works on macOS by default, needed for Linux)
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    volumes:
-      - huggingface-cache:/opt/hf-cache
     # Peak 0.7 GB.
     # Memory: measured peaks 2026-10-11 (harness seeding 715 docs + a 40-page PDF with tables,
     # Ubuntu llama.cpp and Mac oMLX). Limit ~1.5-2x peak; see docs/dev/MENTAL-MODEL.md §9.
@@ -301,7 +299,8 @@ services:
       document-service:
         condition: service_started
     volumes:
-      - huggingface-cache:/opt/hf-cache
+      # Hugging Face datasets it loads; its own, no other service reads it.
+      - data-loader-hf-cache:/opt/hf-cache
     networks:
       - backend
     healthcheck:
@@ -347,7 +346,6 @@ services:
       - LLM_EMBED_MODEL=${LLM_EMBED_MODEL:-qwen3-embed:0.6b:8bit}
       - LLM_API_KEY=${LLM_API_KEY:-none}
       - DOCUMENT_SERVICE_URL=http://document-service:8081
-      - DOCLING_ARTIFACTS_PATH=/app/docling-cache
       - DOCLING_DO_OCR=${DOCLING_DO_OCR:-false}
       - DOCLING_DO_TABLE_STRUCTURE=${DOCLING_DO_TABLE_STRUCTURE:-true}
       - DOCLING_MAX_WORKERS=${DOCLING_MAX_WORKERS:-2}
@@ -360,7 +358,6 @@ services:
       - VLM_RENDER_DPI=${VLM_RENDER_DPI:-150}
       - INGESTION_USE_PAGE_ROUTING=${INGESTION_USE_PAGE_ROUTING:-true}
       - HAYSTACK_TELEMETRY_ENABLED=false
-      # DOMAIN_CLASSIFIER_MODEL is consumed by docintel-common inside the container image
       # Caller accepted: document-service (vector deletes). Own key signs calls to document-service.
       - INTERNAL_SERVICE_PUBLIC_KEYS=document-service=${SERVICE_PUBKEYS_DOCUMENT:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
       - INTERNAL_SERVICE_PRIVATE_KEY=${SERVICE_KEY_INGESTION:?missing from .env, run ./scripts/setup-lmforge.sh or ./scripts/setup.sh}
@@ -380,17 +377,14 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
-    volumes:
-      # NOTE: docling-cache used to be a named volume mounted at /app/docling-cache,
-      # but that shadowed the layout/tableformer/easyocr models baked into the image.
-      # The image is now self-contained — no volume needed for docling artifacts.
-      - huggingface-cache:/opt/hf-cache
+    # No volume: every model it loads is in the image (docker/bake_models.py), and it runs
+    # offline (HF_HUB_OFFLINE in its Dockerfile).
     networks:
       - backend
     extra_hosts:
       - "host.docker.internal:host-gateway"
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:8001/health || exit 1"]
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health', timeout=5)"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -1384,7 +1378,7 @@ volumes:
   object-store-data:
   clickhouse-data:
   clickhouse-logs:
-  huggingface-cache:
+  data-loader-hf-cache:
   prometheus-data:
   tempo-data:
   alertmanager-data:
