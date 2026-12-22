@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import io
 import random
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -329,7 +330,9 @@ def header_footer() -> Document:
     SimpleDocTemplate(out, pagesize=A4, invariant=1).build(story, onFirstPage=furniture, onLaterPages=furniture)
     return Document(
         "hard-header-footer.pdf", "pdf", "header-footer", out.getvalue(),
-        checks=(Check("absent", FOOTER), Check("absent", HEADER), Check("present", ACROSS_BREAK),
+        # Fragments, not the whole lines: a running header split or re-punctuated still leaks.
+        checks=(Check("absent", "Distribution limited"), Check("absent", "CONFIDENTIAL DRAFT"),
+                Check("absent", "Revision 7"), Check("present", ACROSS_BREAK),
                 Check("present", "chaired by Margit Tesk")),
         questions=(
             Question("Who chairs the Halvorn audit panel?", ("chaired by Margit Tesk",), "prose"),
@@ -442,7 +445,10 @@ def _text_page(title: str, paragraphs: list[str], dpi: int = 200, ink=(0, 0, 0))
 
 def _scan_pdf(*pages, dpi: float) -> bytes:
     out = io.BytesIO()
-    pages[0].save(out, format="PDF", resolution=dpi, save_all=True, append_images=list(pages[1:]))
+    # Fixed dates: the same bytes every build, so a re-upload is the same document (same content hash).
+    stamp = time.gmtime(1767312000)  # 2026-01-02T00:00:00Z
+    pages[0].save(out, format="PDF", resolution=dpi, save_all=True, append_images=list(pages[1:]),
+                  creationDate=stamp, modDate=stamp)
     return out.getvalue()
 
 

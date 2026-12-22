@@ -43,9 +43,35 @@ def normalise(text: str) -> str:
     return _SPACE.sub(" ", text).strip()
 
 
+def _pattern(wanted: str) -> re.Pattern[str]:
+    """
+    A normalised span as a pattern. A span that starts or ends with a digit stands as a whole
+    number: "4938" is not found in "45924938" (two table cells run together) nor in "4938.5", and
+    "4,275.00" not in "14,275.00"; a CSV row's "4523,6892" still holds "6892". Other spans match anywhere, so a prefix such as
+    "strictly prohib" still finds "strictly prohibited".
+    """
+    before = after = ""
+    if wanted[:1].isdigit():
+        before = r"(?<!\d)(?<!\d\.)"
+        if re.match(r"\d{3}(?!\d)", wanted):  # "938" may be the last group of "4,938"
+            before += r"(?<!\d,)"
+    if wanted[-1:].isdigit():
+        # A comma joins a number only before exactly three digits ("4,938"); otherwise it
+        # separates values, as in a CSV row ("4523,6892").
+        after = r"(?!\d)(?!\.\d)(?!,\d{3}(?!\d))"
+    return re.compile(before + re.escape(wanted) + after)
+
+
+def _starts(normalised_text: str, wanted: str) -> list[int]:
+    return [m.start() for m in _pattern(wanted).finditer(normalised_text)] if wanted else []
+
+
+def _in(normalised_text: str, wanted: str) -> bool:
+    return bool(wanted) and _pattern(wanted).search(normalised_text) is not None
+
+
 def holds(text: str, span: str) -> bool:
-    wanted = normalise(span)
-    return bool(wanted) and wanted in normalise(text)
+    return _in(normalise(text), normalise(span))
 
 
 @dataclass(frozen=True)
@@ -81,15 +107,16 @@ def question_evidence(
     rank order, so that a parser making longer chunks gains nothing from them.
     A source whose chunk the index does not have is judged on its preview.
     """
+    wanted = [w for w in (normalise(span) for span in spans) if w]
     rank, at_budget, left = None, False, budget_words
     for position, source in enumerate(sources[:k], 1):
         chunk = chunks_by_id.get(source.get("chunk_id") or "")
-        text = chunk.content if chunk else source.get("content") or ""
-        words = text.split()
+        text = normalise(chunk.content if chunk else source.get("content") or "")
+        words = text.split(" ") if text else []
         counted = names(source.get("filename") or "", relevant_docs)
-        if counted and rank is None and any(holds(text, span) for span in spans):
+        if counted and rank is None and any(_in(text, w) for w in wanted):
             rank = position
-        if counted and left > 0 and any(holds(" ".join(words[:left]), span) for span in spans):
+        if counted and left > 0 and any(_in(" ".join(words[:left]), w) for w in wanted):
             at_budget = True
         left -= len(words)
     return {"hit": rank is not None, "rank": rank, "at_budget": at_budget}
@@ -107,7 +134,7 @@ def preserved(spans: Sequence[str], relevant_docs: Sequence[str], by_file: dict[
     """A span survived ingestion: a chunk of a named document (any, when none is named) holds it."""
     wanted = [w for w in (normalise(span) for span in spans) if w]
     return any(
-        w in text
+        _in(text, w)
         for filename, texts in by_file.items() if names(filename, relevant_docs)
         for text in texts for w in wanted
     )
@@ -135,20 +162,18 @@ def run_check(check: Check, chunks: Sequence[Chunk]) -> bool:
     texts = [normalise(c.content) for c in ordered]
     first, second = normalise(check.first), normalise(check.second)
     if check.kind == "present":
-        return any(first in t for t in texts)
+        return any(_in(t, first) for t in texts)
     if check.kind == "absent":
-        return bool(texts) and not any(first in t for t in texts)
+        return bool(texts) and not any(_in(t, first) for t in texts)
     if check.kind == "order":
         joined = " ".join(texts)
-        a, b = joined.find(first), joined.find(second)
-        return a >= 0 and b >= 0 and a + len(first) <= b
+        a, b = _starts(joined, first), _starts(joined, second)
+        return bool(a) and bool(b) and a[0] + len(first) <= b[0]
     if check.kind == "near":
-        for text in texts:
-            for a in (m.start() for m in re.finditer(re.escape(first), text)):
-                for b in (m.start() for m in re.finditer(re.escape(second), text)):
-                    if abs(a - b) <= NEAR_CHARS:
-                        return True
-        return False
+        return any(
+            abs(a - b) <= NEAR_CHARS
+            for text in texts for a in _starts(text, first) for b in _starts(text, second)
+        )
     raise ValueError(f"unknown check kind: {check.kind}")
 
 

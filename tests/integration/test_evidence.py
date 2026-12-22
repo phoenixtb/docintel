@@ -124,3 +124,28 @@ def test_slices_summarise_each_field_overall_and_per_tag_value() -> None:
     assert summary["file_type=pdf"]["hit"]["mean"] == 0.5
     assert summary["element=table"]["hit"]["mean"] == 1.0
     assert set(summary) == {"all", "file_type=pdf", "file_type=txt", "element=prose", "element=table"}
+
+
+def test_a_number_stands_as_a_whole_number_and_not_inside_a_longer_one() -> None:
+    assert not holds("Grader MP-7 45924938 units", "4938")
+    assert not holds("rate 4938.5 per day", "4938")
+    assert not holds("total due 14,275.00", "4,275.00")
+    assert not holds("population 4,938", "938")
+    assert not holds("population 4,938", "4")
+    assert holds("total due 4,275.00 by May", "4,275.00")
+    assert holds("Copperdale,Road salt,4523,6892", "6892")
+    assert holds("Copperdale,Road salt,4523,6892", "4523")
+    assert holds("| Grader MP-7 | 4938 |", "4938")
+    assert holds("It is strictly prohibited", "strictly prohib")
+
+
+def test_cells_run_together_do_not_pass_a_near_check() -> None:
+    merged = [chunk("c1", "Grader MP-7 45924938")]
+    assert not run_check(Check("near", "Grader MP-7", "4938"), merged)
+    assert run_check(Check("near", "Grader MP-7", "4938"), [chunk("c1", "Grader MP-7 | 4592 | 4938")])
+
+
+def test_evidence_split_by_a_line_end_hyphen_is_found_within_the_budget_too() -> None:
+    found = question_evidence([source("c1")], {"c1": chunk("c1", "The fee is paid month-\nly in arrears.")},
+                              ["paid monthly in arrears"])
+    assert found == {"hit": True, "rank": 1, "at_budget": True}

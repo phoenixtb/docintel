@@ -143,3 +143,64 @@ def test_questions_are_sliced_by_the_set_their_suite_belongs_to() -> None:
     assert run_tests._question_set({"name": "Golden: technical"}) == "golden"
     assert run_tests._question_set({"name": "Follow-ups: HR"}) == "follow-up"
     assert run_tests._question_set({"name": "Hard pages", "set": "hard"}) == "hard"
+
+
+class Response:
+    def __init__(self, status: int, body: dict) -> None:
+        self.status_code, self._body, self.text = status, body, json.dumps(body)
+
+    def json(self) -> dict:
+        return self._body
+
+
+def test_the_wait_returns_failed_documents_with_the_finished_ones(monkeypatch) -> None:
+    import run_tests
+
+    statuses = {"a": "COMPLETED", "b": "FAILED"}
+    monkeypatch.setattr(run_tests.httpx, "get", lambda url, **kw: Response(200, {"status": statuses[url[-1]]}))
+    assert run_tests.wait_for_documents("http://gw", "e2e", lambda: None, {"a.pdf": "a", "b.pdf": "b"}) == {
+        "a.pdf": "COMPLETED", "b.pdf": "FAILED"}
+
+
+def test_the_wait_stops_at_once_when_a_document_is_refused_or_gone(monkeypatch) -> None:
+    import run_tests
+
+    monkeypatch.setattr(run_tests.httpx, "get", lambda url, **kw: Response(404, {"code": "NOT_FOUND"}))
+    with pytest.raises(SystemExit):
+        run_tests.wait_for_documents("http://gw", "e2e", lambda: None, {"a.pdf": "a"}, timeout_s=3600)
+
+
+def test_the_document_list_leaves_out_deletions_and_reads_as_unknown_when_unreachable(monkeypatch) -> None:
+    import run_tests
+
+    page = {"content": [{"id": "d1", "status": "COMPLETED"}, {"id": "d2", "status": "DELETING"}], "last": True}
+    monkeypatch.setattr(run_tests.httpx, "get", lambda url, **kw: Response(200, page))
+    assert run_tests.live_document_ids("http://gw", "e2e", None) == {"d1"}
+
+    def unreachable(url, **kw):
+        raise httpx.ConnectError("refused")
+
+    monkeypatch.setattr(run_tests.httpx, "get", unreachable)
+    assert run_tests.live_document_ids("http://gw", "e2e", None) is None
+
+
+@pytest.mark.parametrize("argv", [
+    ["--retrieval-only", "--compare-baseline", "--no-setup"],
+    ["--retrieval-only", "--update-baseline", "--private-hard-pages", "manifest.yaml"],
+], ids=["baseline-without-setup", "private-run-onto-the-committed-baseline"])
+def test_a_run_that_cannot_describe_the_baseline_is_refused_before_it_starts(monkeypatch, argv) -> None:
+    import run_tests
+
+    monkeypatch.chdir(Path(__file__).parent)
+    monkeypatch.setattr(sys, "argv", ["run_tests.py", *argv])
+    with pytest.raises(SystemExit) as stopped:
+        run_tests.main()
+    assert stopped.value.code == 2
+
+
+def test_phrases_with_no_named_document_leave_preservation_unmeasured() -> None:
+    hr = query("report?", [{"chunk_id": "c1", "filename": "policy.txt"}], ["approved in writing"], [])
+    report = report_of(hr)
+    parsing_report.attach(report, CHUNKS, [])
+    assert hr["quality_metrics"]["evidence"]["preserved"] is None
+    assert "lost in ingestion" not in "\n".join(parsing_report.markdown(report))

@@ -595,6 +595,10 @@ def wait_for_documents(
             resp = httpx.get(f"{base}/api/v1/documents/{doc_id}", headers=headers, timeout=30)
             if resp.status_code == 200:
                 statuses[filename] = resp.json().get("status", "")
+            elif resp.status_code < 500:
+                # Refused or gone: waiting would not change it.
+                print(f"ERROR: GET document {filename}: HTTP {resp.status_code} {resp.text[:200]}", file=sys.stderr)
+                sys.exit(1)
         pending = [f for f in ids if statuses.get(f) not in ("COMPLETED", "FAILED")]
         if not pending:
             failed = sorted(f for f, status in statuses.items() if status == "FAILED")
@@ -613,16 +617,19 @@ def live_document_ids(base_url: str, tenant_id: str, bearer_token: str | None) -
     headers = {"X-Tenant-Id": tenant_id, **({"Authorization": f"Bearer {bearer_token}"} if bearer_token else {})}
     ids: set[str] = set()
     page = 0
-    while True:
-        resp = httpx.get(f"{base_url.rstrip('/')}/api/v1/documents", headers=headers,
-                         params={"page": page, "size": 200}, timeout=30)
-        if resp.status_code != 200:
-            return None
-        data = resp.json()
-        ids |= {str(d["id"]) for d in data.get("content", []) if d.get("status") != "DELETING"}
-        if data.get("last", True):
-            return ids
-        page += 1
+    try:
+        while True:
+            resp = httpx.get(f"{base_url.rstrip('/')}/api/v1/documents", headers=headers,
+                             params={"page": page, "size": 200}, timeout=30)
+            if resp.status_code != 200:
+                return None
+            data = resp.json()
+            ids |= {str(d["id"]) for d in data.get("content", []) if d.get("status") != "DELETING"}
+            if data.get("last", True):
+                return ids
+            page += 1
+    except (httpx.HTTPError, ValueError, KeyError):
+        return None
 
 
 def read_index(base_url: str, tenant_id: str, bearer_token: str | None) -> list | None:
@@ -636,8 +643,8 @@ def read_index(base_url: str, tenant_id: str, bearer_token: str | None) -> list 
 
     try:
         chunks = index_snapshot.read(tenant_id)
-    except (httpx.HTTPError, RuntimeError) as exc:
-        print(f"  ⚠  Could not read the index for the evidence measures: {exc}", file=sys.stderr)
+    except (httpx.HTTPError, RuntimeError, ValueError, KeyError) as exc:
+        print(f"  ⚠  Could not read the index for the evidence measures: {exc!r}", file=sys.stderr)
         return None
     live = live_document_ids(base_url, tenant_id, bearer_token)
     if live is None:
@@ -1366,11 +1373,19 @@ def main() -> int:
     args = parser.parse_args()
     if args.private_hard_pages and args.baseline == str(DEFAULT_BASELINE):
         args.baseline = str(args.private_hard_pages.parent / "baseline.json")
+    if args.private_hard_pages and Path(args.baseline).resolve() == DEFAULT_BASELINE.resolve():
+        parser.error("a run with --private-hard-pages never writes or compares the committed baseline.json: "
+                     "keep the manifest in a folder of its own or pass --baseline")
 
     if args.retrieval_only:
         args.run_metrics = True
     if (args.compare_baseline or args.update_baseline) and (not args.retrieval_only or args.suite):
         parser.error("--compare-baseline and --update-baseline need --retrieval-only and the whole set (no --suite)")
+    if (args.compare_baseline or args.update_baseline) and (
+        args.no_setup or os.environ.get("E2E_NO_SETUP", "").lower() in ("1", "true")
+    ):
+        # The hard-page documents are uploaded by setup; without them the set is not the whole set.
+        parser.error("--compare-baseline and --update-baseline need setup (no --no-setup): it uploads the hard pages")
 
     config_path = Path(args.config)
     if not config_path.exists():
@@ -1834,6 +1849,11 @@ def main() -> int:
                     print(f"  - {regression}")
             else:
                 print("\n✓ BASELINE HELD" + (" (better than recorded: consider --update-baseline)" if notes else ""))
+        if args.update_baseline and (report.get("evidence_error") or not report.get("hard_pages")):
+            # Written without them, the baseline would switch the evidence and parse-check gates off.
+            print("✗ BASELINE NOT WRITTEN — evidence and parse checks were not measured "
+                  f"({report.get('evidence_error', 'no hard pages in the run')})")
+            return 1
         if args.update_baseline and (failed_requests or gate_breaches):
             # A failed request has no sources, which reads as an abstention: writing it down
             # would record a guess. A breached gate is not a state to accept as the baseline.

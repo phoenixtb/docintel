@@ -36,7 +36,9 @@ def attach(report: dict, chunks: Sequence[Chunk], documents: Sequence) -> None:
                 continue
             relevant = query.get("relevant_docs") or []
             found = evidence.question_evidence(query["result"]["sources"], by_id, spans, relevant)
-            found["preserved"] = evidence.preserved(spans, relevant, by_file)
+            # Phrases with no named document (the HR pairs) are in some file of almost any corpus:
+            # whether ingestion kept them says nothing, so it is left unmeasured.
+            found["preserved"] = evidence.preserved(spans, relevant, by_file) if relevant else None
             quality["evidence"] = found
             rows.append({
                 **{tag: query.get(tag) for tag in TAGS},
@@ -103,6 +105,6 @@ def markdown(report: dict) -> list[str]:
               if (q.get("quality_metrics") or {}).get("evidence") and not q["quality_metrics"]["evidence"]["hit"]]
     if missed:
         lines += ["", "Evidence not retrieved:", ""]
-        lines += [f"- {suite} :: {question}" + ("" if found["preserved"] else " (not in the index: lost in ingestion)")
+        lines += [f"- {suite} :: {question}" + (" (not in the index: lost in ingestion)" if found["preserved"] is False else "")
                   for suite, question, found in missed]
     return lines
