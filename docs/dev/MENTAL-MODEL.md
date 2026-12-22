@@ -969,7 +969,9 @@ Open decisions:
   three services shared and any could write; rag-service fetched BM25 again after each restart.
   Both images now carry their models at pinned commits, read-only, and run with
   `HF_HUB_OFFLINE=1`; data-loader keeps a volume of its own. The ingestion image ships no compiler,
-  git or curl, and the service stops at startup when a tokenizer it needs cannot be loaded.
+  git or curl, and the service stops at startup when a tokenizer it needs cannot be loaded or a
+  setting turns on Docling's OCR, whose models it does not carry. Docling's layout and TableFormer
+  models are pinned to commits; docling itself asked for a branch and a tag.
 - **PR #100 — security fixes (2026-12-22):** HttpClient 5 5.5.2 (CVE-2026-71290, critical, TLS
   host names), which Spring Boot 3.5.16 manages below what the AWS SDK asks for, shipped in
   document-service and admin-service unused (their S3 clients use the SDK's Apache 4 client): now

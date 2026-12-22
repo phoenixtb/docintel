@@ -59,7 +59,6 @@ RUN uv pip install --system --no-deps /app/lib/docintel-common/ \
 # read-only to the service user: nothing at run time can replace a model.
 COPY services/ingestion-service/docker/bake_models.py /build/bake_models.py
 RUN python3 /build/bake_models.py /opt/models \
-    && docling-tools models download layout tableformer -o /opt/models/docling --quiet \
     && chmod -R a+rX,go-w /opt/models
 
 # Build tools stay in this stage.

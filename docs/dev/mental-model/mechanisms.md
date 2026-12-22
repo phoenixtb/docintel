@@ -330,11 +330,14 @@ sparse vectors unseen. Each image's models are root-owned and read-only to the s
 volume holds models, so no service can replace one another service loads. The paths are the
 image's own `ENV`; compose never sets them, because a compose value replaces the image's. At
 startup ingestion-service loads both tokenizers (`load_models` in `src/pipeline.py`) and stops if
-one is missing, so a broken image fails `docker compose up --wait` instead of every document.
+one is missing, so a broken image fails `docker compose up --wait` instead of every document. It
+also refuses the two settings that turn on Docling's own OCR (`DOCLING_DO_OCR=true`,
+`INGESTION_USE_PAGE_ROUTING=false`): its RapidOCR models are not in the image, and OCR runs in the
+page router (Tesseract, then the VLM).
 
 | Image | Models (`/opt/models`) | Bake script |
 |---|---|---|
-| ingestion-service | splitter tokenizer, HybridChunker tokenizer (in Docling's artifacts folder, where docling-core looks), domain classifier (safetensors), BM25, Docling layout and TableFormer | `services/ingestion-service/docker/bake_models.py` |
+| ingestion-service | splitter tokenizer, HybridChunker tokenizer (in Docling's artifacts folder, where docling-core looks), domain classifier (safetensors), BM25, Docling layout and TableFormer (at commits; docling itself asks for a branch and a tag) | `services/ingestion-service/docker/bake_models.py` |
 | rag-service | BM25, the commit ingestion-service indexed with | `services/rag-service/docker/bake_models.py` |
 
 Revisions are listed in `docs/versions.md`; `tests/scripts/test_baked_models.py` holds the rules

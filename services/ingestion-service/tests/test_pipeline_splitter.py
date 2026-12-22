@@ -223,7 +223,8 @@ def test_the_splitter_loads_the_tokenizer_folder_it_is_given_without_the_hub(
 ) -> None:
     # The image passes the folder it bakes (SPLITTER_TOKENIZER) and runs offline.
     splitter._tokenizer.save_pretrained(tmp_path)
-    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    # huggingface_hub reads HF_HUB_OFFLINE at import; transformers asks this attribute per call.
+    monkeypatch.setattr("huggingface_hub.constants.HF_HUB_OFFLINE", True)
     from_folder = TokenAwareSplitter(max_tokens=512, overlap_tokens=64, tokenizer=str(tmp_path))
     from_folder.warm_up()
 
@@ -233,8 +234,20 @@ def test_the_splitter_loads_the_tokenizer_folder_it_is_given_without_the_hub(
 
 def test_startup_stops_when_the_splitter_tokenizer_is_missing(tmp_path) -> None:
     cfg = Settings(SPLITTER_TOKENIZER=str(tmp_path / "missing"))
-    with pytest.raises(Exception):
+    with pytest.raises((OSError, ValueError)):
         load_models(cfg)
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [{"DOCLING_DO_OCR": True}, {"INGESTION_USE_PAGE_ROUTING": False}],
+    ids=["docling ocr on", "page routing off"],
+)
+def test_startup_refuses_a_setting_that_needs_docling_ocr_models_the_image_does_not_carry(
+    setting: dict,
+) -> None:
+    with pytest.raises(ValueError, match="OCR"):
+        load_models(Settings(**setting))
 
 
 def test_startup_stops_when_the_chunker_tokenizer_cannot_be_loaded(

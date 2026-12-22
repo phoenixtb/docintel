@@ -53,6 +53,7 @@ def test_every_pinned_revision_is_a_commit_not_a_branch() -> None:
         INGESTION_BAKE.CHUNKER_TOKENIZER_REVISION,
         INGESTION_BAKE.BM25_REVISION,
         RAG_BAKE.BM25_REVISION,
+        *(m.revision for m in INGESTION_BAKE.DOCLING_MODELS),
     ]
     assert all(re.fullmatch(r"[0-9a-f]{40}", r) for r in revisions), revisions
 
@@ -88,6 +89,14 @@ def test_baked_models_are_not_writable_by_the_service_user() -> None:
         text = dockerfile.read_text()
         assert "chmod -R a+rX,go-w /opt/models" in text, dockerfile
         assert "0777" not in text, dockerfile
+
+
+def test_the_data_loader_dataset_cache_is_writable_by_its_service_user_only() -> None:
+    text = (ROOT / "services" / "data-loader" / "Dockerfile").read_text()
+    assert "0777" not in text
+    assert re.search(r"chown 1001:0 /opt/hf-cache\b", text)
+    assert re.search(r"chmod 0770 /opt/hf-cache\b", text)
+    assert re.search(r"^USER 1001$", text, re.MULTILINE)
 
 
 def test_the_ingestion_image_ships_no_compiler_git_or_curl() -> None:

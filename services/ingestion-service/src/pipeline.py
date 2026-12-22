@@ -305,6 +305,13 @@ def load_models(cfg: Settings) -> None:
     Called at startup: a model missing from the image, or a path that points away from it,
     stops the service before it reports healthy, instead of failing every document.
     """
+    if cfg.docling_do_ocr or not cfg.ingestion_use_page_routing:
+        # Docling's own OCR (RapidOCR) looks for its models in DOCLING_ARTIFACTS_PATH, and the
+        # image carries none: OCR runs in the page router (Tesseract, VLM) instead.
+        raise ValueError(
+            "DOCLING_DO_OCR=true and INGESTION_USE_PAGE_ROUTING=false need Docling's OCR models, "
+            "which this image does not carry; leave them at false and true"
+        )
     TokenAwareSplitter(tokenizer=cfg.splitter_tokenizer).warm_up()
     # HybridChunker's default tokenizer, from DOCLING_ARTIFACTS_PATH as docling-core finds it.
     from docling_core.transforms.chunker.tokenizer import huggingface

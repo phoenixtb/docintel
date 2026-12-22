@@ -9,8 +9,9 @@ retrieval check (`tests/integration/run_tests.py --retrieval-only --compare-base
 The BM25 model must be the one rag-service queries with: its revision is the same in
 services/rag-service/docker/bake_models.py (tests/scripts/test_baked_models.py checks it).
 
-Docling's own layout and table models are downloaded by `docling-tools models download` in the
-Dockerfile; docling pins their revisions itself.
+Docling's layout and TableFormer models are downloaded here too, at commits: docling itself asks
+for the layout model's main branch and TableFormer's tag (tests/test_baked_docling_models.py
+fails when a docling upgrade asks for other repositories or revisions).
 
 Usage: python bake_models.py <models root>
 """
@@ -66,6 +67,38 @@ BM25_REPO = "Qdrant/bm25"
 BM25_REVISION = "22b8d2af71a76161e18dd432d2cee0eefa66e412"
 
 
+@dataclass(frozen=True)
+class DoclingModel:
+    repo: str
+    revision: str  # a commit, never a branch
+    docling_asks_for: str  # what docling 2.159.1 downloads: a branch or a tag, which can move
+
+    @property
+    def folder(self) -> str:
+        # Where docling looks under DOCLING_ARTIFACTS_PATH.
+        return self.repo.replace("/", "--")
+
+
+# What `docling-tools models download layout tableformer` fetches, as whole snapshots.
+DOCLING_MODELS = (
+    DoclingModel(
+        repo="docling-project/docling-layout-heron",
+        revision="8f39ad3c0b4c58e9c2d2c84a38465abf757272d8",
+        docling_asks_for="main",
+    ),
+    DoclingModel(
+        repo="docling-project/docling-layout-heron-onnx",
+        revision="40bde044036bb181c130ddf6c51792187268748f",
+        docling_asks_for="main",
+    ),
+    DoclingModel(
+        repo="docling-project/docling-models",
+        revision="fc0f2d45e2218ea24bce5045f58a389aed16dc23",
+        docling_asks_for="v2.3.0",
+    ),
+)
+
+
 def bake_bm25(cache: Path) -> None:
     from fastembed import SparseTextEmbedding
 
@@ -99,6 +132,13 @@ def bake(root: Path) -> None:
     )
     if not (chunker / "sentence_bert_config.json").is_file():
         raise SystemExit(f"{CHUNKER_TOKENIZER_REPO}: no sentence_bert_config.json (chunk limit)")
+
+    for docling_model in DOCLING_MODELS:
+        snapshot_download(
+            repo_id=docling_model.repo,
+            revision=docling_model.revision,
+            local_dir=root / "docling" / docling_model.folder,
+        )
 
     bake_bm25(root / "fastembed")
 
