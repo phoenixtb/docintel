@@ -52,7 +52,7 @@ dependencies = [
     "sqlalchemy>=2.0.0",
 
     # Domain classification (DeBERTa zero-shot)
-    "transformers>=4.40.0",
+    "transformers>=5.25.0",
     "torch>=2.0.0",
     "accelerate>=0.26.0",
 

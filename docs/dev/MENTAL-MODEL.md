@@ -964,3 +964,9 @@ Open decisions:
   restart started at page one, and a resumed run labelled its remaining chunks `general`.
   document-service now keeps it per run (`/internal/documents/{id}/ingest-runs/{attemptId}/checkpoint`,
   V13) with the domain, and removes it with the document's outcome.
+- **PR #100 — security fixes (2026-12-22):** HttpClient 5 5.5.2 (CVE-2026-71290, critical, TLS
+  host names), which Spring Boot 3.5.16 manages below what the AWS SDK asks for, shipped in
+  document-service and admin-service unused (their S3 clients use the SDK's Apache 4 client): now
+  5.6.6. transformers 5.13.0 (CVE-2026-145808, in
+  `transformers serve`, which nothing here runs) is now 5.27.1; every fixed release needs
+  huggingface-hub 2.x, so that moved from 1.22 to 2.8 with it.
