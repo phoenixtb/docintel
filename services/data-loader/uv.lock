@@ -571,7 +571,7 @@ requires-dist = [
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.8.0" },
     { name = "testcontainers", marker = "extra == 'dev'", specifier = ">=4.15.0" },
     { name = "torch", marker = "extra == 'ml'", specifier = ">=2.0.0" },
-    { name = "transformers", marker = "extra == 'ml'", specifier = ">=4.40.0" },
+    { name = "transformers", marker = "extra == 'ml'", specifier = ">=5.25.0" },
 ]
 provides-extras = ["ml", "db", "s3", "qdrant", "otel", "dev"]
 
