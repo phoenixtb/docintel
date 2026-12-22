@@ -23,6 +23,7 @@ A private set in the same shape (the owner's own pages, never committed) is read
         questions:
           - question: "What is the total due on invoice 7?"
             evidence: ["4,275.00"]
+        image_text: "Invoice 7 ... Total due 4,275.00"   # optional: text only images hold
 
 Pure functions of nothing: the same documents every run. Tested in test_hard_pages.py.
 """
@@ -62,6 +63,9 @@ class Document:
     checks: tuple[Check, ...]
     questions: tuple[Question, ...]
     content_type: str = field(default="")
+    # Text drawn into images, which no text layer holds (a chart's labels, a scanned page): what a
+    # reader of the page should find there. vlm_trial.py reads its numbers as the source's.
+    image_text: str = ""
 
     def __post_init__(self) -> None:
         if not self.content_type:
@@ -386,6 +390,7 @@ def chart() -> Document:
             Question("Which Calder trail site had 4352 visitors in 2025?", ("Hask",)),
             Question("How many visitors were counted at Tavern Cross on the Calder trail in 2025?", ("3579",)),
         ),
+        image_text="\n".join(f"{site} {value}" for site, value in CHART),
     )
 
 
@@ -462,6 +467,7 @@ def scan_clean() -> Document:
                      ("taken every Tuesday at the north intake",)),
             Question("Who signs off the Grenmouth reservoir water samples?", ("Anwen Pryce",)),
         ),
+        image_text="\n".join(["Grenmouth reservoir sampling", *SCAN_CLEAN]),
     )
 
 
@@ -482,6 +488,7 @@ def scan_noisy() -> Document:
             Question("How many seed varieties does the Thornbury seed vault hold?", ("4,872 seed varieties",)),
             Question("Who approves withdrawals of seed from the Thornbury vault?", ("Bram Hesketh",)),
         ),
+        image_text="\n".join(["Thornbury seed vault", *SCAN_NOISY]),
     )
 
 
@@ -505,6 +512,7 @@ def scan_table() -> Document:
             Question("How many litres of fuel did grader MP-7 at the Pellworth depot use in April?", ("4938",)),
             Question("What was the March fuel use of truck HD-2 at Pellworth?", ("6327",)),
         ),
+        image_text="\n".join(["Pellworth depot fuel use (litres)", *(" ".join(row) for row in SCAN_TABLE)]),
     )
 
 
@@ -576,6 +584,7 @@ def load_private(manifest: Path) -> list[Document]:
             checks=tuple(Check(c["kind"], c["first"], c.get("second", "")) for c in entry.get("checks", [])),
             questions=tuple(Question(q["question"], tuple(q["evidence"]), q.get("element"))
                             for q in entry.get("questions", [])),
+            image_text=entry.get("image_text", ""),
         ))
     return loaded
 
