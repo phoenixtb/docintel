@@ -36,6 +36,16 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   after the image moved its models makes docling-core look in a folder that is not there; offline,
   that is a failed load on every document while the health check stays green. Model paths live
   only in the Dockerfiles (`test_compose_leaves_the_model_paths_to_the_images`).
+- **PDFium is not thread-safe.** The stream worker ingests on `DOCLING_MAX_WORKERS` threads; two
+  threads in PDFium at once corrupt its heap and the process aborts (`malloc(): unaligned tcache
+  chunk detected`, exit 134), leaving every document it held and every later one in PROCESSING.
+  The service's own calls raced each other (Docling's default docling-parse backend uses no
+  PDFium). It opens a PDF only through `src/pdfium_access.py` `open_pdf`, which holds Docling's
+  `docling.utils.locks.pypdfium2_lock` (so a switch to Docling's pypdfium2 backend stays safe)
+  and closes the document, with its pages and text pages, before releasing it. The lock is not
+  reentrant: no Docling call and no second `open_pdf` inside the block
+  (`test_pdfium_thread_safety.py`). Heap corruption with this in place points at docling-parse
+  running on two threads next.
 - **ArchUnit does not see a `const val`.** Kotlin inlines the constant, so using one from
   another package is no dependency in the bytecode. And with Kotlin 2.2's
   `-Xannotation-default-target=param-property` a constructor `@Value` also lands on the field:

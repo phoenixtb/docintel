@@ -21,9 +21,10 @@ dependencies = [
     # Docling — structure-aware document parsing + chunking.
     "docling-haystack>=3.0.0",
 
-    # PDF probe + per-page router: numpy for bitmap coverage estimation.
-    # pypdfium2 is already bundled as a docling transitive dependency.
+    # PDF probe + per-page router: numpy for bitmap coverage estimation; pypdfium2 for the
+    # probe, the extractors and page renders (also a Docling dependency; used directly here).
     "numpy>=1.24.0",
+    "pypdfium2>=5.11.0",
 
     # Path C: Tesseract OCR (lightweight CPU OCR for bitmap-heavy pages).
     # Requires tesseract-ocr + tesseract-ocr-eng apt packages in Dockerfile.
