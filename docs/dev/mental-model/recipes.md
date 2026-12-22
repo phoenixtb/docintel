@@ -91,6 +91,16 @@ the answer sits in something other than prose.
 expectations of `test_hard_pages.py`. The owner's own pages go in a manifest outside the repo,
 run with `--private-hard-pages <manifest>`; their baseline is written beside the manifest.
 
+**Try another escalation VLM** ([ADR-0019](../../adr/0019-escalation-vlm.md)):
+1. `lmforge pull <model>`, then check `lmforge models list`. LMForge refuses images for a model
+   type it does not list as vision.
+2. `cd tests/integration && uv run --frozen python vlm_trial.py --model <id> --prompt
+   <docintel|ocr|text|docling> --out reports/vlm-trial-<name>.json` reads every PDF hard page.
+   Compare checks, evidence, numbers not in the source, and first-run times: a repeat run hits
+   LMForge's image cache.
+3. Set `LLM_VLM_MODEL=<id>` in `.env`, recreate ingestion-service, and run the retrieval check
+   with `--compare-baseline`. Only the check decides.
+
 **Add a check to CI:** `.github/workflows/ci.yml` is the only workflow that runs on pull
 requests; a module gets one job there, never a workflow of its own (two path-filtered copies
 drifted from it and were removed). A test file added under `tests/scripts/` (`.py` or `.bats`)
