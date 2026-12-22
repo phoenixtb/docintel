@@ -1,4 +1,6 @@
-FROM python:3.14-slim
+# Two stages: the builder installs (compiler, git, uv) and bakes the models; the runtime stage
+# copies /usr/local and /opt/models and nothing else.
+FROM python:3.14-slim AS builder
 
 WORKDIR /app
 
@@ -16,15 +18,9 @@ COPY --from=ghcr.io/astral-sh/uv:0.12.22 /uv /usr/local/bin/uv
 # tool less at run time, and no bundled copies of its own dependencies for a scanner to find.
 RUN uv pip uninstall --system pip
 
-RUN apt-get update && apt-get install -y \
-    curl \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     git \
-    libglib2.0-0 \
-    libgl1 \
-    libgomp1 \
-    tesseract-ocr \
-    tesseract-ocr-eng \
     && rm -rf /var/lib/apt/lists/*
 
 # ── Layer 1: pre-install the torch family from the hardware-specific index ────
@@ -58,43 +54,54 @@ COPY lib/docintel-common/ /app/lib/docintel-common/
 RUN uv pip install --system --no-deps /app/lib/docintel-common/ \
     && uv pip check --system
 
-# ── Layer 3: baked assets (cached; only reruns when deps layer above changes) ─
-# Set HF_HOME to a neutral path that is not tied to any user's $HOME.
-# This ensures the bake step, the Docker volume mount, and the runtime lookup
-# all resolve to the same directory, regardless of which user the process runs as.
-ENV HF_HOME=/opt/hf-cache
-RUN mkdir -p /opt/hf-cache && chmod 0777 /opt/hf-cache
+# ── Layer 3: models, at pinned revisions (docker/bake_models.py) ──────────────
+# Everything the service loads, so that it runs offline (HF_HUB_OFFLINE below). Root-owned and
+# read-only to the service user: nothing at run time can replace a model.
+COPY services/ingestion-service/docker/bake_models.py /build/bake_models.py
+RUN python3 /build/bake_models.py /opt/models \
+    && chmod -R a+rX,go-w /opt/models
 
-# Pre-download bert-base-uncased tokenizer vocabulary files (~700KB) at build time.
-# TokenAwareSplitter uses this tokenizer — the exact one nomic-embed-text uses —
-# to count BERT tokens before chunking.
-# With HF_HOME set, files land in /opt/hf-cache and are found at runtime.
-RUN python3 -c "from transformers import AutoTokenizer; AutoTokenizer.from_pretrained('bert-base-uncased')"
-# Make the baked cache world-writable so that appuser (uid 1001) and any other
-# service sharing this volume can write additional models into sub-directories.
-# Without this, HF hub creates 'hub/' owned by root (0755), blocking writes at runtime.
-RUN chmod -R 0777 /opt/hf-cache
+# Build tools stay in this stage.
+RUN rm -f /usr/local/bin/uv /usr/local/bin/uvx /usr/local/bin/install-locked-deps
 
-# Bake Docling layout (~280MB) + tableformer (~70MB) models into the image.
-# RapidOCR ONNX models are bundled with the rapidocr-onnxruntime package itself
-# so no separate download step is needed for OCR models.
-ENV DOCLING_ARTIFACTS_PATH=/app/docling-cache
-RUN mkdir -p /app/docling-cache && \
-    docling-tools models download layout tableformer \
-        -o /app/docling-cache --quiet
+# ════════════════════════════════════════════════════════════════════════════════
+FROM python:3.14-slim
+
+WORKDIR /app
+
+# Shared libraries the wheels load (OpenCV, OpenMP) and Tesseract for OCR; no compiler, git or curl.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libglib2.0-0 \
+    libgl1 \
+    libgomp1 \
+    tesseract-ocr \
+    tesseract-ocr-eng \
+    && rm -rf /var/lib/apt/lists/* \
+    && python3 -m pip uninstall -y pip
+
+COPY --from=builder /usr/local /usr/local
+COPY --from=builder /opt/models /opt/models
+
+# Models come from the image only: a missing one fails at load instead of being downloaded.
+ENV HF_HUB_OFFLINE=1 \
+    TRANSFORMERS_OFFLINE=1 \
+    HF_HUB_DISABLE_TELEMETRY=1 \
+    DOCLING_ARTIFACTS_PATH=/opt/models/docling \
+    SPLITTER_TOKENIZER=/opt/models/bert-base-uncased \
+    DOMAIN_CLASSIFIER_MODEL=/opt/models/deberta-v3-base-zeroshot-v1.1-all-33 \
+    FASTEMBED_CACHE_PATH=/opt/models/fastembed
 
 # ── Layer 4: actual source (changes here don't bust dep layers above) ─────────
 COPY services/ingestion-service/src/ ./src/
 
-RUN useradd -r -u 1001 -g root -m appuser && \
-    chown -R appuser /app/docling-cache
+RUN useradd -r -u 1001 -g root -m appuser
 ENV HOME=/home/appuser
 USER 1001
 
 EXPOSE 8001
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \
-    CMD curl -f http://localhost:8001/health || exit 1
+    CMD ["python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health', timeout=5)"]
 
 # Idle connections outlive those of every caller (the gateway gives one up after 30 s): a
 # server that closes first loses the request that is being sent at that moment.

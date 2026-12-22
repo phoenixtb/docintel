@@ -65,12 +65,12 @@ volumes:
       o: bind
       device: ${DOCINTEL_DATA_DIR}/clickhouse-logs
 
-  huggingface-cache:
+  data-loader-hf-cache:
     driver: local
     driver_opts:
       type: none
       o: bind
-      device: ${DOCINTEL_DATA_DIR}/huggingface
+      device: ${DOCINTEL_DATA_DIR}/data-loader-hf-cache
 
   prometheus-data:
     driver: local

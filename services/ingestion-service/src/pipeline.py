@@ -138,13 +138,14 @@ class TokenAwareSplitter:
 
     Haystack lifecycle:
       warm_up() is called automatically by Pipeline before the first run().
-      The tokenizer is loaded from the Docker image layer (pre-baked at build
-      time) — zero network calls, negligible startup latency.
+      [tokenizer] is a Hugging Face id or a folder; the image passes the folder it bakes
+      (SPLITTER_TOKENIZER), so loading makes no network call.
     """
 
-    def __init__(self, max_tokens: int = 512, overlap_tokens: int = 64) -> None:
+    def __init__(self, max_tokens: int = 512, overlap_tokens: int = 64, tokenizer: str = "bert-base-uncased") -> None:
         self.max_tokens = max_tokens
         self.overlap_tokens = overlap_tokens
+        self.tokenizer = tokenizer
         self._tokenizer = None
 
     def warm_up(self) -> None:
@@ -159,9 +160,7 @@ class TokenAwareSplitter:
         # not for model inference. Setting an effectively unlimited model_max_length
         # prevents the "sequence too long (N > M)" warning that fires when encoding
         # a full pre-split document — which can be tens of thousands of tokens.
-        self._tokenizer = AutoTokenizer.from_pretrained(
-            "bert-base-uncased", model_max_length=int(1e9)
-        )
+        self._tokenizer = AutoTokenizer.from_pretrained(self.tokenizer, model_max_length=int(1e9))
         logger.info("TokenAwareSplitter: tokenizer loaded (vocab=%d)", self._tokenizer.vocab_size)
 
     def _count(self, text: str) -> int:
@@ -300,6 +299,26 @@ class TokenAwareSplitter:
         return {"documents": output}
 
 
+def load_models(cfg: Settings) -> None:
+    """Load the tokenizers every document needs, or raise.
+
+    Called at startup: a model missing from the image, or a path that points away from it,
+    stops the service before it reports healthy, instead of failing every document.
+    """
+    if cfg.docling_do_ocr or not cfg.ingestion_use_page_routing:
+        # Docling's own OCR (RapidOCR) looks for its models in DOCLING_ARTIFACTS_PATH, and the
+        # image carries none: OCR runs in the page router (Tesseract, VLM) instead.
+        raise ValueError(
+            "DOCLING_DO_OCR=true and INGESTION_USE_PAGE_ROUTING=false need Docling's OCR models, "
+            "which this image does not carry; leave them at false and true"
+        )
+    TokenAwareSplitter(tokenizer=cfg.splitter_tokenizer).warm_up()
+    # HybridChunker's default tokenizer, from DOCLING_ARTIFACTS_PATH as docling-core finds it.
+    from docling_core.transforms.chunker.tokenizer import huggingface
+
+    huggingface.get_default_tokenizer()
+
+
 # ---------------------------------------------------------------------------
 # Pipeline factories
 # ---------------------------------------------------------------------------
@@ -414,7 +433,7 @@ def _build_ingestion_pipeline(tenant_id: str, cfg: Settings) -> Pipeline:
     # 512 tokens/chunk, 64-token overlap: industry standard for 2048-context models.
     pipeline.add_component(
         "splitter",
-        TokenAwareSplitter(max_tokens=512, overlap_tokens=64),
+        TokenAwareSplitter(max_tokens=512, overlap_tokens=64, tokenizer=cfg.splitter_tokenizer),
     )
     pipeline.add_component(
         "sparse_embedder",

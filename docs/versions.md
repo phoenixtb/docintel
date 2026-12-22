@@ -74,3 +74,20 @@ Gradle 8.11.1 does not start on JDK 25 or newer: run `./gradlew` with a JDK 21 `
 | `prom/alertmanager` | v0.35.1 | compose: alert grouping and delivery; its `amtool` checks the configuration and the routes in CI |
 | `binwiederhier/ntfy` | v2.38.4 | compose: where alerts are delivered (ADR-0018); started with `config/ntfy/server.yml` in CI (`scripts/check-alert-rules.sh`). Uses the built-in `alertmanager` template and config-declared users, ACLs and tokens |
 | `aquasec/trivy` | 0.77.0 (by digest) | `scripts/scan-vulnerabilities.sh`: the vulnerability gate, locally and in CI |
+
+## Models baked into images
+
+Downloaded at build time at these commits; the services run with `HF_HUB_OFFLINE=1` and load
+nothing else. Docling's own OCR models (RapidOCR) are not baked: OCR runs in the page router, and
+ingestion-service refuses to start with `DOCLING_DO_OCR=true` or `INGESTION_USE_PAGE_ROUTING=false`.
+A new revision: change it in the bake script, rebuild, run the retrieval check.
+
+| Model (Hugging Face) | Revision | Image, folder, and use |
+|---|---|---|
+| `google-bert/bert-base-uncased` (tokenizer only) | `86b5e0934494bd15c9632b12f734a8a67f723594` | ingestion-service `/opt/models/bert-base-uncased`: TokenAwareSplitter counts the embedding model's tokens (`services/ingestion-service/docker/bake_models.py`) |
+| `sentence-transformers/all-MiniLM-L6-v2` (tokenizer only) | `1110a243fdf4706b3f48f1d95db1a4f5529b4d41` | ingestion-service, Docling's artifacts folder: HybridChunker's default tokenizer and its 254-token limit |
+| `MoritzLaurer/deberta-v3-base-zeroshot-v1.1-all-33` (safetensors) | `613e8c52c33e2bc0677ada4ad760f693e5e0f581` | ingestion-service `/opt/models/deberta-v3-base-zeroshot-v1.1-all-33`: domain classification (`docintel_common.domain`) |
+| `Qdrant/bm25` | `22b8d2af71a76161e18dd432d2cee0eefa66e412` | ingestion-service and rag-service `/opt/models/fastembed`: sparse vectors of documents and queries, the same commit on both sides (`tests/scripts/test_baked_models.py`); fastembed cannot take a commit, so the build fails when the repository moved on |
+| `docling-project/docling-layout-heron` | `8f39ad3c0b4c58e9c2d2c84a38465abf757272d8` | ingestion-service `/opt/models/docling`: Docling's layout model (docling 2.159.1 itself asks for `main`) |
+| `docling-project/docling-layout-heron-onnx` | `40bde044036bb181c130ddf6c51792187268748f` | ingestion-service `/opt/models/docling`: the same layout model for the ONNX engine (docling asks for `main`) |
+| `docling-project/docling-models` | `fc0f2d45e2218ea24bce5045f58a389aed16dc23` | ingestion-service `/opt/models/docling`: TableFormer (docling asks for tag `v2.3.0`); `services/ingestion-service/tests/test_baked_docling_models.py` fails when a docling upgrade asks for other repositories or revisions |

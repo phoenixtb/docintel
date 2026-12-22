@@ -49,10 +49,11 @@ RUN uv pip install --system --no-deps /app/lib/docintel-common/ \
 # ── Layer 3: actual source ─────────────────────────────────────────────────────
 COPY services/data-loader/src/ ./src/
 
-ENV HF_HOME=/opt/hf-cache
-RUN mkdir -p /opt/hf-cache && chmod 0777 /opt/hf-cache
-
 RUN useradd -r -u 1001 -g root -m appuser
+
+# Datasets it loads, in a volume of its own; a new volume takes this owner and mode.
+ENV HF_HOME=/opt/hf-cache
+RUN mkdir -p /opt/hf-cache && chown 1001:0 /opt/hf-cache && chmod 0770 /opt/hf-cache
 ENV HOME=/home/appuser
 USER 1001
 

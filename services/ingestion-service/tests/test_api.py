@@ -27,8 +27,11 @@ def client():
         kind=CallerKind.SERVICE, tenant_id="test-tenant", user_id=""
     )
     app.dependency_overrides[get_tenant_id] = lambda: "test-tenant"
-    with TestClient(app, raise_server_exceptions=False) as c:
-        yield c
+    # Loading the tokenizers is tested on its own (test_pipeline_splitter).
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr("src.pipeline.load_models", lambda cfg: None)
+        with TestClient(app, raise_server_exceptions=False) as c:
+            yield c
     app.dependency_overrides.clear()
 
 

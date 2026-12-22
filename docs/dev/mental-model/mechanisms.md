@@ -321,6 +321,31 @@ into one file per secret holder, because a container that loads a file gets ever
   and Phase 6's `up -d` recreates the rest.
 - `tests/scripts/test_compose_env_files.py` pins which service loads which file.
 
+### Models in images
+
+A model a service loads is part of its image, at a commit, and the service runs with
+`HF_HUB_OFFLINE=1`: a model missing from the image fails at load instead of being downloaded,
+and an upstream change to a model repository cannot change chunk limits, domain labels or
+sparse vectors unseen. Each image's models are root-owned and read-only to the service user; no
+volume holds models, so no service can replace one another service loads. The paths are the
+image's own `ENV`; compose never sets them, because a compose value replaces the image's. At
+startup ingestion-service loads both tokenizers (`load_models` in `src/pipeline.py`) and stops if
+one is missing, so a broken image fails `docker compose up --wait` instead of every document. It
+also refuses the two settings that turn on Docling's own OCR (`DOCLING_DO_OCR=true`,
+`INGESTION_USE_PAGE_ROUTING=false`): its RapidOCR models are not in the image, and OCR runs in the
+page router (Tesseract, then the VLM).
+
+| Image | Models (`/opt/models`) | Bake script |
+|---|---|---|
+| ingestion-service | splitter tokenizer, HybridChunker tokenizer (in Docling's artifacts folder, where docling-core looks), domain classifier (safetensors), BM25, Docling layout and TableFormer (at commits; docling itself asks for a branch and a tag) | `services/ingestion-service/docker/bake_models.py` |
+| rag-service | BM25, the commit ingestion-service indexed with | `services/rag-service/docker/bake_models.py` |
+
+Revisions are listed in `docs/versions.md`; `tests/scripts/test_baked_models.py` holds the rules
+(commits only, the same BM25 commit on both sides, offline, read-only, no shared model volume).
+data-loader downloads Hugging Face *datasets* when asked to load one, into its own volume
+`data-loader-hf-cache`. The ingestion image is two stages: the builder installs and bakes, the
+runtime stage copies `/usr/local` and `/opt/models`, without a compiler, git, curl or pip.
+
 ### Errors
 
 The idea to own: **a client branches on `code` and nothing else**, and gets the same body from
