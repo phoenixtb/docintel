@@ -3,8 +3,9 @@ Path E: VLM-based OCR via LMForge /v1/chat/completions (multimodal).
 
 Used when Tesseract confidence is too low, or the page contains tables / math.
 Renders the page to PNG at the configured DPI, base64-encodes it, and sends to
-LMForge with an extraction prompt. Respects LMForge 503 + Retry-After for
-back-pressure. Treats 413 (Payload Too Large) as terminal — the caller's
+LMForge with an extraction prompt. A 503 is waited for (busy, or a load LMForge refused for
+now), except one saying the model is not on disk, which ends the VLM for the rest of the
+document. Treats 413 (Payload Too Large) as terminal — the caller's
 LMForge body limit must be raised, not silently downscaled (that would degrade
 extraction quality without the operator noticing).
 
@@ -88,7 +89,7 @@ async def extract_vlm(
     timeout: float = 120.0,
     max_retries: int = 3,
     sampling: VlmSamplingParams | None = None,
-    load_budget: LoadBudget | None = None,
+    availability: VlmAvailability | None = None,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> str:
     """
@@ -103,12 +104,19 @@ async def extract_vlm(
     Failure modes:
       - 413 Payload Too Large: terminal. The PNG body exceeds LMForge's
         request-size limit. Raise LMForge's body limit; do not retry.
-      - 503 Service Unavailable: the model is loading; wait (Retry-After, at least 1 s, else
-        5 s) while the document's load budget lasts, without spending a retry. The budget is
-        shared by the document's pages, so a model that never loads costs one budget per
-        document, not one per page.
+      - 503 saying the model is not on disk ("Model directory not found … Pull the model
+        first"): no wait cures it. Terminal for the document: `availability` is marked
+        unavailable and its later pages skip the call.
+      - Any other 503: LMForge is busy (concurrency limit, Retry-After: 1) or refused the load
+        for now (model slots or memory held by busy models; no Retry-After). Wait Retry-After
+        (at least 1 s, else 5 s) while the document's busy budget lasts, without spending a
+        retry.
       - Timeout / 5xx / network: exponential backoff up to max_retries.
     """
+    state = availability if availability is not None else VlmAvailability(DEFAULT_BUSY_WAIT_S)
+    if state.unavailable:
+        return ""
+
     png_bytes = await asyncio.get_event_loop().run_in_executor(
         None, _render_page_png, path, page_index, dpi
     )
@@ -152,12 +160,10 @@ async def extract_vlm(
     png_kb = len(png_bytes) // 1024
     body_kb = len(b64_image) // 1024  # base64 dominates body size
 
-    # A 503 means LMForge is loading the model: wait for it while the budget lasts, without
-    # spending an error retry. Waits happen outside the semaphore.
-    budget = load_budget if load_budget is not None else LoadBudget(DEFAULT_LOAD_WAIT_S)
+    # Waits (busy or back-off) happen outside the semaphore.
     attempt = 0
     while attempt < max_retries:
-        loading_wait: float | None = None
+        busy_wait: float | None = None
         async with semaphore:
             try:
                 async with httpx.AsyncClient(timeout=timeout) as client:
@@ -175,7 +181,16 @@ async def extract_vlm(
                         return ""
 
                     if resp.status_code == 503:
-                        loading_wait = _retry_after(resp.headers.get("Retry-After"))
+                        message = _error_message(resp)
+                        if _model_not_on_disk(message):
+                            state.unavailable = True
+                            logger.error(
+                                "LMForge cannot serve %s: %s. The rest of %s is read without "
+                                "the VLM.",
+                                vlm_model, message, path,
+                            )
+                            return ""
+                        busy_wait = _retry_after(resp.headers.get("Retry-After"))
                     else:
                         resp.raise_for_status()
                         data = resp.json()
@@ -205,16 +220,17 @@ async def extract_vlm(
                     page_index, attempt + 1, max_retries, exc,
                 )
 
-        if loading_wait is not None:
-            if budget.seconds_left <= 0:
+        if busy_wait is not None:
+            if state.busy_wait_left <= 0:
                 logger.error(
-                    "LMForge still loading %s after the document's %.0fs load budget; page %d of %s gets no VLM text",
-                    vlm_model, budget.seconds, page_index, path,
+                    "LMForge still busy after the document's %.0fs busy budget; "
+                    "page %d of %s gets no VLM text",
+                    state.busy_wait_s, page_index, path,
                 )
                 return ""
-            wait = min(loading_wait, budget.seconds_left)
-            logger.warning("LMForge 503 (model loading), waiting %.0fs for page %d", wait, page_index)
-            budget.seconds_left -= wait
+            wait = min(busy_wait, state.busy_wait_left)
+            logger.warning("LMForge 503 (busy), waiting %.0fs for page %d", wait, page_index)
+            state.busy_wait_left -= wait
             await sleep(wait)
             continue
 
@@ -237,19 +253,39 @@ def _retry_after(value: str | None, default: float = 5.0, floor: float = 1.0) ->
         return default
 
 
-DEFAULT_LOAD_WAIT_S = 180.0
+# LMForge's words for a model whose weights are not on disk (EngineLoadError::NotMaterialized).
+# Its 503s carry no error code, and every other load refusal it answers 503 may pass.
+_NOT_ON_DISK = ("Model directory not found", "Pull the model first")
+
+
+def _model_not_on_disk(message: str) -> bool:
+    return any(marker in message for marker in _NOT_ON_DISK)
+
+
+def _error_message(resp) -> str:
+    """The `error.message` of an OpenAI-style error body, cut to 300 characters; else the body."""
+    try:
+        message = resp.json()["error"]["message"]
+    except Exception:
+        message = getattr(resp, "text", "")
+    return str(message)[:300]
+
+
+DEFAULT_BUSY_WAIT_S = 180.0
 
 
 @dataclass
-class LoadBudget:
+class VlmAvailability:
     """
-    How long a document's pages may still wait, together, for LMForge to load the VLM. One per
-    document: once a model has failed to load within it, the next pages ask once and move on.
+    What a document's pages have learnt about the VLM, shared by them: how long they may still
+    wait, together, for a busy LMForge, and whether the model is not on disk. One per document,
+    so a missing model costs one request per document, and a busy server one budget.
     """
 
-    seconds: float
-    seconds_left: float = -1.0
+    busy_wait_s: float
+    busy_wait_left: float = -1.0
+    unavailable: bool = False
 
     def __post_init__(self) -> None:
-        if self.seconds_left < 0:
-            self.seconds_left = self.seconds
+        if self.busy_wait_left < 0:
+            self.busy_wait_left = self.busy_wait_s

@@ -979,9 +979,9 @@ def _run_pdf_sharded(
         from .extractors.digital import extract_digital
         from .extractors.layout import extract_layout
         from .extractors.ocr_tesseract import extract_tesseract
-        from .extractors.vlm import LoadBudget, VlmSamplingParams, extract_vlm
+        from .extractors.vlm import VlmAvailability, VlmSamplingParams, extract_vlm
         vlm_semaphore = asyncio.Semaphore(cfg.vlm_max_concurrency)
-        vlm_load_budget = LoadBudget(cfg.vlm_load_wait_s)  # shared by the document's pages
+        vlm_availability = VlmAvailability(cfg.vlm_busy_wait_s)  # shared by the document's pages
 
         # Resolve the **active VLM model id** for this tenant: platform override
         # → tenant pref → env fallback. Done per-document (not cached) so a
@@ -1079,7 +1079,7 @@ def _run_pdf_sharded(
                                     vlm_semaphore,
                                     dpi=cfg.vlm_render_dpi,
                                     sampling=vlm_sampling,
-                                    load_budget=vlm_load_budget,
+                                    availability=vlm_availability,
                                 )
                             )
                         finally:

@@ -87,16 +87,22 @@ failure must cost quality, never text.
 | `vlm` | the Tesseract read fails a check (confidence, dictionary-word ratio, noise marks, table or maths hint) and the VLM answers | `extractors/vlm.py`, LMForge, one page image per call |
 | `tesseract_fallback` | as `vlm`, but the VLM gives no text | the Tesseract text is kept (`pipeline.escalated_page_text`), WARNING |
 
-A 503 from LMForge means it is loading the model. Those waits (`Retry-After`, at least 1 s)
-come out of a budget shared by the document's pages (`VLM_LOAD_WAIT_S`, 180 s, `LoadBudget`) and
-spend none of the three error retries. A model that never loads therefore costs a document 180 s
-once, not every page its own wait. Errors (timeout, 5xx, network) back off 1 s, 2 s outside the
-semaphore.
+LMForge answers 503 when it is at its concurrency limit (`Retry-After: 1`), when it refuses a
+load for now because busy models hold the slots or memory, and when the model's weights are not
+on disk; its 503s carry no error code. "Not on disk" ("Model directory not found … Pull the
+model first", matched in `vlm._model_not_on_disk`) is the one no wait cures: `VlmAvailability`
+marks the VLM unavailable and the document's later escalated pages keep their Tesseract text
+without asking. The next document asks again, so a model pulled meanwhile is used from then on.
+Any other 503 waits `Retry-After` (at least 1 s, else 5 s) out of a budget the document's pages
+share (`VLM_BUSY_WAIT_S`, 180 s), spending none of the three error retries. The matching is
+LMForge's wording: another server behind `LLM_VLM_URL` gets the busy treatment for every 503.
+Errors (timeout, other 5xx, network) back off 1 s, 2 s outside the semaphore.
 
 | When things go wrong | Effect |
 |---|---|
 | the VLM is not loaded, refuses, or keeps failing on an escalated page | the page keeps its Tesseract text as `tesseract_fallback` (none is lost unless Tesseract read nothing); the run goes on |
-| LMForge is still loading after the document's load budget | each later escalated page of the document asks once and falls back; the next document gets a new budget |
+| the VLM model is not pulled on the LMForge host | one request, an ERROR with LMForge's reason; the document's escalated pages are `tesseract_fallback` |
+| LMForge stays busy, or keeps refusing the load, past the document's busy budget | each later escalated page of the document asks once and falls back; the next document gets a new budget |
 | object store down during upload | upload request fails (5xx); nothing registered, nothing queued |
 | Redis down during upload | upload succeeds after the gateway's bounded wait for Redis (ADR-0012); the event waits in `document_outbox` and is published when Redis returns |
 | the registering transaction fails after the PUT | the object stays at its content-addressed key; the same upload overwrites it |

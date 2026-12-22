@@ -1003,4 +1003,12 @@ Open decisions:
   The simple, merged-header and scanned tables now pass every parse check (all checks 0.77 →
   0.91; hard-set evidence hit@5 0.83 → 0.90); the chart's image-only values and a sentence cut by
   a page break still fail.
+- **PR #104 — a VLM that is not pulled fails fast (2026-12-23):** #103 read LMForge's 503 as
+  "model loading". The 503s it waited on were "Model directory not found":
+  `scripts/setup-lmforge.sh` never pulled the VLM, so on a machine it set up every escalated
+  page was read by Tesseract alone, and #103's wait added 180 s to each such document. That
+  answer now ends the VLM for the rest of the document after one request; other 503s (busy, a
+  load refused for now) are waited for as before; `VLM_LOAD_WAIT_S` became `VLM_BUSY_WAIT_S`;
+  the setup pulls `LLM_VLM_MODEL`. The retrieval baseline and #103's gains were measured
+  without a VLM.
 
