@@ -158,6 +158,8 @@ class TestVlmExtractor:
 
 # --- the pipeline keeps what it has read -------------------------------------------------
 
+from src.extractors.vlm import LoadBudget  # noqa: E402
+
 
 def _vlm_client(responses):
     """httpx.AsyncClient patched to answer each POST with the next response."""
@@ -179,32 +181,28 @@ def _response(status, content="", retry_after=None):
     return resp
 
 
-class FakeTime:
-    """The clock and sleep extract_vlm is given: sleeping advances the clock, nothing waits."""
+class FakeSleep:
+    """The sleep extract_vlm is given: records each wait, nothing waits."""
 
     def __init__(self, semaphore):
-        self.now, self.slept, self.semaphore, self.held_while_sleeping = 0.0, [], semaphore, False
+        self.slept, self.semaphore, self.held_while_sleeping = [], semaphore, False
 
-    def clock(self):
-        return self.now
-
-    async def sleep(self, seconds):
+    async def __call__(self, seconds):
         self.held_while_sleeping |= self.semaphore.locked()
         self.slept.append(seconds)
-        self.now += seconds
 
 
 async def _extract(tmp_path, responses, **kwargs):
     from src.extractors.vlm import extract_vlm
 
     semaphore = asyncio.Semaphore(1)
-    fake = FakeTime(semaphore)
+    fake = FakeSleep(semaphore)
     patcher, client = _vlm_client(responses)
     try:
         with mock.patch("src.extractors.vlm._render_page_png", return_value=b"fakepng"):
             text = await extract_vlm(
                 path=tmp_path / "scan.pdf", page_index=0, vlm_url="http://lmforge/v1", vlm_model="vlm",
-                semaphore=semaphore, clock=fake.clock, sleep=fake.sleep, **kwargs,
+                semaphore=semaphore, sleep=fake, **kwargs,
             )
     finally:
         patcher.stop()
@@ -215,7 +213,7 @@ async def _extract(tmp_path, responses, **kwargs):
 async def test_a_loading_model_is_waited_for_without_spending_an_error_retry(tmp_path):
     loading = [_response(503, retry_after="20") for _ in range(6)]
     text, fake, client = await _extract(tmp_path, [*loading, _response(200, "Grader MP-7 | 4938")],
-                                        max_retries=1, load_wait_s=180)
+                                        max_retries=1, load_budget=LoadBudget(180))
 
     assert text == "Grader MP-7 | 4938"
     assert fake.slept == [20.0] * 6
@@ -225,11 +223,42 @@ async def test_a_loading_model_is_waited_for_without_spending_an_error_retry(tmp
 
 @pytest.mark.asyncio
 async def test_a_model_still_loading_after_the_budget_gives_no_text(tmp_path):
-    text, fake, client = await _extract(tmp_path, [_response(503, retry_after="30") for _ in range(10)],
-                                        load_wait_s=60)
+    text, fake, client = await _extract(tmp_path, [_response(503, retry_after="25") for _ in range(10)],
+                                        load_budget=LoadBudget(60))
     assert text == ""
-    assert sum(fake.slept) <= 60
-    assert client.post.await_count == 3
+    assert fake.slept == [25.0, 25.0, 10.0]  # the last wait is what the budget had left, then one more ask
+    assert client.post.await_count == 4
+
+
+@pytest.mark.asyncio
+async def test_the_load_budget_is_shared_by_a_documents_pages(tmp_path):
+    budget = LoadBudget(30)
+    first, fake, _ = await _extract(tmp_path, [_response(503, retry_after="20") for _ in range(5)], load_budget=budget)
+    second, fake_second, client = await _extract(tmp_path, [_response(503, retry_after="20")], load_budget=budget)
+
+    assert (first, second) == ("", "")
+    assert fake.slept == [20.0, 10.0]
+    assert fake_second.slept == []  # the next page asks once and moves on
+    assert client.post.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_a_zero_retry_after_still_waits_a_second(tmp_path):
+    text, fake, _ = await _extract(tmp_path, [_response(503, retry_after="0"), _response(200, "read")],
+                                   load_budget=LoadBudget(180))
+    assert text == "read"
+    assert fake.slept == [1.0]
+
+
+@pytest.mark.asyncio
+async def test_loading_waits_do_not_spend_the_error_retries(tmp_path):
+    import httpx
+
+    responses = [_response(503, retry_after="5"), httpx.ReadTimeout("slow"), _response(503, retry_after="5"),
+                 httpx.ReadTimeout("slow"), _response(200, "read")]
+    text, fake, _ = await _extract(tmp_path, responses, max_retries=3, load_budget=LoadBudget(180))
+    assert text == "read"
+    assert fake.slept == [5.0, 1, 5.0, 2]
 
 
 @pytest.mark.asyncio
@@ -244,7 +273,7 @@ async def test_error_retries_back_off_outside_the_semaphore(tmp_path):
 
 
 @pytest.mark.parametrize("header, seconds", [(None, 5.0), ("12", 12.0), ("Wed, 21 Oct 2026 07:28:00 GMT", 5.0),
-                                             ("-3", 0.0)])
+                                             ("0", 1.0), ("-3", 1.0)])
 def test_retry_after_is_read_as_seconds_and_anything_else_waits_the_default(header, seconds):
     from src.extractors.vlm import _retry_after
 
@@ -255,8 +284,8 @@ def test_an_escalated_page_keeps_the_tesseract_text_when_the_vlm_gives_none():
     from src.pipeline import escalated_page_text
 
     assert escalated_page_text("| Grader MP-7 | 4938 |", "Grader MP-7 4938", 1) == ("| Grader MP-7 | 4938 |", "vlm")
-    assert escalated_page_text("", "Grader MP-7 4938", 1) == ("Grader MP-7 4938", "tesseract")
-    assert escalated_page_text("  \n", "", 1) == ("", "tesseract")
+    assert escalated_page_text("", "Grader MP-7 4938", 1) == ("Grader MP-7 4938", "tesseract_fallback")
+    assert escalated_page_text("  \n", "", 1) == ("", "tesseract_fallback")
 
 
 def test_layout_text_includes_what_docling_files_under_a_picture():

@@ -690,14 +690,16 @@ def escalated_page_text(vlm_text: str, tesseract_text: str, page: int) -> tuple[
     The text of a page escalated from Tesseract to the VLM, and its extraction path.
 
     The VLM's text when it gave any. When it gave none (model unavailable, a refusal, an empty
-    answer), Tesseract's text is kept: dropping it lost whole scanned pages that Tesseract had read
-    confidently and escalated only because a table's numbers are not dictionary words.
+    answer), Tesseract's text is kept, whatever the reason the page was escalated: imperfect text
+    is retrievable, a dropped page is not. Dropping it lost a scanned table that Tesseract had read
+    at confidence 94, escalated only because its numbers are not dictionary words. The path
+    "tesseract_fallback" tells these pages apart in the index.
     """
     if vlm_text.strip():
         return vlm_text, "vlm"
     if tesseract_text.strip():
         logger.warning("Page %d: the VLM gave no text; kept the Tesseract text", page)
-    return tesseract_text, "tesseract"
+    return tesseract_text, "tesseract_fallback"
 
 
 def _classify_domain(sample_text: str, filename: str) -> str:
@@ -977,8 +979,9 @@ def _run_pdf_sharded(
         from .extractors.digital import extract_digital
         from .extractors.layout import extract_layout
         from .extractors.ocr_tesseract import extract_tesseract
-        from .extractors.vlm import VlmSamplingParams, extract_vlm
+        from .extractors.vlm import LoadBudget, VlmSamplingParams, extract_vlm
         vlm_semaphore = asyncio.Semaphore(cfg.vlm_max_concurrency)
+        vlm_load_budget = LoadBudget(cfg.vlm_load_wait_s)  # shared by the document's pages
 
         # Resolve the **active VLM model id** for this tenant: platform override
         # → tenant pref → env fallback. Done per-document (not cached) so a
@@ -1076,7 +1079,7 @@ def _run_pdf_sharded(
                                     vlm_semaphore,
                                     dpi=cfg.vlm_render_dpi,
                                     sampling=vlm_sampling,
-                                    load_wait_s=cfg.vlm_load_wait_s,
+                                    load_budget=vlm_load_budget,
                                 )
                             )
                         finally:
