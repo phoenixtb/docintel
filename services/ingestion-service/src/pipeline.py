@@ -685,6 +685,21 @@ def _publish_progress_sync(
 # Shared helpers
 # ---------------------------------------------------------------------------
 
+def escalated_page_text(vlm_text: str, tesseract_text: str, page: int) -> tuple[str, str]:
+    """
+    The text of a page escalated from Tesseract to the VLM, and its extraction path.
+
+    The VLM's text when it gave any. When it gave none (model unavailable, a refusal, an empty
+    answer), Tesseract's text is kept: dropping it lost whole scanned pages that Tesseract had read
+    confidently and escalated only because a table's numbers are not dictionary words.
+    """
+    if vlm_text.strip():
+        return vlm_text, "vlm"
+    if tesseract_text.strip():
+        logger.warning("Page %d: the VLM gave no text; kept the Tesseract text", page)
+    return tesseract_text, "tesseract"
+
+
 def _classify_domain(sample_text: str, filename: str) -> str:
     try:
         clf = get_domain_classifier()
@@ -1052,20 +1067,21 @@ def _run_pdf_sharded(
                         "VLM" if escalate else "tesseract", reason,
                     )
                     if escalate:
-                        extraction_path_label = "vlm"
                         loop = asyncio.new_event_loop()
                         try:
-                            text = loop.run_until_complete(
+                            vlm_text = loop.run_until_complete(
                                 extract_vlm(
                                     path, pp.page_index,
                                     cfg.llm_vlm_url, active_vlm_model,
                                     vlm_semaphore,
                                     dpi=cfg.vlm_render_dpi,
                                     sampling=vlm_sampling,
+                                    load_wait_s=cfg.vlm_load_wait_s,
                                 )
                             )
                         finally:
                             loop.close()
+                        text, extraction_path_label = escalated_page_text(vlm_text, text, pp.page_index + 1)
                     else:
                         extraction_path_label = "tesseract"
 

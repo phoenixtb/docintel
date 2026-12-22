@@ -23,6 +23,8 @@ import asyncio
 import base64
 import io
 import logging
+import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -87,6 +89,9 @@ async def extract_vlm(
     timeout: float = 120.0,
     max_retries: int = 3,
     sampling: VlmSamplingParams | None = None,
+    load_wait_s: float = 180.0,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> str:
     """
     Extract text from a PDF page using a VLM via LMForge.
@@ -100,7 +105,8 @@ async def extract_vlm(
     Failure modes:
       - 413 Payload Too Large: terminal. The PNG body exceeds LMForge's
         request-size limit. Raise LMForge's body limit; do not retry.
-      - 503 Service Unavailable: respects Retry-After header (model loading).
+      - 503 Service Unavailable: the model is loading; wait (Retry-After, else 5 s) until
+        load_wait_s has passed, without spending a retry.
       - Timeout / 5xx / network: exponential backoff up to max_retries.
     """
     png_bytes = await asyncio.get_event_loop().run_in_executor(
@@ -146,7 +152,13 @@ async def extract_vlm(
     png_kb = len(png_bytes) // 1024
     body_kb = len(b64_image) // 1024  # base64 dominates body size
 
-    for attempt in range(max_retries):
+    # A 503 means LMForge is loading the model: wait for it, within load_wait_s, without spending
+    # an error retry. Every wait happens outside the semaphore, so a page waiting for a model or
+    # backing off does not hold a slot another page could use.
+    load_deadline = clock() + load_wait_s
+    attempt = 0
+    while attempt < max_retries:
+        loading_wait: float | None = None
         async with semaphore:
             try:
                 async with httpx.AsyncClient(timeout=timeout) as client:
@@ -164,25 +176,17 @@ async def extract_vlm(
                         return ""
 
                     if resp.status_code == 503:
-                        retry_after = int(resp.headers.get("Retry-After", "5"))
-                        logger.warning(
-                            "LMForge 503 (model loading), retrying in %ds (attempt %d/%d)",
-                            retry_after, attempt + 1, max_retries,
-                        )
-                        await asyncio.sleep(retry_after)
-                        continue
-
-                    resp.raise_for_status()
-                    data = resp.json()
-                    content = data["choices"][0]["message"]["content"]
-                    return content.strip()
+                        loading_wait = _retry_after(resp.headers.get("Retry-After"))
+                    else:
+                        resp.raise_for_status()
+                        data = resp.json()
+                        content = data["choices"][0]["message"]["content"]
+                        return content.strip()
 
             except httpx.TimeoutException:
                 logger.warning(
                     "VLM timeout on page %d attempt %d/%d", page_index, attempt + 1, max_retries
                 )
-                if attempt < max_retries - 1:
-                    await asyncio.sleep(2 ** attempt)
             except httpx.HTTPStatusError as exc:
                 # 4xx other than 413 → terminal (auth, bad request, etc.). 5xx → retry.
                 status = exc.response.status_code
@@ -196,15 +200,34 @@ async def extract_vlm(
                     "VLM extraction failed for page %d attempt %d/%d: %d %s",
                     page_index, attempt + 1, max_retries, status, exc.response.reason_phrase,
                 )
-                if attempt < max_retries - 1:
-                    await asyncio.sleep(2 ** attempt)
             except Exception as exc:
                 logger.error(
                     "VLM extraction failed for page %d attempt %d/%d: %s",
                     page_index, attempt + 1, max_retries, exc,
                 )
-                if attempt < max_retries - 1:
-                    await asyncio.sleep(2 ** attempt)
+
+        if loading_wait is not None:
+            if clock() + loading_wait > load_deadline:
+                logger.error(
+                    "LMForge still loading %s after %.0fs; page %d of %s gets no VLM text",
+                    vlm_model, load_wait_s, page_index, path,
+                )
+                return ""
+            logger.warning("LMForge 503 (model loading), waiting %.0fs for page %d", loading_wait, page_index)
+            await sleep(loading_wait)
+            continue
+
+        attempt += 1
+        if attempt < max_retries:
+            await sleep(2 ** (attempt - 1))
 
     logger.error("VLM extraction exhausted retries for page %d of %s", page_index, path)
     return ""
+
+
+def _retry_after(value: str | None, default: float = 5.0) -> float:
+    """Seconds from a Retry-After header; its HTTP-date form, absent or bad values give the default."""
+    try:
+        return max(0.0, float(value)) if value is not None else default
+    except ValueError:
+        return default
