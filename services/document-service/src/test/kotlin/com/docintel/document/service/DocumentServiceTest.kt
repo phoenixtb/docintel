@@ -278,27 +278,27 @@ class DocumentServiceTest {
     @Test
     fun `should sanitize path traversal sequences in filename`() {
         val file = MockMultipartFile(
-            "file", "../../../etc/passwd", "text/plain", "x".toByteArray()
+            "file", "../../../etc/passwd.txt", "text/plain", "x".toByteArray()
         )
         every { documentRepository.findForUpdate(any(), any()) } returns null
         every { storageService.storeFile(any(), any(), any()) } returns "docs/abc/original.txt"
 
         val (result, _) = documentService.uploadDocument(file, testTenantId)
 
-        assertEquals("passwd", result.filename)
+        assertEquals("passwd.txt", result.filename)
     }
 
     @Test
     fun `should sanitize absolute path in filename`() {
         val file = MockMultipartFile(
-            "file", "/etc/shadow", "text/plain", "x".toByteArray()
+            "file", "/etc/shadow.txt", "text/plain", "x".toByteArray()
         )
         every { documentRepository.findForUpdate(any(), any()) } returns null
         every { storageService.storeFile(any(), any(), any()) } returns "docs/abc/original.txt"
 
         val (result, _) = documentService.uploadDocument(file, testTenantId)
 
-        assertEquals("shadow", result.filename)
+        assertEquals("shadow.txt", result.filename)
     }
 
     @Test

@@ -5,6 +5,7 @@ import com.docintel.document.domain.AclRefusal
 import com.docintel.document.domain.AclSubject
 import com.docintel.document.domain.ChunkWrite
 import com.docintel.document.domain.Classification
+import com.docintel.document.domain.AcceptedFileTypes
 import com.docintel.document.domain.DocumentAcl
 import com.docintel.identity.TenantId
 import com.docintel.document.dto.*
@@ -16,6 +17,7 @@ import com.docintel.document.service.CheckpointRead
 import com.docintel.document.service.CheckpointState
 import com.docintel.document.service.DocumentService
 import com.docintel.document.service.IngestCheckpointService
+import com.docintel.document.service.UnsupportedFileTypeException
 import com.docintel.document.service.cleanup.CleanupJobService
 import com.docintel.document.sse.CleanupSseRegistry
 import com.docintel.document.sse.SseEmitterRegistry
@@ -55,6 +57,9 @@ const val CLASSIFICATION_ABOVE_CLEARANCE = "CLASSIFICATION_ABOVE_CLEARANCE"
 
 /** The same content is already stored with another ACL. */
 const val ACL_CONFLICT = "ACL_CONFLICT"
+
+/** An upload's file is of a type uploads may not have. */
+const val UNSUPPORTED_FILE_TYPE = "UNSUPPORTED_FILE_TYPE"
 
 @RestController
 @RequestMapping("/internal/documents")
@@ -119,6 +124,12 @@ class DocumentController(
             return refused(
                 HttpStatus.CONFLICT, ACL_CONFLICT,
                 "This content is already stored with an access list that differs from the one asked for or does not include you; it was kept.",
+            )
+        } catch (e: UnsupportedFileTypeException) {
+            // The detail names what is accepted, never what was sent.
+            return refused(
+                HttpStatus.UNSUPPORTED_MEDIA_TYPE, UNSUPPORTED_FILE_TYPE,
+                "Files of this type are not accepted. Accepted: ${AcceptedFileTypes.described()}.",
             )
         } catch (e: DocumentQuotaExceededException) {
             // 403, not 429: waiting does not free a unit, deleting a document does.

@@ -4,8 +4,8 @@ only in them, and parse checks on what ingestion made of each.
 
 What the seeded datasets cannot show (they are all plain text): tables, a table across a page
 break, a two-level header, two columns, a running header and footer, a chart whose numbers
-exist only in its picture, a form, scans clean and noisy, and the same table as Word, Markdown
-and CSV. The content is made up here and published nowhere, so no model has seen it, and no
+exist only in its picture, a form, scans clean and noisy, and the same table as Word, Markdown,
+CSV, PowerPoint and Excel. The content is made up here and published nowhere, so no model has seen it, and no
 public benchmark page is copied (OmniDocBench pages are research-use only).
 
 Markers (the values asked about) are made-up names and numbers without 0 or 1, which OCR
@@ -17,7 +17,7 @@ A private set in the same shape (the owner's own pages, never committed) is read
 
     documents:
       - file: scans/invoice-7.pdf          # relative to the manifest
-        file_type: pdf-scan                 # txt md pdf pdf-scan docx csv
+        file_type: pdf-scan                 # txt md pdf pdf-scan docx csv pptx xlsx
         element: table
         checks: [{kind: near, first: "Total due", second: "4,275.00"}]
         questions:
@@ -42,7 +42,10 @@ from evidence import Check
 
 PDF = "application/pdf"
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-CONTENT_TYPES = {".pdf": PDF, ".docx": DOCX, ".md": "text/markdown", ".csv": "text/csv", ".txt": "text/plain"}
+PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+CONTENT_TYPES = {".pdf": PDF, ".docx": DOCX, ".md": "text/markdown", ".csv": "text/csv", ".txt": "text/plain",
+                 ".pptx": PPTX, ".xlsx": XLSX}
 SUITE = "Hard pages"
 PRIVATE_SUITE = "Private hard pages"
 
@@ -169,12 +172,15 @@ SCAN_TABLE = [  # Pellworth depot fuel use, litres: vehicle, March, April
     ("Truck HD-2", "6327", "5784"),
 ]
 
-# Depot stock in tonnes (material, opening, closing): the same table as Word, Markdown and CSV,
+# Depot stock in tonnes (material, opening, closing): the same table as Word, Markdown, CSV,
+# PowerPoint and Excel,
 # each with its own numbers, so that a hit is in the document asked about.
 STOCK_HEADER = ("Material", "Opening stock", "Closing stock")
 RAVENSBY_ROWS = [("Crushed granite", "8425", "7963"), ("Washed sand", "3972", "4286"), ("Road salt", "2659", "5348")]
 SALLOWFIELD_ROWS = [("Crushed granite", "6724", "6359"), ("Washed sand", "4837", "5293"), ("Road salt", "3286", "7425")]
 COPPERDALE_ROWS = [("Crushed granite", "9254", "8679"), ("Washed sand", "2968", "3547"), ("Road salt", "4523", "6892")]
+BRENTMOOR_ROWS = [("Crushed granite", "7386", "6942"), ("Washed sand", "5427", "4859"), ("Road salt", "2738", "6574")]
+ASHCOMBE_ROWS = [("Crushed granite", "5962", "5378"), ("Washed sand", "3654", "3289"), ("Road salt", "2593", "7268")]
 
 
 # ---------------------------------------------------------------------------
@@ -568,9 +574,59 @@ def csv_table() -> Document:
     )
 
 
+def pptx_table() -> Document:
+    """A briefing deck: the table on the second slide, under a title, as a deck holds one."""
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    deck = Presentation()
+    first = deck.slides.add_slide(deck.slide_layouts[0])
+    first.shapes.title.text = "Brentmoor depot winter briefing"
+    first.placeholders[1].text = "Stock held at the Brentmoor depot, in tonnes, at the start and end of the winter."
+    second = deck.slides.add_slide(deck.slide_layouts[5])  # title only
+    second.shapes.title.text = "Brentmoor depot stock"
+    rows = [STOCK_HEADER, *BRENTMOOR_ROWS]
+    shape = second.shapes.add_table(len(rows), 3, Inches(0.5), Inches(1.8), Inches(9), Inches(2.4))
+    for r, row in enumerate(rows):
+        for c, cell in enumerate(row):
+            shape.table.cell(r, c).text = cell
+    out = io.BytesIO()
+    deck.save(out)
+    return Document(
+        "hard-pptx-table.pptx", "pptx", "table", out.getvalue(), checks=_stock_checks(BRENTMOOR_ROWS),
+        questions=(
+            Question("What was the closing stock of washed sand at the Brentmoor depot?", ("4859",)),
+            Question("How many tonnes of road salt did the Brentmoor depot hold at the start of the winter?", ("2738",)),
+        ),
+    )
+
+
+def xlsx_table() -> Document:
+    """A workbook whose first sheet is a note and whose second holds the table."""
+    from openpyxl import Workbook
+
+    book = Workbook()
+    notes = book.active
+    notes.title = "Notes"
+    notes.append(["Stock held at the Ashcombe depot, in tonnes, at the start and end of the winter."])
+    stock = book.create_sheet("Ashcombe stock")
+    for row in [STOCK_HEADER, *ASHCOMBE_ROWS]:
+        stock.append(row)
+    out = io.BytesIO()
+    book.save(out)
+    return Document(
+        "hard-xlsx-table.xlsx", "xlsx", "table", out.getvalue(), checks=_stock_checks(ASHCOMBE_ROWS),
+        questions=(
+            Question("What was the Ashcombe depot's closing stock of road salt?", ("7268",)),
+            Question("How much crushed granite did the Ashcombe depot open the winter with?", ("5962",)),
+        ),
+    )
+
+
 def documents() -> list[Document]:
     return [table_simple(), table_merged_header(), table_multipage(), two_column(), header_footer(), chart(),
-            form(), scan_clean(), scan_noisy(), scan_table(), docx_table(), markdown_table(), csv_table()]
+            form(), scan_clean(), scan_noisy(), scan_table(), docx_table(), markdown_table(), csv_table(),
+            pptx_table(), xlsx_table()]
 
 
 def load_private(manifest: Path) -> list[Document]:

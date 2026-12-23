@@ -98,7 +98,7 @@ class StorageServiceTest : BaseIntegrationTest() {
     fun `should reject disallowed file extensions`() {
         val file = MockMultipartFile("file", "script.exe", "application/octet-stream", "content".toByteArray())
 
-        assertThrows<IllegalArgumentException> {
+        assertThrows<UnsupportedFileTypeException> {
             storageService.storeFile(file, testTenantId, testContentHash)
         }
     }

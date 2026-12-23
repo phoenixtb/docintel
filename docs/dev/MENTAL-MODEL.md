@@ -1021,4 +1021,13 @@ Open decisions:
   values, with greedy sampling only (production sampling drops them); Granite is not servable.
   With the VLM present the retrieval check held the baseline; one hard document's chunks came
   from the VLM. `hard_pages.Document.image_text` holds the text a page's images show.
+- **PR #106 — PowerPoint and Excel uploads; zip archives checked before reading (2026-12-23):**
+  the upload form and document-service accept .pptx and .xlsx (`AcceptedFileTypes`). A file of
+  another type was a 500 and is now 415 `UNSUPPORTED_FILE_TYPE`, before dedup. ingestion-service
+  refuses a zip before any reader opens it (`archive_guard`): past 256 MiB or 10 000 parts, with
+  a part that unpacks to more or less than it declares (inflated in 1 MiB steps, since zipfile
+  inflates a part whole before trimming it), or not an Office file. Docling is limited to the
+  accepted formats and no longer unpacks unknown zips. The ingestion suite gains PowerPoint,
+  Excel and two refusals; the hard pages gain a PowerPoint and an Excel table (164 questions).
+  Retrieval held the baseline; the baseline was re-recorded with the new questions.
 

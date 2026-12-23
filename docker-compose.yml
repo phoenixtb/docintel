@@ -357,6 +357,8 @@ services:
       - VLM_MAX_CONCURRENCY=${VLM_MAX_CONCURRENCY:-2}
       - VLM_RENDER_DPI=${VLM_RENDER_DPI:-150}
       - VLM_BUSY_WAIT_S=${VLM_BUSY_WAIT_S:-180}
+      - ARCHIVE_MAX_UNPACKED_MB=${ARCHIVE_MAX_UNPACKED_MB:-256}
+      - ARCHIVE_MAX_MEMBERS=${ARCHIVE_MAX_MEMBERS:-10000}
       - INGESTION_USE_PAGE_ROUTING=${INGESTION_USE_PAGE_ROUTING:-true}
       - HAYSTACK_TELEMETRY_ENABLED=false
       # Caller accepted: document-service (vector deletes). Own key signs calls to document-service.

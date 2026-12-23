@@ -36,6 +36,14 @@ test.describe('Documents', () => {
     await expect(upload).toBeEnabled();
   });
 
+  test('offers text, Markdown, PDF, Word, PowerPoint and Excel files', async ({ page, signIn }) => {
+    await signIn('/documents');
+    await expect(page.getByLabel('Document file to upload')).toHaveAttribute(
+      'accept',
+      '.txt,.pdf,.docx,.md,.pptx,.xlsx'
+    );
+  });
+
   test('uploads the chosen file with the selected domain', async ({ page, api, signIn }) => {
     await signIn('/documents');
 

@@ -81,6 +81,7 @@ Consequences a caller can rely on:
 | 413 | `PAYLOAD_TOO_LARGE` | the upload exceeds the size limit |
 | 400 | `MALFORMED_REQUEST` | an id that is not a UUID, a parameter or body field of the wrong form (an unknown status), a missing required parameter or `file` part, a body that is missing or not JSON, a list ordered by a field other than `chunkCount`, `classification`, `contentType`, `createdAt`, `fileSize`, `filename`, `status`, `updatedAt`; the message names the parameter, never the value sent |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | an upload that is not `multipart/form-data`; a JSON operation sent another content type |
+| 415 | `UNSUPPORTED_FILE_TYPE` | an upload whose file name has no extension, or one outside `.pdf .docx .doc .txt .csv .md .rtf .odt .pptx .xlsx` (any case); checked before anything else of the file, so nothing is stored and the same bytes under an accepted name are not answered; the detail lists the accepted types and does not repeat the name |
 | 405 | `METHOD_NOT_ALLOWED` | the path exists and does not support the method; the `Allow` header names those it does |
 | 500 | `INTERNAL_ERROR` | anything else; details are in the log under `requestId` |
 

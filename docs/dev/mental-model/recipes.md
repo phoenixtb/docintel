@@ -91,6 +91,16 @@ the answer sits in something other than prose.
 expectations of `test_hard_pages.py`. The owner's own pages go in a manifest outside the repo,
 run with `--private-hard-pages <manifest>`; their baseline is written beside the manifest.
 
+**Accept another file type:**
+1. Add the extension to `AcceptedFileTypes.EXTENSIONS` (document-service), with its test
+   `AcceptedFileTypesTest`, and to the 415 row of `docs/contracts/document-lifecycle.md`.
+2. If Docling reads it, add its `InputFormat` to `pipeline.DOCLING_FORMATS`. If it is a zip,
+   `archive_guard` already covers it.
+3. Prove it: a sample in `tests/integration/sample_documents.py` (`all_samples`, with a test in
+   `test_ingestion_suite.py`) or a hard page.
+4. Offer it in the upload form (`accept` in `services/web-ui/src/routes/documents/+page.svelte`
+   and its test in `tests/documents.spec.ts`) only once step 3 passes.
+
 **Try another escalation VLM** ([ADR-0019](../../adr/0019-escalation-vlm.md)):
 1. `lmforge pull <model>`, then check `lmforge models list`. LMForge refuses images for a model
    type it does not list as vision.

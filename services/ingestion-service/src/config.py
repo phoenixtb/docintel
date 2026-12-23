@@ -30,6 +30,13 @@ class Settings(BaseSettings):
     # on disk") before escalated pages keep their Tesseract text. Assumes LMForge's 503 wording.
     vlm_busy_wait_s: float = Field(default=180.0, ge=0, alias="VLM_BUSY_WAIT_S")
 
+    # --- Zip archives (Office files: .docx, .pptx, .xlsx) — src/archive_guard.py ---
+    # Refused before a reader opens them when their parts would unpack to more than this in all,
+    # or there are more parts. The readers load parts whole, so the size bounds their memory;
+    # 256 MiB of XML stays well inside the service's 3G memory limit.
+    archive_max_unpacked_mb: int = Field(default=256, ge=1, alias="ARCHIVE_MAX_UNPACKED_MB")
+    archive_max_members: int = Field(default=10_000, ge=1, alias="ARCHIVE_MAX_MEMBERS")
+
     # --- Document service (chunk persist + status callback) ---
     document_service_url: str = Field(
         default="http://document-service:8081",

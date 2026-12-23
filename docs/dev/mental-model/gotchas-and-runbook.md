@@ -52,6 +52,18 @@ Part of the [maintainer mental model](../MENTAL-MODEL.md); section numbers (§N)
   `traverse_pictures=True`: the rows come back as text (no table structure), and chart and
   diagram labels now reach the index too, a trade of some noise for no lost text. Reproduce
   layout results in the container, never only on macOS.
+- **Docling picks its reader from the content, not the file name.** A PowerPoint file named
+  notes.md is read as PowerPoint, so a check by extension only (as the upload's) says nothing
+  about which reader runs. By default Docling also reads images, HTML, e-mail and audio. A zip it
+  does not recognise is unpacked, and each member converted as a document. `pipeline.DOCLING_FORMATS`
+  and `DOCLING_CONVERT_LIMITS` close both doors, and `archive_guard` checks every zip, not only
+  files named .docx/.pptx/.xlsx. A text format under a text name stays text: HTML named .md is
+  read as Markdown.
+- **A zip part's declared size bounds what a read returns, not what it costs.** `ZipFile.read`,
+  which the Office readers call, inflates a whole part in one step and trims it to the declared
+  size afterwards: 400 KiB declaring 100 bytes peaks at 800 MiB. Docling's own archive limits rest
+  on the declared sizes. `archive_guard` inflates every part itself, 1 MiB at a time, and refuses
+  one that holds more or less than it declares.
 - **PDFium is not thread-safe.** The stream worker ingests on `DOCLING_MAX_WORKERS` threads; two
   threads in PDFium at once corrupt its heap and the process aborts (`malloc(): unaligned tcache
   chunk detected`, exit 134), leaving every document it held and every later one in PROCESSING.

@@ -38,6 +38,23 @@ def text_of(document: hard_pages.Document) -> str:
         word = WordDocument(io.BytesIO(document.content))
         cells = [cell.text for table in word.tables for row in table.rows for cell in row.cells]
         return "\n".join([p.text for p in word.paragraphs] + cells)
+    if document.filename.endswith(".pptx"):
+        from pptx import Presentation
+
+        texts = []
+        for slide in Presentation(io.BytesIO(document.content)).slides:
+            for shape in slide.shapes:
+                if shape.has_text_frame:
+                    texts.append(shape.text_frame.text)
+                if shape.has_table:
+                    texts += [cell.text for row in shape.table.rows for cell in row.cells]
+        return "\n".join(texts)
+    if document.filename.endswith(".xlsx"):
+        from openpyxl import load_workbook
+
+        book = load_workbook(io.BytesIO(document.content))
+        return "\n".join(str(cell) for sheet in book for row in sheet.iter_rows(values_only=True)
+                         for cell in row if cell is not None)
     return document.content.decode()
 
 
@@ -51,11 +68,35 @@ def wanted(document: hard_pages.Document) -> list[str]:
 
 
 def test_documents_and_questions_are_unique_and_every_question_has_evidence() -> None:
-    assert len(BY_NAME) == len(DOCUMENTS) == 13
+    assert len(BY_NAME) == len(DOCUMENTS) == 15
     questions = [q.question for d in DOCUMENTS for q in d.questions]
     assert len(questions) == len(set(questions)) >= 30
     assert all(q.evidence for d in DOCUMENTS for q in d.questions)
     assert all(d.checks for d in DOCUMENTS)
+
+
+def test_the_stock_tables_of_the_five_formats_have_numbers_of_their_own() -> None:
+    # The same table in Word, Markdown, CSV, PowerPoint and Excel: a hit must be in the document asked about.
+    tables = [hard_pages.RAVENSBY_ROWS, hard_pages.SALLOWFIELD_ROWS, hard_pages.COPPERDALE_ROWS,
+              hard_pages.BRENTMOOR_ROWS, hard_pages.ASHCOMBE_ROWS]
+    numbers = [n for rows in tables for _, opening, closing in rows for n in (opening, closing)]
+    assert len(numbers) == len(set(numbers)) == 30
+    others = {d.filename: text_of(d) for d in DOCUMENTS}
+    for document in (BY_NAME["hard-pptx-table.pptx"], BY_NAME["hard-xlsx-table.xlsx"]):
+        for q in document.questions:
+            for span in q.evidence:
+                assert [name for name, text in others.items() if span in text] == [document.filename], span
+
+
+def test_the_powerpoint_table_is_a_table_on_its_second_slide_and_the_excel_one_on_its_second_sheet() -> None:
+    from openpyxl import load_workbook
+    from pptx import Presentation
+
+    slides = list(Presentation(io.BytesIO(BY_NAME["hard-pptx-table.pptx"].content)).slides)
+    assert [any(shape.has_table for shape in slide.shapes) for slide in slides] == [False, True]
+    book = load_workbook(io.BytesIO(BY_NAME["hard-xlsx-table.xlsx"].content))
+    assert book.sheetnames == ["Notes", "Ashcombe stock"]
+    assert next(book["Ashcombe stock"].iter_rows(values_only=True)) == hard_pages.STOCK_HEADER
 
 
 def test_the_same_documents_are_made_every_time() -> None:
